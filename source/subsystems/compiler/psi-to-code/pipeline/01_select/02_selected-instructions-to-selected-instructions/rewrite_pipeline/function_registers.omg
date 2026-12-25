@@ -28,8 +28,22 @@ public machine plan(
 public machine publish(
     registers: @mutable Registers,
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     reservation: Reservation
-) {
+)
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match reservation.last > registers.highest && reservation.last < LIMIT {
         true -> {
             registers.highest = reservation.last;
@@ -46,13 +60,39 @@ public machine publish(
 
 public machine for_function(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     block_start: u64,
     block_end: u64,
     parameters: u64
 ) -> Registers
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     Registers {
-        highest: scan_blocks(program, block_start, block_end, parameters)
+        highest: scan_blocks(
+            program,
+            si_functions,
+            si_blocks,
+            si_instructions,
+            si_terminators,
+            si_trapping,
+            si_arg_vregs,
+            si_arg_param_bits,
+            block_start,
+            block_end,
+            parameters
+        )
     }
 
     machine max_u64(
@@ -80,27 +120,69 @@ public machine for_function(
 
     machine scan_insts(
         prog: @|selected_ir|::SelectedInstructionProgram,
+        si_functions: @[|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @[|selected_ir|::SelectedBlockEntry],
+        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+        si_trapping: @[|selected_ir|::TrappingInteger],
+        si_arg_vregs: @[u64],
+        si_arg_param_bits: @[u16],
         cursor: u64,
         limit: u64,
         acc: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+        requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - cursor {
         transition cursor < limit {
             false -> acc,
             true -> {
-                let inst: @|selected_ir|::SelectedInstructionEntry = @prog.instructions[cursor];
+                let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
                 let next_acc: u64 = max_u64(
                     max_u64(acc, max_u64((inst.destination_vreg as u64), (inst.high_result_vreg as u64))),
                     max_u64((inst.source_left_vreg as u64), (inst.source_right_vreg as u64))
                 );
                 let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+                let arg_start: u64 = span.start as u64;
+                let arg_count: u64 = span.count as u64;
                 transition {
-                    span.count == 0 -> scan_insts(prog, cursor + 1, limit, next_acc),
-                    !|selected_ir|::contains_arguments(@prog.arguments, span) -> LIMIT,
+                    span.count == 0 ->
+                        scan_insts(
+                            prog,
+                            si_functions,
+                            si_blocks,
+                            si_instructions,
+                            si_terminators,
+                            si_trapping,
+                            si_arg_vregs,
+                            si_arg_param_bits,
+                            cursor + 1,
+                            limit,
+                            next_acc
+                        ),
+                    !(|selected_ir|::contains_arguments(@prog.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start) ->
+                        LIMIT,
                     _ -> {
-                        let high: u64 = arguments(@prog.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0, next_acc);
-                        scan_insts(prog, cursor + 1, limit, high)
+                        let high: u64 = arguments(@si_arg_vregs[arg_start..arg_start + arg_count], 0, next_acc);
+                        scan_insts(
+                            prog,
+                            si_functions,
+                            si_blocks,
+                            si_instructions,
+                            si_terminators,
+                            si_trapping,
+                            si_arg_vregs,
+                            si_arg_param_bits,
+                            cursor + 1,
+                            limit,
+                            high
+                        )
                     }
                 }
             }
@@ -109,22 +191,61 @@ public machine for_function(
 
     machine scan_blocks(
         prog: @|selected_ir|::SelectedInstructionProgram,
+        si_functions: @[|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @[|selected_ir|::SelectedBlockEntry],
+        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+        si_trapping: @[|selected_ir|::TrappingInteger],
+        si_arg_vregs: @[u64],
+        si_arg_param_bits: @[u16],
         cursor: u64,
         limit: u64,
         acc: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+        requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - cursor {
         transition cursor < limit {
             false -> acc,
             true -> {
-                let blk: @|selected_ir|::SelectedBlockEntry = @prog.blocks[cursor];
-                let term: @|selected_ir|::SelectedTerminatorEntry = @prog.terminators[cursor];
+                let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[cursor];
+                let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[cursor];
                 let with_term: u64 = max_u64(acc, max_u64(term.condition_vreg, term.high_result_vreg));
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
                 transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
-                    true -> scan_blocks(prog, cursor + 1u64, limit, scan_insts(prog, istart, istart + ilen, with_term)),
+                    true ->
+                        scan_blocks(
+                            prog,
+                            si_functions,
+                            si_blocks,
+                            si_instructions,
+                            si_terminators,
+                            si_trapping,
+                            si_arg_vregs,
+                            si_arg_param_bits,
+                            cursor + 1u64,
+                            limit,
+                            scan_insts(
+                                prog,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                istart,
+                                istart + ilen,
+                                with_term
+                            )
+                        ),
                     false -> LIMIT
                 }
             }

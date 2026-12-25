@@ -27,9 +27,10 @@ machine encode(
     module: @[u8],
     name: @[u8],
     wit: @[u8],
-    scratch: @mutable [u8; 4096],
+    scratch: @mutable [u8],
     out: @mutable [u8]
-) -> |leb|::EncodeResult {
+) -> |leb|::EncodeResult
+    requires scratch.length == 4096u64 {
     let command: bool8 = declaration.command;
     let func: |cm|::ComponentSort = |cm|::ComponentSort {
         sort_kind: |cm|::COMP_SORT_CORE,
@@ -181,8 +182,9 @@ machine encode(
 
 machine encode_function(
     signature: @|iface|::Signature,
-    scratch: @mutable [u8; 4096]
-) -> |leb|::EncodeResult {
+    scratch: @mutable [u8]
+) -> |leb|::EncodeResult
+    requires scratch.length == 4096u64 {
     scratch[0] = 1;
     scratch[1] = |validator|::COMP_TYPE_TAG_FUNC;
     transition signature.count <= signature.params.length {

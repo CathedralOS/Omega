@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use driver/psi_to_native.omg as ptn;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -40,7 +41,7 @@ public data SavedPsiDriverTestBuffers {
     image_output: [u8; 131072];
 }
 
-public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) crashes? Trap;
+public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
     crashes? Trap {
@@ -143,12 +144,14 @@ public machine test_published_executable_matches_canonical_result(
             let start: u64 = emission.text_file_offset;
             require_true(emission.admitted && size > 0);
             require_true(start < emission.image_byte_length && emission.image_byte_length < bufs.image_output.length);
-            transition size <= bufs.workspace.pipeline_workspace.emit_workspace.text_bytes.length && start < bufs.image_output.length {
+            transition size <= bufs.image_output.length && start <= bufs.image_output.length - size && size <= 4096u64 {
                 false -> {
                     crash Trap;
                 },
                 true -> {
-                    let text: @[u8] = @bufs.workspace.pipeline_workspace.emit_workspace.text_bytes[..size];
+                    mutable saved_text: [u8; 4096];
+                    copy_prefix(@bufs.image_output[start..start + size], @mutable saved_text[..size], 0u64);
+                    let text: @[u8] = @saved_text[..size];
                     require_true(|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
                     let first: u8 = bufs.image_output[start];
                     bufs.image_output[start] = first ^ 1u8;
@@ -214,7 +217,7 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     require_true(bad_bytes.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
 }
 
-public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) crashes? Trap;
+public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_target_abi_driver_bufs<const Test: TargetAbiDriverTestFn>()
     crashes? Trap {
@@ -226,6 +229,7 @@ public trait PsiToNativeTargetAbiTests {
     machine run(
         workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -233,6 +237,7 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
     workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
 )
     satisfies PsiToNativeTargetAbiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Positive: full 6-hosted-target ABI matrix passes with distinct sealed register environments.
     let matrix: |target_abi|::SixTargetMatrixReport = |ptn|::verify_six_hosted_target_abi_matrix(workspace);
@@ -327,4 +332,20 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     require_true(|ptn|::stage00_binding_target_supports_linux_syscall(1u8));
     require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(5u8));
     require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(255u8));
+}
+
+machine copy_prefix(
+    src: @[u8],
+    dst: @mutable [u8],
+    index: u64
+)
+    requires index <= src.length && src.length <= dst.length
+    terminates by src.length - index {
+    transition index < src.length {
+        true -> {
+            dst[index] = src[index];
+            copy_prefix(src, dst, index + 1u64)
+        },
+        false -> {}
+    }
 }

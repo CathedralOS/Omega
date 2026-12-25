@@ -18,12 +18,13 @@ machine encode_integer_form(
     text_store: @mutable [u8],
     arch: u8,
     trapping_table: @|bound_ir|::BoundTrappingTable,
+    bf_trapping: @[|bound_ir|::TrappingInteger],
     inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    let site_info: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(trapping_table, inst);
+    let site_info: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(trapping_table, bf_trapping, inst);
     let form: |arithmetic|::TrappingForm = site_info.form;
     let sat: bool8 = inst.opcode == |machine_forms|::OP_SATURATING_INTEGER;
     let saturation: |arithmetic|::SaturatingForm = inst.saturating;

@@ -71,34 +71,100 @@ data ResolvedCallee [copy] {
 
 public machine encode(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     out: @mutable [u8]
-) -> Outcome {
+) -> Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let empty_imports: [AlphaPackageSymbol; 0] = [];
-    encode_with_imports(program, @empty_imports[..], out)
+    encode_with_imports(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        @empty_imports[..],
+        out
+    )
 }
 
 public machine encode_with_imports(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
     out: @mutable [u8]
-) -> Outcome {
+) -> Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let order: SymbolOrder = check_symbols(imports);
     mutable t: |tape|::Tape;
     transition {
-        !program_shape_valid(program) || order in SymbolOrder::Invalid || !imports_disjoint(program, imports, order, 0u64) -> Outcome::Unsupported,
+        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
+            Outcome::Unsupported,
         _ -> {
             t.functions_sorted = match program.function_count > 1u64 {
-                true -> functions_are_sorted(program, 1u64, program.function_count),
+                true ->
+                    functions_are_sorted(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        1u64,
+                        program.function_count
+                    ),
                 false -> true
             };
             transition {
-                !generate(@mutable t, out, program, imports, order) -> Outcome::Unsupported,
+                !generate(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order) ->
+                    Outcome::Unsupported,
                 t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
                 _ -> {
                     let length: u64 = t.length;
                     t.length = 0;
                     t.writing = true;
-                    transition generate(@mutable t, out, program, imports, order) && t.length == length {
+                    transition generate(
+                            @mutable t,
+                            out,
+                            program,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            imports,
+                            order
+                        ) && t.length == length {
                         true -> Outcome::Ready { length: length },
                         false -> Outcome::Unsupported
                     }
@@ -113,17 +179,31 @@ public machine encode_with_imports(
 // functions and `imports`, and writes exported symbols for downstream linking.
 public machine encode_package(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     base_address: u64,
     imports: @[AlphaPackageSymbol],
     out: @mutable [u8],
     exported_symbols: @mutable [AlphaPackageSymbol]
-) -> PackageOutcome {
+) -> PackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let order: SymbolOrder = check_symbols(imports);
     mutable t: |tape|::Tape;
     mutable no_patches: [AlphaCallPatch; 0];
     mutable patch_cursor: PatchCursor;
     transition {
-        !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, imports, order, 0u64) ->
+        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             PackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> PackageOutcome::SymbolBufferTooSmall,
         _ -> {
@@ -133,11 +213,24 @@ public machine encode_package(
             t.const_tracking = true;
             |tape|::reset_const_cache(@mutable t);
             t.functions_sorted = match program.function_count > 1u64 {
-                true -> functions_are_sorted(program, 1u64, program.function_count),
+                true ->
+                    functions_are_sorted(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        1u64,
+                        program.function_count
+                    ),
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) -> PackageOutcome::Unsupported,
+                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) ->
+                    PackageOutcome::Unsupported,
                 t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
                 _ -> {
                     let end_address: u64 = t.length;
@@ -147,11 +240,39 @@ public machine encode_package(
                     t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
-                    transition functions(@mutable t, out, program, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64)
-                            && t.length == end_address {
+                    transition functions(
+                            @mutable t,
+                            out,
+                            program,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            imports,
+                            order,
+                            false,
+                            @mutable no_patches[..],
+                            @mutable patch_cursor,
+                            0u64
+                        ) && t.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
-                            match populate_exports(@t, program, exported_symbols, 0u64) {
+                            match populate_exports(
+                                    @t,
+                                    program,
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    exported_symbols,
+                                    0u64
+                                ) {
                                 true -> PackageOutcome::Ready { length: length, symbol_count: program.function_count },
                                 false -> PackageOutcome::Unsupported
                             }
@@ -169,17 +290,31 @@ public machine encode_package(
 // batches have exported their `AlphaPackageSymbol` entries.
 public machine encode_package_relocatable(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     base_address: u64,
     imports: @[AlphaPackageSymbol],
     out: @mutable [u8],
     exported_symbols: @mutable [AlphaPackageSymbol],
     pending_patches: @mutable [AlphaCallPatch]
-) -> RelocatablePackageOutcome {
+) -> RelocatablePackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let order: SymbolOrder = check_symbols(imports);
     mutable t: |tape|::Tape;
     mutable patch_cursor: PatchCursor;
     transition {
-        !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, imports, order, 0u64) ->
+        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             RelocatablePackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> RelocatablePackageOutcome::SymbolBufferTooSmall,
         _ -> {
@@ -189,11 +324,23 @@ public machine encode_package_relocatable(
             t.const_tracking = true;
             |tape|::reset_const_cache(@mutable t);
             t.functions_sorted = match program.function_count > 1u64 {
-                true -> functions_are_sorted(program, 1u64, program.function_count),
+                true ->
+                    functions_are_sorted(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        1u64,
+                        program.function_count
+                    ),
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, imports, order, true, pending_patches, @mutable patch_cursor, 0u64) ->
+                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64) ->
                     RelocatablePackageOutcome::Unsupported,
                 t.length < base_address -> RelocatablePackageOutcome::Unsupported,
                 t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: t.length },
@@ -207,11 +354,39 @@ public machine encode_package_relocatable(
                     t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
-                    transition functions(@mutable t, out, program, imports, order, true, pending_patches, @mutable patch_cursor, 0u64) && t.length == end_address
-                            && patch_cursor.count == expected_patches {
+                    transition functions(
+                            @mutable t,
+                            out,
+                            program,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            imports,
+                            order,
+                            true,
+                            pending_patches,
+                            @mutable patch_cursor,
+                            0u64
+                        ) && t.length == end_address && patch_cursor.count == expected_patches {
                         false -> RelocatablePackageOutcome::Unsupported,
                         true -> {
-                            match populate_exports(@t, program, exported_symbols, 0u64) {
+                            match populate_exports(
+                                    @t,
+                                    program,
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    exported_symbols,
+                                    0u64
+                                ) {
                                 false -> RelocatablePackageOutcome::Unsupported,
                                 true -> RelocatablePackageOutcome::Ready {
                                         length: length,
@@ -286,16 +461,30 @@ machine emit_entry_stub(
 }
 
 machine program_shape_valid(
-    program: @|bound|::BoundFramedMachineProgram
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument]
 ) -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     ensures !result
-        || (program.function_count > 0 && program.function_count <= program.functions.length && program.block_count > 0 && program.block_count <= program.blocks.length && program.instruction_count <= program.instructions.length) {
+        || (program.function_count > 0 && program.function_count <= bf_functions.length && program.block_count > 0 && program.block_count <= bf_blocks.length && program.instruction_count <= bf_instructions.length) {
     transition {
         !program.admitted || program.target_arch != |bound|::BOUND_ARCH_ALPHA -> false,
-        program.function_count == 0 || program.function_count > program.functions.length -> false,
-        program.block_count == 0 || program.block_count > program.blocks.length -> false,
+        program.function_count == 0 || program.function_count > bf_functions.length -> false,
+        program.block_count == 0 || program.block_count > bf_blocks.length -> false,
         _ ->
-            match program.instruction_count > program.instructions.length {
+            match program.instruction_count > bf_instructions.length {
                 true -> false,
                 false -> true
             }
@@ -341,17 +530,44 @@ machine check_symbols(
 
 machine imports_disjoint(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
     order: SymbolOrder,
     index: u64
 ) -> bool8
-    requires index <= program.functions.length
-    terminates by program.functions.length - index {
+    requires index <= bf_functions.length
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    terminates by bf_functions.length - index {
     transition {
         index >= program.function_count || imports.length == 0u64 -> true,
-        index >= program.functions.length -> false,
-        find_import(imports, order, program.functions[index].machine_id).found -> false,
-        _ -> imports_disjoint(program, imports, order, index + 1u64)
+        index >= bf_functions.length -> false,
+        find_import(imports, order, bf_functions[index].machine_id).found -> false,
+        _ ->
+            imports_disjoint(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                imports,
+                order,
+                index + 1u64
+            )
     }
 }
 
@@ -487,14 +703,28 @@ machine record_call_patch(
 machine resolve_direct_callee(
     t: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
     order: SymbolOrder,
     id: u64
-) -> ResolvedCallee {
-    let local_index: u64 = target (t, program, id);
-    transition local_index < program.functions.length && local_index < t.functions.length {
+) -> ResolvedCallee
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    let local_index: u64 = target (t, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id);
+    transition local_index < bf_functions.length && local_index < t.functions.length {
         true -> {
-            let func: |bound|::BoundFunctionEntry = program.functions[local_index];
+            let func: |bound|::BoundFunctionEntry = bf_functions[local_index];
             ResolvedCallee {
                 found: true,
                 parameter_count: func.parameter_count,
@@ -509,15 +739,29 @@ machine resolve_direct_callee(
 machine populate_exports(
     t: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     exported_symbols: @mutable [AlphaPackageSymbol],
     index: u64
 ) -> bool8
-    requires index <= program.function_count && program.function_count <= program.functions.length && program.function_count <= exported_symbols.length
+    requires index <= program.function_count && program.function_count <= bf_functions.length && program.function_count <= exported_symbols.length
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by program.function_count - index {
     transition index < program.function_count && index < t.functions.length {
         false -> true,
         true -> {
-            let func: |bound|::BoundFunctionEntry = program.functions[index];
+            let func: |bound|::BoundFunctionEntry = bf_functions[index];
             transition func.parameter_count <= 255u64 {
                 false -> false,
                 true -> {
@@ -527,7 +771,19 @@ machine populate_exports(
                         indirect_result: func.indirect_result,
                         address: t.functions[index]
                     };
-                    populate_exports(t, program, exported_symbols, index + 1u64)
+                    populate_exports(
+                        t,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        exported_symbols,
+                        index + 1u64
+                    )
                 }
             }
         }
@@ -536,51 +792,131 @@ machine populate_exports(
 
 machine functions_are_sorted(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     index: u64,
     count: u64
 ) -> bool8
     requires index >= 1u64
     requires index <= count
-    requires count <= program.functions.length
+    requires count <= bf_functions.length
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by count - index {
     transition {
         index >= count -> true,
-        program.functions[index - 1u64].machine_id >= program.functions[index].machine_id -> false,
-        _ -> functions_are_sorted(program, index + 1u64, count)
+        bf_functions[index - 1u64].machine_id >= bf_functions[index].machine_id -> false,
+        _ ->
+            functions_are_sorted(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                index + 1u64,
+                count
+            )
     }
 }
 
 machine target_linear(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     id: u64,
     index: u64
 ) -> u64
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
     transition {
-        index >= program.function_count || index >= program.functions.length -> program.functions.length,
-        program.functions[index].machine_id == id -> index,
-        _ -> target_linear(program, id, index + 1)
+        index >= program.function_count || index >= bf_functions.length -> bf_functions.length,
+        bf_functions[index].machine_id == id -> index,
+        _ -> target_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, index + 1)
     }
 }
 
 machine target_bsearch(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     id: u64,
     lo: u64,
     span: u64
 ) -> u64
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by span {
-    transition span == 0u64 || lo >= program.functions.length || span > program.functions.length - lo {
-        true -> program.functions.length,
+    transition span == 0u64 || lo >= bf_functions.length || span > bf_functions.length - lo {
+        true -> bf_functions.length,
         false -> {
             let half: u64 = span / 2u64;
             let mid: u64 = lo + half;
-            let mid_id: u64 = program.functions[mid].machine_id;
+            let mid_id: u64 = bf_functions[mid].machine_id;
             transition {
                 mid_id == id -> mid,
-                mid_id < id -> target_bsearch(program, id, mid + 1u64, span - half - 1u64),
-                _ -> target_bsearch(program, id, lo, half)
+                mid_id < id ->
+                    target_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        mid + 1u64,
+                        span - half - 1u64
+                    ),
+                _ ->
+                    target_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        lo,
+                        half
+                    )
             }
         }
     }
@@ -589,72 +925,179 @@ machine target_bsearch(
 machine target(
     t: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     id: u64
-) -> u64 {
-    let count: u64 = match program.function_count <= program.functions.length {
+) -> u64
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    let count: u64 = match program.function_count <= bf_functions.length {
         true -> program.function_count,
-        false -> program.functions.length
+        false -> bf_functions.length
     };
     transition t.functions_sorted {
         true -> {
             transition {
-                id < count && program.functions[id].machine_id == id -> id,
-                id > 0u64 && id - 1u64 < count && program.functions[id - 1u64].machine_id == id -> id - 1u64,
-                _ -> target_bsearch(program, id, 0u64, count)
+                id < count && bf_functions[id].machine_id == id -> id,
+                id > 0u64 && id - 1u64 < count && bf_functions[id - 1u64].machine_id == id -> id - 1u64,
+                _ ->
+                    target_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        0u64,
+                        count
+                    )
             }
         },
-        false -> target_linear(program, id, 0u64)
+        false -> target_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, 0u64)
     }
 }
 
 machine blocks_are_sorted(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     index: u64,
     end: u64
 ) -> bool8
     requires index >= 1u64
     requires index <= end
-    requires end <= program.
-    blocks.length
+    requires end <= bf_blocks.length
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by end - index {
     transition {
         index >= end -> true,
-        program.blocks[index - 1u64].block_id >= program.blocks[index].block_id -> false,
-        _ -> blocks_are_sorted(program, index + 1u64, end)
+        bf_blocks[index - 1u64].block_id >= bf_blocks[index].block_id -> false,
+        _ ->
+            blocks_are_sorted(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                index + 1u64,
+                end
+            )
     }
 }
 
 machine block_index_linear(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     id: u64,
     index: u64,
     remaining: u64
 ) -> u64
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining {
     transition {
-        remaining == 0 || index >= program.blocks.length -> program.blocks.length,
-        program.blocks[index].block_id == id -> index,
-        _ -> block_index_linear(program, id, index + 1, remaining - 1)
+        remaining == 0 || index >= bf_blocks.length -> bf_blocks.length,
+        bf_blocks[index].block_id == id -> index,
+        _ ->
+            block_index_linear(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                id,
+                index + 1,
+                remaining - 1
+            )
     }
 }
 
 machine block_bsearch(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     id: u64,
     lo: u64,
     span: u64
 ) -> u64
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by span {
-    transition span == 0u64 || lo >= program.blocks.length || span > program.blocks.length - lo {
-        true -> program.blocks.length,
+    transition span == 0u64 || lo >= bf_blocks.length || span > bf_blocks.length - lo {
+        true -> bf_blocks.length,
         false -> {
             let half: u64 = span / 2u64;
             let mid: u64 = lo + half;
-            let mid_id: u64 = program.blocks[mid].block_id;
+            let mid_id: u64 = bf_blocks[mid].block_id;
             transition {
                 mid_id == id -> mid,
-                mid_id < id -> block_bsearch(program, id, mid + 1u64, span - half - 1u64),
-                _ -> block_bsearch(program, id, lo, half)
+                mid_id < id ->
+                    block_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        mid + 1u64,
+                        span - half - 1u64
+                    ),
+                _ ->
+                    block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, lo, half)
             }
         }
     }
@@ -662,36 +1105,102 @@ machine block_bsearch(
 
 machine block_index(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     id: u64
-) -> u64 {
+) -> u64
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let start: u64 = func.blocks_start;
     let len: u64 = func.blocks_len;
-    transition start >= program.blocks.length || len == 0u64 || len > program.blocks.length - start {
-        true -> program.blocks.length,
+    transition start >= bf_blocks.length || len == 0u64 || len > bf_blocks.length - start {
+        true -> bf_blocks.length,
         false -> {
             transition blocks_sorted {
                 true -> {
-                    let base_id: u64 = program.blocks[start].block_id;
+                    let base_id: u64 = bf_blocks[start].block_id;
                     transition id >= base_id {
                         true -> {
                             let offset: u64 = id - base_id;
                             let candidate: u64 = start +% offset;
-                            transition offset < len && candidate < program.blocks.length {
+                            transition offset < len && candidate < bf_blocks.length {
                                 true -> {
-                                    transition program.blocks[candidate].block_id == id {
+                                    transition bf_blocks[candidate].block_id == id {
                                         true -> candidate,
-                                        false -> block_bsearch(program, id, start, len)
+                                        false ->
+                                            block_bsearch(
+                                                program,
+                                                bf_functions,
+                                                bf_parameter_moves,
+                                                bf_blocks,
+                                                bf_instructions,
+                                                bf_terminators,
+                                                bf_trapping,
+                                                bf_arg_rows,
+                                                id,
+                                                start,
+                                                len
+                                            )
                                     }
                                 },
-                                false -> block_bsearch(program, id, start, len)
+                                false ->
+                                    block_bsearch(
+                                        program,
+                                        bf_functions,
+                                        bf_parameter_moves,
+                                        bf_blocks,
+                                        bf_instructions,
+                                        bf_terminators,
+                                        bf_trapping,
+                                        bf_arg_rows,
+                                        id,
+                                        start,
+                                        len
+                                    )
                             }
                         },
-                        false -> block_bsearch(program, id, start, len)
+                        false ->
+                            block_bsearch(
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                id,
+                                start,
+                                len
+                            )
                     }
                 },
-                false -> block_index_linear(program, id, start, len)
+                false ->
+                    block_index_linear(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        start,
+                        len
+                    )
             }
         }
     }
@@ -701,12 +1210,38 @@ machine jump(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     id: u64,
     when_zero: bool8
-) -> bool8 {
-    let index: u64 = block_index(program, func, blocks_sorted, id);
+) -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    let index: u64 = block_index(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        func,
+        blocks_sorted,
+        id
+    );
     transition index < t.labels.length {
         false -> false,
         true -> {
@@ -728,14 +1263,52 @@ machine test_bit_branch(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     term: @|bound|::BoundTerminatorEntry,
     next_block_index: u64
-) -> bool8 {
+) -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let raw_cond: u64 = term.branch_condition_kind;
-    let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
-    let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
+    let taken_idx: u64 = block_index(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        func,
+        blocks_sorted,
+        term.taken_target_block
+    );
+    let fall_idx: u64 = block_index(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        func,
+        blocks_sorted,
+        term.fallthrough_target_block
+    );
     transition {
         raw_cond >= 128u64 || taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
         !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
@@ -777,11 +1350,25 @@ machine finish(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     term: @|bound|::BoundTerminatorEntry,
     next_block_index: u64
-) -> bool8 {
+) -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     transition term.terminator_kind {
         |machine_forms|::TERM_RETURN_UNIT -> {
             transition term.high_result.present {
@@ -814,7 +1401,19 @@ machine finish(
             true
         },
         |machine_forms|::TERM_JUMP -> {
-            let target_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
+            let target_idx: u64 = block_index(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term.taken_target_block
+            );
             transition target_idx < t.labels.length {
                 false -> false,
                 true -> {
@@ -830,8 +1429,32 @@ machine finish(
             }
         },
         |machine_forms|::TERM_COND_BRANCH -> {
-            let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
-            let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
+            let taken_idx: u64 = block_index(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term.taken_target_block
+            );
+            let fall_idx: u64 = block_index(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term.fallthrough_target_block
+            );
             let direct_cond: bool8 = term.condition_spill_slot == 0u16 && term.condition_preg >= 16u8 && term.condition_preg < 32u8;
             let cond_reg: u8 = match direct_cond {
                 true -> term.condition_preg,
@@ -862,7 +1485,23 @@ machine finish(
                 }
             }
         },
-        |machine_forms|::TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, blocks_sorted, term, next_block_index),
+        |machine_forms|::TERM_TEST_BIT_BRANCH ->
+            test_bit_branch(
+                t,
+                out,
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term,
+                next_block_index
+            ),
         _ -> false
     }
 }
@@ -871,17 +1510,31 @@ machine emit_external_service(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     func: @|bound|::BoundFunctionEntry,
     op: @|bound|::BoundInstructionEntry
-) -> bool8 {
+) -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
     transition {
         op.outgoing_bytes != 0u16 || op.high_result.present || op.result_storage_bytes != 0u16 -> false,
-        !|bound|::contains_arguments(@program.arguments, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
+        !|bound|::contains_arguments(@program.arguments, bf_arg_rows, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
         _ -> {
             let arg_start: u64 = op.call_arg_start as u64;
             let arg_count: u64 = op.call_arg_count as u64;
-            let args: @[|bound|::CallArgument] = @program.arguments.rows[arg_start..arg_start + arg_count];
+            let args: @[|bound|::CallArgument] = @bf_arg_rows[arg_start..arg_start + arg_count];
             transition {
                 op.call_target_id == ALPHA_SERVICE_CONSOLE_READ -> {
                     transition args.length == 0u64 {
@@ -1071,10 +1724,11 @@ machine emit_operation(
     func: @|bound|::BoundFunctionEntry,
     pool: @|literals|::Pool,
     trapping: @|bound|::BoundTrappingTable,
+    bf_trapping: @[|bound|::TrappingInteger],
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     transition {
-        op.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(t, out, func, trapping, op),
+        op.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(t, out, func, trapping, bf_trapping, op),
         !|literals|::valid(pool, op.literal) || (op.literal.start as u64) > 18446744073709551615u64 - t.literal_base -> false,
         _ -> {
             let address: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
@@ -1084,7 +1738,7 @@ machine emit_operation(
                 immediate_value: t.literal_base + (op.literal.start as u64),
                 ..
             };
-            |operations|::emit(t, out, func, trapping, @address)
+            |operations|::emit(t, out, func, trapping, bf_trapping, @address)
         }
     }
 }
@@ -1093,6 +1747,13 @@ machine instructions(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
     order: SymbolOrder,
     allow_unresolved: bool8,
@@ -1105,17 +1766,53 @@ machine instructions(
     index: u64,
     remaining: u64
 ) -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining {
     transition {
-        remaining == 0 -> finish(t, out, program, func, blocks_sorted, term, next_block_index),
-        index >= program.instruction_count || index >= program.instructions.length -> false,
+        remaining == 0 ->
+            finish(
+                t,
+                out,
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term,
+                next_block_index
+            ),
+        index >= program.instruction_count || index >= bf_instructions.length -> false,
         _ -> {
-            let op: |bound|::BoundInstructionEntry = program.instructions[index];
+            let op: |bound|::BoundInstructionEntry = bf_instructions[index];
             transition {
                 op.opcode == |machine_forms|::OP_CALL_EXTERNAL -> {
                     let saved_tracking: bool8 = t.const_tracking;
                     t.const_tracking = false;
-                    let ok: bool8 = emit_external_service(t, out, program, func, @op);
+                    let ok: bool8 = emit_external_service(
+                        t,
+                        out,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        func,
+                        @op
+                    );
                     t.const_tracking = saved_tracking;
                     match saved_tracking {
                         true -> |tape|::reset_const_cache(t),
@@ -1127,6 +1824,13 @@ machine instructions(
                                 t,
                                 out,
                                 program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
                                 imports,
                                 order,
                                 allow_unresolved,
@@ -1143,12 +1847,19 @@ machine instructions(
                     }
                 },
                 op.opcode != |machine_forms|::OP_CALL_DIRECT -> {
-                    transition emit_operation(t, out, func, @program.literals, @program.trapping, @op) {
+                    transition emit_operation(t, out, func, @program.literals, @program.trapping, bf_trapping, @op) {
                         true ->
                             instructions(
                                 t,
                                 out,
                                 program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
                                 imports,
                                 order,
                                 allow_unresolved,
@@ -1165,7 +1876,20 @@ machine instructions(
                     }
                 },
                 _ -> {
-                    let callee: ResolvedCallee = resolve_direct_callee(@$t, program, imports, order, op.call_target_id);
+                    let callee: ResolvedCallee = resolve_direct_callee(
+                        @$t,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        imports,
+                        order,
+                        op.call_target_id
+                    );
                     let deferred: bool8 = !callee.found && allow_unresolved;
                     let indirect: bool8 = op.result_storage_bytes != 0u16;
                     let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
@@ -1176,8 +1900,8 @@ machine instructions(
                     };
                     transition {
                         bad_callee || invalid_pair -> false,
-                        !|bound|::contains_arguments(@program.arguments, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
-                        !|frame|::marshal(t, out, func, @program.arguments.rows[(op.call_arg_start as u64)..(op.call_arg_start as u64) + (op.call_arg_count as u64)], op.outgoing_bytes) ->
+                        !|bound|::contains_arguments(@program.arguments, bf_arg_rows, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
+                        !|frame|::marshal(t, out, func, @bf_arg_rows[(op.call_arg_start as u64)..(op.call_arg_start as u64) + (op.call_arg_count as u64)], op.outgoing_bytes) ->
                             false,
                         indirect && !|frame|::result_storage_address(t, out, func, op.memory_offset as u64, op.result_storage_bytes as u64, 0u8) -> false,
                         _ -> {
@@ -1279,6 +2003,13 @@ machine instructions(
                                                 t,
                                                 out,
                                                 program,
+                                                bf_functions,
+                                                bf_parameter_moves,
+                                                bf_blocks,
+                                                bf_instructions,
+                                                bf_terminators,
+                                                bf_trapping,
+                                                bf_arg_rows,
                                                 imports,
                                                 order,
                                                 allow_unresolved,
@@ -1304,27 +2035,41 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
+    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, bf_functions: @[|bound|::BoundFunctionEntry], bf_parameter_moves: @[|bound|::ParameterMove], bf_blocks: @[|bound|::BoundBlockEntry], bf_instructions: @[|bound|::BoundInstructionEntry], bf_terminators: @[|bound|::BoundTerminatorEntry], bf_trapping: @[|bound|::TrappingInteger], bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
     -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+        && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+        && bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+        && bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        index >= program.blocks.length || index >= t.labels.length -> false,
+        index >= bf_blocks.length || index >= t.labels.length -> false,
         _ -> {
             t.labels[index] = t.length;
             match t.const_tracking {
                 true -> |tape|::reset_const_cache(t),
                 false -> {}
             };
-            let block: |bound|::BoundBlockEntry = program.blocks[index];
+            let block: |bound|::BoundBlockEntry = bf_blocks[index];
             let next_block_index: u64 = match remaining > 1u64 {
                 true -> index + 1u64,
-                false -> program.blocks.length
+                false -> bf_blocks.length
             };
             transition instructions(
                     t,
                     out,
                     program,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
                     imports,
                     order,
                     allow_unresolved,
@@ -1332,12 +2077,33 @@ machine
                     patch_cursor,
                     func,
                     blocks_sorted,
-                    @program.terminators[index],
+                    @bf_terminators[index],
                     next_block_index,
                     block.instructions_start,
                     block.instructions_len
                 ) {
-                true -> blocks (t, out, program, imports, order, allow_unresolved, patches, patch_cursor, func, blocks_sorted, index + 1, remaining - 1),
+                true ->
+                    blocks (
+                        t,
+                        out,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        imports,
+                        order,
+                        allow_unresolved,
+                        patches,
+                        patch_cursor,
+                        func,
+                        blocks_sorted,
+                        index + 1,
+                        remaining - 1
+                    ),
                 false -> false
             }
         }
@@ -1348,6 +2114,13 @@ machine functions(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
     order: SymbolOrder,
     allow_unresolved: bool8,
@@ -1356,38 +2129,75 @@ machine functions(
     index: u64
 ) -> bool8
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
     let literal_count: u64 = program.literals.count;
     transition {
         index >= program.function_count -> true,
-        index >= program.functions.length -> false,
+        index >= bf_functions.length -> false,
         literal_count > program.literals.bytes.length -> false,
         _ -> {
             match index == 0 {
                 true -> |tape|::place_literals(t, out, @program.literals.bytes[..literal_count]),
                 false -> {}
             };
-            let func: |bound|::BoundFunctionEntry = program.functions[index];
+            let func: |bound|::BoundFunctionEntry = bf_functions[index];
             t.functions[index] = t.length;
             match t.const_tracking {
                 true -> |tape|::reset_const_cache(t),
                 false -> {}
             };
             transition {
-                func.blocks_start >= program.block_count || func.blocks_start >= program.blocks.length || func.blocks_len == 0 || func.blocks_len > program.block_count - func.blocks_start ->
+                func.blocks_start >= program.block_count || func.blocks_start >= bf_blocks.length || func.blocks_len == 0 || func.blocks_len > program.block_count - func.blocks_start ->
                     false,
-                !|frame|::enter(t, out, program, index) -> false,
+                !|frame|::enter(t, out, program, bf_functions, bf_parameter_moves, index) -> false,
                 _ -> {
-                    let blocks_sorted: bool8 = match func.blocks_len > 1u64 && func.blocks_len <= program.blocks.length - func.blocks_start {
-                        true -> blocks_are_sorted(program, func.blocks_start + 1u64, func.blocks_start + func.blocks_len),
+                    let blocks_sorted: bool8 = match func.blocks_len > 1u64 && func.blocks_len <= bf_blocks.length - func.blocks_start {
+                        true ->
+                            blocks_are_sorted(
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                func.blocks_start + 1u64,
+                                func.blocks_start + func.blocks_len
+                            ),
                         false -> true
                     };
                     transition {
-                        program.blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, @func, blocks_sorted, func.entry_block_id, false) ->
+                        bf_blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @func, blocks_sorted, func.entry_block_id, false) ->
                             false,
-                        !blocks (t, out, program, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len) ->
+                        !blocks (t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len) ->
                             false,
-                        _ -> functions(t, out, program, imports, order, allow_unresolved, patches, patch_cursor, index + 1)
+                        _ ->
+                            functions(
+                                t,
+                                out,
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                imports,
+                                order,
+                                allow_unresolved,
+                                patches,
+                                patch_cursor,
+                                index + 1
+                            )
                     }
                 }
             }
@@ -1399,11 +2209,36 @@ machine generate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
     order: SymbolOrder
-) -> bool8 {
-    let entry: u64 = target (t, program, program.entry_machine_id);
-    transition entry < program.functions.length && program.functions[entry].parameter_count == 0 && !program.functions[entry].indirect_result {
+) -> bool8
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    let entry: u64 = target (
+        t,
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        program.entry_machine_id
+    );
+    transition entry < bf_functions.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
         false -> false,
         true -> {
             let address: u64 = t.functions[entry];
@@ -1415,7 +2250,24 @@ machine generate(
             t.r2_is_eight = true;
             t.const_tracking = true;
             |tape|::reset_const_cache(t);
-            let ok: bool8 = functions(t, out, program, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0);
+            let ok: bool8 = functions(
+                t,
+                out,
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                imports,
+                order,
+                false,
+                @mutable no_patches[..],
+                @mutable patch_cursor,
+                0
+            );
             t.const_tracking = false;
             ok
         }

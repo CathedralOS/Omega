@@ -315,15 +315,39 @@ public machine test_wired_all_isa_alpha_entrypoints()
 
     // 2. encoding.omg (fail-closed unadmitted program & unsorted targets)
     mutable bad_prog: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     mutable t: |tape|::Tape;
     t.writing = true;
     mutable out: [u8; 64];
-    require_true((|iae|::alpha_encode(@bad_prog, @mutable out[..]) in |enc|::Outcome::Unsupported) == true);
+    require_true((|iae|::alpha_encode(
+        @bad_prog,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable out[..]
+    ) in |enc|::Outcome::Unsupported) == true);
     let empty_syms: [|enc|::AlphaPackageSymbol; 0] = [];
     mutable out_syms: [|enc|::AlphaPackageSymbol; 1];
     mutable out_patches: [|enc|::AlphaCallPatch; 1];
     require_true((|iae|::alpha_encode_package_relocatable(
         @bad_prog,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
         |tape|::ENTRY_STUB_BYTES,
         @empty_syms[..],
         @mutable out[..],
@@ -368,6 +392,13 @@ public machine test_wired_all_isa_alpha_entrypoints()
 machine test_alpha_link_bounds()
     crashes? Trap {
     mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     program.admitted = true;
     program.target_arch = |bound|::BOUND_ARCH_ALPHA;
     program.abi = |bound|::BOUND_ABI_ALPHA;
@@ -375,14 +406,29 @@ machine test_alpha_link_bounds()
     program.entry_machine_id = 7;
     program.function_count = 1;
     program.block_count = 1;
-    program.functions[0] = |bound|::BoundFunctionEntry { machine_id: 7, entry_block_id: 1, blocks_len: 1, .. };
-    program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, .. };
-    program.terminators[0].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
+    bf_fns[0] = |bound|::BoundFunctionEntry { machine_id: 7, entry_block_id: 1, blocks_len: 1, .. };
+    bf_blks[0] = |bound|::BoundBlockEntry { block_id: 1, .. };
+    bf_terms[0].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     mutable output: [u8; 512];
     mutable symbols: [|enc|::AlphaPackageSymbol; 1];
     mutable patches: [|enc|::AlphaCallPatch; 0];
     let prior: |link|::Progress = |link|::Progress { length: 800, encoded: 12, patches: 7 };
-    let short: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..|tape|::ENTRY_STUB_BYTES], @mutable symbols[..], @mutable patches[..]);
+    let short: |link|::Outcome = |link|::append(
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        0,
+        1,
+        prior,
+        @mutable output[..|tape|::ENTRY_STUB_BYTES],
+        @mutable symbols[..],
+        @mutable patches[..]
+    );
     let required: u64 = match short {
         |link|::Outcome::BufferTooSmall { site, required as bytes } -> {
             require_true(site == |tape|::ENTRY_STUB_BYTES);
@@ -390,7 +436,22 @@ machine test_alpha_link_bounds()
         },
         _ -> 0u64
     };
-    let full: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]);
+    let full: |link|::Outcome = |link|::append(
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        0,
+        1,
+        prior,
+        @mutable output[..],
+        @mutable symbols[..],
+        @mutable patches[..]
+    );
     match full {
         |link|::Outcome::Ready { progress } -> {
             require_true(progress.length == required);
@@ -402,7 +463,22 @@ machine test_alpha_link_bounds()
         }
     };
     program.entry_machine_id = 8;
-    let absent: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]);
+    let absent: |link|::Outcome = |link|::append(
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        0,
+        1,
+        prior,
+        @mutable output[..],
+        @mutable symbols[..],
+        @mutable patches[..]
+    );
     require_true((absent in |link|::Outcome::InvalidSpan) == true);
 }
 

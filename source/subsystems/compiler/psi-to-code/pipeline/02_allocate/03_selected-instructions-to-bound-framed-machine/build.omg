@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use allocate_registers_test.omg as test;
 
@@ -5,17 +6,20 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instructions_to_bound_framed_machine" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/bound-framed-machine/physical-recipes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/bound-framed-machine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocate_pipeline" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "allocate_pipeline" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_planning/call-plans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "entry-planning" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_planning/frame-layout" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_planning/frame-protocol" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/home-assignment" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "allocation/home-assignment" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/post-allocation-manifest" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "post_allocation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/preservation-compute" }));

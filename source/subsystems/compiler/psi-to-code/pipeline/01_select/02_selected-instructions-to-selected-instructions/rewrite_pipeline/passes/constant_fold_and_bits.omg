@@ -141,27 +141,33 @@ machine eval_scalar_bit_op(
 
 machine is_bitwise_complement_pair(
     constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     left_v: u64,
     right_v: u64
-) -> bool8 {
-    constants.has_any_imm_def && ((right_v < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, right_v) && constants.imm_def_opcode[right_v] == |selected_ir|::SEL_OP_XOR_RI
-        && constants.imm_def_imm[right_v] == |ctrack|::ALL_ONES_U64 && (constants.imm_def_src[right_v] as u64) == left_v) || (left_v < |ctrack|::MAX_REWRITE_VREGS
-        && |ctrack|::imm_def_live(constants, left_v) && constants.imm_def_opcode[left_v] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[left_v] == |ctrack|::ALL_ONES_U64
-        && (constants.imm_def_src[left_v] as u64) == right_v))
+) -> bool8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    constants.has_any_imm_def && ((right_v < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, right_v) && tracks[right_v].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI
+        && tracks[right_v].imm_def_imm == |ctrack|::ALL_ONES_U64 && (tracks[right_v].imm_def_src as u64) == left_v) || (left_v < |ctrack|::MAX_REWRITE_VREGS
+        && |ctrack|::imm_def_live(tracks, bv_defined, left_v) && tracks[left_v].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[left_v].imm_def_imm == |ctrack|::ALL_ONES_U64
+        && (tracks[left_v].imm_def_src as u64) == right_v))
 }
 
 machine try_fold_constant_or_self_cancel_flag_free(
     inst: @|selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable
-) -> ConstantFoldOutcome {
+    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> ConstantFoldOutcome
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
     let op: u8 = inst.opcode;
     let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
     let left_v: u64 = (inst.source_left_vreg as u64);
     let right_v: u64 = (inst.source_right_vreg as u64);
     let has_known: bool8 = constants.has_any_known;
-    let lhs_known: bool8 = has_known && left_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[left_v];
+    let lhs_known: bool8 = has_known && left_v < |ctrack|::MAX_REWRITE_VREGS && tracks[left_v].known;
     let lhs_val: u64 = match lhs_known {
-        true -> constants.values[left_v],
+        true -> tracks[left_v].values,
         false -> 0u64
     };
     let aux: u8 = inst.auxiliary_kind;
@@ -190,9 +196,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                     match |conditions|::evaluate(|conditions|::from_branch(aux as u64), constants.flags.left, constants.flags.right) {
                         true -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
                         false -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -220,9 +226,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                 true ->
                     match op {
                         |selected_ir|::SEL_OP_ADD_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -230,15 +236,15 @@ machine try_fold_constant_or_self_cancel_flag_free(
                                 lhs_known && rhs_known -> ConstantFoldOutcome { kind: 1u8, value: lhs_val +% rhs_val, copy_src: 0u64 },
                                 rhs_known && rhs_val == 0u64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
                                 lhs_known && lhs_val == 0u64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: right_v },
-                                is_bitwise_complement_pair(constants, left_v, right_v) ->
+                                is_bitwise_complement_pair(constants, tracks, bv_defined, left_v, right_v) ->
                                     ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
                                 _ -> none_res
                             }
                         },
                         |selected_ir|::SEL_OP_SUB_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -251,9 +257,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_MUL_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -267,9 +273,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_MNEG -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -286,9 +292,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_AND_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -298,14 +304,15 @@ machine try_fold_constant_or_self_cancel_flag_free(
                                 rhs_known && rhs_val == |ctrack|::ALL_ONES_U64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
                                 lhs_known && lhs_val == |ctrack|::ALL_ONES_U64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: right_v },
                                 left_v == right_v -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
-                                is_bitwise_complement_pair(constants, left_v, right_v) -> ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+                                is_bitwise_complement_pair(constants, tracks, bv_defined, left_v, right_v) ->
+                                    ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
                                 _ -> none_res
                             }
                         },
                         |selected_ir|::SEL_OP_OR_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -315,15 +322,15 @@ machine try_fold_constant_or_self_cancel_flag_free(
                                 rhs_known && rhs_val == 0u64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
                                 lhs_known && lhs_val == 0u64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: right_v },
                                 left_v == right_v -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
-                                is_bitwise_complement_pair(constants, left_v, right_v) ->
+                                is_bitwise_complement_pair(constants, tracks, bv_defined, left_v, right_v) ->
                                     ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
                                 _ -> none_res
                             }
                         },
                         |selected_ir|::SEL_OP_XOR_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -331,15 +338,15 @@ machine try_fold_constant_or_self_cancel_flag_free(
                                 rhs_known && rhs_val == 0u64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
                                 lhs_known && lhs_val == 0u64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: right_v },
                                 left_v == right_v -> ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-                                is_bitwise_complement_pair(constants, left_v, right_v) ->
+                                is_bitwise_complement_pair(constants, tracks, bv_defined, left_v, right_v) ->
                                     ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
                                 _ -> none_res
                             }
                         },
                         |selected_ir|::SEL_OP_SHL_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -349,9 +356,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_SHR_U_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -361,9 +368,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_SHR_S_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -378,9 +385,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_DIV_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -397,9 +404,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_REM_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {
-                                true -> constants.values[right_v],
+                                true -> tracks[right_v].values,
                                 false -> 0u64
                             };
                             match {
@@ -416,10 +423,10 @@ machine try_fold_constant_or_self_cancel_flag_free(
                             }
                         },
                         |selected_ir|::SEL_OP_SHIFTED_ALU_RR -> {
-                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[right_v];
+                            let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             match lhs_known && rhs_known {
                                 true -> {
-                                    let folded: |shifted_alu|::ShiftedValue = |shifted_alu|::evaluate(aux, lhs_val, constants.values[right_v], shift);
+                                    let folded: |shifted_alu|::ShiftedValue = |shifted_alu|::evaluate(aux, lhs_val, tracks[right_v].values, shift);
                                     match folded.known {
                                         true -> ConstantFoldOutcome { kind: 1u8, value: folded.value, copy_src: 0u64 },
                                         false -> none_res
@@ -627,14 +634,15 @@ machine try_fold_constant_or_self_cancel_flag_free(
 
 machine compute_result_clean_bits(
     inst: @|selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable
-) -> u8 {
+    tracks: @[|ctrack|::VregTrack]
+) -> u8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
     let lhs_cb: u8 = match (inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
-        true -> constants.clean_bits[(inst.source_left_vreg as u64)],
+        true -> tracks[(inst.source_left_vreg as u64)].clean_bits,
         false -> 64u8
     };
     let rhs_cb: u8 = match (inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
-        true -> constants.clean_bits[(inst.source_right_vreg as u64)],
+        true -> tracks[(inst.source_right_vreg as u64)].clean_bits,
         false -> 64u8
     };
     match inst.opcode {
@@ -731,15 +739,16 @@ machine compute_result_clean_bits(
 
 machine compute_result_signed_bits(
     inst: @|selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
     result_cb: u8
-) -> u8 {
+) -> u8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
     let lhs_sb: u8 = match (inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
-        true -> constants.signed_bits[(inst.source_left_vreg as u64)],
+        true -> tracks[(inst.source_left_vreg as u64)].signed_bits,
         false -> 64u8
     };
     let rhs_sb: u8 = match (inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
-        true -> constants.signed_bits[(inst.source_right_vreg as u64)],
+        true -> tracks[(inst.source_right_vreg as u64)].signed_bits,
         false -> 64u8
     };
     let from_cb: u8 = match result_cb < 64u8 {
@@ -802,25 +811,40 @@ machine invert_csel_cond_kind(
 
 machine fold_or_record_cmp_rr_at(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     cursor: u64,
     constants: @mutable |ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
     simplify_scalar: bool8,
     is_x64_arch: bool8
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    let cur_inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let cur_inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
     let rhs_vreg: u64 = (cur_inst.source_right_vreg as u64);
     let lhs_vreg: u64 = (cur_inst.source_left_vreg as u64);
     match simplify_scalar && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN {
         true ->
-            match rhs_vreg < |ctrack|::MAX_REWRITE_VREGS && constants.known[rhs_vreg] {
+            match rhs_vreg < |ctrack|::MAX_REWRITE_VREGS && tracks[rhs_vreg].known {
                 true -> {
-                    let cmp_imm: u64 = constants.values[rhs_vreg];
+                    let cmp_imm: u64 = tracks[rhs_vreg].values;
                     match cmp_imm == 0u64 {
                         true -> {
-                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
-                            program.instructions[cursor].source_right_vreg = 0u16;
-                            program.instructions[cursor].immediate_value = 0u64;
+                            si_instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
+                            si_instructions[cursor].source_right_vreg = 0u16;
+                            si_instructions[cursor].immediate_value = 0u64;
                             program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
                         },
                         false -> {
@@ -830,9 +854,9 @@ machine fold_or_record_cmp_rr_at(
                             };
                             match cmp_fits {
                                 true -> {
-                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_RI;
-                                    program.instructions[cursor].source_right_vreg = 0u16;
-                                    program.instructions[cursor].immediate_value = cmp_imm;
+                                    si_instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_RI;
+                                    si_instructions[cursor].source_right_vreg = 0u16;
+                                    si_instructions[cursor].immediate_value = cmp_imm;
                                     program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
                                 },
                                 false -> {}
@@ -842,9 +866,9 @@ machine fold_or_record_cmp_rr_at(
                 },
                 false -> {
                     constants.has_pending_commuted_cmp = false;
-                    match |flags|::row_is_scalar_compare(cur_inst) && lhs_vreg != rhs_vreg && lhs_vreg < |ctrack|::MAX_REWRITE_VREGS && constants.known[lhs_vreg] {
+                    match |flags|::row_is_scalar_compare(cur_inst) && lhs_vreg != rhs_vreg && lhs_vreg < |ctrack|::MAX_REWRITE_VREGS && tracks[lhs_vreg].known {
                         true -> {
-                            let lhs_imm: u64 = constants.values[lhs_vreg];
+                            let lhs_imm: u64 = tracks[lhs_vreg].values;
                             let lhs_fits: bool8 = lhs_imm == 0u64 || match is_x64_arch {
                                 true -> |ctrack|::imm_fits_x64_signed32(lhs_imm),
                                 false -> |scalar_imm|::admits_arm64_unsigned_cmp_imm(lhs_imm)

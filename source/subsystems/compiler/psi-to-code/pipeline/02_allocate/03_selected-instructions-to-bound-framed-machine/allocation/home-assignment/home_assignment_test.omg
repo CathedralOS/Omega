@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use constraints/consecutive_tuples.omg as ct;
 use constraints/physical_requirement_and_two_address.omg as pt;
 use constraints/prepared_affinities.omg as pa;
@@ -16,6 +17,7 @@ use solver/recolor.omg as rc;
 
 public trait HomeAssignmentTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -40,6 +42,7 @@ machine require_ok(
 
 public machine test_packed_selection_tree_mrv_degree_and_key_updates()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Domain 0: viable=3, deg=2, fp=10
     // Domain 1: viable=2, deg=1, fp=5
@@ -76,6 +79,7 @@ public machine test_packed_selection_tree_mrv_degree_and_key_updates()
 
 public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Domain 0 (viable {0, 1}, fp=0, conflicts with 1 & 2),
     // Domain 1 (viable {0, 2}, fp=1, conflicts with 0 & 2),
@@ -158,6 +162,7 @@ public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
 
 public machine test_assign_homes_affinity_coalescing_and_preservation_order()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // View 0 is callee-saved (bit 0 = 1u64); views 1 and 2 are caller-saved.
     // Domain 0: viable {0, 2} (mask 5), fp=0 -> must prefer caller-saved view 2 over fresh callee-saved view 0!
@@ -199,6 +204,7 @@ public machine test_assign_homes_affinity_coalescing_and_preservation_order()
 // 1:1 port of `x86_select_i64_coalesces_dst_with_when_false_or_when_true` (#13578).
 public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // v0 (when_true), v1 (when_false) -> SelectI64 -> v2 (dst): v1 = r2 -> v2 picks r2.
     // v3 (when_true), v4 (when_false) -> SelectI64 -> v5 (dst): v3 = r1 (v4 unassigned) -> v5 picks r1.
@@ -248,6 +254,7 @@ public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
 
 public machine test_same_home_components_union_find_and_csr_buckets()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let rels: [|sh|::SameHomeRelation; 4] = [
         |sh|::SameHomeRelation { left: 4u32, right: 2u32 },
@@ -295,6 +302,7 @@ public machine test_same_home_components_union_find_and_csr_buckets()
 
 public machine test_prepared_affinities_csr_and_self_domain_dedup()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let domain_of: [u32; 5] = [0u32, 1u32, 0u32, 2u32, |pa|::DOMAIN_NONE];
     let affinities: [|pa|::CopyAffinityDesc; 4] = [
@@ -341,6 +349,7 @@ public machine test_prepared_affinities_csr_and_self_domain_dedup()
 
 public machine test_preservation_preference_tiers_aliases_and_avoid_mask()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let view_units: [u64; 6] = [1u64, 2u64, 4u64, 8u64, 8u64, 16u64];
     let convs: [u64; 2] = [8u64, 12u64];
@@ -369,6 +378,7 @@ public machine test_preservation_preference_tiers_aliases_and_avoid_mask()
 
 public machine test_prepared_conflicts_csr_merge_and_physical_masks()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let edges: [|pc|::ConflictEdgeDesc; 4] = [
         |pc|::ConflictEdgeDesc {
@@ -427,6 +437,7 @@ public machine test_prepared_conflicts_csr_merge_and_physical_masks()
 
 public machine test_domain_construction_interference_and_edge_mapping()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let regs: [|dm|::VirtualRegLegalityDesc; 3] = [
         |dm|::VirtualRegLegalityDesc {
@@ -517,6 +528,7 @@ public machine test_domain_construction_interference_and_edge_mapping()
 
 public machine test_physical_requirement_validation_and_two_address_narrow_mask()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Physical-requirement validation (`physical_requirement.rs`):
     mutable ref_words: [u64; 2] = [0u64, 0u64];
@@ -700,6 +712,7 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
 
 public machine test_singleton_domain_csr_propagation_worklist()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 3 views on 3 disjoint physical units:
     //   view 0: read=1, write=1
@@ -798,6 +811,7 @@ public machine test_singleton_domain_csr_propagation_worklist()
 
 public machine test_recolor_repair_fanout_coalesce_and_kempe_exchange()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Mirrors Rust `recolor_moves_tied_members_across_narrow_and_wide_view_sets`
     //    and `recolor_refuses_replacements_aliasing_a_live_neighbor`:
@@ -994,6 +1008,7 @@ public machine test_recolor_repair_fanout_coalesce_and_kempe_exchange()
 
 public machine test_exchange_refine_groups_coalescing_and_bulk_preserved_retirement()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Group coalescing with displaced blocker moving into a vacated register:
     //    - dom0 (view 0, cands {0,1,2}), dom1 (view 1, cands {0,1,2}), dom2 (view 2, cands {0,1,2})
@@ -1128,6 +1143,7 @@ public machine test_exchange_refine_groups_coalescing_and_bulk_preserved_retirem
 
 public machine test_consecutive_tuples_csr_steering_and_unmapped_slots()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 4-register consecutive tuple [r0, r1, r2, r3] in class views [0, 1, 2, 3, 4, 5].
     // Mirrors `placement.rs::consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2`:
@@ -1470,6 +1486,7 @@ machine collect_masked_edges_loop(
 
 public machine test_chordal_structure_certificates_prediction_and_lift()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable live_words: [u64; 1];
     mutable live_neighbors: [u64; 1];
@@ -1641,6 +1658,7 @@ machine brute_best_3_loop(
 
 public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable ws: |es|::ExactSolverWorkspace;
     mutable prob: |es|::SolverProblem;
@@ -1930,6 +1948,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
 // each quartet by one bit in CSV order. Preserve repeated conflict rows.
 public machine test_dijkstra_copy_gap()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable problem: |es|::SolverProblem;
     problem.view_count = 15u64;
@@ -1995,6 +2014,7 @@ public machine test_dijkstra_copy_gap()
 
 public machine test_directional_and_aliased_homes()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let views: [|es|::ViewSpec; 3] = [
         |es|::ViewSpec { read_mask: 1u64, write_mask: 3u64, saved_mask: 0u64 },
@@ -2019,6 +2039,7 @@ public machine test_directional_and_aliased_homes()
 
 public machine test_fanout_moves_blocker_to_third_view()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let views: [|es|::ViewSpec; 3] = [
         |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 },
@@ -2065,6 +2086,7 @@ machine fill_bulk_retire_domains(
 
 public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let aliases: [u64; 2] = [1u64, 2u64];
     let costs: [u8; 2] = [0u8, 3u8];
@@ -2258,6 +2280,7 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
 
 public machine test_same_home_and_consecutive_tuples_fail_closed()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. build_same_home_components rejects undersized registers, OOB vreg IDs, and undersized member_targets.
     let rels: [|sh|::SameHomeRelation; 2] = [
@@ -2406,6 +2429,7 @@ public machine test_same_home_and_consecutive_tuples_fail_closed()
 
 public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Simulate AArch64 register views:
     //   view 0: d0  (FLOAT64 = class 1, base_unit = 0)
@@ -2498,6 +2522,7 @@ public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
 
 public machine test_wired_all_home_assignment_entrypoints()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. chordal_structure: 2-vertex edge builds a 2-vertex bitset chordal graph.
     let edges: [|cs|::GraphEdge; 1] = [|cs|::GraphEdge { left_vertex: 0u64, right_vertex: 1u64 }];
@@ -2685,6 +2710,7 @@ machine check_alternating_48_step(
 
 public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. 48-domain interference chain (exceeding MAX_SOLVER_DOMAINS=32):
     //    Fixing domain 0 to view 0 forces exact alternating assignment 0,1,0,1,... across all 48 domains.
@@ -2832,6 +2858,7 @@ machine fill_identity_order_u32_loop(
 
 public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. 80-vertex chordal path (crosses the 64-vertex word boundary with row_words == 2).
     let n: u64 = 80u64;
@@ -3016,6 +3043,7 @@ machine build_64_cycle4_chain_edges_loop(
 
 public machine test_mcs_width_csr_u32_64_domains_and_fail_closed()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable adj_offsets: [u32; 65];
     mutable adj_cursor: [u32; 64];
@@ -3144,6 +3172,7 @@ machine build_64_proj_links_loop(
 
 public machine test_project_equality_components_csr_u32_64_vregs_and_fail_closed()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. 64 virtual registers chained into 4 equality components (0..16, 16..32, 32..48, 48..64),
     // mirroring `research.rs::tests::project_csr_chains_64_vregs_and_fails_closed` 1:1.
@@ -3380,6 +3409,7 @@ machine init_20_two_addr_hints_loop(
 
 public machine test_unbounded_consecutive_tuples_and_two_address_hints()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Consecutive tuples with 80 domains (> 64), 80 4-slot tuples (> 64), and 320 CSR entries (> 256).
     mutable domain_of: [u32; 80];
@@ -3556,6 +3586,7 @@ machine verify_80_cliques_homes_loop(
 
 public machine test_unbounded_placement_csr_and_two_address_into()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 80 domains = 20 disjoint 4-cliques (> legacy 16-domain placement cap and > 64-bit mask).
     mutable specs: [|pl|::DomainSpec; 80];
@@ -3674,6 +3705,7 @@ public machine test_unbounded_placement_csr_and_two_address_into()
 
 public machine test_prepared_affinities_forward_entry_arg_propagation_and_joins()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 9 domains (1:1 with vregs 0..8):
     // - Forward chain with backedge: 0 -> 1 -> 2 -> 3 -> 1 (seed x0 on d0 flows to d0..d3)
@@ -3750,6 +3782,7 @@ public machine test_prepared_affinities_forward_entry_arg_propagation_and_joins(
 // forcing domain 4 to x0 safely moves domain 3 to another view.
 public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 7 domains (0..6):
     // Copy chain: 0 -> 1 -> 2 -> 3.
@@ -4071,6 +4104,7 @@ machine all_range_eq_u16_loop(
 
 public machine test_recolor_unbounded_slices_1030_domains_70_group_and_fail_closed()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1030 domains (> legacy RECOLOR_MAX_DOMAINS = 1024):
     // - dom 0..69 (70 domains > legacy 64 group_members cap): preserved view 5, cands {5, 6}
@@ -4387,6 +4421,7 @@ machine verify_all_64_bitops_loop(
 
 public machine test_allocation_swar_popcount_and_binary_search_bitscan()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Edge masks: zero, full, alternating, sparse multi-word patterns.
     require_ok(|pp|::lowest_set_bit(0u64) == |pp|::VIEW_INVALID);
@@ -4419,6 +4454,7 @@ data LargeSingletonPropScratch {
 
 public machine test_unbounded_400_domain_singleton_csr_propagation()
     satisfies HomeAssignmentTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable scratch: LargeSingletonPropScratch;
     let bit62: u64 = 1u64 << 62u64;

@@ -1,6 +1,8 @@
 // Independent placement proof and search over recorded scalar and SIMD alternatives.
 // Mirrors `aegraph/byte_placement.rs` 1:1.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use bytes/byte_oracle.omg as bo;
 
 public const PLACEMENT_MAX_CLASSES: u64 = 64u64;
@@ -70,8 +72,6 @@ public data PlacementWorkspace {
     literal_has: [bool8; 64];
     literal_source: [u64; 64];
     literal_cutoff: [u64; 64];
-    optional_consumer: [u64; 256];
-    optional_source: [u64; 256];
     optional_len: u64;
     // Candidate / combination buffers for `cheapest`
     candidates: [u64; 64];
@@ -105,7 +105,6 @@ public data PlacementWorkspace {
     minimum_cost: [u32; 64];
     reached: [bool8; 64];
     incoming: [u64; 64];
-    bfs_pending: [u64; 256];
     demanded: [bool8; 64];
     demand_order: [u64; 64];
     plan_has: [bool8; 64];
@@ -114,7 +113,125 @@ public data PlacementWorkspace {
     oracle_plan_choice: [u32; 64];
     oracle_active: [bool8; 64];
     oracle_complete: [bool8; 64];
-    oracle_verify_stack: [|bo|::OracleVerifyFrameU32; 256];
+}
+data BpDynBufs [linear] {
+    optional_consumer: |dyn|::DynamicBuffer<u64>;
+    optional_source: |dyn|::DynamicBuffer<u64>;
+    bfs_pending: |dyn|::DynamicBuffer<u64>;
+    oracle_verify_stack: |dyn|::DynamicBuffer<|bo|::OracleVerifyFrameU32>;
+}
+
+data BpDynAlloc {
+    case Failed;
+    case Ok(bufs: BpDynBufs);
+}
+
+machine release_bpdynbufs(
+    bufs: BpDynBufs
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move bufs.oracle_verify_stack);
+    |dyn|::release::<u64>(move bufs.bfs_pending);
+    |dyn|::release::<u64>(move bufs.optional_source);
+    |dyn|::release::<u64>(move bufs.optional_consumer);
+}
+
+machine alloc_bpdynbufs(
+) -> BpDynAlloc
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            BpDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_optional_consumer } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_optional_consumer, 256u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_optional_consumer } -> {
+                    |dyn|::release::<u64>(move kept_optional_consumer);
+                    BpDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_optional_consumer } -> alloc_bpdynbufs_1(move ok_optional_consumer)
+            }
+    }
+}
+
+machine alloc_bpdynbufs_1(
+    optional_consumer: |dyn|::DynamicBuffer<u64>
+) -> BpDynAlloc
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move optional_consumer);
+            BpDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_optional_source } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_optional_source, 256u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_optional_source } -> {
+                    |dyn|::release::<u64>(move kept_optional_source);
+                    |dyn|::release::<u64>(move optional_consumer);
+                    BpDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_optional_source } -> alloc_bpdynbufs_2(move optional_consumer, move ok_optional_source)
+            }
+    }
+}
+
+machine alloc_bpdynbufs_2(
+    optional_consumer: |dyn|::DynamicBuffer<u64>,
+    optional_source: |dyn|::DynamicBuffer<u64>
+) -> BpDynAlloc
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move optional_source);
+            |dyn|::release::<u64>(move optional_consumer);
+            BpDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_bfs_pending } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_bfs_pending, 256u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_bfs_pending } -> {
+                    |dyn|::release::<u64>(move kept_bfs_pending);
+                    |dyn|::release::<u64>(move optional_source);
+                    |dyn|::release::<u64>(move optional_consumer);
+                    BpDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_bfs_pending } -> alloc_bpdynbufs_3(move optional_consumer, move optional_source, move ok_bfs_pending)
+            }
+    }
+}
+
+machine alloc_bpdynbufs_3(
+    optional_consumer: |dyn|::DynamicBuffer<u64>,
+    optional_source: |dyn|::DynamicBuffer<u64>,
+    bfs_pending: |dyn|::DynamicBuffer<u64>
+) -> BpDynAlloc
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|bo|::OracleVerifyFrameU32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move bfs_pending);
+            |dyn|::release::<u64>(move optional_source);
+            |dyn|::release::<u64>(move optional_consumer);
+            BpDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_oracle_verify_stack } ->
+            match |dyn|::resize_zeroed::<|bo|::OracleVerifyFrameU32>(move raw_oracle_verify_stack, 256u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_oracle_verify_stack } -> {
+                    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move kept_oracle_verify_stack);
+                    |dyn|::release::<u64>(move bfs_pending);
+                    |dyn|::release::<u64>(move optional_source);
+                    |dyn|::release::<u64>(move optional_consumer);
+                    BpDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_oracle_verify_stack } ->
+                    BpDynAlloc::Ok {
+                        bufs: BpDynBufs {
+                            optional_consumer: move optional_consumer,
+                            optional_source: move optional_source,
+                            bfs_pending: move bfs_pending,
+                            oracle_verify_stack: move ok_oracle_verify_stack
+                        }
+                    }
+            }
+    }
 }
 
 machine pack_plan_choice_u32_loop(
@@ -583,21 +700,24 @@ machine record_optional_reads_loop(
     consumer: u64,
     dep_mask: u64,
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
     source: u64
 )
     requires consumer < 64u64 && source <= 64u64
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64
     terminates by 64u64 - source {
     transition source < 64u64 {
         true -> {
             match (dep_mask & bit_for_class(source)) != 0u64 && ws.literal_has[source] && ws.optional_len < PLACEMENT_MAX_OPTIONAL_READS {
                 true -> {
-                    ws.optional_consumer[ws.optional_len] = consumer;
-                    ws.optional_source[ws.optional_len] = source;
+                    ws_optional_consumer[ws.optional_len] = consumer;
+                    ws_optional_source[ws.optional_len] = source;
                     ws.optional_len = ws.optional_len + 1u64;
                 },
                 false -> {}
             };
-            record_optional_reads_loop(consumer, dep_mask, ws, source + 1u64)
+            record_optional_reads_loop(consumer, dep_mask, ws, ws_optional_consumer, ws_optional_source, source + 1u64)
         },
         false -> {}
     }
@@ -650,10 +770,13 @@ machine init_actions_classes_loop(
     choice_meta: @[PlacementChoiceMeta],
     child_edges: @[u32],
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
     class_index: u64
 )
     requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
     requires class_index <= class_count
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64
     terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
@@ -700,7 +823,7 @@ machine init_actions_classes_loop(
                                 false -> {}
                             };
                             let dep_mask: u64 = ws.dependencies[class_index];
-                            record_optional_reads_loop(class_index, dep_mask, ws, 0u64);
+                            record_optional_reads_loop(class_index, dep_mask, ws, ws_optional_consumer, ws_optional_source, 0u64);
                             match ws.first_has[class_index] {
                                 true -> {
                                     ws.candidates_mask = ws.candidates_mask | bit;
@@ -722,7 +845,7 @@ machine init_actions_classes_loop(
                 },
                 false -> {}
             };
-            init_actions_classes_loop(class_count, classes, choices, choice_meta, child_edges, ws, class_index + 1u64)
+            init_actions_classes_loop(class_count, classes, choices, choice_meta, child_edges, ws, ws_optional_consumer, ws_optional_source, class_index + 1u64)
         },
         false -> {}
     }
@@ -734,29 +857,35 @@ machine actions_build(
     choices: @[|bo|::OracleChoice],
     choice_meta: @[PlacementChoiceMeta],
     child_edges: @[u32],
-    ws: @mutable PlacementWorkspace
+    ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64]
 )
-    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length {
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64 {
     ws.pending_mask = 0u64;
     ws.inputs_mask = 0u64;
     ws.candidates_mask = 0u64;
     ws.optional_len = 0u64;
     clear_actions_loop(ws, 0u64);
     init_actions_literals_loop(class_count, classes, choices, choice_meta, ws, 0u64);
-    init_actions_classes_loop(class_count, classes, choices, choice_meta, child_edges, ws, 0u64);
+    init_actions_classes_loop(class_count, classes, choices, choice_meta, child_edges, ws, ws_optional_consumer, ws_optional_source, 0u64);
 }
 
 machine actions_next_reads_loop(
     opt_len: u64,
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
     opt_idx: u64
 ) -> bool8
     requires opt_len <= PLACEMENT_MAX_OPTIONAL_READS && opt_idx <= opt_len
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64
     terminates by opt_len - opt_idx {
     transition opt_idx < opt_len {
         true -> {
-            let consumer: u64 = ws.optional_consumer[opt_idx];
-            let source: u64 = ws.optional_source[opt_idx];
+            let consumer: u64 = ws_optional_consumer[opt_idx];
+            let source: u64 = ws_optional_source[opt_idx];
             match consumer < 64u64 && source < 64u64 {
                 true -> {
                     let sbit: u64 = bit_for_class(source);
@@ -765,7 +894,7 @@ machine actions_next_reads_loop(
                     ws.readers[source] = ws.readers[source] ^ cbit;
                     match (ws.readers[source] & cbit) != 0u64 {
                         true -> true,
-                        false -> actions_next_reads_loop(opt_len, ws, opt_idx + 1u64)
+                        false -> actions_next_reads_loop(opt_len, ws, ws_optional_consumer, ws_optional_source, opt_idx + 1u64)
                     }
                 },
                 false -> false
@@ -778,14 +907,17 @@ machine actions_next_reads_loop(
 machine restore_optional_reads_loop(
     opt_len: u64,
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
     opt_idx: u64
 )
     requires opt_len <= PLACEMENT_MAX_OPTIONAL_READS && opt_idx <= opt_len
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64
     terminates by opt_len - opt_idx {
     transition opt_idx < opt_len {
         true -> {
-            let consumer: u64 = ws.optional_consumer[opt_idx];
-            let source: u64 = ws.optional_source[opt_idx];
+            let consumer: u64 = ws_optional_consumer[opt_idx];
+            let source: u64 = ws_optional_source[opt_idx];
             match consumer < 64u64 && source < 64u64 {
                 true -> {
                     ws.dependencies[consumer] = ws.dependencies[consumer] | bit_for_class(source);
@@ -793,7 +925,7 @@ machine restore_optional_reads_loop(
                 },
                 false -> {}
             };
-            restore_optional_reads_loop(opt_len, ws, opt_idx + 1u64)
+            restore_optional_reads_loop(opt_len, ws, ws_optional_consumer, ws_optional_source, opt_idx + 1u64)
         },
         false -> {}
     }
@@ -1155,9 +1287,12 @@ machine try_reads_for_subset_loop(
     best_premium: @mutable u64,
     hit_floor: @mutable bool8,
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
     steps_left: u64
 ) -> u8
     requires class_count <= 64u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 {
         true ->
@@ -1190,13 +1325,13 @@ machine try_reads_for_subset_loop(
                                         },
                                         false -> {
                                             $ceiling = premium;
-                                            restore_optional_reads_loop(opt_len, ws, 0u64);
+                                            restore_optional_reads_loop(opt_len, ws, ws_optional_consumer, ws_optional_source, 0u64);
                                             PLACEMENT_FOUND
                                         }
                                     }
                                 },
                                 false ->
-                                    match actions_next_reads_loop(opt_len, ws, 0u64) {
+                                    match actions_next_reads_loop(opt_len, ws, ws_optional_consumer, ws_optional_source, 0u64) {
                                         true ->
                                             try_reads_for_subset_loop(
                                                 class_count,
@@ -1210,6 +1345,8 @@ machine try_reads_for_subset_loop(
                                                 best_premium,
                                                 hit_floor,
                                                 ws,
+                                                ws_optional_consumer,
+                                                ws_optional_source,
                                                 steps_left - 1u64
                                             ),
                                         false -> PLACEMENT_NONE
@@ -1235,9 +1372,12 @@ machine enumerate_combinations_loop(
     best_premium: @mutable u64,
     hit_floor: @mutable bool8,
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
     steps_left: u64
 ) -> u8
     requires class_count <= 64u64 && count <= cand_len && cand_len <= 64u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 {
         true -> {
@@ -1257,6 +1397,8 @@ machine enumerate_combinations_loop(
                         best_premium,
                         hit_floor,
                         ws,
+                        ws_optional_consumer,
+                        ws_optional_source,
                         PLACEMENT_MAX_STEPS
                     );
                     match read_status == PLACEMENT_ERR_UNPROVED {
@@ -1286,6 +1428,8 @@ machine enumerate_combinations_loop(
                                                         best_premium,
                                                         hit_floor,
                                                         ws,
+                                                        ws_optional_consumer,
+                                                        ws_optional_source,
                                                         steps_left - 1u64
                                                     )
                                                 },
@@ -1315,10 +1459,13 @@ machine cheapest_cardinality_loop(
     found_best: @mutable bool8,
     best_premium: @mutable u64,
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
     count: u64
 ) -> u8
     requires class_count <= 64u64 && cand_len <= 64u64 && count <= cand_len + 1u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
     requires cheapest_copy <= 4294967295u64
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64
     terminates by cand_len + 1u64 - count {
     transition count <= cand_len {
         true -> {
@@ -1341,6 +1488,8 @@ machine cheapest_cardinality_loop(
                         best_premium,
                         @mutable hit_floor,
                         ws,
+                        ws_optional_consumer,
+                        ws_optional_source,
                         PLACEMENT_MAX_STEPS
                     );
                     match comb_status == PLACEMENT_ERR_UNPROVED {
@@ -1360,6 +1509,8 @@ machine cheapest_cardinality_loop(
                                         found_best,
                                         best_premium,
                                         ws,
+                                        ws_optional_consumer,
+                                        ws_optional_source,
                                         count + 1u64
                                     )
                             }
@@ -1377,9 +1528,12 @@ machine placement_cheapest(
     copy: CopyBytes,
     ceiling_init: u64,
     remaining_budget: @mutable u64,
-    ws: @mutable PlacementWorkspace
+    ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64]
 ) -> CheapestResult
-    requires class_count <= 64u64 && ws.optional_len <= PLACEMENT_MAX_OPTIONAL_READS {
+    requires class_count <= 64u64 && ws.optional_len <= PLACEMENT_MAX_OPTIONAL_READS
+    requires ws_optional_consumer.length == 256u64 && ws_optional_source.length == 256u64 {
     let opt_len: u64 = ws.optional_len;
     mutable cand_len: u64 = 0u64;
     collect_candidates_loop(ws.candidates_mask, @mutable ws.candidates[..], @mutable cand_len, 0u64);
@@ -1402,6 +1556,8 @@ machine placement_cheapest(
                         @mutable found_best,
                         @mutable best_premium,
                         ws,
+                        ws_optional_consumer,
+                        ws_optional_source,
                         0u64
                     );
                     match st == PLACEMENT_ERR_UNPROVED {
@@ -1956,7 +2112,66 @@ public machine placement_check(
     order_list: @[u64],
     order_len: u64,
     ws: @mutable PlacementWorkspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_bpdynbufs() {
+        BpDynAlloc::Failed -> false,
+        BpDynAlloc::Ok { bufs as bp_raw } -> {
+            mutable bp_bufs: BpDynBufs = move bp_raw;
+            let s_ovs: @mutable [|bo|::OracleVerifyFrameU32] = |dyn|::as_mut_slice::<|bo|::OracleVerifyFrameU32>(@mutable bp_bufs.oracle_verify_stack);
+            let res: bool8 = match s_ovs.length != 256u64 {
+                true -> false,
+                false ->
+                    placement_check_with_bufs(
+                        class_count,
+                        classes,
+                        choices,
+                        choice_meta,
+                        child_edges,
+                        roots,
+                        copy,
+                        answer_bytes,
+                        plan_has,
+                        plan_choice,
+                        saved_list,
+                        saved_len,
+                        raw_class,
+                        raw_source,
+                        raw_len,
+                        order_list,
+                        order_len,
+                        ws,
+                        s_ovs
+                    )
+            };
+            release_bpdynbufs(move bp_bufs);
+            res
+        }
+    }
+}
+
+machine placement_check_with_bufs(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    copy: CopyBytes,
+    answer_bytes: u64,
+    plan_has: @[bool8],
+    plan_choice: @[u64],
+    saved_list: @[u64],
+    saved_len: u64,
+    raw_class: @[u64],
+    raw_source: @[u64],
+    raw_len: u64,
+    order_list: @[u64],
+    order_len: u64,
+    ws: @mutable PlacementWorkspace,
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
+) -> bool8
+    requires ws_oracle_verify_stack.length == 256u64 {
     match class_count > PLACEMENT_MAX_CLASSES || class_count > classes.length || choices.length != choice_meta.length {
         true -> false,
         false ->
@@ -1994,7 +2209,7 @@ public machine placement_check(
                                 @mutable ws.oracle_plan_choice[..],
                                 @mutable ws.oracle_active[..],
                                 @mutable ws.oracle_complete[..],
-                                @mutable ws.oracle_verify_stack[..]
+                                ws_oracle_verify_stack
                             )
                     }
             }
@@ -2152,20 +2367,33 @@ machine collect_reachable_bfs_loop(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     ws: @mutable PlacementWorkspace,
+    ws_bfs_pending: @mutable [u64],
     bfs_len: @mutable u64,
     reached_count: @mutable u64,
     steps_left: u64
 ) -> bool8
     requires class_count <= 64u64 && class_count <= classes.length
+    requires ws_bfs_pending.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 && $bfs_len > 0u64 && $bfs_len <= 256u64 {
         true -> {
             $bfs_len = $bfs_len - 1u64;
-            let cls: u64 = ws.bfs_pending[$bfs_len];
+            let cls: u64 = ws_bfs_pending[$bfs_len];
             match cls < class_count && cls < 64u64 {
                 true ->
                     match ws.reached[cls] {
-                        true -> collect_reachable_bfs_loop(class_count, classes, choices, child_edges, ws, bfs_len, reached_count, steps_left - 1u64),
+                        true ->
+                            collect_reachable_bfs_loop(
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                ws,
+                                ws_bfs_pending,
+                                bfs_len,
+                                reached_count,
+                                steps_left - 1u64
+                            ),
                         false -> {
                             ws.reached[cls] = true;
                             match $reached_count < 64u64 {
@@ -2184,7 +2412,7 @@ machine collect_reachable_bfs_loop(
                                                     clen,
                                                     class_count,
                                                     @mutable ws.incoming[..],
-                                                    @mutable ws.bfs_pending[..],
+                                                    ws_bfs_pending,
                                                     bfs_len,
                                                     @mutable min_b,
                                                     0u64
@@ -2197,6 +2425,7 @@ machine collect_reachable_bfs_loop(
                                                         choices,
                                                         child_edges,
                                                         ws,
+                                                        ws_bfs_pending,
                                                         bfs_len,
                                                         reached_count,
                                                         steps_left - 1u64
@@ -2320,16 +2549,18 @@ machine peel_kahn_loop(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     ws: @mutable PlacementWorkspace,
+    ws_bfs_pending: @mutable [u64],
     bfs_len: @mutable u64,
     peeled: @mutable u64,
     steps_left: u64
 )
     requires class_count <= 64u64 && class_count <= classes.length
+    requires ws_bfs_pending.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 && $bfs_len > 0u64 && $bfs_len <= 256u64 {
         true -> {
             $bfs_len = $bfs_len - 1u64;
-            let cls: u64 = ws.bfs_pending[$bfs_len];
+            let cls: u64 = ws_bfs_pending[$bfs_len];
             match cls < class_count && cls < 64u64 {
                 true -> {
                     match $peeled < 64u64 {
@@ -2346,14 +2577,14 @@ machine peel_kahn_loop(
                         span.choices_len as u64,
                         class_count,
                         @mutable ws.incoming[..],
-                        @mutable ws.bfs_pending[..],
+                        ws_bfs_pending,
                         bfs_len,
                         0u64
                     );
                 },
                 false -> {}
             };
-            peel_kahn_loop(class_count, classes, choices, child_edges, ws, bfs_len, peeled, steps_left - 1u64)
+            peel_kahn_loop(class_count, classes, choices, child_edges, ws, ws_bfs_pending, bfs_len, peeled, steps_left - 1u64)
         },
         false -> {}
     }
@@ -2505,6 +2736,10 @@ machine placement_search_loop(
     uncharged_min_bytes: u64,
     copy: CopyBytes,
     ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
+    ws_bfs_pending: @mutable [u64],
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32],
     depth: @mutable u64,
     demand_len: @mutable u64,
     search_budget: @mutable u64,
@@ -2514,6 +2749,10 @@ machine placement_search_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires ws_optional_consumer.length == 256u64
+        && ws_optional_source.length == 256u64
+        && ws_bfs_pending.length == 256u64
+        && ws_oracle_verify_stack.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 && $depth <= 64u64 {
         true -> {
@@ -2548,6 +2787,10 @@ machine placement_search_loop(
                                 uncharged_min_bytes,
                                 copy,
                                 ws,
+                                ws_optional_consumer,
+                                ws_optional_source,
+                                ws_bfs_pending,
+                                ws_oracle_verify_stack,
                                 depth,
                                 demand_len,
                                 search_budget,
@@ -2582,7 +2825,7 @@ machine placement_search_loop(
                                                 @ws.oracle_plan_choice[0u64..class_count],
                                                 @mutable ws.oracle_active[..],
                                                 @mutable ws.oracle_complete[..],
-                                                @mutable ws.oracle_verify_stack[..]
+                                                ws_oracle_verify_stack
                                             );
                                             uv.status == |bo|::ORACLE_OK && uv.bytes == uncharged_min_bytes
                                         }
@@ -2591,11 +2834,19 @@ machine placement_search_loop(
                             };
                             let leaf_err: u8 = match filter_ok {
                                 true -> {
-                                    actions_build(class_count, classes, choices, choice_meta, child_edges, ws);
+                                    actions_build(class_count, classes, choices, choice_meta, child_edges, ws, ws_optional_consumer, ws_optional_source);
                                     match ws.optional_len <= PLACEMENT_MAX_OPTIONAL_READS {
                                         true -> {
                                             let rem_ceiling: u64 = $best_bytes - frame.lower_bound;
-                                            let ch_res: CheapestResult = placement_cheapest(class_count, copy, rem_ceiling, placement_budget, ws);
+                                            let ch_res: CheapestResult = placement_cheapest(
+                                                class_count,
+                                                copy,
+                                                rem_ceiling,
+                                                placement_budget,
+                                                ws,
+                                                ws_optional_consumer,
+                                                ws_optional_source
+                                            );
                                             match ch_res.status == PLACEMENT_ERR_UNPROVED {
                                                 true -> PLACEMENT_ERR_UNPROVED,
                                                 false -> {
@@ -2652,6 +2903,10 @@ machine placement_search_loop(
                                                 uncharged_min_bytes,
                                                 copy,
                                                 ws,
+                                                ws_optional_consumer,
+                                                ws_optional_source,
+                                                ws_bfs_pending,
+                                                ws_oracle_verify_stack,
                                                 depth,
                                                 demand_len,
                                                 search_budget,
@@ -2734,6 +2989,10 @@ machine placement_search_loop(
                                                                                         uncharged_min_bytes,
                                                                                         copy,
                                                                                         ws,
+                                                                                        ws_optional_consumer,
+                                                                                        ws_optional_source,
+                                                                                        ws_bfs_pending,
+                                                                                        ws_oracle_verify_stack,
                                                                                         depth,
                                                                                         demand_len,
                                                                                         search_budget,
@@ -2759,6 +3018,10 @@ machine placement_search_loop(
                                                                                         uncharged_min_bytes,
                                                                                         copy,
                                                                                         ws,
+                                                                                        ws_optional_consumer,
+                                                                                        ws_optional_source,
+                                                                                        ws_bfs_pending,
+                                                                                        ws_oracle_verify_stack,
                                                                                         depth,
                                                                                         demand_len,
                                                                                         search_budget,
@@ -2803,6 +3066,10 @@ machine placement_search_loop(
                                                                 uncharged_min_bytes,
                                                                 copy,
                                                                 ws,
+                                                                ws_optional_consumer,
+                                                                ws_optional_source,
+                                                                ws_bfs_pending,
+                                                                ws_oracle_verify_stack,
                                                                 depth,
                                                                 demand_len,
                                                                 search_budget,
@@ -2843,12 +3110,20 @@ machine run_placement_search(
     original_bytes: u64,
     search_limit: u64,
     placement_limit: u64,
-    ws: @mutable PlacementWorkspace
+    ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
+    ws_bfs_pending: @mutable [u64],
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
 ) -> PlacementOutcome
-    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length {
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires ws_optional_consumer.length == 256u64
+        && ws_optional_source.length == 256u64
+        && ws_bfs_pending.length == 256u64
+        && ws_oracle_verify_stack.length == 256u64 {
     init_search_arrays_loop(ws, 0u64);
     mutable bfs_len: u64 = 0u64;
-    match !push_roots_bfs_loop(roots, @mutable ws.bfs_pending[..], @mutable bfs_len, 0u64) {
+    match !push_roots_bfs_loop(roots, ws_bfs_pending, @mutable bfs_len, 0u64) {
         true -> PlacementOutcome {
                 status: PLACEMENT_ERR_ORACLE,
                 bytes: 0u64,
@@ -2858,7 +3133,7 @@ machine run_placement_search(
             },
         false -> {
             mutable reached_count: u64 = 0u64;
-            match !collect_reachable_bfs_loop(class_count, classes, choices, child_edges, ws, @mutable bfs_len, @mutable reached_count, 2048u64) {
+            match !collect_reachable_bfs_loop(class_count, classes, choices, child_edges, ws, ws_bfs_pending, @mutable bfs_len, @mutable reached_count, 2048u64) {
                 true -> PlacementOutcome {
                         status: PLACEMENT_ERR_ORACLE,
                         bytes: 0u64,
@@ -2868,9 +3143,9 @@ machine run_placement_search(
                     },
                 false -> {
                     bfs_len = 0u64;
-                    seed_zero_incoming_loop(class_count, @ws.reached[..], @ws.incoming[..], @mutable ws.bfs_pending[..], @mutable bfs_len, 0u64);
+                    seed_zero_incoming_loop(class_count, @ws.reached[..], @ws.incoming[..], ws_bfs_pending, @mutable bfs_len, 0u64);
                     mutable peeled: u64 = 0u64;
-                    peel_kahn_loop(class_count, classes, choices, child_edges, ws, @mutable bfs_len, @mutable peeled, 2048u64);
+                    peel_kahn_loop(class_count, classes, choices, child_edges, ws, ws_bfs_pending, @mutable bfs_len, @mutable peeled, 2048u64);
                     match peeled != reached_count {
                         true -> PlacementOutcome {
                                 status: PLACEMENT_ERR_ORACLE,
@@ -2915,6 +3190,10 @@ machine run_placement_search(
                                         uncharged_min_bytes,
                                         copy,
                                         ws,
+                                        ws_optional_consumer,
+                                        ws_optional_source,
+                                        ws_bfs_pending,
+                                        ws_oracle_verify_stack,
                                         @mutable depth,
                                         @mutable demand_len,
                                         @mutable search_budget,
@@ -2958,7 +3237,11 @@ machine run_placement_search(
                                                                 roots,
                                                                 copy,
                                                                 best_bytes,
-                                                                ws
+                                                                ws,
+                                                                ws_optional_consumer,
+                                                                ws_optional_source,
+                                                                ws_bfs_pending,
+                                                                ws_oracle_verify_stack
                                                             );
                                                             match !verified {
                                                                 true ->
@@ -3010,9 +3293,17 @@ machine verify_best_in_workspace(
     roots: @[u32],
     copy: CopyBytes,
     answer_bytes: u64,
-    ws: @mutable PlacementWorkspace
+    ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
+    ws_bfs_pending: @mutable [u64],
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
 ) -> bool8
-    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length {
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires ws_optional_consumer.length == 256u64
+        && ws_optional_source.length == 256u64
+        && ws_bfs_pending.length == 256u64
+        && ws_oracle_verify_stack.length == 256u64 {
     let saved_len: u64 = ws.best_saved_len;
     let raw_len: u64 = ws.best_raw_len;
     let ord_len: u64 = ws.best_order_len;
@@ -3046,7 +3337,7 @@ machine verify_best_in_workspace(
                 @mutable ws.oracle_plan_choice[..],
                 @mutable ws.oracle_active[..],
                 @mutable ws.oracle_complete[..],
-                @mutable ws.oracle_verify_stack[..]
+                ws_oracle_verify_stack
             ),
         false -> false
     }
@@ -3066,7 +3357,78 @@ public machine placement_minimum(
     original_bytes: u64,
     remaining_budget: u64,
     ws: @mutable PlacementWorkspace
-) -> PlacementOutcome {
+) -> PlacementOutcome
+    reaches |vm|::OsPageMemory {
+    match alloc_bpdynbufs() {
+        BpDynAlloc::Failed -> PlacementOutcome {
+                status: PLACEMENT_ERR_ORACLE,
+                bytes: 0u64,
+                saved_count: 0u64,
+                raw_count: 0u64,
+                order_len: 0u64
+            },
+        BpDynAlloc::Ok { bufs as bp_raw } -> {
+            mutable bp_bufs: BpDynBufs = move bp_raw;
+            let s_oc: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bp_bufs.optional_consumer);
+            let s_os: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bp_bufs.optional_source);
+            let s_bp: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bp_bufs.bfs_pending);
+            let s_ovs: @mutable [|bo|::OracleVerifyFrameU32] = |dyn|::as_mut_slice::<|bo|::OracleVerifyFrameU32>(@mutable bp_bufs.oracle_verify_stack);
+            let res: PlacementOutcome = match s_oc.length != 256u64 || s_os.length != 256u64 || s_bp.length != 256u64 || s_ovs.length != 256u64 {
+                true -> PlacementOutcome {
+                        status: PLACEMENT_ERR_ORACLE,
+                        bytes: 0u64,
+                        saved_count: 0u64,
+                        raw_count: 0u64,
+                        order_len: 0u64
+                    },
+                false ->
+                    placement_minimum_with_bufs(
+                        class_count,
+                        classes,
+                        choices,
+                        choice_meta,
+                        child_edges,
+                        roots,
+                        relaxed_bytes,
+                        relaxed_choice,
+                        copy,
+                        original_bytes,
+                        remaining_budget,
+                        ws,
+                        s_oc,
+                        s_os,
+                        s_bp,
+                        s_ovs
+                    )
+            };
+            release_bpdynbufs(move bp_bufs);
+            res
+        }
+    }
+}
+
+machine placement_minimum_with_bufs(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    relaxed_bytes: u64,
+    relaxed_choice: @[u32],
+    copy: CopyBytes,
+    original_bytes: u64,
+    remaining_budget: u64,
+    ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
+    ws_bfs_pending: @mutable [u64],
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
+) -> PlacementOutcome
+    requires ws_optional_consumer.length == 256u64
+        && ws_optional_source.length == 256u64
+        && ws_bfs_pending.length == 256u64
+        && ws_oracle_verify_stack.length == 256u64 {
     match !lifetimes_build(class_count, classes, choices, choice_meta, roots, ws) {
         true -> PlacementOutcome {
                 status: PLACEMENT_ERR_UNPROVED,
@@ -3103,7 +3465,7 @@ public machine placement_minimum(
                                 relaxed_choice,
                                 @mutable ws.oracle_active[..],
                                 @mutable ws.oracle_complete[..],
-                                @mutable ws.oracle_verify_stack[..]
+                                ws_oracle_verify_stack
                             );
                             match ver.status != |bo|::ORACLE_OK || ver.bytes != relaxed_bytes {
                                 true ->
@@ -3132,7 +3494,7 @@ public machine placement_minimum(
                                                 class_count,
                                                 0u64
                                             );
-                                            actions_build(class_count, classes, choices, choice_meta, child_edges, ws);
+                                            actions_build(class_count, classes, choices, choice_meta, child_edges, ws, ws_optional_consumer, ws_optional_source);
                                             match actions_order(0u64, ws) {
                                                 true -> {
                                                     unpack_plan_choice_u32_loop(
@@ -3160,7 +3522,11 @@ public machine placement_minimum(
                                                             roots,
                                                             copy,
                                                             relaxed_bytes,
-                                                            ws
+                                                            ws,
+                                                            ws_optional_consumer,
+                                                            ws_optional_source,
+                                                            ws_bfs_pending,
+                                                            ws_oracle_verify_stack
                                                         ) {
                                                         true ->
                                                             PlacementOutcome {
@@ -3197,7 +3563,11 @@ public machine placement_minimum(
                                                         original_bytes,
                                                         100000u64,
                                                         remaining_budget,
-                                                        ws
+                                                        ws,
+                                                        ws_optional_consumer,
+                                                        ws_optional_source,
+                                                        ws_bfs_pending,
+                                                        ws_oracle_verify_stack
                                                     )
                                             }
                                         }
@@ -3224,7 +3594,80 @@ public machine placement_best_at_minimum(
     copy: CopyBytes,
     original_bytes: u64,
     ws: @mutable PlacementWorkspace
-) -> PlacementOutcome {
+) -> PlacementOutcome
+    reaches |vm|::OsPageMemory {
+    match alloc_bpdynbufs() {
+        BpDynAlloc::Failed -> PlacementOutcome {
+                status: PLACEMENT_ERR_ORACLE,
+                bytes: 0u64,
+                saved_count: 0u64,
+                raw_count: 0u64,
+                order_len: 0u64
+            },
+        BpDynAlloc::Ok { bufs as bp_raw } -> {
+            mutable bp_bufs: BpDynBufs = move bp_raw;
+            let s_oc: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bp_bufs.optional_consumer);
+            let s_os: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bp_bufs.optional_source);
+            let s_bp: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bp_bufs.bfs_pending);
+            let s_ovs: @mutable [|bo|::OracleVerifyFrameU32] = |dyn|::as_mut_slice::<|bo|::OracleVerifyFrameU32>(@mutable bp_bufs.oracle_verify_stack);
+            let res: PlacementOutcome = match s_oc.length != 256u64 || s_os.length != 256u64 || s_bp.length != 256u64 || s_ovs.length != 256u64 {
+                true -> PlacementOutcome {
+                        status: PLACEMENT_ERR_ORACLE,
+                        bytes: 0u64,
+                        saved_count: 0u64,
+                        raw_count: 0u64,
+                        order_len: 0u64
+                    },
+                false ->
+                    placement_best_at_minimum_with_bufs(
+                        class_count,
+                        uncharged_classes,
+                        uncharged_choices,
+                        uncharged_child_edges,
+                        minimum_bytes,
+                        charged_classes,
+                        charged_choices,
+                        charged_meta,
+                        charged_child_edges,
+                        roots,
+                        copy,
+                        original_bytes,
+                        ws,
+                        s_oc,
+                        s_os,
+                        s_bp,
+                        s_ovs
+                    )
+            };
+            release_bpdynbufs(move bp_bufs);
+            res
+        }
+    }
+}
+
+machine placement_best_at_minimum_with_bufs(
+    class_count: u64,
+    uncharged_classes: @[|bo|::OracleClassSpan],
+    uncharged_choices: @[|bo|::OracleChoice],
+    uncharged_child_edges: @[u32],
+    minimum_bytes: u64,
+    charged_classes: @[|bo|::OracleClassSpan],
+    charged_choices: @[|bo|::OracleChoice],
+    charged_meta: @[PlacementChoiceMeta],
+    charged_child_edges: @[u32],
+    roots: @[u32],
+    copy: CopyBytes,
+    original_bytes: u64,
+    ws: @mutable PlacementWorkspace,
+    ws_optional_consumer: @mutable [u64],
+    ws_optional_source: @mutable [u64],
+    ws_bfs_pending: @mutable [u64],
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
+) -> PlacementOutcome
+    requires ws_optional_consumer.length == 256u64
+        && ws_optional_source.length == 256u64
+        && ws_bfs_pending.length == 256u64
+        && ws_oracle_verify_stack.length == 256u64 {
     match !lifetimes_build(class_count, charged_classes, charged_choices, charged_meta, roots, ws) {
         true -> PlacementOutcome {
                 status: PLACEMENT_ERR_UNPROVED,
@@ -3259,7 +3702,11 @@ public machine placement_best_at_minimum(
                         original_bytes,
                         100000u64,
                         1000000u64,
-                        ws
+                        ws,
+                        ws_optional_consumer,
+                        ws_optional_source,
+                        ws_bfs_pending,
+                        ws_oracle_verify_stack
                     )
             }
     }

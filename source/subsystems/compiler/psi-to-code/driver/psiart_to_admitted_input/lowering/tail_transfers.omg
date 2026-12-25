@@ -6,23 +6,11 @@ public const FOLD_OK: u8 = 0u8;
 public const FOLD_OVERFLOW: u8 = 1u8;
 public const FOLD_INVALID: u8 = 2u8;
 
-public const SMALL_TAIL_FUNCTIONS: u64 = 128u64;
-public const SMALL_TAIL_BLOCKS: u64 = 512u64;
-public const SMALL_TAIL_OPERATIONS: u64 = 2048u64;
-public const SMALL_TAIL_ARGS: u64 = 4096u64;
-public const SMALL_TAIL_BINDINGS: u64 = 4096u64;
-public const SMALL_TAIL_EVIDENCE: u64 = 256u64;
-
 public data Member [copy] {
     group: u32;
     registers: u32;
     base: u32;
     incoming: bool8;
-}
-
-public data Plan {
-    active: bool8;
-    rows: [Member; |ir|::MAX_ABSTRACT_FUNCTIONS];
 }
 
 data FoldCounts [copy] {
@@ -34,65 +22,159 @@ data FoldCounts [copy] {
     evidence: u64;
 }
 
-data SmallTailOutput {
-    functions: [|ir|::AdmittedFunctionInput; SMALL_TAIL_FUNCTIONS];
-    blocks: [|ir|::AdmittedBlockInput; SMALL_TAIL_BLOCKS];
-    operations: [|ir|::AdmittedOpInput; SMALL_TAIL_OPERATIONS];
-    arguments: [u32; SMALL_TAIL_ARGS];
-    bindings: [|ir|::ScalarBinding; SMALL_TAIL_BINDINGS];
-    evidence_indices: [u16; SMALL_TAIL_OPERATIONS];
-    evidence_rows: [|ir|::IntegerEvidence; SMALL_TAIL_EVIDENCE];
-}
-
 machine lookup(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     identity: u64,
     index: u64
 ) -> u64
-    requires index <= source.functions.length
-    terminates by source.functions.length - index {
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64
+        && index <= src_functions.length
+    terminates by src_functions.length - index {
     transition {
-        index >= source.function_count || index >= source.functions.length -> source.functions.length,
-        source.functions[index].machine_id == identity -> index,
-        _ -> lookup(source, identity, index + 1u64)
+        index >= source.function_count || index >= src_functions.length -> src_functions.length,
+        src_functions[index].machine_id == identity -> index,
+        _ ->
+            lookup(
+                source,
+                src_functions,
+                src_blocks,
+                src_operations,
+                src_arguments,
+                src_bindings,
+                src_evidence_indices,
+                src_evidence_rows,
+                src_scalar_types,
+                identity,
+                index + 1u64
+            )
     }
 }
 
 machine discover(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     rows: @mutable [Member],
     index: u64,
     operation: u64
 ) -> u8
-    requires index <= |ir|::MAX_ABSTRACT_FUNCTIONS && operation <= |ir|::MAX_ABSTRACT_OPERATIONS
-    terminates by |ir|::MAX_ABSTRACT_FUNCTIONS - index + (|ir|::MAX_ABSTRACT_OPERATIONS - operation) {
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64
+        && index <= src_functions.length
+        && operation <= src_operations.length
+        && src_functions.length <= |ir|::MAX_ABSTRACT_FUNCTIONS
+        && src_operations.length <= |ir|::MAX_ABSTRACT_OPERATIONS
+    terminates by src_functions.length - index + (src_operations.length - operation) {
     transition {
         index == source.function_count ->
             match operation == source.operation_count {
                 true -> FOLD_OK,
                 false -> FOLD_INVALID
             },
-        index >= source.functions.length || index >= rows.length -> FOLD_INVALID,
+        index >= src_functions.length || index >= rows.length -> FOLD_INVALID,
         _ -> {
-            let function: |ir|::AdmittedFunctionInput = source.functions[index];
+            let function: |ir|::AdmittedFunctionInput = src_functions[index];
             let end: u64 = function.blocks_start +| function.blocks_len;
             rows[index].incoming = rows[index].incoming || function.machine_id == source.entry_machine_id || (rows[index].group as u64) == 0u64;
-            transition {
-                end == 0u64 || end > source.blocks.length -> FOLD_INVALID,
-                operation >= (source.blocks[end -| 1u64].operations_start as u64) +| (source.blocks[end -| 1u64].operations_len as u64) ->
-                    discover(source, rows, index + 1u64, operation),
-                operation >= source.operations.length -> FOLD_INVALID,
-                _ -> {
-                    let item: |ir|::AdmittedOpInput = source.operations[operation];
-                    transition item.operation_kind == |ir|::ADMIT_OP_CALL_MACHINE {
-                        false -> discover(source, rows, index, operation + 1u64),
-                        true -> {
-                            let target: u64 = lookup(source, item.call_target_id, 0u64);
-                            transition target >= rows.length {
-                                true -> FOLD_INVALID,
-                                false -> {
-                                    rows[target].incoming = rows[target].incoming || (rows[target].group as u64) != (rows[index].group as u64);
-                                    discover(source, rows, index, operation + 1u64)
+            transition end == 0u64 || end > src_blocks.length {
+                true -> FOLD_INVALID,
+                false -> {
+                    let last_block_index: u64 = end -| 1u64;
+                    transition {
+                        last_block_index >= src_blocks.length -> FOLD_INVALID,
+                        operation >= (src_blocks[last_block_index].operations_start as u64) +| (src_blocks[last_block_index].operations_len as u64) ->
+                            discover(
+                                source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
+                                rows,
+                                index + 1u64,
+                                operation
+                            ),
+                        operation >= src_operations.length -> FOLD_INVALID,
+                        _ -> {
+                            let item: |ir|::AdmittedOpInput = src_operations[operation];
+                            transition item.operation_kind == |ir|::ADMIT_OP_CALL_MACHINE {
+                                false ->
+                                    discover(
+                                        source,
+                                        src_functions,
+                                        src_blocks,
+                                        src_operations,
+                                        src_arguments,
+                                        src_bindings,
+                                        src_evidence_indices,
+                                        src_evidence_rows,
+                                        src_scalar_types,
+                                        rows,
+                                        index,
+                                        operation + 1u64
+                                    ),
+                                true -> {
+                                    let target: u64 = lookup(
+                                        source,
+                                        src_functions,
+                                        src_blocks,
+                                        src_operations,
+                                        src_arguments,
+                                        src_bindings,
+                                        src_evidence_indices,
+                                        src_evidence_rows,
+                                        src_scalar_types,
+                                        item.call_target_id,
+                                        0u64
+                                    );
+                                    transition target >= rows.length {
+                                        true -> FOLD_INVALID,
+                                        false -> {
+                                            rows[target].incoming = rows[target].incoming || (rows[target].group as u64) != (rows[index].group as u64);
+                                            discover(
+                                                source,
+                                                src_functions,
+                                                src_blocks,
+                                                src_operations,
+                                                src_arguments,
+                                                src_bindings,
+                                                src_evidence_indices,
+                                                src_evidence_rows,
+                                                src_scalar_types,
+                                                rows,
+                                                index,
+                                                operation + 1u64
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -125,18 +207,45 @@ machine layout(
 
 machine label(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     function: |ir|::AdmittedFunctionInput,
     identity: u64,
     index: u64
 ) -> u64
-    requires index <= source.
-    blocks.length
-    terminates by source.
-    blocks.length - index {
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64
+        && index <= src_blocks.length
+    terminates by src_blocks.length - index {
     transition {
-        identity == 0u64 || index >= source.blocks.length || index >= function.blocks_start +| function.blocks_len -> 0u64,
-        source.blocks[index].block_id == identity -> index +| 2u64,
-        _ -> label(source, function, identity, index + 1u64)
+        identity == 0u64 || index >= src_blocks.length || index >= function.blocks_start +| function.blocks_len -> 0u64,
+        src_blocks[index].block_id == identity -> index +| 2u64,
+        _ ->
+            label(
+                source,
+                src_functions,
+                src_blocks,
+                src_operations,
+                src_arguments,
+                src_bindings,
+                src_evidence_indices,
+                src_evidence_rows,
+                src_scalar_types,
+                function,
+                identity,
+                index + 1u64
+            )
     }
 }
 
@@ -152,6 +261,7 @@ machine shifted(
 
 machine arguments(
     source: @|ir|::CallArguments,
+    src_arguments: @[u32],
     out_arguments: @mutable [u32],
     counts: @mutable FoldCounts,
     span: |ir|::CallArgumentSpan,
@@ -164,16 +274,16 @@ machine arguments(
     let next: u64 = counts.arguments;
     transition {
         index == (span.count as u64) -> FOLD_OK,
-        index >= |ir|::MAX_ABSTRACT_CALL_ARGS || slot >= source.values.length || slot >= source.count -> FOLD_INVALID,
+        index >= |ir|::MAX_ABSTRACT_CALL_ARGS || slot >= src_arguments.length || slot >= source.count -> FOLD_INVALID,
         next >= out_arguments.length -> FOLD_OVERFLOW,
         _ -> {
-            let shifted_value: u64 = shifted(source.values[slot] as u64, base);
+            let shifted_value: u64 = shifted(src_arguments[slot] as u64, base);
             transition shifted_value <= 0xffffffffu64 {
                 false -> FOLD_INVALID,
                 true -> {
                     out_arguments[next] = shifted_value as u32;
                     counts.arguments = next + 1u64;
-                    arguments(source, out_arguments, counts, span, base, index + 1u64)
+                    arguments(source, src_arguments, out_arguments, counts, span, base, index + 1u64)
                 }
             }
         }
@@ -182,22 +292,23 @@ machine arguments(
 
 machine bindings(
     source: @|ir|::ScalarBindings,
+    src_bindings: @[|ir|::ScalarBinding],
     out_bindings: @mutable [|ir|::ScalarBinding],
     counts: @mutable FoldCounts,
     span: |ir|::ScalarEdge,
     base: u64,
     index: u64
 ) -> u8
-    requires index <= source.rows.length
-    terminates by source.rows.length - index {
+    requires index <= src_bindings.length
+    terminates by src_bindings.length - index {
     let slot: u64 = (span.start as u64) +| index;
     let next: u64 = counts.bindings;
     transition {
         index == (span.count as u64) -> FOLD_OK,
-        index >= source.rows.length || slot >= source.rows.length || slot >= source.count -> FOLD_INVALID,
+        index >= src_bindings.length || slot >= src_bindings.length || slot >= source.count -> FOLD_INVALID,
         next >= out_bindings.length -> FOLD_OVERFLOW,
         _ -> {
-            let binding: |ir|::ScalarBinding = source.rows[slot];
+            let binding: |ir|::ScalarBinding = src_bindings[slot];
             let shifted_arg: u64 = shifted(binding.argument as u64, base);
             let shifted_param: u64 = shifted(binding.parameter as u64, base);
             transition shifted_arg >= |ir|::MAX_ABSTRACT_VREGS || shifted_param >= |ir|::MAX_ABSTRACT_VREGS {
@@ -209,7 +320,7 @@ machine bindings(
                         scalar_type: binding.scalar_type
                     };
                     counts.bindings = next + 1u64;
-                    bindings(source, out_bindings, counts, span, base, index + 1u64)
+                    bindings(source, src_bindings, out_bindings, counts, span, base, index + 1u64)
                 }
             }
         }
@@ -220,6 +331,8 @@ machine bindings(
 machine transfer(
     scalar_types: @|ir|::ScalarTypePool,
     source: @|ir|::CallArguments,
+    src_scalar_types: @[u8],
+    src_arguments: @[u32],
     out_bindings: @mutable [|ir|::ScalarBinding],
     counts: @mutable FoldCounts,
     target: |ir|::AdmittedFunctionInput,
@@ -237,14 +350,14 @@ machine transfer(
     let next: u64 = counts.bindings;
     transition {
         index == param_count -> FOLD_OK,
-        index > param_count || index >= |ir|::MAX_ABSTRACT_CALL_ARGS || !|ir|::scalar_type_span_valid(scalar_types, target.parameter_types) || param_start >= scalar_types.types.length || index >= scalar_types.types.length - param_start ->
+        index > param_count || index >= |ir|::MAX_ABSTRACT_CALL_ARGS || !|ir|::scalar_type_span_valid(scalar_types, src_scalar_types, target.parameter_types) || param_start >= src_scalar_types.length || index >= src_scalar_types.length - param_start ->
             FOLD_INVALID,
-        !initial && (slot >= source.values.length || slot >= source.count) -> FOLD_INVALID,
+        !initial && (slot >= src_arguments.length || slot >= source.count) -> FOLD_INVALID,
         next >= out_bindings.length -> FOLD_OVERFLOW,
         _ -> {
             let argument: u64 = match initial {
                 true -> index + 1u64,
-                false -> shifted(source.values[slot] as u64, base)
+                false -> shifted(src_arguments[slot] as u64, base)
             };
             let param_id: u64 = destination +| (index + 1u64);
             transition argument >= |ir|::MAX_ABSTRACT_VREGS || param_id >= |ir|::MAX_ABSTRACT_VREGS {
@@ -253,10 +366,23 @@ machine transfer(
                     out_bindings[next] = |ir|::ScalarBinding {
                         argument: argument as u32,
                         parameter: param_id as u32,
-                        scalar_type: scalar_types.types[param_start + index]
+                        scalar_type: src_scalar_types[param_start + index]
                     };
                     counts.bindings = next + 1u64;
-                    transfer(scalar_types, source, out_bindings, counts, target, destination, initial, span, base, index + 1u64)
+                    transfer(
+                        scalar_types,
+                        source,
+                        src_scalar_types,
+                        src_arguments,
+                        out_bindings,
+                        counts,
+                        target,
+                        destination,
+                        initial,
+                        span,
+                        base,
+                        index + 1u64
+                    )
                 }
             }
         }
@@ -265,30 +391,51 @@ machine transfer(
 
 machine copy_evidence_row(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     source_index: u64,
     out_evidence_indices: @mutable [u16],
     out_evidence_rows: @mutable [|ir|::IntegerEvidence],
     counts: @mutable FoldCounts,
     dest_index: u64
-) -> u8 {
-    transition source_index >= source.evidence_indices.length || dest_index >= out_evidence_indices.length {
+) -> u8
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64 {
+    transition source_index >= src_evidence_indices.length || dest_index >= out_evidence_indices.length {
         true -> FOLD_INVALID,
         false -> {
-            let slot: u64 = source.evidence_indices[source_index] as u64;
+            let slot: u64 = src_evidence_indices[source_index] as u64;
             transition {
                 slot == 0u64 -> {
                     out_evidence_indices[dest_index] = 0u16;
                     FOLD_OK
                 },
-                slot > source.evidence_count || slot > source.evidence_rows.length -> FOLD_INVALID,
+                slot == 0u64 || slot > source.evidence_count || slot > src_evidence_rows.length -> FOLD_INVALID,
                 counts.evidence >= 65535u64 -> FOLD_INVALID,
                 counts.evidence >= out_evidence_rows.length -> FOLD_OVERFLOW,
                 _ -> {
                     let dest_slot: u64 = counts.evidence;
-                    out_evidence_rows[dest_slot] = source.evidence_rows[slot - 1u64];
-                    out_evidence_indices[dest_index] = (dest_slot + 1u64) as u16;
-                    counts.evidence = dest_slot + 1u64;
-                    FOLD_OK
+                    let src_row: u64 = slot - 1u64;
+                    transition src_row < src_evidence_rows.length {
+                        false -> FOLD_INVALID,
+                        true -> {
+                            out_evidence_rows[dest_slot] = src_evidence_rows[src_row];
+                            out_evidence_indices[dest_index] = (dest_slot + 1u64) as u16;
+                            counts.evidence = dest_slot + 1u64;
+                            FOLD_OK
+                        }
+                    }
                 }
             }
         }
@@ -297,6 +444,14 @@ machine copy_evidence_row(
 
 machine jump(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     out_bindings: @mutable [|ir|::ScalarBinding],
     counts: @mutable FoldCounts,
     rows: @[Member],
@@ -305,15 +460,35 @@ machine jump(
     initial: bool8,
     span: |ir|::CallArgumentSpan,
     base: u64
-) -> u8 {
+) -> u8
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64 {
     transition {
-        target >= rows.length || target >= source.functions.length -> FOLD_INVALID,
+        target >= rows.length || target >= src_functions.length -> FOLD_INVALID,
         _ -> {
-            let function: |ir|::AdmittedFunctionInput = source.functions[target];
+            let function: |ir|::AdmittedFunctionInput = src_functions[target];
             transition {
-                function.blocks_start >= source.blocks.length || (!initial && span.count != function.parameter_types.count) -> FOLD_INVALID,
+                function.blocks_start >= src_blocks.length || (!initial && span.count != function.parameter_types.count) -> FOLD_INVALID,
                 _ -> {
-                    let entry: u64 = label(source, function, function.entry_block_id, function.blocks_start);
+                    let entry: u64 = label(
+                        source,
+                        src_functions,
+                        src_blocks,
+                        src_operations,
+                        src_arguments,
+                        src_bindings,
+                        src_evidence_indices,
+                        src_evidence_rows,
+                        src_scalar_types,
+                        function,
+                        function.entry_block_id,
+                        function.blocks_start
+                    );
                     let start: u64 = counts.bindings;
                     block.terminator_kind = |ir|::ADMIT_TERM_JUMP;
                     block.terminator_value_id = 0u32;
@@ -335,6 +510,8 @@ machine jump(
                             transfer(
                                 @source.scalar_types,
                                 @source.arguments,
+                                src_scalar_types,
+                                src_arguments,
                                 out_bindings,
                                 counts,
                                 function,
@@ -353,6 +530,14 @@ machine jump(
 
 machine operations(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     out_operations: @mutable [|ir|::AdmittedOpInput],
     out_arguments: @mutable [u32],
     out_bindings: @mutable [|ir|::ScalarBinding],
@@ -366,18 +551,25 @@ machine operations(
     index: u64,
     end: u64
 ) -> u8
-    requires index <= source.operations.length
-    terminates by source.operations.length - index {
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64
+        && index <= src_operations.length
+    terminates by src_operations.length - index {
     let next: u64 = counts.operations;
     transition {
         index == end -> {
             let start: u64 = counts.arguments;
             let taken: u64 = counts.bindings;
-            let args_status: u8 = arguments(@source.arguments, out_arguments, counts, block.returned_fields, member.base as u64, 0u64);
+            let args_status: u8 = arguments(@source.arguments, src_arguments, out_arguments, counts, block.returned_fields, member.base as u64, 0u64);
             transition args_status != FOLD_OK {
                 true -> args_status,
                 false -> {
-                    let taken_status: u8 = bindings(@source.bindings, out_bindings, counts, block.scalar_edges.taken, member.base as u64, 0u64);
+                    let taken_status: u8 = bindings(@source.bindings, src_bindings, out_bindings, counts, block.scalar_edges.taken, member.base as u64, 0u64);
                     transition taken_status != FOLD_OK {
                         true -> taken_status,
                         false -> {
@@ -389,7 +581,15 @@ machine operations(
                                     block.returned_fields.start = start as u32;
                                     block.scalar_edges.taken.start = taken as u32;
                                     block.terminator_value_id = next_term as u32;
-                                    let other_status: u8 = bindings(@source.bindings, out_bindings, counts, block.scalar_edges.other, member.base as u64, 0u64);
+                                    let other_status: u8 = bindings(
+                                        @source.bindings,
+                                        src_bindings,
+                                        out_bindings,
+                                        counts,
+                                        block.scalar_edges.other,
+                                        member.base as u64,
+                                        0u64
+                                    );
                                     transition other_status != FOLD_OK {
                                         true -> other_status,
                                         false -> {
@@ -404,12 +604,25 @@ machine operations(
                 }
             }
         },
-        index >= source.operations.length -> FOLD_INVALID,
+        index >= src_operations.length -> FOLD_INVALID,
         next >= out_operations.length -> FOLD_OVERFLOW,
         _ -> {
-            mutable item: |ir|::AdmittedOpInput = source.operations[index];
+            mutable item: |ir|::AdmittedOpInput = src_operations[index];
             let target: u64 = match (member.group as u64) != 0u64 && item.operation_kind == |ir|::ADMIT_OP_CALL_MACHINE {
-                true -> lookup(source, item.call_target_id, 0u64),
+                true ->
+                    lookup(
+                        source,
+                        src_functions,
+                        src_blocks,
+                        src_operations,
+                        src_arguments,
+                        src_bindings,
+                        src_evidence_indices,
+                        src_evidence_rows,
+                        src_scalar_types,
+                        item.call_target_id,
+                        0u64
+                    ),
                 false -> rows.length
             };
             let start: u64 = counts.arguments;
@@ -419,12 +632,30 @@ machine operations(
                         true -> FOLD_INVALID,
                         false -> {
                             block.operations_len = block.operations_len -| 1u32;
-                            jump(source, out_bindings, counts, rows, target, block, false, item.arguments, member.base as u64)
+                            jump(
+                                source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
+                                out_bindings,
+                                counts,
+                                rows,
+                                target,
+                                block,
+                                false,
+                                item.arguments,
+                                member.base as u64
+                            )
                         }
                     }
                 },
                 _ -> {
-                    let args_status: u8 = arguments(@source.arguments, out_arguments, counts, item.arguments, member.base as u64, 0u64);
+                    let args_status: u8 = arguments(@source.arguments, src_arguments, out_arguments, counts, item.arguments, member.base as u64, 0u64);
                     transition args_status != FOLD_OK {
                         true -> args_status,
                         false -> {
@@ -439,12 +670,35 @@ machine operations(
                             item.psi_machine = owner;
                             out_operations[next] = item;
                             counts.operations = next + 1u64;
-                            let ev_status: u8 = copy_evidence_row(source, index, out_evidence_indices, out_evidence_rows, counts, next);
+                            let ev_status: u8 = copy_evidence_row(
+                                source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
+                                index,
+                                out_evidence_indices,
+                                out_evidence_rows,
+                                counts,
+                                next
+                            );
                             transition ev_status != FOLD_OK {
                                 true -> ev_status,
                                 false ->
                                     operations(
                                         source,
+                                        src_functions,
+                                        src_blocks,
+                                        src_operations,
+                                        src_arguments,
+                                        src_bindings,
+                                        src_evidence_indices,
+                                        src_evidence_rows,
+                                        src_scalar_types,
                                         out_operations,
                                         out_arguments,
                                         out_bindings,
@@ -468,30 +722,61 @@ machine operations(
 }
 
 machine
-    blocks (source: @|ir|::AdmittedNativeInputProgram, out_blocks: @mutable [|ir|::AdmittedBlockInput], out_operations: @mutable [|ir|::AdmittedOpInput], out_arguments: @mutable [u32], out_bindings: @mutable [|ir|::ScalarBinding], out_evidence_indices: @mutable [u16], out_evidence_rows: @mutable [|ir|::IntegerEvidence], counts: @mutable FoldCounts, rows: @[Member], member: Member, function: |ir|::AdmittedFunctionInput, index: u64)
+    blocks (source: @|ir|::AdmittedNativeInputProgram, src_functions: @[|ir|::AdmittedFunctionInput], src_blocks: @[|ir|::AdmittedBlockInput], src_operations: @[|ir|::AdmittedOpInput], src_arguments: @[u32], src_bindings: @[|ir|::ScalarBinding], src_evidence_indices: @[u16], src_evidence_rows: @[|ir|::IntegerEvidence], src_scalar_types: @[u8], out_blocks: @mutable [|ir|::AdmittedBlockInput], out_operations: @mutable [|ir|::AdmittedOpInput], out_arguments: @mutable [u32], out_bindings: @mutable [|ir|::ScalarBinding], out_evidence_indices: @mutable [u16], out_evidence_rows: @mutable [|ir|::IntegerEvidence], counts: @mutable FoldCounts, rows: @[Member], member: Member, function: |ir|::AdmittedFunctionInput, index: u64)
     -> u8
-    requires index <= source.
-    blocks.length
-    terminates by source.
-    blocks.length - index {
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64
+        && index <= src_blocks.length
+    terminates by src_blocks.length - index {
     let next: u64 = counts.blocks;
     transition {
         index == function.blocks_start +| function.blocks_len -> FOLD_OK,
-        index >= source.blocks.length || function.blocks_start >= source.blocks.length -> FOLD_INVALID,
+        index >= src_blocks.length || function.blocks_start >= src_blocks.length -> FOLD_INVALID,
         next >= out_blocks.length -> FOLD_OVERFLOW,
         _ -> {
-            mutable block: |ir|::AdmittedBlockInput = source.blocks[index];
+            mutable block: |ir|::AdmittedBlockInput = src_blocks[index];
             let start: u64 = block.operations_start as u64;
             let header: bool8 = (member.group as u64) != 0u64 && block.block_id == function.entry_block_id;
-            transition start > source.operations.length || counts.operations > 0xffffffffu64 || (header && block.scalar_param_count != 0u64) {
+            transition start > src_operations.length || counts.operations > 0xffffffffu64 || (header && block.scalar_param_count != 0u64) {
                 true -> FOLD_INVALID,
                 false -> {
                     block.operations_start = counts.operations as u32;
                     match (member.group as u64) != 0u64 {
                         true -> {
                             block.block_id = index +| 2u64;
-                            block.true_target_block = label(source, function, block.true_target_block, function.blocks_start);
-                            block.false_target_block = label(source, function, block.false_target_block, function.blocks_start);
+                            block.true_target_block = label(
+                                source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
+                                function,
+                                block.true_target_block,
+                                function.blocks_start
+                            );
+                            block.false_target_block = label(
+                                source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
+                                function,
+                                block.false_target_block,
+                                function.blocks_start
+                            );
                             block.scalar_param_count = match header {
                                 true -> function.parameter_types.count as u64,
                                 false -> block.scalar_param_count
@@ -502,6 +787,14 @@ machine
                     let end: u64 = start +| (block.operations_len as u64);
                     let op_status: u8 = operations(
                         source,
+                        src_functions,
+                        src_blocks,
+                        src_operations,
+                        src_arguments,
+                        src_bindings,
+                        src_evidence_indices,
+                        src_evidence_rows,
+                        src_scalar_types,
                         out_operations,
                         out_arguments,
                         out_bindings,
@@ -522,6 +815,14 @@ machine
                             counts.blocks = next + 1u64;
                             blocks (
                                 source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
                                 out_blocks,
                                 out_operations,
                                 out_arguments,
@@ -544,6 +845,14 @@ machine
 
 machine members(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     out_blocks: @mutable [|ir|::AdmittedBlockInput],
     out_operations: @mutable [|ir|::AdmittedOpInput],
     out_arguments: @mutable [u32],
@@ -555,20 +864,55 @@ machine members(
     group: u64,
     index: u64
 ) -> u8
-    requires index <= source.functions.length
-    terminates by source.functions.length - index {
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64
+        && index <= src_functions.length
+    terminates by src_functions.length - index {
     transition {
         index == source.function_count -> FOLD_OK,
-        index >= source.functions.length || index >= rows.length -> FOLD_INVALID,
+        index >= src_functions.length || index >= rows.length -> FOLD_INVALID,
         (rows[index].group as u64) != group ->
-            members(source, out_blocks, out_operations, out_arguments, out_bindings, out_evidence_indices, out_evidence_rows, counts, rows, group, index + 1u64),
+            members(
+                source,
+                src_functions,
+                src_blocks,
+                src_operations,
+                src_arguments,
+                src_bindings,
+                src_evidence_indices,
+                src_evidence_rows,
+                src_scalar_types,
+                out_blocks,
+                out_operations,
+                out_arguments,
+                out_bindings,
+                out_evidence_indices,
+                out_evidence_rows,
+                counts,
+                rows,
+                group,
+                index + 1u64
+            ),
         _ -> {
-            let function: |ir|::AdmittedFunctionInput = source.functions[index];
-            transition function.blocks_start >= source.blocks.length {
+            let function: |ir|::AdmittedFunctionInput = src_functions[index];
+            transition function.blocks_start >= src_blocks.length {
                 true -> FOLD_INVALID,
                 false -> {
                     let status: u8 = blocks (
                         source,
+                        src_functions,
+                        src_blocks,
+                        src_operations,
+                        src_arguments,
+                        src_bindings,
+                        src_evidence_indices,
+                        src_evidence_rows,
+                        src_scalar_types,
                         out_blocks,
                         out_operations,
                         out_arguments,
@@ -586,6 +930,14 @@ machine members(
                         false ->
                             members(
                                 source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
                                 out_blocks,
                                 out_operations,
                                 out_arguments,
@@ -606,6 +958,14 @@ machine members(
 
 machine functions(
     source: @|ir|::AdmittedNativeInputProgram,
+    src_functions: @[|ir|::AdmittedFunctionInput],
+    src_blocks: @[|ir|::AdmittedBlockInput],
+    src_operations: @[|ir|::AdmittedOpInput],
+    src_arguments: @[u32],
+    src_bindings: @[|ir|::ScalarBinding],
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[|ir|::IntegerEvidence],
+    src_scalar_types: @[u8],
     out_functions: @mutable [|ir|::AdmittedFunctionInput],
     out_blocks: @mutable [|ir|::AdmittedBlockInput],
     out_operations: @mutable [|ir|::AdmittedOpInput],
@@ -617,16 +977,31 @@ machine functions(
     rows: @mutable [Member],
     index: u64
 ) -> u8
-    requires index <= source.functions.length
-    terminates by source.functions.length - index {
+    requires src_functions.length <= 4294967295u64
+        && src_blocks.length <= 4294967295u64
+        && src_operations.length <= 4294967295u64
+        && src_arguments.length <= 4294967295u64
+        && src_bindings.length <= 4294967295u64
+        && src_evidence_indices.length <= 4294967295u64
+        && src_evidence_rows.length <= 4294967295u64
+        && index <= src_functions.length
+    terminates by src_functions.length - index {
     let next: u64 = counts.functions;
     let start: u64 = counts.blocks;
     transition {
         index == source.function_count -> FOLD_OK,
-        index >= source.functions.length || index >= rows.length -> FOLD_INVALID,
+        index >= src_functions.length || index >= rows.length -> FOLD_INVALID,
         !rows[index].incoming ->
             functions(
                 source,
+                src_functions,
+                src_blocks,
+                src_operations,
+                src_arguments,
+                src_bindings,
+                src_evidence_indices,
+                src_evidence_rows,
+                src_scalar_types,
                 out_functions,
                 out_blocks,
                 out_operations,
@@ -641,20 +1016,28 @@ machine functions(
         next >= out_functions.length || start >= out_blocks.length -> FOLD_OVERFLOW,
         counts.operations > 0xffffffffu64 -> FOLD_INVALID,
         _ -> {
-            mutable function: |ir|::AdmittedFunctionInput = source.functions[index];
+            mutable function: |ir|::AdmittedFunctionInput = src_functions[index];
             let group: u64 = rows[index].group as u64;
             mutable stub: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput {
                 block_id: 1u64,
                 operations_start: counts.operations as u32,
                 ..
             };
-            transition function.blocks_start >= source.blocks.length {
+            transition function.blocks_start >= src_blocks.length {
                 true -> FOLD_INVALID,
                 false -> {
                     let pre_status: u8 = match group == 0u64 {
                         true ->
                             blocks (
                                 source,
+                                src_functions,
+                                src_blocks,
+                                src_operations,
+                                src_arguments,
+                                src_bindings,
+                                src_evidence_indices,
+                                src_evidence_rows,
+                                src_scalar_types,
                                 out_blocks,
                                 out_operations,
                                 out_arguments,
@@ -671,7 +1054,26 @@ machine functions(
                             let lay_status: u8 = layout(rows, source.function_count, group, 0u64, function.parameter_types.count as u64);
                             match lay_status != FOLD_OK {
                                 true -> lay_status,
-                                false -> jump(source, out_bindings, counts, rows, index, @mutable stub, true, |ir|::CallArgumentSpan { .. }, 0u64)
+                                false ->
+                                    jump(
+                                        source,
+                                        src_functions,
+                                        src_blocks,
+                                        src_operations,
+                                        src_arguments,
+                                        src_bindings,
+                                        src_evidence_indices,
+                                        src_evidence_rows,
+                                        src_scalar_types,
+                                        out_bindings,
+                                        counts,
+                                        rows,
+                                        index,
+                                        @mutable stub,
+                                        true,
+                                        |ir|::CallArgumentSpan { .. },
+                                        0u64
+                                    )
                             }
                         }
                     };
@@ -690,6 +1092,14 @@ machine functions(
                                 true ->
                                     members(
                                         source,
+                                        src_functions,
+                                        src_blocks,
+                                        src_operations,
+                                        src_arguments,
+                                        src_bindings,
+                                        src_evidence_indices,
+                                        src_evidence_rows,
+                                        src_scalar_types,
                                         out_blocks,
                                         out_operations,
                                         out_arguments,
@@ -712,6 +1122,14 @@ machine functions(
                                     counts.functions = next + 1u64;
                                     functions(
                                         source,
+                                        src_functions,
+                                        src_blocks,
+                                        src_operations,
+                                        src_arguments,
+                                        src_bindings,
+                                        src_evidence_indices,
+                                        src_evidence_rows,
+                                        src_scalar_types,
                                         out_functions,
                                         out_blocks,
                                         out_operations,
@@ -852,8 +1270,16 @@ machine copy_evidence_prefix(
     }
 }
 
-machine fold_into(
+public machine fold_into(
     input: @mutable |ir|::AdmittedNativeInputProgram,
+    in_functions: @mutable [|ir|::AdmittedFunctionInput],
+    in_blocks: @mutable [|ir|::AdmittedBlockInput],
+    in_operations: @mutable [|ir|::AdmittedOpInput],
+    in_arguments: @mutable [u32],
+    in_bindings: @mutable [|ir|::ScalarBinding],
+    in_evidence_indices: @mutable [u16],
+    in_evidence_rows: @mutable [|ir|::IntegerEvidence],
+    in_scalar_types: @[u8],
     rows: @mutable [Member],
     out_functions: @mutable [|ir|::AdmittedFunctionInput],
     out_blocks: @mutable [|ir|::AdmittedBlockInput],
@@ -864,87 +1290,78 @@ machine fold_into(
     out_evidence_rows: @mutable [|ir|::IntegerEvidence]
 ) -> u8 {
     mutable counts: FoldCounts;
-    let disc_status: u8 = discover(input, rows, 0u64, 0u64);
-    transition disc_status != FOLD_OK {
-        true -> disc_status,
+    transition in_functions.length > |ir|::MAX_ABSTRACT_FUNCTIONS || in_operations.length > |ir|::MAX_ABSTRACT_OPERATIONS || in_blocks.length > 4294967295u64
+            || in_arguments.length > 4294967295u64 || in_bindings.length > 4294967295u64 || in_evidence_indices.length > 4294967295u64 || in_evidence_rows.length > 4294967295u64 {
+        true -> FOLD_INVALID,
         false -> {
-            let fn_status: u8 = functions(
+            let disc_status: u8 = discover(
                 input,
-                out_functions,
-                out_blocks,
-                out_operations,
-                out_arguments,
-                out_bindings,
-                out_evidence_indices,
-                out_evidence_rows,
-                @mutable counts,
+                @in_functions[..],
+                @in_blocks[..],
+                @in_operations[..],
+                @in_arguments[..],
+                @in_bindings[..],
+                @in_evidence_indices[..],
+                @in_evidence_rows[..],
+                in_scalar_types,
                 rows,
+                0u64,
                 0u64
             );
-            transition fn_status != FOLD_OK {
-                true -> fn_status,
+            transition disc_status != FOLD_OK {
+                true -> disc_status,
                 false -> {
-                    transition counts.functions > out_functions.length || counts.functions > input.functions.length || counts.blocks > out_blocks.length
-                            || counts.blocks > input.blocks.length || counts.operations > out_operations.length || counts.operations > input.operations.length
-                            || counts.operations > out_evidence_indices.length || counts.operations > input.evidence_indices.length || counts.evidence > out_evidence_rows.length
-                            || counts.evidence > input.evidence_rows.length || counts.arguments > out_arguments.length || counts.arguments > input.arguments.values.length
-                            || counts.bindings > out_bindings.length || counts.bindings > input.bindings.rows.length {
-                        true -> FOLD_INVALID,
+                    let fn_status: u8 = functions(
+                        input,
+                        @in_functions[..],
+                        @in_blocks[..],
+                        @in_operations[..],
+                        @in_arguments[..],
+                        @in_bindings[..],
+                        @in_evidence_indices[..],
+                        @in_evidence_rows[..],
+                        in_scalar_types,
+                        out_functions,
+                        out_blocks,
+                        out_operations,
+                        out_arguments,
+                        out_bindings,
+                        out_evidence_indices,
+                        out_evidence_rows,
+                        @mutable counts,
+                        rows,
+                        0u64
+                    );
+                    transition fn_status != FOLD_OK {
+                        true -> fn_status,
                         false -> {
-                            copy_functions_prefix(out_functions, @mutable input.functions[..], 0u64, counts.functions);
-                            copy_blocks_prefix(out_blocks, @mutable input.blocks[..], 0u64, counts.blocks);
-                            copy_operations_prefix(out_operations, @mutable input.operations[..], 0u64, counts.operations);
-                            copy_u16_prefix(out_evidence_indices, @mutable input.evidence_indices[..], 0u64, counts.operations);
-                            copy_evidence_prefix(out_evidence_rows, @mutable input.evidence_rows[..], 0u64, counts.evidence);
-                            copy_u32_prefix(out_arguments, @mutable input.arguments.values[..], 0u64, counts.arguments);
-                            copy_bindings_prefix(out_bindings, @mutable input.bindings.rows[..], 0u64, counts.bindings);
-                            input.function_count = counts.functions;
-                            input.block_count = counts.blocks;
-                            input.operation_count = counts.operations;
-                            input.evidence_count = counts.evidence;
-                            input.arguments.count = counts.arguments;
-                            input.bindings.count = counts.bindings;
-                            FOLD_OK
+                            transition counts.functions > out_functions.length || counts.functions > in_functions.length || counts.blocks > out_blocks.length
+                                    || counts.blocks > in_blocks.length || counts.operations > out_operations.length || counts.operations > in_operations.length
+                                    || counts.operations > out_evidence_indices.length || counts.operations > in_evidence_indices.length || counts.evidence > out_evidence_rows.length
+                                    || counts.evidence > in_evidence_rows.length || counts.arguments > out_arguments.length || counts.arguments > in_arguments.length
+                                    || counts.bindings > out_bindings.length || counts.bindings > in_bindings.length {
+                                true -> FOLD_INVALID,
+                                false -> {
+                                    copy_functions_prefix(out_functions, in_functions, 0u64, counts.functions);
+                                    copy_blocks_prefix(out_blocks, in_blocks, 0u64, counts.blocks);
+                                    copy_operations_prefix(out_operations, in_operations, 0u64, counts.operations);
+                                    copy_u16_prefix(out_evidence_indices, in_evidence_indices, 0u64, counts.operations);
+                                    copy_evidence_prefix(out_evidence_rows, in_evidence_rows, 0u64, counts.evidence);
+                                    copy_u32_prefix(out_arguments, in_arguments, 0u64, counts.arguments);
+                                    copy_bindings_prefix(out_bindings, in_bindings, 0u64, counts.bindings);
+                                    input.function_count = counts.functions;
+                                    input.block_count = counts.blocks;
+                                    input.operation_count = counts.operations;
+                                    input.evidence_count = counts.evidence;
+                                    input.arguments.count = counts.arguments;
+                                    input.bindings.count = counts.bindings;
+                                    FOLD_OK
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
-}
-
-public machine fold_small(
-    input: @mutable |ir|::AdmittedNativeInputProgram,
-    rows: @mutable [Member]
-) -> u8 {
-    mutable output: SmallTailOutput;
-    fold_into(
-        input,
-        rows,
-        @mutable output.functions[..],
-        @mutable output.blocks[..],
-        @mutable output.operations[..],
-        @mutable output.arguments[..],
-        @mutable output.bindings[..],
-        @mutable output.evidence_indices[..],
-        @mutable output.evidence_rows[..]
-    )
-}
-
-public machine fold(
-    input: @mutable |ir|::AdmittedNativeInputProgram,
-    plan: @mutable Plan
-) -> bool8 {
-    mutable output: |ir|::AdmittedNativeInputProgram;
-    fold_into(
-        input,
-        @mutable plan.rows[..],
-        @mutable output.functions[..],
-        @mutable output.blocks[..],
-        @mutable output.operations[..],
-        @mutable output.arguments.values[..],
-        @mutable output.bindings.rows[..],
-        @mutable output.evidence_indices[..],
-        @mutable output.evidence_rows[..]
-    ) == FOLD_OK
 }

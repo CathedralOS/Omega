@@ -64,13 +64,6 @@ public machine tp_err(
     }
 }
 
-public data TargetProviderScratch {
-    comp_scratch: |comp|::CompositionScratch;
-    expected_roster: [|sel|::ProviderInstallationSelection; 128];
-    sorted_supplied: [|sel|::ProviderInstallationSelection; 128];
-    folded_preimages: [|si|::Digest32; 64];
-}
-
 machine check_plans_target_loop(
     plans: @[|si|::ProviderPlanSpec],
     target_id: u64,

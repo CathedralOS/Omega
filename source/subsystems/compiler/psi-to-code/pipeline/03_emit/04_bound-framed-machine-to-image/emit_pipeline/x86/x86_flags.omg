@@ -95,24 +95,45 @@ machine first_event(
 
 public machine dead_after(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
     first: u64,
     count: u64,
     slot: u64
-) -> bool8 {
-    first <= program.blocks.length && count <= program.blocks.length - first && walk(program, @program.blocks[first..first + count], first, slot, count)
+) -> bool8
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
+    first <= bf_blocks.length && count <= bf_blocks.length - first && walk(
+        program,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        @bf_blocks[first..first + count],
+        first,
+        slot,
+        count
+    )
 
     machine walk(
         program: @|bound|::BoundFramedMachineProgram,
+        bf_blocks: @[|bound|::BoundBlockEntry],
+        bf_instructions: @[|bound|::BoundInstructionEntry],
+        bf_terminators: @[|bound|::BoundTerminatorEntry],
         blocks: @[|bound|::BoundBlockEntry],
         first: u64,
         slot: u64,
         remaining: u64
     ) -> bool8
+        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
         terminates by remaining {
         transition {
-            remaining == 0 || slot >= program.terminators.length -> false,
+            remaining == 0 || slot >= bf_terminators.length -> false,
             _ -> {
-                let term: @|bound|::BoundTerminatorEntry = @program.terminators[slot];
+                let term: @|bound|::BoundTerminatorEntry = @bf_terminators[slot];
                 transition {
                     term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                     term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
@@ -126,11 +147,12 @@ public machine dead_after(
                                 let len: u64 = block.instructions_len;
                                 transition {
                                     start > program.instruction_count || len > program.instruction_count - start -> false,
-                                    start > program.instructions.length || len > program.instructions.length - start -> false,
+                                    start > bf_instructions.length || len > bf_instructions.length - start -> false,
                                     _ -> {
-                                        let effect: u8 = first_event(@program.instructions[start..start + len], 0);
+                                        let effect: u8 = first_event(@bf_instructions[start..start + len], 0);
                                         transition {
-                                            effect == |flags|::FLAG_EVENT_NONE -> walk(program, blocks, first, first +| target, remaining - 1),
+                                            effect == |flags|::FLAG_EVENT_NONE ->
+                                                walk(program, bf_blocks, bf_instructions, bf_terminators, blocks, first, first +| target, remaining - 1),
                                             _ -> effect == |flags|::FLAG_EVENT_WRITE
                                         }
                                     }
@@ -146,27 +168,36 @@ public machine dead_after(
 
 public machine dead_after_cached(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
     first: u64,
     count: u64,
     slot: u64,
     cache: @mutable [u8]
 ) -> bool8
-    requires cache.length == count {
-    transition first <= program.blocks.length && count <= program.blocks.length - first {
+    requires cache.length == count
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
+    transition first <= bf_blocks.length && count <= bf_blocks.length - first {
         false -> false,
         true -> {
-            let dead: bool8 = walk_cached(program, @program.blocks[first..first + count], first, slot, count, cache);
+            let dead: bool8 = walk_cached(program, bf_blocks, bf_instructions, bf_terminators, @bf_blocks[first..first + count], first, slot, count, cache);
             let code: u8 = match dead {
                 true -> 2u8,
                 false -> 1u8
             };
-            fill_cached(program, @program.blocks[first..first + count], first, slot, count, code, cache);
+            fill_cached(program, bf_blocks, bf_instructions, bf_terminators, @bf_blocks[first..first + count], first, slot, count, code, cache);
             dead
         }
     }
 
     machine walk_cached(
         program: @|bound|::BoundFramedMachineProgram,
+        bf_blocks: @[|bound|::BoundBlockEntry],
+        bf_instructions: @[|bound|::BoundInstructionEntry],
+        bf_terminators: @[|bound|::BoundTerminatorEntry],
         blocks: @[|bound|::BoundBlockEntry],
         first: u64,
         slot: u64,
@@ -175,9 +206,12 @@ public machine dead_after_cached(
     ) -> bool8
         requires cache.length ==
         blocks.length
+        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
         terminates by remaining {
         transition {
-            remaining == 0 || slot < first || slot - first >= blocks.length || slot >= program.terminators.length -> false,
+            remaining == 0 || slot < first || slot - first >= blocks.length || slot >= bf_terminators.length -> false,
             _ -> {
                 let local_slot: u64 = slot - first;
                 let cached: u8 = cache[local_slot];
@@ -186,7 +220,7 @@ public machine dead_after_cached(
                     cached == 2u8 -> true,
                     _ -> {
                         cache[local_slot] = 3u8;
-                        let term: @|bound|::BoundTerminatorEntry = @program.terminators[slot];
+                        let term: @|bound|::BoundTerminatorEntry = @bf_terminators[slot];
                         transition {
                             term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                             term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
@@ -200,12 +234,22 @@ public machine dead_after_cached(
                                         let len: u64 = block.instructions_len;
                                         transition {
                                             start > program.instruction_count || len > program.instruction_count - start -> false,
-                                            start > program.instructions.length || len > program.instructions.length - start -> false,
+                                            start > bf_instructions.length || len > bf_instructions.length - start -> false,
                                             _ -> {
-                                                let effect: u8 = first_event(@program.instructions[start..start + len], 0);
+                                                let effect: u8 = first_event(@bf_instructions[start..start + len], 0);
                                                 transition {
                                                     effect == |flags|::FLAG_EVENT_NONE ->
-                                                        walk_cached(program, blocks, first, first +| target, remaining - 1, cache),
+                                                        walk_cached(
+                                                            program,
+                                                            bf_blocks,
+                                                            bf_instructions,
+                                                            bf_terminators,
+                                                            blocks,
+                                                            first,
+                                                            first +| target,
+                                                            remaining - 1,
+                                                            cache
+                                                        ),
                                                     _ -> effect == |flags|::FLAG_EVENT_WRITE
                                                 }
                                             }
@@ -222,6 +266,9 @@ public machine dead_after_cached(
 
     machine fill_cached(
         program: @|bound|::BoundFramedMachineProgram,
+        bf_blocks: @[|bound|::BoundBlockEntry],
+        bf_instructions: @[|bound|::BoundInstructionEntry],
+        bf_terminators: @[|bound|::BoundTerminatorEntry],
         blocks: @[|bound|::BoundBlockEntry],
         first: u64,
         slot: u64,
@@ -231,23 +278,38 @@ public machine dead_after_cached(
     )
         requires cache.length ==
         blocks.length
+        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
         terminates by remaining {
         transition {
-            remaining == 0 || slot < first || slot - first >= blocks.length || slot >= program.terminators.length -> {},
+            remaining == 0 || slot < first || slot - first >= blocks.length || slot >= bf_terminators.length -> {},
             _ -> {
                 let local_slot: u64 = slot - first;
                 transition cache[local_slot] == 3u8 {
                     false -> {},
                     true -> {
                         cache[local_slot] = code;
-                        let term: @|bound|::BoundTerminatorEntry = @program.terminators[slot];
+                        let term: @|bound|::BoundTerminatorEntry = @bf_terminators[slot];
                         transition term.terminator_kind == |machine_forms|::TERM_JUMP {
                             false -> {},
                             true -> {
                                 let target: u64 = find_block_slot(blocks, term.taken_target_block);
                                 transition target < blocks.length {
                                     false -> {},
-                                    true -> fill_cached(program, blocks, first, first +| target, remaining - 1, code, cache)
+                                    true ->
+                                        fill_cached(
+                                            program,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            blocks,
+                                            first,
+                                            first +| target,
+                                            remaining - 1,
+                                            code,
+                                            cache
+                                        )
                                 }
                             }
                         }

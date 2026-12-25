@@ -330,9 +330,11 @@ public machine wasm_core_module_plan_exports(
     entry: u32,
     helper: u32,
     name: @[u8],
-    state: @mutable |wemit|::WasmWorkspace
-) -> u64 {
-    |coremod|::plan_exports(mode, entry, helper, name, state)
+    state: @mutable |wemit|::WasmWorkspace,
+    name_pool: @mutable [u8]
+) -> u64
+    requires name_pool.length == 256u64 {
+    |coremod|::plan_exports(mode, entry, helper, name, state, name_pool)
 }
 
 public machine wasm_integer_arithmetic_accepts(

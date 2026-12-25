@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_image}/relocations.omg as image_reloc;
 use linked_executable.omg as linker;
 use dynamic/version_requirements.omg as requirements;
@@ -27,6 +28,7 @@ public data ElfTestBufs {
 public data ElfTestFn = machine(bufs: @mutable ElfTestBufs) crashes? Trap;
 
 public machine with_elf_bufs<const Test: ElfTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: ElfTestBufs;
     Test(@mutable bufs);
@@ -55,6 +57,7 @@ public machine test_static_elf_sections_and_emission(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let empty: [u8; 0] = [];
     // AArch64 RET followed by the Linux entry stub. BL -4 calls offset zero.
@@ -205,6 +208,7 @@ public machine test_dynamic_hashes_and_table_encoding(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let empty_s: [u8; 0] = [];
     require_ok(|dt|::elf_hash(@empty_s[..]) == 0u32);
@@ -310,6 +314,7 @@ public machine test_dynamic_layout_envelopes_and_fragments(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let _touch: u8 = bufs.table_buf[0u64];
     // AArch64 ADRP exact 4 KiB page boundaries: [-2^20, +2^20 - 1] pages.
@@ -406,6 +411,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let interp: [u8; 28] = "/lib64/ld-linux-x86-64.so.2\0";
     let dynstr: [u8; 16] = "\0libc.so.6\0exit\0";
@@ -569,6 +575,7 @@ public machine test_dynamic_relocation_and_shared_component_elf(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Validate x86-64 CALL rel32 and AArch64 BL placeholders + general .data slot.
     let x64_text: [u8; 6] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8];
@@ -658,6 +665,7 @@ public machine test_canonical_referenced_imports_and_custody(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Direct "$ORIGIN/" component path formatting.
     let comp_file: [u8; 10] = "libcomp.so";
@@ -909,6 +917,7 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Foreign soname and component export custody validation.
     require_ok(|sc|::validate_foreign_soname("libplugin.so") == |sc|::SHARED_OK);
@@ -1082,6 +1091,7 @@ public machine test_dynamic_relocation_linkage_operands_and_got_init(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Direct call-site and general `.rela.dyn` overlap rejection.
     let good_sites: [|dr|::DirectCallSiteSpan; 2] = [
@@ -1198,6 +1208,7 @@ public machine test_unbounded_slice_dynamic_hashes(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Build 48 distinct dynamic symbol names ("sym_00".."sym_47"), exceeding the old 32-symbol cap.
     mutable pool: [u8; 384];
@@ -1322,6 +1333,7 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Zero-bucket SysV hash and zero-bucket/zero-bloom GNU hash fail closed on encode.
     let zero_u32s: [u32; 1] = [0u32];
@@ -1425,6 +1437,7 @@ public machine version_requirements_group_interleaved_imports(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Canonical .dynstr for the same four imports as the Rust image test.
     let strings: @[u8] = "\0GLIBC_2.2.5\0GLIBC_2.34\0LIBFFI_BASE_8.0\0dlopen\0dlsym\0ffi_call\0libc.so.6\0libffi.so.8\0strlen\0";
@@ -1571,6 +1584,7 @@ public machine test_linked_elf_exit(
     bufs: @mutable ElfTestBufs
 )
     satisfies LinkedElfTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let text: [u8; 12] = [191, 37, 0, 0, 0, 232, 0, 0, 0, 0, 15, 11];
     let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0libc.so.6\0";
@@ -1697,6 +1711,7 @@ public machine test_linked_elf_shared_provider(
     bufs: @mutable ElfTestBufs
 )
     satisfies LinkedElfTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let getpid: |imp|::RelocationRow = |imp|::RelocationRow {
         symbol_handle: |imp|::SymbolHandle { slot: 2, generation: 1 },
@@ -1715,7 +1730,9 @@ public machine test_linked_elf_shared_provider(
     require_ok(image.status == |de|::DYN_EMIT_OK);
     require_ok(bufs.linker.plan.sections[6].info == 1 && bufs.linker.plan.sections[6].byte_size == 32);
     require_ok(bufs.linker.plan.sections[10].byte_size == 48 && bufs.linker.plan.sections[12].byte_size == 304);
-    require_ok(bufs.linker.versions[1] == 2 && bufs.linker.versions[2] == 2);
+    let vs_off: u64 = bufs.linker.plan.sections[5].file_offset;
+    require_ok(vs_off <= bufs.file_buf.length - 6u64 && bufs.file_buf[vs_off + 2u64] == 2u8 && bufs.file_buf[vs_off + 3u64] == 0u8 && bufs.file_buf[vs_off + 4u64] == 2u8
+        && bufs.file_buf[vs_off + 5u64] == 0u8);
     require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
 
     // Both orders force the heap to promote a child. The same text and
@@ -1816,6 +1833,7 @@ public machine test_dynamic_entry_symbol_and_call_site_envelopes(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Entry symbol validation: positive twin + 5 negative twins mirroring dynamic_layout.rs.
     let good_entry: |imp|::SymbolRecord = |imp|::SymbolRecord {
@@ -1952,6 +1970,7 @@ public machine test_wired_all_image_elf_entrypoints(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. dynamic_executable.omg (fail-closed on invalid plan)
     bufs.dyn_plan.ok = false;
@@ -2275,6 +2294,7 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable dynstr: [u8; 97];
     dynstr[0u64] = 0u8;

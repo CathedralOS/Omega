@@ -1,16 +1,22 @@
 // Focused unit test for Alpha placement architecture parity in `aegraph/bridge/schedule/placement.omg`.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/placement.rs`.
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use schedule/placement.omg as pl;
 
 public data PlacementAlphaBufs {
-    ws: |pl|::PlacementWorkspace;
+    result_order: [u32; 128];
+    input_has_home: [bool8; 128];
+    input_homes: [u32; 128];
+    deferred: [bool8; 128];
+    replacements: [|pl|::PlacementReplacement; 128];
 }
 
-public data PlacementAlphaFn = machine(bufs: @mutable PlacementAlphaBufs) crashes? Trap;
+public data PlacementAlphaFn = machine(bufs: @mutable PlacementAlphaBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_placement_alpha_bufs<const Test: PlacementAlphaFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: PlacementAlphaBufs;
     Test(@mutable bufs);
@@ -20,6 +26,7 @@ public trait PlacementAlphaTests {
     machine run(
         bufs: @mutable PlacementAlphaBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -39,6 +46,7 @@ public machine test_placement_alpha_cost_and_scheduling(
     bufs: @mutable PlacementAlphaBufs
 )
     satisfies PlacementAlphaTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Alpha plan_cost minimizes saves (bytes == copies), matching Rust Architecture::Alpha.
     mutable sample_plan: |pl|::PlacementPlan;
@@ -136,9 +144,13 @@ public machine test_placement_alpha_cost_and_scheduling(
         @order[..],
         |pl|::PLACEMENT_ARCH_ALPHA,
         @inputs[..],
-        @mutable bufs.ws
+        @mutable bufs.result_order[..],
+        @mutable bufs.input_has_home[..],
+        @mutable bufs.input_homes[..],
+        @mutable bufs.deferred[..],
+        @mutable bufs.replacements[..]
     );
     require_true(res.ok && res.order_len == 3u64);
-    require_true(bufs.ws.result_order[0u64] == 1u32 && bufs.ws.result_order[1u64] == 0u32 && bufs.ws.result_order[2u64] == 2u32);
-    require_true(!bufs.ws.deferred[0u64] && bufs.ws.deferred[1u64] && !bufs.ws.deferred[2u64]);
+    require_true(bufs.result_order[0u64] == 1u32 && bufs.result_order[1u64] == 0u32 && bufs.result_order[2u64] == 2u32);
+    require_true(!bufs.deferred[0u64] && bufs.deferred[1u64] && !bufs.deferred[2u64]);
 }

@@ -1523,6 +1523,7 @@ machine calculate(
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     trapping: @|bound|::BoundTrappingTable,
+    bf_trapping: @[|bound|::TrappingInteger],
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     let code: u8 = op.opcode;
@@ -1582,7 +1583,7 @@ machine calculate(
                         }
                     },
                 _ -> {
-                    let trap_info: |bound|::TrappingInteger = |bound|::trapping_of(trapping, op);
+                    let trap_info: |bound|::TrappingInteger = |bound|::trapping_of(trapping, bf_trapping, op);
                     let trap_unary: bool8 = code == |machine_forms|::OP_TRAPPING_INTEGER && (trap_info.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
                         || trap_info.form.operation == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED);
                     let shift_imm: bool8 = code == |machine_forms|::OP_SHL_RI || code == |machine_forms|::OP_SHR_U_RI || code == |machine_forms|::OP_SHR_S_RI
@@ -2196,6 +2197,7 @@ public machine emit(
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     trapping: @|bound|::BoundTrappingTable,
+    bf_trapping: @[|bound|::TrappingInteger],
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     transition {
@@ -2242,7 +2244,7 @@ public machine emit(
                 _ -> {
                     let saved_tracking: bool8 = t.const_tracking;
                     t.const_tracking = false;
-                    let ok: bool8 = calculate(t, out, func, trapping, op) && |frame|::write_home(
+                    let ok: bool8 = calculate(t, out, func, trapping, bf_trapping, op) && |frame|::write_home(
                         t,
                         out,
                         func,

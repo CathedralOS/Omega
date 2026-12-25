@@ -5,32 +5,30 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 
-public data ValueTypeTable {
-    rows: [|body|::ScalarType; |ir|::MAX_ABSTRACT_VREGS];
-}
+public const MAX_VALUE_TYPE_ROWS: u64 = |ir|::MAX_ABSTRACT_VREGS;
 
 public machine get(
-    types: @ValueTypeTable,
+    types: @[|body|::ScalarType],
     id: u64
 ) -> |body|::ScalarType {
-    match id != 0 && id < types.rows.length {
-        true -> types.rows[id],
+    match id != 0 && id < types.length {
+        true -> types[id],
         false -> |body|::unknown_type()
     }
 }
 
 machine insert(
-    types: @mutable ValueTypeTable,
+    types: @mutable [|body|::ScalarType],
     value: |body|::ScalarValue
 ) -> bool8 {
     let id: u64 = value.id;
-    transition id < types.rows.length {
+    transition id < types.length {
         false -> false,
         true -> {
-            transition id == 0 || types.rows[id].tag != 0 {
+            transition id == 0 || types[id].tag != 0 {
                 true -> false,
                 false -> {
-                    types.rows[id] = value.scalar_type;
+                    types[id] = value.scalar_type;
                     true
                 }
             }
@@ -39,7 +37,7 @@ machine insert(
 }
 
 machine parameters(
-    types: @mutable ValueTypeTable,
+    types: @mutable [|body|::ScalarType],
     values: @[|body|::ScalarValue],
     i: u64,
     remaining: u64
@@ -54,7 +52,7 @@ machine parameters(
 }
 
 machine block_parameters(
-    types: @mutable ValueTypeTable,
+    types: @mutable [|body|::ScalarType],
     block_rows: @[|body|::ScalarBlock],
     params: @[|body|::ScalarValue],
     i: u64
@@ -75,7 +73,7 @@ machine block_parameters(
 }
 
 machine results(
-    types: @mutable ValueTypeTable,
+    types: @mutable [|body|::ScalarType],
     record_results: @|body|::RecordResultPool,
     fields: @[|body|::ScalarType],
     ops: @[|body|::ScalarOperation],
@@ -90,7 +88,7 @@ machine results(
     }
 
     machine define_result(
-        types: @mutable ValueTypeTable,
+        types: @mutable [|body|::ScalarType],
         record_results: @|body|::RecordResultPool,
         fields: @[|body|::ScalarType],
         op: |body|::ScalarOperation
@@ -109,7 +107,7 @@ machine results(
 // Parameters and call results use the same declaration order. The
 // first dense register is independent of a record's field table offset.
 machine record_fields(
-    types: @mutable ValueTypeTable,
+    types: @mutable [|body|::ScalarType],
     fields: @[|body|::ScalarType],
     base: u64,
     i: u64
@@ -118,7 +116,7 @@ machine record_fields(
     terminates by fields.length - i {
     transition {
         i == fields.length -> true,
-        base == 0 || base >= types.rows.length -> false,
+        base == 0 || base >= types.length -> false,
         !insert(types, |body|::ScalarValue { id: base, scalar_type: fields[i] }) -> false,
         _ -> record_fields(types, fields, base + 1, i + 1)
     }
@@ -141,7 +139,7 @@ machine clear_prefix(
 }
 
 public machine reset_and_index(
-    types: @mutable ValueTypeTable,
+    types: @mutable [|body|::ScalarType],
     record_results: @|body|::RecordResultPool,
     prev_limit: u64,
     fields: @[|body|::ScalarType],
@@ -151,17 +149,17 @@ public machine reset_and_index(
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
 ) -> bool8 {
-    let clamped: u64 = match prev_limit <= types.rows.length {
+    let clamped: u64 = match prev_limit <= types.length {
         true -> prev_limit,
-        false -> types.rows.length
+        false -> types.length
     };
-    clear_prefix(@mutable types.rows[..], 0u64, clamped);
+    clear_prefix(types, 0u64, clamped);
     record_fields(types, incoming, 1, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0)
         && results(types, record_results, fields, ops, 0)
 }
 
 public machine index(
-    types: @mutable ValueTypeTable,
+    types: @mutable [|body|::ScalarType],
     record_results: @|body|::RecordResultPool,
     fields: @[|body|::ScalarType],
     incoming: @[|body|::ScalarType],
@@ -170,5 +168,5 @@ public machine index(
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
 ) -> bool8 {
-    reset_and_index(types, record_results, types.rows.length, fields, incoming, params, block_rows, block_params, ops)
+    reset_and_index(types, record_results, types.length, fields, incoming, params, block_rows, block_params, ops)
 }

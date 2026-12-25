@@ -1,3 +1,4 @@
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
 use {admit_calling_policy_plans}/plans/calling_policies.omg as s0_cpp;
@@ -769,6 +770,22 @@ public machine test_wired_all_stage00_admit_subpackages()
 }
 
 public data Stage00PipelineTestBufs {
+    ad_types: [u8; 65536];
+    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ab_functions: [|abstract_ir|::AbstractFunctionEntry; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
+    ab_blocks: [|abstract_ir|::AbstractBlockEntry; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
+    ab_terminators: [|abstract_ir|::AbstractTerminatorEntry; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
+    ab_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ab_arguments: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ab_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ab_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ab_types: [u8; 65536];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     abstract_program: |abstract_ir|::AbstractOperationProgram;
 }
@@ -790,8 +807,24 @@ public trait AdmitPipelineBridgeTests {
 
 machine seed_stage00_pipeline_input(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     target_arch: u8
-) {
+)
+    requires ad_types.length == 65536
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -839,7 +872,7 @@ machine seed_stage00_pipeline_input(
     input.function_count = 1u64;
     input.block_count = 1u64;
     input.operation_count = 2u64;
-    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+    ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
@@ -851,8 +884,8 @@ machine seed_stage00_pipeline_input(
         ..
     };
     input.scalar_types.count = 1u64;
-    input.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+    ad_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 1u64,
         structural_param_count: 0u64,
@@ -867,7 +900,7 @@ machine seed_stage00_pipeline_input(
         edge_structural_arg_count: 0u32,
         ..
     };
-    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+    ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -876,7 +909,7 @@ machine seed_stage00_pipeline_input(
         immediate_magnitude: 8u64,
         ..
     };
-    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+    ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_ADD,
         psi_operation: 2,
         result_value_id: 2u64,
@@ -896,8 +929,38 @@ public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
     satisfies AdmitPipelineBridgeTests::run
     crashes? Trap {
     // 1. Positive end-to-end Stage 00 admission through the parent facade.
-    seed_stage00_pipeline_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    let ok_status: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    seed_stage00_pipeline_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    let ok_status: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    );
     require_ok(ok_status == |abstract_ir|::ADMIT_OK);
     require_ok(bufs.abstract_program.admitted);
     require_ok(bufs.abstract_program.function_count == 1u64);
@@ -906,21 +969,100 @@ public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
 
     // 2. Negative twin: missing entry machine fails closed.
     bufs.input_program.entry_machine_id = 0u64;
-    let missing_entry: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    let missing_entry: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    );
     require_ok(missing_entry == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
     require_ok(!bufs.abstract_program.admitted);
 
     // 3. Negative twin: unsupported target architecture fails closed.
-    seed_stage00_pipeline_input(@mutable bufs.input_program, 250u8);
-    let bad_arch: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    seed_stage00_pipeline_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        250u8
+    );
+    let bad_arch: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    );
     require_ok(bad_arch == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
     require_ok(!bufs.abstract_program.admitted);
 
     // 4. Negative twin: duplicate function machine ID fails closed.
-    seed_stage00_pipeline_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_stage00_pipeline_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.input_program.function_count = 2u64;
-    bufs.input_program.functions[1u64] = bufs.input_program.functions[0u64];
-    let dup_fn: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    bufs.ad_fns[1u64] = bufs.ad_fns[0u64];
+    let dup_fn: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    );
     require_ok(dup_fn == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
     require_ok(!bufs.abstract_program.admitted);
 }

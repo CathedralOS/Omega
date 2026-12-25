@@ -56,6 +56,7 @@ machine emit_linux_syscall(
 machine encode_x86_64_instruction(
     imports: @|publication|::ExternalImportTable,
     trapping_table: @|bound_ir|::BoundTrappingTable,
+    bf_trapping: @[|bound_ir|::TrappingInteger],
     layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
     flags_dead: bool8,
@@ -166,7 +167,7 @@ machine encode_x86_64_instruction(
             }
         },
         op == |machine_forms|::OP_TRAPPING_INTEGER || op == |machine_forms|::OP_SATURATING_INTEGER || |machine_forms|::word_division(op) ->
-            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_X86_64, trapping_table, inst, site, cursor, workspace),
+            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_X86_64, trapping_table, bf_trapping, inst, site, cursor, workspace),
         op == |machine_forms|::OP_NOP -> {
             let next_len: u64 = match cursor.text_len < text_store.length && cursor.text_len < |text|::REL32_SPAN {
                 true -> {

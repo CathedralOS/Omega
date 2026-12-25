@@ -8,12 +8,21 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/hashes/digest_encoder.omg as de;
 
 const TEST_MACHINES: u64 = 24u64;
 
 public data Tier6bTestBufs {
     input: |abstract_ir|::AdmittedNativeInputProgram;
+    ad_types: [u8; 65536];
+    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     native_ws: |driver|::CanonicalNativeWorkspace;
     t6b_ws: |t6b|::Tier6bWorkspace;
     summaries: [|sec6|::MachineSummary; TEST_MACHINES];
@@ -27,9 +36,10 @@ public data Tier6bTestBufs {
     digest_enc: |de|::DomainDigestEncoder;
 }
 
-public data Tier6bTestFn = machine(bufs: @mutable Tier6bTestBufs) crashes? Trap;
+public data Tier6bTestFn = machine(bufs: @mutable Tier6bTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_tier6b_bufs<const Test: Tier6bTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: Tier6bTestBufs;
     Test(@mutable bufs);
@@ -39,6 +49,7 @@ public trait Tier6bIncrementalBackendTests {
     machine run(
         bufs: @mutable Tier6bTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -139,11 +150,17 @@ machine compiler_id(
 
 machine seed_24_machine_program(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     summaries: @mutable [|sec6|::MachineSummary; TEST_MACHINES],
     digests: @mutable [[u8; 32]; TEST_MACHINES],
     dirty: @mutable [bool8; TEST_MACHINES],
     edited_leaf_val: u64
-) {
+)
+    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     input.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -189,10 +206,13 @@ machine seed_24_machine_program(
     input.function_count = TEST_MACHINES;
     input.block_count = TEST_MACHINES;
     input.operation_count = TEST_MACHINES * 3u64;
-    seed_loop(input, summaries, digests, dirty, edited_leaf_val, 0u64);
+    seed_loop(input, ad_fns, ad_blks, ad_ops, summaries, digests, dirty, edited_leaf_val, 0u64);
 
     machine seed_loop(
         prog: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
         sums: @mutable [|sec6|::MachineSummary; TEST_MACHINES],
         digs: @mutable [[u8; 32]; TEST_MACHINES],
         drt: @mutable [bool8; TEST_MACHINES],
@@ -200,6 +220,9 @@ machine seed_24_machine_program(
         idx: u64
     )
         requires idx <= TEST_MACHINES
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         terminates by TEST_MACHINES - idx {
         transition idx >= TEST_MACHINES {
             true -> {},
@@ -210,7 +233,7 @@ machine seed_24_machine_program(
                     true -> leaf_val,
                     false -> 10u64 + idx
                 };
-                prog.functions[idx] = |abstract_ir|::AdmittedFunctionInput {
+                ad_fns[idx] = |abstract_ir|::AdmittedFunctionInput {
                     machine_id: mid,
                     entry_block_id: 1u64,
                     assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
@@ -221,7 +244,7 @@ machine seed_24_machine_program(
                     blocks_len: 1u64,
                     ..
                 };
-                prog.blocks[idx] = |abstract_ir|::AdmittedBlockInput {
+                ad_blks[idx] = |abstract_ir|::AdmittedBlockInput {
                     block_id: 1u64,
                     scalar_param_count: 0u64,
                     structural_param_count: 0u64,
@@ -236,7 +259,7 @@ machine seed_24_machine_program(
                     edge_structural_arg_count: 0u32,
                     ..
                 };
-                prog.operations[op_base] = |abstract_ir|::AdmittedOpInput {
+                ad_ops[op_base] = |abstract_ir|::AdmittedOpInput {
                     operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
                     result_value_id: 1u64,
                     result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -245,7 +268,7 @@ machine seed_24_machine_program(
                     immediate_magnitude: const_a,
                     ..
                 };
-                prog.operations[op_base + 1u64] = |abstract_ir|::AdmittedOpInput {
+                ad_ops[op_base + 1u64] = |abstract_ir|::AdmittedOpInput {
                     operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
                     result_value_id: 2u64,
                     result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -254,7 +277,7 @@ machine seed_24_machine_program(
                     immediate_magnitude: 23u64,
                     ..
                 };
-                prog.operations[op_base + 2u64] = |abstract_ir|::AdmittedOpInput {
+                ad_ops[op_base + 2u64] = |abstract_ir|::AdmittedOpInput {
                     operation_kind: |abstract_ir|::ADMIT_OP_ADD,
                     psi_operation: (op_base + 3u64) as u64,
                     result_value_id: 3u64,
@@ -301,7 +324,7 @@ machine seed_24_machine_program(
                     0u8
                 ];
                 drt[idx] = false;
-                seed_loop(prog, sums, digs, drt, leaf_val, idx + 1u64)
+                seed_loop(prog, ad_fns, ad_blks, ad_ops, sums, digs, drt, leaf_val, idx + 1u64)
             }
         }
     }
@@ -328,14 +351,32 @@ public machine test_tier6b_cold_compile(
     bufs: @mutable Tier6bTestBufs
 )
     satisfies Tier6bIncrementalBackendTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -358,14 +399,32 @@ public machine test_tier6b_reuse_all(
     bufs: @mutable Tier6bTestBufs
 )
     satisfies Tier6bIncrementalBackendTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -383,6 +442,14 @@ public machine test_tier6b_reuse_all(
     let snap_len: u64 = cold.snapshot.written_bytes;
     let reuse: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -406,14 +473,32 @@ public machine test_tier6b_leaf_edit_skips_95_pct(
     bufs: @mutable Tier6bTestBufs
 )
     satisfies Tier6bIncrementalBackendTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -430,9 +515,26 @@ public machine test_tier6b_leaf_edit_skips_95_pct(
     let cold_sha: [u8; 32] = image_sha256(@mutable bufs.digest_enc, @bufs.image_cold[..], cold.native.image_byte_length);
     let snap_len: u64 = cold.snapshot.written_bytes;
 
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 20u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        20u64
+    );
     let edited_cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -451,6 +553,14 @@ public machine test_tier6b_leaf_edit_skips_95_pct(
 
     let edited_inc: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -474,15 +584,33 @@ public machine test_tier6b_fail_closed_twins(
     bufs: @mutable Tier6bTestBufs
 )
     satisfies Tier6bIncrementalBackendTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let comp_b: [u8; 32] = compiler_id(0x22u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,

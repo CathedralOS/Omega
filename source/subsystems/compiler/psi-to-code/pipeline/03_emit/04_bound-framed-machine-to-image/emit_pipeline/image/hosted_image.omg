@@ -25,6 +25,13 @@ use {encoding_and_layout_aarch64_opt}/ldpstp.omg as a64_ldp;
 machine emit_hosted_image(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable |pipeline|::EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
@@ -36,13 +43,36 @@ machine emit_hosted_image(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8],
     first: u64,
     total: u64
-) -> |pipeline|::EmittedNativeImage {
+) -> |pipeline|::EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     emit_hosted_image_impl(
         text_store,
         bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
         selected_profile,
         workspace,
         functions,
@@ -54,6 +84,15 @@ machine emit_hosted_image(
         stack,
         path,
         contributors,
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_cond_codes,
+        flags_dead_after_cache,
+        signature_scratch,
+        container_scratch,
         image_output,
         first,
         total,
@@ -65,6 +104,13 @@ machine emit_hosted_image(
 machine emit_single_function_raw(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable |pipeline|::EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
@@ -76,17 +122,40 @@ machine emit_single_function_raw(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
     image_output: @mutable [u8],
     fn_slot: u64,
     total_fns: u64,
     text_start: u64,
     encoded_start: u64
-) -> |pipeline|::EmittedNativeImage {
+) -> |pipeline|::EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     workspace.pending_length = text_start;
     workspace.pending_encoded = encoded_start;
+    mutable dummy_sig: [u8; 1] = [0u8];
+    mutable dummy_cnt: [u8; 1] = [0u8];
     emit_hosted_image_impl(
         text_store,
         bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
         selected_profile,
         workspace,
         functions,
@@ -98,6 +167,15 @@ machine emit_single_function_raw(
         stack,
         path,
         contributors,
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_cond_codes,
+        flags_dead_after_cache,
+        @mutable dummy_sig[..],
+        @mutable dummy_cnt[..],
         image_output,
         fn_slot,
         total_fns,
@@ -126,6 +204,8 @@ machine link_hosted_image(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage {
     let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
@@ -165,7 +245,8 @@ machine link_hosted_image(
                 text_len,
                 entry_offset
             );
-            transition !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length {
+            transition !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
+                    || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                 false ->
                     |container|::emit_container(
@@ -181,6 +262,8 @@ machine link_hosted_image(
                         entry.offset,
                         entry.reserve,
                         workspace,
+                        signature_scratch,
+                        container_scratch,
                         image_output
                     )
             }
@@ -191,6 +274,13 @@ machine link_hosted_image(
 machine emit_hosted_image_impl(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable |pipeline|::EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
@@ -202,12 +292,28 @@ machine emit_hosted_image_impl(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8],
     first: u64,
     total: u64,
     stop_after_encode: bool8,
     reset_counters: bool8
-) -> |pipeline|::EmittedNativeImage {
+) -> |pipeline|::EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
         selected_profile,
         |target_profile_mod|::target_linux_x64()
@@ -248,6 +354,13 @@ machine emit_hosted_image_impl(
                     let after_fns: |text|::EncodeCursor = encode_all_functions(
                         text_store,
                         bound,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
                         selected_profile,
                         granule.value,
                         0u64,
@@ -260,7 +373,14 @@ machine emit_hosted_image_impl(
                         function_offsets,
                         slot_calls,
                         call_patch_offsets,
-                        calls
+                        calls,
+                        block_ids,
+                        block_offsets,
+                        patch_text_offsets,
+                        patch_target_blocks,
+                        patch_kinds,
+                        patch_cond_codes,
+                        flags_dead_after_cache
                     );
                     transition after_fns.status != |pipeline|::EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
                         true ->
@@ -330,7 +450,8 @@ machine emit_hosted_image_impl(
                                                 after_fns.text_len,
                                                 entry_offset
                                             );
-                                            transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length {
+                                            transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length
+                                                    || container_scratch.length < 8192u64 || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                                                 true ->
                                                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                                 false ->
@@ -347,6 +468,8 @@ machine emit_hosted_image_impl(
                                                         entry.offset,
                                                         entry.reserve,
                                                         workspace,
+                                                        signature_scratch,
+                                                        container_scratch,
                                                         image_output
                                                     )
                                             }
@@ -364,6 +487,13 @@ machine emit_hosted_image_impl(
     machine encode_all_functions(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
         profile: u8,
         probe_interval: u64,
         fn_index: u64,
@@ -376,7 +506,14 @@ machine emit_hosted_image_impl(
         function_offsets: @mutable [u32],
         slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u32],
-        calls: @mutable [|physical|::PhysicalStackCall]
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_cond_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8]
     ) -> |text|::EncodeCursor
         requires fn_index <= fn_count
             && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
@@ -385,15 +522,22 @@ machine emit_hosted_image_impl(
             && base <= function_offsets.length
             && fn_count <= function_offsets.length - base
             && flag_events.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by fn_count - fn_index {
         transition fn_index >= fn_count || cursor.status != |pipeline|::EMIT_OK {
             true -> cursor,
             false -> {
-                let func: @|bound_ir|::BoundFunctionEntry = @prog.functions[fn_index];
+                let func: @|bound_ir|::BoundFunctionEntry = @bf_functions[fn_index];
                 let bstart: u64 = func.blocks_start;
                 let blen: u64 = func.blocks_len;
                 transition blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
-                        || blen > prog.block_count - bstart {
+                        || blen > prog.block_count - bstart || blen > block_ids.length || blen > block_offsets.length || blen > flags_dead_after_cache.length {
                     true ->
                         |text|::EncodeCursor {
                             status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
@@ -459,6 +603,8 @@ machine emit_hosted_image_impl(
                                 let after_parameters: u64 = |frames|::emit_parameter_moves(
                                     text_store,
                                     prog,
+                                    bf_functions,
+                                    bf_parameter_moves,
                                     fn_index,
                                     0u64,
                                     func.parameter_move_mask,
@@ -468,9 +614,23 @@ machine emit_hosted_image_impl(
                                 );
                                 // Calls and process startup must enter through the frame setup.
                                 // Only fall through when the first layout block is the declared entry.
-                                let after_pro: u64 = match after_parameters > |text|::REL32_SPAN || prog.blocks[bstart].block_id == func.entry_block_id {
+                                let after_pro: u64 = match after_parameters > |text|::REL32_SPAN || bf_blocks[bstart].block_id == func.entry_block_id {
                                     true -> after_parameters,
-                                    false -> |terminators|::emit_jump_target(text_store, prog.target_arch, 0, func.entry_block_id, after_parameters, ws)
+                                    false ->
+                                        |terminators|::emit_jump_target(
+                                            text_store,
+                                            prog.target_arch,
+                                            0,
+                                            func.entry_block_id,
+                                            after_parameters,
+                                            ws,
+                                            block_ids,
+                                            block_offsets,
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_cond_codes
+                                        )
                                 };
                                 transition after_pro > |text|::REL32_SPAN {
                                     true ->
@@ -488,12 +648,19 @@ machine emit_hosted_image_impl(
                                             encoded_count: cursor.encoded_count
                                         };
                                         match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                                            true -> clear_dead_cache(@mutable ws.flags_dead_after_cache[..blen], 0u64),
+                                            true -> clear_dead_cache(@mutable flags_dead_after_cache[..blen], 0u64),
                                             false -> {}
                                         };
                                         let after_blocks: |text|::EncodeCursor = encode_function_blocks(
                                             text_store,
                                             prog,
+                                            bf_functions,
+                                            bf_parameter_moves,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            bf_trapping,
+                                            bf_arg_rows,
                                             profile,
                                             is_entry_fn,
                                             frame_bytes,
@@ -508,13 +675,31 @@ machine emit_hosted_image_impl(
                                             ws,
                                             slot_calls,
                                             call_patch_offsets,
-                                            calls
+                                            calls,
+                                            block_ids,
+                                            block_offsets,
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_cond_codes,
+                                            flags_dead_after_cache
                                         );
                                         transition after_blocks.status != |pipeline|::EMIT_OK {
                                             true -> after_blocks,
                                             false -> {
                                                 let patched_ok: bool8 = match after_blocks.text_len <= text_store.length {
-                                                    true -> |patches|::apply_branch_patches(@mutable text_store[..after_blocks.text_len], ws, blen),
+                                                    true ->
+                                                        |patches|::apply_branch_patches(
+                                                            @mutable text_store[..after_blocks.text_len],
+                                                            ws,
+                                                            @block_ids[..],
+                                                            @block_offsets[..],
+                                                            @patch_text_offsets[..],
+                                                            @patch_target_blocks[..],
+                                                            @patch_kinds[..],
+                                                            @patch_cond_codes[..],
+                                                            blen
+                                                        ),
                                                     false -> false
                                                 };
                                                 transition !patched_ok || !|hosted_stack|::insert_function(
@@ -535,6 +720,13 @@ machine emit_hosted_image_impl(
                                                         encode_all_functions(
                                                             text_store,
                                                             prog,
+                                                            bf_functions,
+                                                            bf_parameter_moves,
+                                                            bf_blocks,
+                                                            bf_instructions,
+                                                            bf_terminators,
+                                                            bf_trapping,
+                                                            bf_arg_rows,
                                                             profile,
                                                             probe_interval,
                                                             fn_index + 1u64,
@@ -547,7 +739,14 @@ machine emit_hosted_image_impl(
                                                             function_offsets,
                                                             slot_calls,
                                                             call_patch_offsets,
-                                                            calls
+                                                            calls,
+                                                            block_ids,
+                                                            block_offsets,
+                                                            patch_text_offsets,
+                                                            patch_target_blocks,
+                                                            patch_kinds,
+                                                            patch_cond_codes,
+                                                            flags_dead_after_cache
                                                         )
                                                 }
                                             }
@@ -580,6 +779,13 @@ machine emit_hosted_image_impl(
     machine encode_function_blocks(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
         profile: u8,
         is_entry_fn: bool8,
         frame_bytes: u64,
@@ -594,22 +800,39 @@ machine emit_hosted_image_impl(
         ws: @mutable |pipeline|::EmitScratch,
         slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u32],
-        calls: @mutable [|physical|::PhysicalStackCall]
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_cond_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8]
     ) -> |text|::EncodeCursor
         requires boffset <= blen
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS
+            && blen <= block_ids.length
+            && blen <= block_offsets.length
+            && blen <= flags_dead_after_cache.length
             && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
             && flag_events.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by blen - boffset {
         transition boffset >= blen || cursor.status != |pipeline|::EMIT_OK {
             true -> cursor,
             false -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: @|bound_ir|::BoundBlockEntry = @prog.blocks[bslot];
+                let blk: @|bound_ir|::BoundBlockEntry = @bf_blocks[bslot];
                 ws.dense_prefix = ws.dense_prefix && blk.block_id == bslot + 1;
-                ws.block_ids[boffset] = blk.block_id;
-                ws.block_offsets[boffset] = cursor.text_len;
+                block_ids[boffset] = blk.block_id;
+                block_offsets[boffset] = cursor.text_len;
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
                 transition istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart > prog.instruction_count
@@ -623,15 +846,18 @@ machine emit_hosted_image_impl(
                         },
                     false -> {
                         match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                            true -> |x86_flags|::events(@prog.instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0),
+                            true -> |x86_flags|::events(@bf_instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0),
                             false -> {}
                         };
                         let dead: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen != 0 && |x86_flags|::dead_after_cached(
                             prog,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
                             bstart,
                             blen,
                             bslot,
-                            @mutable ws.flags_dead_after_cache[..blen]
+                            @mutable flags_dead_after_cache[..blen]
                         );
                         let call_patches_before: u64 = ws.call_patch_count;
                         let raw_after_insts: |text|::EncodeCursor = encode_block_insts(
@@ -640,6 +866,13 @@ machine emit_hosted_image_impl(
                             dead,
                             |flags|::FlagsLivenessCursor { .. },
                             prog,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
                             spill_slot_count,
                             istart,
                             0u64,
@@ -665,7 +898,7 @@ machine emit_hosted_image_impl(
                         transition after_insts.status != |pipeline|::EMIT_OK {
                             true -> after_insts,
                             false -> {
-                                mutable term_entry: |bound_ir|::BoundTerminatorEntry = prog.terminators[bslot];
+                                mutable term_entry: |bound_ir|::BoundTerminatorEntry = bf_terminators[bslot];
                                 let term_spilled: bool8 = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                                     && (term_entry.condition_spill_slot as u64) <= spill_slot_count;
                                 let term_scratch: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
@@ -724,7 +957,7 @@ machine emit_hosted_image_impl(
                                         };
                                         let has_next_block: bool8 = boffset + 1u64 < blen && bslot + 1u64 < |bound_ir|::MAX_BOUND_BLOCKS;
                                         let next_block_id: u64 = match has_next_block {
-                                            true -> prog.blocks[bslot + 1u64].block_id,
+                                            true -> bf_blocks[bslot + 1u64].block_id,
                                             false -> 0u64
                                         };
                                         let after_term: |text|::EncodeCursor = |terminators|::encode_terminator(
@@ -742,11 +975,24 @@ machine emit_hosted_image_impl(
                                             @term_entry,
                                             bslot,
                                             term_cursor,
-                                            ws
+                                            ws,
+                                            @block_ids[..],
+                                            @block_offsets[..],
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_cond_codes
                                         );
                                         encode_function_blocks(
                                             text_store,
                                             prog,
+                                            bf_functions,
+                                            bf_parameter_moves,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            bf_trapping,
+                                            bf_arg_rows,
                                             profile,
                                             is_entry_fn,
                                             frame_bytes,
@@ -761,7 +1007,14 @@ machine emit_hosted_image_impl(
                                             ws,
                                             slot_calls,
                                             call_patch_offsets,
-                                            calls
+                                            calls,
+                                            block_ids,
+                                            block_offsets,
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_cond_codes,
+                                            flags_dead_after_cache
                                         )
                                     }
                                 }
@@ -782,6 +1035,13 @@ machine emit_hosted_image_impl(
         flags_dead_at_end: bool8,
         flags_cursor: |flags|::FlagsLivenessCursor,
         prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
         spill_slot_count: u64,
         istart: u64,
         ioffset: u64,
@@ -794,6 +1054,13 @@ machine emit_hosted_image_impl(
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by ilen - ioffset {
         transition ioffset >= ilen {
             true -> |text|::EncodeCursor {
@@ -805,19 +1072,19 @@ machine emit_hosted_image_impl(
             false -> {
                 let islot: u64 = istart + ioffset;
                 let is_x64: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64;
-                let fast_op: u8 = prog.instructions[islot].opcode;
-                let fast_lhs: u8 = prog.instructions[islot].source_left_preg;
-                let fast_rhs: u8 = prog.instructions[islot].source_right_preg;
-                let fast_width_raw: u8 = prog.instructions[islot].memory_width_bytes;
-                let fast_a64: bool8 = !is_x64 && spill_slot_count == 0u64 && !prog.instructions[islot].high_result.present && fast_op != |machine_forms|::OP_CALL_DIRECT
-                    && fast_op != |machine_forms|::OP_CALL_EXTERNAL && fast_op != |machine_forms|::OP_FRAME_ADDRESS && prog.instructions[islot].result_storage_bytes == 0u16;
+                let fast_op: u8 = bf_instructions[islot].opcode;
+                let fast_lhs: u8 = bf_instructions[islot].source_left_preg;
+                let fast_rhs: u8 = bf_instructions[islot].source_right_preg;
+                let fast_width_raw: u8 = bf_instructions[islot].memory_width_bytes;
+                let fast_a64: bool8 = !is_x64 && spill_slot_count == 0u64 && !bf_instructions[islot].high_result.present && fast_op != |machine_forms|::OP_CALL_DIRECT
+                    && fast_op != |machine_forms|::OP_CALL_EXTERNAL && fast_op != |machine_forms|::OP_FRAME_ADDRESS && bf_instructions[islot].result_storage_bytes == 0u16;
                 let fast_store: bool8 = is_x64 && fast_op == |machine_forms|::OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|machine_forms|::packed_memory(
                     fast_op,
                     fast_width_raw
-                ) && !prog.instructions[islot].high_result.present && prog.instructions[islot].destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE;
+                ) && !bf_instructions[islot].high_result.present && bf_instructions[islot].destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE;
                 transition fast_a64 {
                     true -> {
-                        let inst_a64: @|bound_ir|::BoundInstructionEntry = @prog.instructions[islot];
+                        let inst_a64: @|bound_ir|::BoundInstructionEntry = @bf_instructions[islot];
                         let a_dst: u8 = inst_a64.destination_preg;
                         let inline_word: u32 = match {
                             fast_op == |machine_forms|::OP_MOV_IMM64 && a_dst <= 30u8 && inst_a64.immediate_value <= 65535u64 ->
@@ -854,6 +1121,13 @@ machine emit_hosted_image_impl(
                                             flags_dead_at_end,
                                             flags_cursor,
                                             prog,
+                                            bf_functions,
+                                            bf_parameter_moves,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            bf_trapping,
+                                            bf_arg_rows,
                                             spill_slot_count,
                                             istart,
                                             ioffset + 1u64,
@@ -871,6 +1145,7 @@ machine emit_hosted_image_impl(
                                 let next_a64: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
                                     @prog.external_imports,
                                     @prog.trapping,
+                                    bf_trapping,
                                     text_store,
                                     inst_a64,
                                     islot,
@@ -894,6 +1169,13 @@ machine emit_hosted_image_impl(
                                             flags_dead_at_end,
                                             flags_cursor,
                                             prog,
+                                            bf_functions,
+                                            bf_parameter_moves,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            bf_trapping,
+                                            bf_arg_rows,
                                             spill_slot_count,
                                             istart,
                                             ioffset + 1u64,
@@ -917,7 +1199,7 @@ machine emit_hosted_image_impl(
                                     fast_lhs,
                                     fast_rhs,
                                     fast_width_raw,
-                                    prog.instructions[islot].memory_offset,
+                                    bf_instructions[islot].memory_offset,
                                     islot,
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
@@ -936,6 +1218,13 @@ machine emit_hosted_image_impl(
                                             flags_dead_at_end,
                                             flags_cursor,
                                             prog,
+                                            bf_functions,
+                                            bf_parameter_moves,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            bf_trapping,
+                                            bf_arg_rows,
                                             spill_slot_count,
                                             istart,
                                             ioffset + 1u64,
@@ -950,7 +1239,7 @@ machine emit_hosted_image_impl(
                                 }
                             },
                             false -> {
-                                let inst: @|bound_ir|::BoundInstructionEntry = @prog.instructions[islot];
+                                let inst: @|bound_ir|::BoundInstructionEntry = @bf_instructions[islot];
                                 let scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(prog.target_arch);
                                 // Packed transfers reserve the right reload register for
                                 // the byte loop. The value uses the separate result register
@@ -989,7 +1278,7 @@ machine emit_hosted_image_impl(
                                     true -> {
                                         let first: u64 = inst.call_arg_start as u64;
                                         let count: u64 = inst.call_arg_count as u64;
-                                        match |bound_ir|::contains_arguments(@prog.arguments, first, count) {
+                                        match |bound_ir|::contains_arguments(@prog.arguments, bf_arg_rows, first, count) {
                                             true ->
                                                 |calls|::emit_call_arg_marshaling(
                                                     text_store,
@@ -997,7 +1286,7 @@ machine emit_hosted_image_impl(
                                                     bank,
                                                     inst.opcode,
                                                     inst.outgoing_bytes,
-                                                    @prog.arguments.rows[first..first + count],
+                                                    @bf_arg_rows[first..first + count],
                                                     spill_slot_count,
                                                     after_right,
                                                     ws
@@ -1087,6 +1376,13 @@ machine emit_hosted_image_impl(
                                                 encode_resolved(
                                                     text_store,
                                                     prog,
+                                                    bf_functions,
+                                                    bf_parameter_moves,
+                                                    bf_blocks,
+                                                    bf_instructions,
+                                                    bf_terminators,
+                                                    bf_trapping,
+                                                    bf_arg_rows,
                                                     bank,
                                                     live.dead,
                                                     @resolved,
@@ -1102,6 +1398,13 @@ machine emit_hosted_image_impl(
                                                 encode_resolved(
                                                     text_store,
                                                     prog,
+                                                    bf_functions,
+                                                    bf_parameter_moves,
+                                                    bf_blocks,
+                                                    bf_instructions,
+                                                    bf_terminators,
+                                                    bf_trapping,
+                                                    bf_arg_rows,
                                                     bank,
                                                     live.dead,
                                                     inst,
@@ -1152,6 +1455,13 @@ machine emit_hosted_image_impl(
                                                             flags_dead_at_end,
                                                             live.cursor,
                                                             prog,
+                                                            bf_functions,
+                                                            bf_parameter_moves,
+                                                            bf_blocks,
+                                                            bf_instructions,
+                                                            bf_terminators,
+                                                            bf_trapping,
+                                                            bf_arg_rows,
                                                             spill_slot_count,
                                                             istart,
                                                             ioffset + 1u64,
@@ -1181,6 +1491,13 @@ machine emit_hosted_image_impl(
     machine encode_resolved(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
         bank: |bound_ir|::ScalarCallLayout,
         flags_dead: bool8,
         inst: @|bound_ir|::BoundInstructionEntry,
@@ -1190,12 +1507,20 @@ machine emit_hosted_image_impl(
         slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
-    ) -> |text|::EncodeCursor {
+    ) -> |text|::EncodeCursor
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
         match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
             true ->
                 |x86|::encode_x86_64_instruction(
                     @prog.external_imports,
                     @prog.trapping,
+                    bf_trapping,
                     bank,
                     text_store,
                     flags_dead,
@@ -1211,6 +1536,7 @@ machine emit_hosted_image_impl(
                 |arm64|::encode_aarch64_instruction(
                     @prog.external_imports,
                     @prog.trapping,
+                    bf_trapping,
                     text_store,
                     inst,
                     islot,

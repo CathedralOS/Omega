@@ -2,7 +2,6 @@
 // Stage 00 validates admitted native inputs and writes `AbstractOperationProgram`;
 // Stage 01 reads `AbstractOperationProgram` by immutable reference with zero cross-stage imports.
 
-use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/literals.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
@@ -267,7 +266,6 @@ public const BACKEND_MAX_ARGS: u64 = 65536u64;
 
 public data ScalarTypePool {
     count: u64;
-    types: [u8; |call_defs|::MAX_SCALAR_TYPES];
 }
 
 public machine scalar_type_span(
@@ -284,25 +282,27 @@ public data ScalarTypeSpanResult [copy] {
 
 public machine scalar_type_span_valid(
     pool: @ScalarTypePool,
+    types: @[u8],
     span: |call_defs|::ScalarTypeSpan
 ) -> bool8
-    ensures !result || ((span.start as u64) <= pool.types.length && (span.count as u64) <= pool.types.length - (span.start as u64)) {
+    ensures !result || ((span.start as u64) <= types.length && (span.count as u64) <= types.length - (span.start as u64)) {
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
-    count <= MAX_ABSTRACT_CALL_ARGS && start <= pool.types.length && count <= pool.types.length - start && pool.count <= pool.types.length && start <= pool.count
+    count <= MAX_ABSTRACT_CALL_ARGS && start <= types.length && count <= types.length - start && pool.count <= types.length && start <= pool.count
         && count <= pool.count - start
 }
 
 public machine append_scalar_types(
     dest: @mutable ScalarTypePool,
+    dest_types: @mutable [u8],
     source: @[u8]
 ) -> ScalarTypeSpanResult {
     let start: u64 = dest.count;
     let count: u64 = source.length;
-    transition count <= MAX_ABSTRACT_CALL_ARGS && start <= dest.types.length && count <= dest.types.length - start {
+    transition count <= MAX_ABSTRACT_CALL_ARGS && start <= dest_types.length && count <= dest_types.length - start && start <= 4294967295u64 {
         false -> ScalarTypeSpanResult { ok: false, span: |call_defs|::ScalarTypeSpan { .. } },
         true -> {
-            copy_bytes(source, @mutable dest.types[start..start + count], 0u64);
+            copy_bytes(source, @mutable dest_types[start..start + count], 0u64);
             dest.count = start + count;
             ScalarTypeSpanResult {
                 ok: true,
@@ -330,14 +330,16 @@ public machine append_scalar_types(
 
 public machine copy_scalar_type_span(
     source: @ScalarTypePool,
+    source_types: @[u8],
     span: |call_defs|::ScalarTypeSpan,
-    dest: @mutable ScalarTypePool
+    dest: @mutable ScalarTypePool,
+    dest_types: @mutable [u8]
 ) -> ScalarTypeSpanResult {
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
-    transition scalar_type_span_valid(source, span) && start <= source.types.length && count <= source.types.length - start {
+    transition scalar_type_span_valid(source, source_types, span) && start <= source_types.length && count <= source_types.length - start {
         false -> ScalarTypeSpanResult { ok: false, span: |call_defs|::ScalarTypeSpan { .. } },
-        true -> append_scalar_types(dest, @source.types[start..start + count])
+        true -> append_scalar_types(dest, dest_types, @source_types[start..start + count])
     }
 }
 
@@ -406,7 +408,6 @@ public data ScalarBinding [copy] {
 
 public data ScalarBindings {
     count: u64;
-    rows: [ScalarBinding; MAX_ABSTRACT_OPERATIONS];
 }
 
 public data ScalarEdge [copy] {
@@ -469,7 +470,6 @@ public data CallArgumentSpan [copy] {
 
 public data CallArguments {
     count: u64;
-    values: [u32; MAX_ABSTRACT_OPERATIONS];
 }
 
 public machine contains_argument_slice(
@@ -486,10 +486,11 @@ public machine contains_argument_slice(
 
 public machine contains_arguments(
     table: @CallArguments,
+    values: @[u32],
     span: CallArgumentSpan
 ) -> bool8
-    ensures !result || ((span.start as u64) <= table.values.length && (span.count as u64) <= table.values.length - (span.start as u64)) {
-    contains_argument_slice(@table.values[..], table.count, span)
+    ensures !result || ((span.start as u64) <= values.length && (span.count as u64) <= values.length - (span.start as u64)) {
+    contains_argument_slice(values, table.count, span)
 }
 
 public machine copy_call_arguments(
@@ -566,7 +567,6 @@ public data IntegerEvidence [copy] {
 // Sorted by (machine, owner, obligation) once for all selection batches.
 public data OperationFacts {
     count: u64;
-    rows: [|proof|::AcceptedObligationFactRecord; MAX_ABSTRACT_FACTS];
 }
 
 public data AdmittedNativeInputProgram {
@@ -576,8 +576,6 @@ public data AdmittedNativeInputProgram {
     arguments: CallArguments;
     // Sparse 1-based slot map indexed by operation offset (0 = absent).
     evidence_count: u64;
-    evidence_indices: [u16; MAX_ABSTRACT_OPERATIONS];
-    evidence_rows: [IntegerEvidence; MAX_INTEGER_EVIDENCE];
     target_arch: u8;
     entry_machine_id: u64;
     entry: EntryInput;
@@ -585,32 +583,41 @@ public data AdmittedNativeInputProgram {
     function_count: u64;
     block_count: u64;
     operation_count: u64;
-    functions: [AdmittedFunctionInput; MAX_ABSTRACT_FUNCTIONS];
-    blocks: [AdmittedBlockInput; MAX_ABSTRACT_BLOCKS];
-    operations: [AdmittedOpInput; MAX_ABSTRACT_OPERATIONS];
 }
 
 public machine set_integer_evidence(
     program: @mutable AdmittedNativeInputProgram,
+    evidence_indices: @mutable [u16],
+    evidence_rows: @mutable [IntegerEvidence],
     op_index: u64,
     evidence: IntegerEvidence
 ) -> bool8 {
-    transition op_index >= program.evidence_indices.length {
+    transition op_index >= evidence_indices.length {
         true -> false,
         false -> {
-            let existing: u64 = program.evidence_indices[op_index] as u64;
-            transition {
-                existing != 0u64 && existing <= program.evidence_rows.length -> {
-                    program.evidence_rows[existing - 1u64] = evidence;
-                    true
+            let existing: u16 = evidence_indices[op_index];
+            transition existing != 0u16 {
+                true -> {
+                    let row: u64 = (existing as u64) - 1u64;
+                    transition row < evidence_rows.length {
+                        true -> {
+                            evidence_rows[row] = evidence;
+                            true
+                        },
+                        false -> false
+                    }
                 },
-                existing != 0u64 || program.evidence_count >= program.evidence_rows.length -> false,
-                _ -> {
+                false -> {
                     let slot: u64 = program.evidence_count;
-                    program.evidence_rows[slot] = evidence;
-                    program.evidence_indices[op_index] = (slot + 1u64) as u16;
-                    program.evidence_count = slot + 1u64;
-                    true
+                    transition slot < evidence_rows.length && slot < 65535u64 {
+                        false -> false,
+                        true -> {
+                            evidence_rows[slot] = evidence;
+                            evidence_indices[op_index] = (slot + 1u64) as u16;
+                            program.evidence_count = slot + 1u64;
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -618,15 +625,23 @@ public machine set_integer_evidence(
 }
 
 public machine get_integer_evidence(
-    program: @AdmittedNativeInputProgram,
+    evidence_indices: @[u16],
+    evidence_rows: @[IntegerEvidence],
+    evidence_count: u64,
     op_index: u64
 ) -> IntegerEvidence {
-    transition op_index >= program.evidence_indices.length {
+    transition op_index >= evidence_indices.length {
         true -> IntegerEvidence { .. },
         false -> {
-            let slot: u64 = program.evidence_indices[op_index] as u64;
-            transition slot > 0u64 && slot <= program.evidence_count && slot <= program.evidence_rows.length {
-                true -> program.evidence_rows[slot - 1u64],
+            let raw: u64 = evidence_indices[op_index] as u64;
+            transition raw > 0u64 && raw <= evidence_count && raw <= evidence_rows.length {
+                true -> {
+                    let row_index: u64 = raw - 1u64;
+                    transition row_index < evidence_rows.length {
+                        true -> evidence_rows[row_index],
+                        false -> IntegerEvidence { .. }
+                    }
+                },
                 false -> IntegerEvidence { .. }
             }
         }
@@ -634,21 +649,36 @@ public machine get_integer_evidence(
 }
 
 public machine copy_integer_evidence(
-    source: @AdmittedNativeInputProgram,
-    source_index: u64,
-    dest: @mutable AdmittedNativeInputProgram,
-    dest_index: u64
+    src_evidence_indices: @[u16],
+    src_evidence_rows: @[IntegerEvidence],
+    src_evidence_count: u64,
+    src_op: u64,
+    dst: @mutable AdmittedNativeInputProgram,
+    dst_evidence_indices: @mutable [u16],
+    dst_evidence_rows: @mutable [IntegerEvidence],
+    dst_op: u64
 ) -> bool8 {
-    transition source_index >= source.evidence_indices.length || dest_index >= dest.evidence_indices.length {
+    transition src_op >= src_evidence_indices.length || dst_op >= dst_evidence_indices.length {
         true -> false,
         false -> {
-            let slot: u64 = source.evidence_indices[source_index] as u64;
-            transition slot == 0u64 {
+            let raw: u64 = src_evidence_indices[src_op] as u64;
+            transition raw == 0u64 {
                 true -> {
-                    dest.evidence_indices[dest_index] = 0u16;
+                    dst_evidence_indices[dst_op] = 0u16;
                     true
                 },
-                false -> set_integer_evidence(dest, dest_index, get_integer_evidence(source, source_index))
+                false -> {
+                    transition raw > 0u64 && raw <= src_evidence_count && raw <= src_evidence_rows.length {
+                        false -> false,
+                        true -> {
+                            let row_index: u64 = raw - 1u64;
+                            transition row_index < src_evidence_rows.length {
+                                true -> set_integer_evidence(dst, dst_evidence_indices, dst_evidence_rows, dst_op, src_evidence_rows[row_index]),
+                                false -> false
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -725,21 +755,14 @@ public data AbstractOperationProgram {
     function_count: u64;
     block_count: u64;
     operation_count: u64;
-    functions: [AbstractFunctionEntry; MAX_ABSTRACT_FUNCTIONS];
-    blocks: [AbstractBlockEntry; MAX_ABSTRACT_BLOCKS];
-    operations: [AbstractOperationEntry; MAX_ABSTRACT_OPERATIONS];
-    terminators: [AbstractTerminatorEntry; MAX_ABSTRACT_BLOCKS];
 }
 
 public data AbstractBatchProgram {
     literals: |literals|::Pool;
     scalar_types: ScalarTypePool;
     binding_count: u64;
-    bindings: [ScalarBinding; MAX_BATCH_BINDINGS];
     argument_count: u64;
-    arguments: [u32; MAX_BATCH_ARGUMENTS];
     fact_count: u64;
-    facts: [|proof|::AcceptedObligationFactRecord; MAX_BATCH_FACTS];
     admitted: bool8;
     refusal_code: u32;
     refusal_site: u64;
@@ -750,31 +773,28 @@ public data AbstractBatchProgram {
     function_count: u64;
     block_count: u64;
     operation_count: u64;
-    functions: [AbstractFunctionEntry; MAX_BATCH_FUNCTIONS];
-    blocks: [AbstractBlockEntry; MAX_BATCH_BLOCKS];
-    operations: [AbstractOperationEntry; MAX_BATCH_OPERATIONS];
-    terminators: [AbstractTerminatorEntry; MAX_BATCH_BLOCKS];
 }
 
 public machine abstract_program_total_operations(
-    program: @AbstractOperationProgram
+    program: @AbstractOperationProgram,
+    blocks: @[AbstractBlockEntry]
 ) -> u64 {
-    let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
+    let bounded_blocks: u64 = match program.block_count <= blocks.length {
         true -> program.block_count,
-        false -> MAX_ABSTRACT_BLOCKS
+        false -> blocks.length
     };
-    sum_block_ops(program, 0u64, bounded_blocks, 0u64)
+    sum_block_ops(blocks, 0u64, bounded_blocks, 0u64)
 
     machine sum_block_ops(
-        source_program: @AbstractOperationProgram,
+        source_blocks: @[AbstractBlockEntry],
         block_index: u64,
         limit: u64,
         acc: u64
     ) -> u64
-        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
+        requires block_index <= limit && limit <= source_blocks.length
         terminates by limit - block_index {
         transition block_index < limit {
-            true -> sum_block_ops(source_program, block_index + 1u64, limit, acc +| (source_program.blocks[block_index].row.op_count as u64)),
+            true -> sum_block_ops(source_blocks, block_index + 1u64, limit, acc +| (source_blocks[block_index].row.op_count as u64)),
             false -> acc
         }
     }
@@ -782,36 +802,37 @@ public machine abstract_program_total_operations(
 
 public machine abstract_program_find_function(
     program: @AbstractOperationProgram,
+    functions: @[AbstractFunctionEntry],
     machine_id: u64
 ) -> |control_defs|::OptIndex {
-    let bounded_functions: u64 = match program.function_count <= MAX_ABSTRACT_FUNCTIONS {
+    let bounded_functions: u64 = match program.function_count <= functions.length {
         true -> program.function_count,
-        false -> MAX_ABSTRACT_FUNCTIONS
+        false -> functions.length
     };
     transition machine_id >= 1u64 {
         true -> {
             let guess: u64 = machine_id - 1u64;
-            transition guess < bounded_functions && program.functions[guess].row.machine_id == machine_id {
+            transition guess < bounded_functions && functions[guess].row.machine_id == machine_id {
                 true -> |control_defs|::OptIndex { found: true, index: guess },
-                false -> scan_functions(program, machine_id, 0u64, bounded_functions)
+                false -> scan_functions(functions, machine_id, 0u64, bounded_functions)
             }
         },
         false -> |control_defs|::OptIndex { found: false, index: 0u64 }
     }
 
     machine scan_functions(
-        source_program: @AbstractOperationProgram,
+        source_functions: @[AbstractFunctionEntry],
         target_machine: u64,
         function_index: u64,
         limit: u64
     ) -> |control_defs|::OptIndex
-        requires function_index <= limit && limit <= MAX_ABSTRACT_FUNCTIONS
+        requires function_index <= limit && limit <= source_functions.length
         terminates by limit - function_index {
         transition function_index < limit {
             true -> {
-                transition source_program.functions[function_index].row.machine_id == target_machine {
+                transition source_functions[function_index].row.machine_id == target_machine {
                     true -> |control_defs|::OptIndex { found: true, index: function_index },
-                    false -> scan_functions(source_program, target_machine, function_index + 1u64, limit)
+                    false -> scan_functions(source_functions, target_machine, function_index + 1u64, limit)
                 }
             },
             false -> |control_defs|::OptIndex { found: false, index: 0u64 }
@@ -821,36 +842,37 @@ public machine abstract_program_find_function(
 
 public machine abstract_program_find_block(
     program: @AbstractOperationProgram,
+    blocks: @[AbstractBlockEntry],
     block_id: u64
 ) -> |control_defs|::OptIndex {
-    let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
+    let bounded_blocks: u64 = match program.block_count <= blocks.length {
         true -> program.block_count,
-        false -> MAX_ABSTRACT_BLOCKS
+        false -> blocks.length
     };
     transition block_id >= 1u64 {
         true -> {
             let guess: u64 = block_id - 1u64;
-            transition guess < bounded_blocks && (program.blocks[guess].row.block_id as u64) == block_id {
+            transition guess < bounded_blocks && (blocks[guess].row.block_id as u64) == block_id {
                 true -> |control_defs|::OptIndex { found: true, index: guess },
-                false -> scan_blocks(program, block_id, 0u64, bounded_blocks)
+                false -> scan_blocks(blocks, block_id, 0u64, bounded_blocks)
             }
         },
         false -> |control_defs|::OptIndex { found: false, index: 0u64 }
     }
 
     machine scan_blocks(
-        source_program: @AbstractOperationProgram,
+        source_blocks: @[AbstractBlockEntry],
         target_block: u64,
         block_index: u64,
         limit: u64
     ) -> |control_defs|::OptIndex
-        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
+        requires block_index <= limit && limit <= source_blocks.length
         terminates by limit - block_index {
         transition block_index < limit {
             true -> {
-                transition (source_program.blocks[block_index].row.block_id as u64) == target_block {
+                transition (source_blocks[block_index].row.block_id as u64) == target_block {
                     true -> |control_defs|::OptIndex { found: true, index: block_index },
-                    false -> scan_blocks(source_program, target_block, block_index + 1u64, limit)
+                    false -> scan_blocks(source_blocks, target_block, block_index + 1u64, limit)
                 }
             },
             false -> |control_defs|::OptIndex { found: false, index: 0u64 }

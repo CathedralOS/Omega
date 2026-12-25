@@ -111,6 +111,13 @@ public machine test_emit_subpackages()
 
 public data Stage04EmitPipelineBufs {
     bound: |bound_ir|::BoundFramedMachineProgram;
+    bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
+    bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
+    bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
     workspace: |emit_pipe|::EmitPipelineWorkspace;
     image_output: [u8; 131072];
     enc: |de|::DomainDigestEncoder;
@@ -132,8 +139,16 @@ public trait Stage04EmitPipelineBridgeTests {
 }
 
 machine seed_addition(
-    program: @mutable |bound_ir|::BoundFramedMachineProgram
-) {
+    program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
+)
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS {
     program.admitted = true;
     program.external_imports.darwin = |runtime_imports|::darwin_runtime();
     program.refusal_code = |bound_ir|::ALLOC_OK;
@@ -142,7 +157,7 @@ machine seed_addition(
     program.function_count = 1u64;
     program.block_count = 1u64;
     program.instruction_count = 3u64;
-    program.functions[0u64] = |bound_ir|::BoundFunctionEntry {
+    bf_functions[0u64] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 0u64,
@@ -151,12 +166,12 @@ machine seed_addition(
         frame_size_bytes: 0u64,
         ..
     };
-    program.blocks[0u64] = |bound_ir|::BoundBlockEntry {
+    bf_blocks[0u64] = |bound_ir|::BoundBlockEntry {
         block_id: 1u64,
         instructions_start: 0u64,
         instructions_len: 3u64
     };
-    program.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
+    bf_instructions[0u64] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -164,7 +179,7 @@ machine seed_addition(
         immediate_value: 19u64,
         ..
     };
-    program.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
+    bf_instructions[1u64] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 1u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -172,14 +187,14 @@ machine seed_addition(
         immediate_value: 23u64,
         ..
     };
-    program.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
+    bf_instructions[2u64] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 2u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         ..
     };
-    program.terminators[0u64] = |bound_ir|::BoundTerminatorEntry {
+    bf_terminators[0u64] = |bound_ir|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 2u8,
         ..
@@ -190,11 +205,24 @@ public machine test_emit_pipeline_positive_and_fail_closed(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     crashes? Trap {
-    seed_addition(@mutable bufs.bound);
+    seed_addition(
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..]
+    );
 
     // Positive: emit macOS AArch64 Mach-O executable image.
     let verified_ok_img: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -209,6 +237,13 @@ public machine test_emit_pipeline_positive_and_fail_closed(
     // Negative 1: unsupported target profile fails closed (`EMIT_REFUSAL_UNSUPPORTED_TARGET`).
     let verified_bad_target: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         99u8,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -220,6 +255,13 @@ public machine test_emit_pipeline_positive_and_fail_closed(
     // Negative 2: architecture mismatch fails closed (`EMIT_REFUSAL_ARCH_MISMATCH`).
     let verified_bad_arch: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -232,6 +274,13 @@ public machine test_emit_pipeline_positive_and_fail_closed(
     bufs.bound.admitted = false;
     let verified_not_admitted: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -245,7 +294,13 @@ public machine test_emit_verify_and_publish_executable(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     crashes? Trap {
-    seed_addition(@mutable bufs.bound);
+    seed_addition(
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..]
+    );
 
     mutable psi_fp: [u8; 32];
     mutable closure_dig: [u8; 32];
@@ -483,6 +538,13 @@ public machine test_emit_verify_and_publish_executable(
         let no_ops: [u64; 0] = [];
         |s04_ep|::stage04_emit_verify_and_publish_executable(
             @state.bound,
+            @state.bf_functions[..],
+            @state.bf_parameter_moves[..],
+            @state.bf_blocks[..],
+            @state.bf_instructions[..],
+            @state.bf_terminators[..],
+            @state.bf_trapping[..],
+            @state.bf_arg_rows[..],
             |target_profile_mod|::PROFILE_MACOS_ARM64,
             @mutable state.workspace,
             @mutable state.image_output[..],
@@ -513,11 +575,24 @@ public machine test_emit_and_verify_all_formats(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     crashes? Trap {
-    seed_addition(@mutable bufs.bound);
+    seed_addition(
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..]
+    );
 
     // 1. Mach-O 64-bit (macOS AArch64): emit + in-place obj_verify
     let macho_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -551,6 +626,13 @@ public machine test_emit_and_verify_all_formats(
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
     let elf_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -594,6 +676,13 @@ public machine test_emit_and_verify_all_formats(
     // 3. PE32+ (Windows x86-64): emit + in-place obj_verify
     let pe_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -606,6 +695,13 @@ public machine test_emit_and_verify_all_formats(
     // Negative twin: unsupported profile fails closed at emit gate
     let bad_prof: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         99u8,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -880,18 +976,7 @@ public machine test_pe_elf_macho_container_modules(
     require_ok(|elf_sc|::validate_foreign_soname(@empty_u8[..]) == |elf_sc|::SHARED_ERR_INVALID);
 
     let ver_str: [u8; 12] = [
-        0u8,
-        71u8,
-        76u8,
-        73u8,
-        66u8,
-        67u8,
-        95u8,
-        50u8,
-        46u8,
-        49u8,
-        55u8,
-        0u8
+        0u8, 71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 49u8, 55u8, 0u8
     ];
     require_ok(|elf_vr|::valid_name(@ver_str[..], |elf_dt|::NameSpan { start: 1u64, len: 10u64 }));
     require_ok(!|elf_vr|::valid_name(@ver_str[..], |elf_dt|::NameSpan { start: 0u64, len: 10u64 }));
@@ -909,25 +994,7 @@ public machine test_pe_elf_macho_container_modules(
     require_ok(!uleb_bad.ok);
 
     let dylib_pool: [u8; 19] = [
-        47u8,
-        117u8,
-        115u8,
-        114u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        102u8,
-        111u8,
-        111u8,
-        46u8
+        47u8, 117u8, 115u8, 114u8, 47u8, 108u8, 105u8, 98u8, 47u8, 108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 102u8, 111u8, 111u8, 46u8
     ];
     let libsys_sp: |macho_imp|::TextSpan = |macho_imp|::TextSpan { start: 0u64, len: 15u64 };
     let imp_libs: [|macho_imp|::TextSpan; 1] = [|macho_imp|::TextSpan { start: 15u64, len: 4u64 }];
@@ -949,18 +1016,31 @@ machine test_large_verified_function(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     crashes? Trap {
-    seed_addition(@mutable bufs.bound);
+    seed_addition(
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..]
+    );
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
-    bufs.bound.functions[0].frame_size_bytes = 8208;
-    bufs.bound.functions[0].callee_saved_mask = 1u32 << 3;
-    bufs.bound.functions[0].callee_saved_count = 1;
-    bufs.bound.blocks[0].instructions_len = 120;
+    bufs.bf_functions[0].frame_size_bytes = 8208;
+    bufs.bf_functions[0].callee_saved_mask = 1u32 << 3;
+    bufs.bf_functions[0].callee_saved_count = 1;
+    bufs.bf_blocks[0].instructions_len = 120;
     bufs.bound.instruction_count = 120;
-    fill(@mutable bufs.bound.instructions[..120], 0);
-    bufs.bound.terminators[0].condition_preg = 0;
+    fill(@mutable bufs.bf_instructions[..120], 0);
+    bufs.bf_terminators[0].condition_preg = 0;
 
     let image: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
@@ -969,6 +1049,13 @@ machine test_large_verified_function(
     require_ok(image.verified.format == |img_verify|::VERIFIED_FORMAT_PE64);
     let short: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..512]

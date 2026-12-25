@@ -901,11 +901,6 @@ machine build_invocation_rows_for_proj_loop(
     }
 }
 
-public data SelectionScratch {
-    proj_rows: [ProjectedRowSlice; 128];
-    proj_positions: [u64; 256];
-}
-
 machine selected_checked_invocation_rows_loop(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],

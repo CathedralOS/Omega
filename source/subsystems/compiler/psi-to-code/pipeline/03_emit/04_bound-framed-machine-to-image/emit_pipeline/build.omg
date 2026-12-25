@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use emit_pipeline_test.omg as test;
 
@@ -5,6 +6,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "emit_native_pipeline" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-forms" }));
     // hosted_stack.omg composes stack demand with the entry shim.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));
@@ -23,7 +26,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/isa-aarch64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
     // container.omg dispatches to the native image writers.
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-elf" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../image-elf" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-macho" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/object-file" }));

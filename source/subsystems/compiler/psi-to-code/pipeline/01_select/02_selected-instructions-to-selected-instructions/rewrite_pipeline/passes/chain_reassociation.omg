@@ -4,39 +4,41 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 
 machine try_cancel_rr_chain(
     inst: @|selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     is_arm64_arch: bool8
-) -> |ctrack|::RrCancelResult {
+) -> |ctrack|::RrCancelResult
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
     let none: |ctrack|::RrCancelResult = |ctrack|::RrCancelResult { matched: false, opcode: 0u8, lhs: 0u64, rhs: 0u64 };
     match inst.writes_flags {
         true -> none,
         false -> {
             let lhs: u64 = (inst.source_left_vreg as u64);
             let rhs: u64 = (inst.source_right_vreg as u64);
-            let lhs_rr: bool8 = lhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(constants, lhs);
-            let rhs_rr: bool8 = rhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(constants, rhs);
+            let lhs_rr: bool8 = lhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, lhs);
+            let rhs_rr: bool8 = rhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, rhs);
             let l_op: u8 = match lhs_rr {
-                true -> constants.rr_def_opcode[lhs],
+                true -> tracks[lhs].rr_def_opcode,
                 false -> 0u8
             };
             let l_a: u64 = match lhs_rr {
-                true -> (constants.rr_def_lhs[lhs] as u64),
+                true -> (tracks[lhs].rr_def_lhs as u64),
                 false -> 0u64
             };
             let l_b: u64 = match lhs_rr {
-                true -> (constants.rr_def_rhs[lhs] as u64),
+                true -> (tracks[lhs].rr_def_rhs as u64),
                 false -> 0u64
             };
             let r_op: u8 = match rhs_rr {
-                true -> constants.rr_def_opcode[rhs],
+                true -> tracks[rhs].rr_def_opcode,
                 false -> 0u8
             };
             let r_a: u64 = match rhs_rr {
-                true -> (constants.rr_def_lhs[rhs] as u64),
+                true -> (tracks[rhs].rr_def_lhs as u64),
                 false -> 0u64
             };
             let r_b: u64 = match rhs_rr {
-                true -> (constants.rr_def_rhs[rhs] as u64),
+                true -> (tracks[rhs].rr_def_rhs as u64),
                 false -> 0u64
             };
             let is_wrapping: bool8 = inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
@@ -221,25 +223,27 @@ machine try_cancel_rr_chain(
 // 64 - count bits. The direction of the second shift determines the sign.
 machine rewrite_immediate(
     inst: @mutable |selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     is_x64: bool8
-) -> bool8 {
+) -> bool8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
     let mid: u64 = (inst.source_left_vreg as u64);
     let count: u8 = inst.shift_amount;
     let signed: bool8 = inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
     transition {
-        mid >= |ctrack|::MAX_REWRITE_VREGS || !|ctrack|::imm_def_live(constants, mid) || inst.writes_flags -> false,
-        (signed || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && constants.imm_def_opcode[mid] == |selected_ir|::SEL_OP_SHL_RI && constants.imm_def_shift[mid] == count -> {
+        mid >= |ctrack|::MAX_REWRITE_VREGS || !|ctrack|::imm_def_live(tracks, bv_defined, mid) || inst.writes_flags -> false,
+        (signed || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && tracks[mid].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI && tracks[mid].imm_def_shift == count -> {
             let bits: u8 = 64 - count;
             |selected_ir|::set_extension(inst, bits, signed);
-            inst.source_left_vreg = ((constants.imm_def_src[mid] as u64)) as u16;
+            inst.source_left_vreg = ((tracks[mid].imm_def_src as u64)) as u16;
             inst.source_right_vreg = 0u16;
             inst.immediate_value = 0;
             inst.shift_amount = 0;
             true
         },
         _ -> {
-            let result: |ctrack|::ImmReassocResult = try_reassociate_imm_chain(inst, constants, is_x64);
+            let result: |ctrack|::ImmReassocResult = try_reassociate_imm_chain(inst, tracks, bv_defined, is_x64);
             transition result.matched && result.src_vreg < |ctrack|::MAX_REWRITE_VREGS {
                 false -> false,
                 true -> {
@@ -257,9 +261,11 @@ machine rewrite_immediate(
 
 machine try_reassociate_imm_chain(
     inst: @|selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     is_x64: bool8
-) -> |ctrack|::ImmReassocResult {
+) -> |ctrack|::ImmReassocResult
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
     let no_match: |ctrack|::ImmReassocResult = |ctrack|::ImmReassocResult {
         matched: false,
         opcode: 0u8,
@@ -268,13 +274,13 @@ machine try_reassociate_imm_chain(
         shift: 0u8
     };
     let mid: u64 = (inst.source_left_vreg as u64);
-    transition mid < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, mid) && !inst.writes_flags {
+    transition mid < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, mid) && !inst.writes_flags {
         false -> no_match,
         true -> {
-            let op1: u8 = constants.imm_def_opcode[mid];
-            let base: u64 = (constants.imm_def_src[mid] as u64);
-            let c1: u64 = constants.imm_def_imm[mid];
-            let s1: u8 = constants.imm_def_shift[mid];
+            let op1: u8 = tracks[mid].imm_def_opcode;
+            let base: u64 = (tracks[mid].imm_def_src as u64);
+            let c1: u64 = tracks[mid].imm_def_imm;
+            let s1: u8 = tracks[mid].imm_def_shift;
             let op2: u8 = inst.opcode;
             let c2: u64 = inst.immediate_value;
             let s2: u8 = inst.shift_amount;

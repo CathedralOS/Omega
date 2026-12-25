@@ -1,16 +1,18 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use selected_rewrites_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instructions_to_selected_instructions" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-cse" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-mode-fold" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/bridge" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/dp-extract" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "aegraph/bridge" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "aegraph/dp-extract" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/egraph" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/rewrites" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/trial" }));
@@ -35,7 +37,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/pair-memory-and-cleanup" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pressure_order" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "rewrite_pipeline" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "rewrite_pipeline" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/scalar-float-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/scalar-immediates" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/slot-analysis" }));
@@ -49,5 +51,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/operation-evidence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/selected-instructions" }));
     _ = builder.tests.group::<|test|::SelectedRewritesTests::run, |test|::run_selected_rewrites_test>();
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = builder.tests.group::<|test|::SelectedProgramTests::run, |test|::with_stage02_rewrite_bufs>();
 }

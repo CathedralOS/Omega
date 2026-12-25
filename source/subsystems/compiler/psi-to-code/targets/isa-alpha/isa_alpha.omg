@@ -44,38 +44,121 @@ public machine alpha_bind_instructions(
 // 2. encoding.omg
 public machine alpha_encode(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     out: @mutable [u8]
-) -> |enc|::Outcome {
-    |enc|::encode(program, out)
+) -> |enc|::Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    |enc|::encode(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, out)
 }
 
 public machine alpha_encode_with_imports(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     imports: @[|enc|::AlphaPackageSymbol],
     out: @mutable [u8]
-) -> |enc|::Outcome {
-    |enc|::encode_with_imports(program, imports, out)
+) -> |enc|::Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    |enc|::encode_with_imports(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, out)
 }
 
 public machine alpha_encode_package(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     base_address: u64,
     imports: @[|enc|::AlphaPackageSymbol],
     out: @mutable [u8],
     exported_symbols: @mutable [|enc|::AlphaPackageSymbol]
-) -> |enc|::PackageOutcome {
-    |enc|::encode_package(program, base_address, imports, out, exported_symbols)
+) -> |enc|::PackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    |enc|::encode_package(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        imports,
+        out,
+        exported_symbols
+    )
 }
 
 public machine alpha_encode_package_relocatable(
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     base_address: u64,
     imports: @[|enc|::AlphaPackageSymbol],
     out: @mutable [u8],
     exported_symbols: @mutable [|enc|::AlphaPackageSymbol],
     pending_patches: @mutable [|enc|::AlphaCallPatch]
-) -> |enc|::RelocatablePackageOutcome {
-    |enc|::encode_package_relocatable(program, base_address, imports, out, exported_symbols, pending_patches)
+) -> |enc|::RelocatablePackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    |enc|::encode_package_relocatable(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        imports,
+        out,
+        exported_symbols,
+        pending_patches
+    )
 }
 
 public machine alpha_patch_package_calls(

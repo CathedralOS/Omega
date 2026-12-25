@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_entry_planning}/imports.omg as imp;
 use {physical_recipes}/frame_and_imports.omg as physical;
 use {wire}/codec_bytes.omg as cb;
@@ -45,12 +46,14 @@ use {runtime_spill_uses}/uses/victim_uses.omg as s3_rsu_vu;
 
 public trait AllocateRegistersTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data AllocateRegistersTestFn = machine() crashes? Trap;
+public data AllocateRegistersTestFn = machine() reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine run_allocate_registers_test<const Test: AllocateRegistersTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     Test();
 }
@@ -58,6 +61,7 @@ public machine run_allocate_registers_test<const Test: AllocateRegistersTestFn>(
 machine require_ok(
     cond: bool8
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition cond {
         true -> ok(),
@@ -68,6 +72,7 @@ machine require_ok(
     }
 
     machine fail()
+        reaches |vm|::OsPageMemory
         crashes? Trap {
         crash Trap;
     }
@@ -75,6 +80,7 @@ machine require_ok(
 
 public machine test_register_home_and_spill_invariants()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // View masks: view 0 = bit 0 (x0), view 1 = bit 0 (w0, aliases x0!), view 2 = bit 1 (x1).
     let masks: [u64; 3] = [1u64, 1u64, 2u64];
@@ -146,6 +152,7 @@ public machine test_register_home_and_spill_invariants()
 
 public machine test_frame_layout_and_physical_facts()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable sort_buf: [|inv|::FrameSlotInterval; 8];
 
@@ -219,6 +226,7 @@ public machine test_frame_layout_and_physical_facts()
 
 public machine test_instruction_roster_dense_sparse_and_duplicates()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Dense sorted roster (ids 10, 11, 12) -> O(1) dense_base fast path.
     mutable dense_rows: [|ir|::RosterRow; 3] = [
@@ -355,6 +363,7 @@ public machine test_instruction_roster_dense_sparse_and_duplicates()
 
 public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Sparse sorted machine roster: [2, 5, 9].
     let machines: [u64; 3] = [2u64, 5u64, 9u64];
@@ -566,6 +575,7 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
 
 public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_refusal()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let machines: [u64; 1] = [5u64];
     mutable roster_rows: [|ir|::RosterRow; 1] = [|ir|::RosterRow { instruction_id: 1u32, block_index: 0u32, row_index: 0u32, terminator: false }];
@@ -888,6 +898,7 @@ machine bind_x86(
 
 public machine test_canonical_allocate_and_bind_function_pipeline()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable request: |abf|::Stage03AllocationRequest;
     request = allocation_request();
@@ -918,6 +929,7 @@ public machine test_canonical_allocate_and_bind_function_pipeline()
 
 public machine test_allocate_and_bind_refusals()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable request: |abf|::Stage03AllocationRequest;
     request = allocation_request();
@@ -941,6 +953,7 @@ public machine test_allocate_and_bind_refusals()
 
 public machine test_darwin_paired_saved_registers()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable solver_problem: |s3_solver|::SolverProblem;
     // View 0 = x0 (caller-saved), View 1 = x19 (callee-saved), View 2 = x20 (callee-saved).
@@ -1200,6 +1213,7 @@ machine fill_test_local_slots(
 
 public machine test_unbounded_allocate_and_bind_function_into()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let request: |abf|::Stage03AllocationRequest = allocation_request();
     mutable locals: [|s3_fl|::LocalSlotIn; 40];
@@ -1215,12 +1229,27 @@ public machine test_unbounded_allocate_and_bind_function_into()
 
 public data Stage03AllocateTestBufs {
     selected: |selected_ir|::SelectedInstructionProgram;
+    si_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
+    si_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
+    si_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    si_terminators: [|selected_ir|::SelectedTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
+    si_trapping: [|selected_ir|::TrappingInteger; |selected_ir|::MAX_SELECTED_TRAPPING];
+    si_arg_vregs: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    si_arg_param_bits: [u16; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
     bound: |bound_ir|::BoundFramedMachineProgram;
+    bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
+    bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
+    bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
 }
 
-public data Stage03AllocateTestFn = machine(bufs: @mutable Stage03AllocateTestBufs) crashes? Trap;
+public data Stage03AllocateTestFn = machine(bufs: @mutable Stage03AllocateTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_stage03_allocate_bufs<const Test: Stage03AllocateTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: Stage03AllocateTestBufs;
     Test(@mutable bufs);
@@ -1230,13 +1259,24 @@ public trait Stage03AllocatePipelineBridgeTests {
     machine run(
         bufs: @mutable Stage03AllocateTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 machine seed_stage03_allocate_selected(
     arch: u8,
-    selected: @mutable |selected_ir|::SelectedInstructionProgram
-) {
+    selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_arg_vregs: @mutable [u64]
+)
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     selected.admitted = true;
     selected.refusal_code = |selected_ir|::REWRITE_OK;
     selected.refusal_site = 0u64;
@@ -1246,7 +1286,7 @@ machine seed_stage03_allocate_selected(
     selected.block_count = 1u64;
     selected.instruction_count = 2u64;
     selected.vreg_count = 4u64;
-    selected.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+    si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 2u64,
@@ -1255,14 +1295,14 @@ machine seed_stage03_allocate_selected(
         storage_id: 0u64,
         ..
     };
-    selected.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+    si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
         instructions_start: 0u64,
         instructions_len: 2u64,
         branch_clone_plan: 0u8,
         conditional_bool_source: 0u8
     };
-    selected.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+    si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 3u16,
@@ -1270,7 +1310,7 @@ machine seed_stage03_allocate_selected(
         source_right_vreg: 2u16,
         ..
     };
-    selected.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+    si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 4u16,
@@ -1281,15 +1321,15 @@ machine seed_stage03_allocate_selected(
         ..
     };
     selected.arguments.count = 9u64;
-    selected.arguments.vregs[1u64] = 3u64;
-    selected.arguments.vregs[2u64] = 1u64;
-    selected.arguments.vregs[3u64] = 2u64;
-    selected.arguments.vregs[4u64] = 3u64;
-    selected.arguments.vregs[5u64] = 1u64;
-    selected.arguments.vregs[6u64] = 2u64;
-    selected.arguments.vregs[7u64] = 3u64;
-    selected.arguments.vregs[8u64] = 2u64;
-    selected.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+    si_arg_vregs[1u64] = 3u64;
+    si_arg_vregs[2u64] = 1u64;
+    si_arg_vregs[3u64] = 2u64;
+    si_arg_vregs[4u64] = 3u64;
+    si_arg_vregs[5u64] = 1u64;
+    si_arg_vregs[6u64] = 2u64;
+    si_arg_vregs[7u64] = 3u64;
+    si_arg_vregs[8u64] = 2u64;
+    si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
         condition_vreg: 4u64,
         ..
@@ -1300,40 +1340,140 @@ public machine test_allocate_selected_instructions(
     bufs: @mutable Stage03AllocateTestBufs
 )
     satisfies Stage03AllocatePipelineBridgeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // AArch64 AAPCS64 propagates argument registers through allocation.
-    seed_stage03_allocate_selected(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
-    let ok_status: u32 = |s3_pipe|::allocate_selected_instructions(@bufs.selected, |s3_fp|::ABI_AAPCS64, @mutable bufs.bound);
+    seed_stage03_allocate_selected(
+        |selected_ir|::SEL_ARCH_AARCH64,
+        @mutable bufs.selected,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_arg_vregs[..]
+    );
+    let ok_status: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |s3_fp|::ABI_AAPCS64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
     require_ok(ok_status == |bound_ir|::ALLOC_OK);
     require_ok(bufs.bound.admitted);
-    let add_inst: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0u64];
-    let call_inst: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[1u64];
-    require_ok((call_inst.call_arg_count as u64) == 8u64 && bufs.bound.arguments.rows[0u64].preg == add_inst.destination_preg);
-    require_ok(bufs.bound.arguments.rows[7u64].preg == add_inst.source_right_preg);
+    let add_inst: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0u64];
+    let call_inst: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1u64];
+    require_ok((call_inst.call_arg_count as u64) == 8u64 && bufs.bf_arg_rows[0u64].preg == add_inst.destination_preg);
+    require_ok(bufs.bf_arg_rows[7u64].preg == add_inst.source_right_preg);
 
     // 2. Negative twin: ABI mismatched with target architecture fails closed.
-    let bad_abi: u32 = |s3_pipe|::allocate_selected_instructions(@bufs.selected, |s3_fp|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    let bad_abi: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |s3_fp|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
     require_ok(bad_abi == |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI && !bufs.bound.admitted);
 
     // 3. Negative twin: truncated call argument pool fails closed.
     bufs.selected.arguments.count = 8u64;
-    let truncated: u32 = |s3_pipe|::allocate_selected_instructions(@bufs.selected, |s3_fp|::ABI_AAPCS64, @mutable bufs.bound);
+    let truncated: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |s3_fp|::ABI_AAPCS64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
     require_ok(truncated != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 
     // 4. Negative twin: undefined call argument vreg fails closed.
     bufs.selected.arguments.count = 9u64;
-    bufs.selected.arguments.vregs[8u64] = 5u64;
-    let bad_vreg: u32 = |s3_pipe|::allocate_selected_instructions(@bufs.selected, |s3_fp|::ABI_AAPCS64, @mutable bufs.bound);
+    bufs.si_arg_vregs[8u64] = 5u64;
+    let bad_vreg: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |s3_fp|::ABI_AAPCS64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
     require_ok(bad_vreg == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 
     // 5. Negative twin: unadmitted input program fails closed.
     bufs.selected.admitted = false;
-    let unadmitted: u32 = |s3_pipe|::allocate_selected_instructions(@bufs.selected, |s3_fp|::ABI_AAPCS64, @mutable bufs.bound);
+    let unadmitted: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |s3_fp|::ABI_AAPCS64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
     require_ok(unadmitted == |bound_ir|::ALLOC_REFUSAL_NOT_ADMITTED && !bufs.bound.admitted);
 }
 
 public machine test_home_assignment()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Live-range point ordering positive and negative twins.
     let early: |s3_ha_dm|::LiveRangePoint = |s3_ha_dm|::LiveRangePoint { block: 0u32, step: 1u32 };
@@ -1393,6 +1533,7 @@ public machine test_home_assignment()
 
 public machine test_runtime_spill_uses()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(|s3_rsu_entry|::rsu_is_call_or_heavy_clobber(true, false, 0u64));
     require_ok(!|s3_rsu_entry|::rsu_is_call_or_heavy_clobber(false, false, 2u64));
@@ -1420,6 +1561,7 @@ public machine test_runtime_spill_uses()
 
 public machine test_post_alloc_and_recovery()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. post_allocation/plan: root validation positive & negative twins + home sort/lookup
     let roots_ok: |s3_pao_plan|::PlanRootFacts = |s3_pao_plan|::PlanRootFacts {
@@ -1605,6 +1747,7 @@ public machine test_post_alloc_and_recovery()
 
 public machine test_call_plans()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. foreign_call_results: structural result layout positive & fail-closed negative twin
     let lay_ok: |s3_cp_fcr|::StructuralResultLayoutCheck = |s3_cp_fcr|::StructuralResultLayoutCheck {
@@ -1751,6 +1894,7 @@ public machine test_call_plans()
 
 public machine test_frame_contracts_and_operand_queries()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let ok_contract: |abf|::TargetContractOutcome = |abf|::canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_SYSV_AMD64);
     let bad_contract: |abf|::TargetContractOutcome = |abf|::canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_AAPCS64);
@@ -1789,6 +1933,7 @@ public machine test_frame_contracts_and_operand_queries()
 
 public machine test_instruction_roster_stable_heapsort_with_scratch()
     satisfies AllocateRegistersTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Unsorted rows with duplicate instruction_id=20 verify O(N log N) stable block-order preservation.
     mutable rows: [|ir|::RosterRow; 5];

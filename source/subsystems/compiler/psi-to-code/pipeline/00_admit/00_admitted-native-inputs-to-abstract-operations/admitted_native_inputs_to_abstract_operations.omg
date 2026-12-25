@@ -1,3 +1,5 @@
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Stage 00 entry point for `admitted_native_inputs_to_abstract_operations`.
 //
 // Directory map (`source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/`):
@@ -139,9 +141,45 @@ public machine stage00_validate_composition_mode_and_component(
 
 public machine stage00_admit_native_inputs_to_abstract_operations(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
-    out_program: @mutable |abstract_ir|::AbstractOperationProgram
-) -> u32 {
-    |admit_pipe|::admit_native_inputs_to_abstract_operations(input, out_program)
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    out_program: @mutable |abstract_ir|::AbstractOperationProgram,
+    out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    out_arguments: @mutable [u32],
+    out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    out_scalar_type_bytes: @mutable [u8]
+) -> u32
+    reaches |vm|::OsPageMemory {
+    |admit_pipe|::admit_native_inputs_to_abstract_operations(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        out_program,
+        out_functions,
+        out_blocks,
+        out_terminators,
+        out_operations,
+        out_arguments,
+        out_bindings,
+        out_facts,
+        out_scalar_type_bytes
+    )
 }
 
 public machine stage00_incoming_value(

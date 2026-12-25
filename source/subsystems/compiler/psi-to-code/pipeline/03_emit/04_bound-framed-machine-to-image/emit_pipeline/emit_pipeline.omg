@@ -24,7 +24,10 @@ public const EMIT_REFUSAL_IMAGE_EMISSION: u32 = 408u32;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 
 // Two outgoing edges per block plus the transfer from the prologue.
-const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
+public const DEFAULT_BLOCK_SCRATCH_CAPACITY: u64 = |bound_ir|::MAX_BOUND_BLOCKS;
+public const DEFAULT_BRANCH_PATCH_CAPACITY: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
+public const DEFAULT_SIGNATURE_SCRATCH_CAPACITY: u64 = 1024u64;
+public const DEFAULT_CONTAINER_SCRATCH_CAPACITY: u64 = 8192u64;
 // Calls and stack walks span every batch in the admitted program.
 public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = |publication|::MAX_PROGRAM_FUNCTIONS;
 public const DEFAULT_CALL_PATCH_CAPACITY: u64 = |publication|::MAX_PROGRAM_OPERATIONS;
@@ -42,21 +45,12 @@ public data EmitScratch {
     pending_encoded: u64;
     instruction_scratch: [u8; 64];
     sha_state: |sha256|::Sha256;
-    signature_scratch: [u8; 1024];
     block_base: u64;
     dense_prefix: bool8;
-    block_ids: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
-    block_offsets: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
-    patch_text_offsets: [u64; MAX_BRANCH_PATCHES];
-    patch_target_blocks: [u64; MAX_BRANCH_PATCHES];
-    patch_kinds: [u8; MAX_BRANCH_PATCHES];
-    patch_cond_codes: [u8; MAX_BRANCH_PATCHES];
     patch_count: u64;
     call_patch_count: u64;
-    flags_dead_after_cache: [u8; |bound_ir|::MAX_BOUND_BLOCKS];
     pending_imports: |publication|::ExternalImportTable;
     slot_call_count: u64;
-    pe_rdata_scratch: [u8; 8192];
 }
 
 public data EmittedNativeImage [copy] {
@@ -96,10 +90,9 @@ machine failed_emit(
 // End-to-end Stage 04 emission pass: `BoundFramedMachineProgram` -> native executable image.
 // The canonical in-memory driver reserves scratch in proportion to its IR
 // table. Callers supply their text storage for the entire batch sequence.
+public const DEFAULT_TEXT_BYTES_CAPACITY: u64 = |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64;
+
 public data EmitPipelineWorkspace {
-    text_bytes: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64];
-    function_offsets: [u32; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    call_patch_offsets: [u32; DEFAULT_CALL_PATCH_CAPACITY];
     state: EmitScratch;
 }
 
@@ -137,6 +130,13 @@ machine hosted_text_length(
 public machine emit_batch(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable EmitScratch,
@@ -149,10 +149,26 @@ public machine emit_batch(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8],
     first: u64,
     total: u64
-) -> EmittedNativeImage {
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
         && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
@@ -177,6 +193,13 @@ public machine emit_batch(
             |hosted_image|::emit_hosted_image(
                 @mutable text_store[..hosted_capacity],
                 bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
                 selected_profile,
                 workspace,
                 functions,
@@ -188,6 +211,15 @@ public machine emit_batch(
                 stack,
                 path,
                 contributors,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes,
+                flags_dead_after_cache,
+                signature_scratch,
+                container_scratch,
                 image_output,
                 first,
                 total
@@ -195,7 +227,7 @@ public machine emit_batch(
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
         first == 0 && total == bound.function_count ->
-            match |alpha|::encode(bound, image_output) {
+            match |alpha|::encode(bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, image_output) {
                 |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0, selected_profile),
                 |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
                 |alpha|::Outcome::Ready { length } ->
@@ -219,6 +251,13 @@ public machine emit_batch(
 public machine emit_single_function(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
@@ -230,12 +269,26 @@ public machine emit_single_function(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
     image_output: @mutable [u8],
     fn_slot: u64,
     total_fns: u64,
     text_start: u64,
     encoded_start: u64
-) -> EmittedNativeImage {
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     transition {
         !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
@@ -249,6 +302,13 @@ public machine emit_single_function(
             |hosted_image|::emit_single_function_raw(
                 @mutable text_store[..hosted_capacity],
                 bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
                 selected_profile,
                 workspace,
                 functions,
@@ -260,6 +320,13 @@ public machine emit_single_function(
                 stack,
                 path,
                 contributors,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes,
+                flags_dead_after_cache,
                 image_output,
                 fn_slot,
                 total_fns,
@@ -291,6 +358,8 @@ public machine link_image(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> EmittedNativeImage {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
@@ -319,6 +388,8 @@ public machine link_image(
                 stack,
                 path,
                 contributors,
+                signature_scratch,
+                container_scratch,
                 image_output
             )
     }

@@ -21,6 +21,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 machine encode_aarch64_instruction(
     imports: @|publication|::ExternalImportTable,
     trapping_table: @|bound_ir|::BoundTrappingTable,
+    bf_trapping: @[|bound_ir|::TrappingInteger],
     text_store: @mutable [u8],
     inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
@@ -416,7 +417,7 @@ machine encode_aarch64_instruction(
             }
         },
         op == |machine_forms|::OP_TRAPPING_INTEGER || op == |machine_forms|::OP_SATURATING_INTEGER ->
-            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_AARCH64, trapping_table, inst, site, cursor, workspace),
+            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_AARCH64, trapping_table, bf_trapping, inst, site, cursor, workspace),
         op == |machine_forms|::OP_NOP -> {
             let next_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_NOP, cursor.text_len, text_store);
             match next_len > |text|::REL32_SPAN {

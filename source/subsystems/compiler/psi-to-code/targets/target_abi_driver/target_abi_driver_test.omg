@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Positive and negative twin tests for `backend_target_abi_driver` exercising
 // all 6 hosted native targets (`linux_x86_64`, `windows_x86_64`,
 // `macos_x86_64`, `linux_arm64`, `windows_arm64`, `macos_arm64`) and fail-closed
@@ -20,12 +21,14 @@ public trait TargetAbiDriverTests {
     machine run(
         workspace: @mutable |driver|::TargetAbiDriverWorkspace
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data TargetAbiDriverTestFn = machine(workspace: @mutable |driver|::TargetAbiDriverWorkspace) crashes? Trap;
+public data TargetAbiDriverTestFn = machine(workspace: @mutable |driver|::TargetAbiDriverWorkspace) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_target_abi_driver_workspace<const Test: TargetAbiDriverTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable workspace: |driver|::TargetAbiDriverWorkspace;
     Test(@mutable workspace);
@@ -54,6 +57,7 @@ machine assert_true(
 public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // x86-64 port-in intrinsic + allocatable rax (unit 0) + 8192-byte probed frame.
     mutable x64_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
@@ -259,6 +263,7 @@ public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
 machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
     results: @[|driver|::TargetAbiDriverReport; 16]
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let x64_rep: |driver|::TargetAbiDriverReport = results[0];
     assert_true(x64_rep.ok && x64_rep.intrinsic_identity_length == 8u64 && x64_rep.prologue_bytes_len > 0u64);
@@ -274,6 +279,7 @@ machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
 public machine test_target_layout_and_runtime_abi_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Unknown target profile ID (99).
     mutable bad_unknown: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
@@ -349,6 +355,7 @@ public machine test_target_layout_and_runtime_abi_negative_twins(
 public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Retired intrinsic tag (`TAG_RETIRED_6`).
     mutable bad_retired: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
@@ -439,6 +446,7 @@ public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
 public machine test_wired_isa_x86_64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Positive twins across wired isa_x86_64 facade entrypoints.
     let iret: [u8; 2] = |driver|::driver_x86_interrupt_return_bytes();
@@ -450,40 +458,44 @@ public machine test_wired_isa_x86_64_driver_facade(
     // Negative twin: scalar return home in non-RAX register fails closed.
     assert_true(!|driver|::driver_x86_validate_return_home(false, 1u8, @ret_rcx[..]));
 
-    assert_true(|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 0u8, 0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    mutable isa_buf: [u8; 64];
+    assert_true(|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 0u8, 0u8, @mutable isa_buf[..]));
     // Negative twin: out-of-range YMM register 16 fails closed.
-    assert_true(!|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 16u8, 0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(!|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 16u8, 0u8, @mutable isa_buf[..]));
 
-    assert_true(|driver|::driver_x86_encode_saturating_f32x4_to_i32x4(0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(|driver|::driver_x86_encode_saturating_f32x4_to_i32x4(0u8, @mutable isa_buf[..]));
     // Negative twin: out-of-range XMM register 16 fails closed.
-    assert_true(!|driver|::driver_x86_encode_saturating_f32x4_to_i32x4(16u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(!|driver|::driver_x86_encode_saturating_f32x4_to_i32x4(16u8, @mutable isa_buf[..]));
 
     // Negative twin: RSP destination (4) for CPU feature probe fails closed.
-    assert_true(!|driver|::driver_x86_encode_cpu_feature_probe(0u8, 4u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(!|driver|::driver_x86_encode_cpu_feature_probe(0u8, 4u8, @mutable isa_buf[..]));
 }
 
 public machine test_wired_isa_aarch64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Positive & negative twins for AArch64 pairable registers (X29+X30 vs X0+X1).
     assert_true(|driver|::driver_aarch64_pairable_registers(0u8, 29u8, 0u8, 30u8));
     assert_true(!|driver|::driver_aarch64_pairable_registers(0u8, 0u8, 0u8, 1u8));
 
     // Positive & negative twins for EL1 CPU feature observation (NEON=1 to X0 vs X31).
-    assert_true(|driver|::driver_aarch64_encode_el1_cpu_feature(1u8, 0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
-    assert_true(!|driver|::driver_aarch64_encode_el1_cpu_feature(1u8, 31u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    mutable isa_buf: [u8; 64];
+    assert_true(|driver|::driver_aarch64_encode_el1_cpu_feature(1u8, 0u8, @mutable isa_buf[..]));
+    assert_true(!|driver|::driver_aarch64_encode_el1_cpu_feature(1u8, 31u8, @mutable isa_buf[..]));
 
     // Positive & negative twins for FPCR save displacement (8-byte aligned vs unaligned 3).
-    assert_true(|driver|::driver_aarch64_encode_save_fpcr_to_sp_displacement(8u32, @mutable workspace.isa_scratch.prologue_bytes[..]));
-    assert_true(!|driver|::driver_aarch64_encode_save_fpcr_to_sp_displacement(3u32, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(|driver|::driver_aarch64_encode_save_fpcr_to_sp_displacement(8u32, @mutable isa_buf[..]));
+    assert_true(!|driver|::driver_aarch64_encode_save_fpcr_to_sp_displacement(3u32, @mutable isa_buf[..]));
 
     // Positive & negative twins for NEON table lookup (valid v0..v2 vs invalid v32).
-    assert_true(|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(0u8, 1u8, 2u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
-    assert_true(!|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(32u8, 1u8, 2u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    assert_true(|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(0u8, 1u8, 2u8, @mutable isa_buf[..]));
+    assert_true(!|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(32u8, 1u8, 2u8, @mutable isa_buf[..]));
 }
 
 public machine test_target_abi_driver_entrypoints()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // abi_and_layout
     assert_true(|driver|::is_hosted_native_profile(|target_profile|::PROFILE_LINUX_X64));
@@ -521,6 +533,7 @@ public machine test_target_abi_driver_entrypoints()
 }
 
 machine run_subtest_with_workspace<const Test: TargetAbiDriverTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable ws: |driver|::TargetAbiDriverWorkspace;
     Test(@mutable ws);
@@ -531,6 +544,7 @@ public machine test_target_abi_driver_cases(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     satisfies TargetAbiDriverTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     test_all_six_hosted_targets_full_abi_and_isa_matrix(workspace);
     run_subtest_with_workspace::<test_target_layout_and_runtime_abi_negative_twins>();

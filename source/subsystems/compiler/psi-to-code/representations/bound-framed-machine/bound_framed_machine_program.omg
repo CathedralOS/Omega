@@ -217,38 +217,38 @@ public data BoundTerminatorEntry [copy] {
 // Each call owns the ordered span of homes captured before marshaling.
 public data CallArguments {
     count: u64;
-    rows: [CallArgument; MAX_BOUND_INSTRUCTIONS];
 }
 
 public machine contains_arguments(
     table: @CallArguments,
+    rows: @[CallArgument],
     start: u64,
     count: u64
 ) -> bool8
-    ensures !result || (start <= table.rows.length && count <= table.rows.length - start) {
+    ensures !result || (start <= rows.length && count <= rows.length - start) {
     transition {
-        start > table.rows.length || count > table.rows.length - start -> false,
-        table.count > table.rows.length || start > table.count || count > table.count - start -> false,
+        start > rows.length || count > rows.length - start -> false,
+        table.count > rows.length || start > table.count || count > table.count - start -> false,
         _ -> count <= MAX_PARAMETERS
     }
 }
 
 public data BoundTrappingTable {
     count: u64;
-    records: [TrappingInteger; MAX_BOUND_TRAPPING];
 }
 
 // Record rare trapping integer metadata out of the 64-byte instruction row.
 // Returns a one-based index, or 0 when the side-table is full (caller fails closed).
 public machine record_trapping(
     table: @mutable BoundTrappingTable,
+    records: @mutable [TrappingInteger],
     record: TrappingInteger
 ) -> u16 {
     let index: u64 = table.count;
-    transition index < MAX_BOUND_TRAPPING {
+    transition index < MAX_BOUND_TRAPPING && index < records.length {
         false -> 0u16,
         true -> {
-            table.records[index] = record;
+            records[index] = record;
             table.count = index + 1u64;
             (index + 1u64) as u16
         }
@@ -257,12 +257,13 @@ public machine record_trapping(
 
 public machine trapping_of(
     table: @BoundTrappingTable,
+    records: @[TrappingInteger],
     inst: @BoundInstructionEntry
 ) -> TrappingInteger {
     let index: u64 = inst.trapping_index as u64;
-    transition index > 0u64 && index <= MAX_BOUND_TRAPPING && index <= table.count {
+    transition index > 0u64 && index <= MAX_BOUND_TRAPPING && index <= table.count && index <= records.length {
         false -> TrappingInteger { .. },
-        true -> table.records[index - 1u64]
+        true -> records[index - 1u64]
     }
 }
 
@@ -287,32 +288,28 @@ public data BoundFramedMachineProgram {
     spilled_vreg_count: u64;
     total_frame_bytes: u64;
     callee_saved_count: u64;
-    functions: [BoundFunctionEntry; MAX_BOUND_FUNCTIONS];
-    parameter_moves: [ParameterMove; MAX_BOUND_FUNCTIONS * MAX_PARAMETERS];
-    blocks: [BoundBlockEntry; MAX_BOUND_BLOCKS];
-    instructions: [BoundInstructionEntry; MAX_BOUND_INSTRUCTIONS];
-    terminators: [BoundTerminatorEntry; MAX_BOUND_BLOCKS];
 }
 
 public machine bound_program_frames_aligned_16(
-    program: @BoundFramedMachineProgram
+    program: @BoundFramedMachineProgram,
+    bf_functions: @[BoundFunctionEntry]
 ) -> bool8 {
-    match program.function_count <= MAX_BOUND_FUNCTIONS {
-        true -> scan_functions(program, 0u64, program.function_count),
+    match program.function_count <= MAX_BOUND_FUNCTIONS && program.function_count <= bf_functions.length {
+        true -> scan_functions(bf_functions, 0u64, program.function_count),
         false -> false
     }
 
     machine scan_functions(
-        source_program: @BoundFramedMachineProgram,
+        functions: @[BoundFunctionEntry],
         func_index: u64,
         limit: u64
     ) -> bool8
-        requires func_index <= limit && limit <= MAX_BOUND_FUNCTIONS
+        requires func_index <= limit && limit <= MAX_BOUND_FUNCTIONS && limit <= functions.length
         terminates by limit - func_index {
         transition func_index < limit {
             true ->
-                match (source_program.functions[func_index].frame_size_bytes & 15u64) == 0u64 {
-                    true -> scan_functions(source_program, func_index + 1u64, limit),
+                match (functions[func_index].frame_size_bytes & 15u64) == 0u64 {
+                    true -> scan_functions(functions, func_index + 1u64, limit),
                     false -> false
                 },
             false -> true

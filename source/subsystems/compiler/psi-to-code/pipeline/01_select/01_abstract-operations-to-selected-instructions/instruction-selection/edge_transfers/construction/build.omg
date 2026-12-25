@@ -1,10 +1,14 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use edge_transfer_construction_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "edge_transfer_construction" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions" }));
     _ = builder.tests.group::<|tests|::EdgeTransferConstructionTests::run, |tests|::run_edge_transfer_construction_test>();

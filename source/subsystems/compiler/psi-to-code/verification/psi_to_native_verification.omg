@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Canonical native trust-boundary and stage-validator driver.
 //
 // Composes all 12 canonical ported verification subpackages under
@@ -39,7 +40,6 @@ use {provider_correspondence}/selection/external_providers.omg as prov_external;
 use {backend_calling_conventions}/vocabulary.omg as binding_cc;
 use {backend_calling_conventions}/plans/plan_identity.omg as binding_pi;
 use {native_binding_admission}/bindings.omg as native_bindings;
-use {backend_target_providers}/target_providers.omg;
 use {backend_target_providers}/providers/synchronous_invocations.omg as sync_invocations;
 use {backend_target_providers}/providers/selections.omg as provider_selections;
 use {backend_target_providers}/providers/composition.omg as provider_composition;
@@ -349,9 +349,9 @@ public machine verify_installation_provider_and_binding_boundary(
     closure_has_target: bool8,
     closure_target_id: u64,
     folded_dependencies: @[|provider_composition|::FoldedConstantDependencySpec],
-    supplied_candidates: @[|provider_selections|::ProviderInstallationSelection],
-    target_provider_scratch: @mutable |target_providers|::TargetProviderScratch
+    supplied_candidates: @[|provider_selections|::ProviderInstallationSelection]
 ) -> NativeVerificationVerdict
+    reaches |vm|::OsPageMemory
     requires guard_entries_len <= guard_entries.length
     requires guard_requirements_len <= guard_requirements.length
     requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64 {
@@ -507,8 +507,7 @@ public machine verify_installation_provider_and_binding_boundary(
                                         closure_has_target,
                                         closure_target_id,
                                         folded_dependencies,
-                                        supplied_candidates,
-                                        target_provider_scratch
+                                        supplied_candidates
                                     );
                                     transition !target_provider_result.passed {
                                         true ->

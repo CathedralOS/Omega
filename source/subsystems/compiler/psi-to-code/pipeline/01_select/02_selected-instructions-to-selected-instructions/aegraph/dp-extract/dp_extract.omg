@@ -6,6 +6,7 @@
 // - `oracles/`: `cost_model.omg`, `dag_oracle_and_calibrator.omg`, `schedule_oracle.omg`
 // - `passes/`: `bounded.omg`, `copy_validation.omg`, `noltis_cover.omg`, `simd.omg`, `width_elimination.omg`
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use bytes/byte_cost.omg as bc;
 use bytes/byte_oracle.omg as bo;
 use bytes/byte_placement.omg as bp;
@@ -101,7 +102,8 @@ public machine dpe_noltis_tile(
     fixed: @[bool8],
     reverse_ties: bool8,
     ws: @mutable |nc|::NoltisCoverWorkspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     |nc|::noltis_tile(class_count, classes, choices, child_edges, interior, roots, fixed, reverse_ties, ws)
 }
 

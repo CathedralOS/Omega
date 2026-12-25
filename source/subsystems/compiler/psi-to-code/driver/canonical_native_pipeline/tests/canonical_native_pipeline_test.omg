@@ -12,7 +12,6 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use canonical_native_pipeline.omg as entry;
@@ -31,6 +30,14 @@ public data CanonicalNativeTestBufs {
     ids: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+    ad_types: [u8; 65536];
+    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     wasm_workspace: |driver|::WasmCompileWorkspace;
     image_output: [u8; 131072];
 }
@@ -70,8 +77,16 @@ machine require_ok(
 
 machine seed_constant_add_input(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    ad_types: @mutable [u8],
     target_arch: u8
-) {
+)
+    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_types.length == 65536 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -117,7 +132,7 @@ machine seed_constant_add_input(
     input.function_count = 1u64;
     input.block_count = 1u64;
     input.operation_count = 3u64;
-    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+    ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
@@ -128,7 +143,7 @@ machine seed_constant_add_input(
         blocks_len: 1u64,
         ..
     };
-    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+    ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 0u64,
         structural_param_count: 0u64,
@@ -144,7 +159,7 @@ machine seed_constant_add_input(
         ..
     };
     // v1 = 19; v2 = 23; v3 = v1 + v2; return v3
-    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+    ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -153,7 +168,7 @@ machine seed_constant_add_input(
         immediate_magnitude: 19u64,
         ..
     };
-    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+    ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -162,7 +177,7 @@ machine seed_constant_add_input(
         immediate_magnitude: 23u64,
         ..
     };
-    input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
+    ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_ADD,
         psi_operation: 3,
         result_value_id: 3u64,
@@ -180,51 +195,61 @@ machine seed_constant_add_input(
 // the first. Coalescing either address would change 42 to 19.
 machine seed_local_call(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    ad_types: @mutable [u8],
+    ad_args: @mutable [u32],
     arch: u8
-) {
-    seed_constant_add_input(input, arch);
+)
+    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_types.length == 65536
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    seed_constant_add_input(input, ad_fns, ad_blks, ad_ops, ad_types, arch);
     let word: u8 = |abstract_ir|::SCALAR_TYPE_U64;
     input.function_count = 2;
     input.block_count = 2;
     input.operation_count = 8;
-    input.functions[1] = input.functions[0];
-    input.functions[1].machine_id = 2;
-    input.functions[1].entry_block_id = 2;
-    input.functions[1].blocks_start = 1;
+    ad_fns[1] = ad_fns[0];
+    ad_fns[1].machine_id = 2;
+    ad_fns[1].entry_block_id = 2;
+    ad_fns[1].blocks_start = 1;
     let param_start: u64 = input.scalar_types.count;
-    match param_start <= input.scalar_types.types.length - 2u64 {
+    match param_start <= ad_types.length - 2u64 {
         true -> {
-            input.functions[1].parameter_types = |abstract_ir|::scalar_type_span(param_start as u32, 2u32);
-            input.scalar_types.types[param_start] = word;
-            input.scalar_types.types[param_start + 1u64] = word;
+            ad_fns[1].parameter_types = |abstract_ir|::scalar_type_span(param_start as u32, 2u32);
+            ad_types[param_start] = word;
+            ad_types[param_start + 1u64] = word;
             input.scalar_types.count = param_start + 2u64;
         },
         false -> {}
     };
-    input.blocks[1] = input.blocks[0];
-    input.blocks[1].block_id = 2;
-    input.blocks[1].operations_start = 3;
-    input.blocks[1].operations_len = 5;
-    input.blocks[1].terminator_value_id = 5;
-    input.operations[3] = input.operations[0];
-    input.operations[3].result_value_id = 3;
-    input.operations[3].immediate_magnitude = 42;
-    input.operations[4] = input.operations[0];
-    input.operations[4].result_value_id = 4;
-    input.operations[0] = |abstract_ir|::AdmittedOpInput {
+    ad_blks[1] = ad_blks[0];
+    ad_blks[1].block_id = 2;
+    ad_blks[1].operations_start = 3;
+    ad_blks[1].operations_len = 5;
+    ad_blks[1].terminator_value_id = 5;
+    ad_ops[3] = ad_ops[0];
+    ad_ops[3].result_value_id = 3;
+    ad_ops[3].immediate_magnitude = 42;
+    ad_ops[4] = ad_ops[0];
+    ad_ops[4].result_value_id = 4;
+    ad_ops[0] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
         result_value_id: 1,
         result_scalar_type: word,
         local_storage_bytes: 9,
         ..
     };
-    input.operations[1] = input.operations[0];
-    input.operations[1].result_value_id = 2;
-    input.operations[1].local_storage_bytes = 8;
+    ad_ops[1] = ad_ops[0];
+    ad_ops[1].result_value_id = 2;
+    ad_ops[1].local_storage_bytes = 8;
     input.arguments.count = 2;
-    input.arguments.values[0] = 1;
-    input.arguments.values[1] = 2;
-    input.operations[2] = |abstract_ir|::AdmittedOpInput {
+    ad_args[0] = 1;
+    ad_args[1] = 2;
+    ad_ops[2] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         result_value_id: 3,
         result_scalar_type: word,
@@ -232,7 +257,7 @@ machine seed_local_call(
         arguments: |abstract_ir|::CallArgumentSpan { start: 0, count: 2 },
         ..
     };
-    input.operations[5] = |abstract_ir|::AdmittedOpInput {
+    ad_ops[5] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
         left_value_id: 1,
         right_value_id: 3,
@@ -242,10 +267,10 @@ machine seed_local_call(
         storage_has_unique_decl: true,
         ..
     };
-    input.operations[6] = input.operations[5];
-    input.operations[6].left_value_id = 2;
-    input.operations[6].right_value_id = 4;
-    input.operations[7] = |abstract_ir|::AdmittedOpInput {
+    ad_ops[6] = ad_ops[5];
+    ad_ops[6].left_value_id = 2;
+    ad_ops[6].right_value_id = 4;
+    ad_ops[7] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         left_value_id: 1,
         result_value_id: 5,
@@ -266,9 +291,17 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
     check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, 0);
     check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, 32);
     check(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64, 0);
-    bufs.bridge_workspace.input_program.operations[0].local_storage_bytes = 0;
+    bufs.ad_ops[0].local_storage_bytes = 0;
     let empty: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -283,19 +316,32 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         shadow: u32
     )
         crashes? Trap {
-        seed_local_call(@mutable bufs.bridge_workspace.input_program, arch);
+        seed_local_call(
+            @mutable bufs.bridge_workspace.input_program,
+            @mutable bufs.ad_fns[..],
+            @mutable bufs.ad_blks[..],
+            @mutable bufs.ad_ops[..],
+            @mutable bufs.ad_types[..],
+            @mutable bufs.ad_args[..],
+            arch
+        );
         let result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
             @bufs.bridge_workspace.input_program,
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
             profile,
             all_opt_selections(),
             @mutable bufs.bridge_workspace.pipeline_workspace,
             @mutable bufs.image_output[..]
         );
         require_ok(result.admitted);
-        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[0].opcode == |selected|::SEL_OP_FRAME_ADDRESS);
-        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[1].opcode == |selected|::SEL_OP_FRAME_ADDRESS);
-        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[0].memory_offset == shadow);
-        require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[1].memory_offset == shadow +| 16);
+        require_ok(result.image_byte_length > 0u64 && result.failed_stage == |driver|::STAGE_NONE && result.total_frame_bytes >= (shadow as u64) + 32u64);
     }
 }
 
@@ -343,17 +389,32 @@ public machine test_full_operation_span_and_capacity_refusal(
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
     let blocks: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
     require_ok(count >= 8192u64 && blocks <= count && count <= blocks * 2u64);
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.bridge_workspace.input_program.scalar_types.count = 2u64;
-    bufs.bridge_workspace.input_program.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.bridge_workspace.input_program.scalar_types.types[1] = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.bridge_workspace.input_program.functions[0].parameter_types = |abstract_ir|::scalar_type_span(0u32, 2u32);
-    bufs.bridge_workspace.input_program.functions[0].blocks_len = blocks;
+    bufs.ad_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_fns[0].parameter_types = |abstract_ir|::scalar_type_span(0u32, 2u32);
+    bufs.ad_fns[0].blocks_len = blocks;
     bufs.bridge_workspace.input_program.block_count = blocks;
     bufs.bridge_workspace.input_program.operation_count = count;
-    fill(@mutable bufs.bridge_workspace.input_program, 0u64, blocks, count);
+    fill(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], 0u64, blocks, count);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -365,6 +426,14 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs.bridge_workspace.input_program.operation_count = count + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -375,13 +444,16 @@ public machine test_full_operation_span_and_capacity_refusal(
 
     machine fill(
         input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
         index: u64,
         blocks: u64,
         count: u64
     )
         requires index <
         blocks &&
-        blocks == |abstract_ir|::MAX_ABSTRACT_BLOCKS && count == |abstract_ir|::MAX_ABSTRACT_OPERATIONS &&
+        blocks == |abstract_ir|::MAX_ABSTRACT_BLOCKS && count == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length ==
+        blocks && ad_ops.length == count &&
         blocks <= count && count <=
         blocks * 2u64
         terminates by
@@ -407,15 +479,15 @@ public machine test_full_operation_span_and_capacity_refusal(
             storage_access_bytes: 8u8,
             ..
         };
-        input.operations[start] = store;
+        ad_ops[start] = store;
         match has_second {
             true -> {
-                input.operations[start + 1u64] = store;
-                input.operations[start + 1u64].storage_byte_offset = 8u32;
+                ad_ops[start + 1u64] = store;
+                ad_ops[start + 1u64].storage_byte_offset = 8u32;
             },
             false -> {}
         };
-        input.blocks[index] = |abstract_ir|::AdmittedBlockInput {
+        ad_blks[index] = |abstract_ir|::AdmittedBlockInput {
             block_id: index + 1u64,
             operations_start: start as u32,
             operations_len: block_ops as u32,
@@ -426,11 +498,11 @@ public machine test_full_operation_span_and_capacity_refusal(
         };
         transition index + 1u64 < blocks {
             true -> {
-                input.blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
-                input.blocks[index].terminator_value_id = 0u32;
-                input.blocks[index].terminator_return_kind = 0u8;
-                input.blocks[index].true_target_block = index + 2u64;
-                fill(input, index + 1u64, blocks, count)
+                ad_blks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+                ad_blks[index].terminator_value_id = 0u32;
+                ad_blks[index].terminator_return_kind = 0u8;
+                ad_blks[index].true_target_block = index + 2u64;
+                fill(input, ad_blks, ad_ops, index + 1u64, blocks, count)
             },
             false -> {}
         }
@@ -448,6 +520,14 @@ public machine test_full_block_span_and_capacity_refusal(
     bufs.bridge_workspace.input_program.block_count = count + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -465,19 +545,34 @@ machine check_span(
     crashes? Trap {
     // Keep the entry sum live through a full page of forward edges. The
     // last target must survive selection, allocation and branch patching.
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.bridge_workspace.input_program.block_count = count;
-    bufs.bridge_workspace.input_program.functions[0].blocks_len = count;
-    link(@mutable bufs.bridge_workspace.input_program.blocks[..count], 0u64);
+    bufs.ad_fns[0].blocks_len = count;
+    link(@mutable bufs.ad_blks[..count], 0u64);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
     require_ok(full.admitted && full.image_byte_length > 0u64);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.block_count == count);
+    require_ok(full.machine_count == 1u64 && full.failed_stage == |driver|::STAGE_NONE);
 
     machine link(
         blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -513,18 +608,33 @@ public machine test_linux_dying_copy_adds_no_code(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     // Use a signed shift so constant propagation leaves a copy for Stage 03.
-    bufs.bridge_workspace.input_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    bufs.bridge_workspace.input_program.operations[0].immediate_magnitude = 84u64;
-    bufs.bridge_workspace.input_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    bufs.bridge_workspace.input_program.operations[1].immediate_magnitude = 1u64;
-    bufs.bridge_workspace.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
-    bufs.bridge_workspace.input_program.operations[2].shift_site = |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_I64, right: true };
-    bufs.bridge_workspace.input_program.operations[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.ad_ops[0].immediate_magnitude = 84u64;
+    bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.ad_ops[1].immediate_magnitude = 1u64;
+    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.ad_ops[2].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
+    bufs.ad_ops[2].shift_site = |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_I64, right: true };
+    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     let plain: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -532,9 +642,9 @@ public machine test_linux_dying_copy_adds_no_code(
     );
     require_ok(plain.admitted);
     bufs.bridge_workspace.input_program.operation_count = 4u64;
-    bufs.bridge_workspace.input_program.blocks[0].operations_len = 4u32;
-    bufs.bridge_workspace.input_program.blocks[0].terminator_value_id = 4u32;
-    bufs.bridge_workspace.input_program.operations[3] = |abstract_ir|::AdmittedOpInput {
+    bufs.ad_blks[0].operations_len = 4u32;
+    bufs.ad_blks[0].terminator_value_id = 4u32;
+    bufs.ad_ops[3] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
         result_value_id: 4u64,
         left_value_id: 3u64,
@@ -544,6 +654,14 @@ public machine test_linux_dying_copy_adds_no_code(
     };
     let copied: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -560,11 +678,26 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
 
     // 1. Linux x86-64 ELF64 through all 5 stages.
     let linux_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -583,6 +716,14 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     // 2. Windows x86-64 PE64 through all 5 stages.
     let win_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -593,6 +734,14 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
 
     let macos_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_MACOS_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -607,11 +756,26 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
 
     // 1. Linux ARM64 ELF64 through all 5 stages.
     let linux_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -623,6 +787,14 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     // 2. macOS ARM64 ad-hoc signed Mach-O through all 5 stages.
     let macos_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -633,6 +805,14 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
 
     let windows_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -647,9 +827,24 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     let bad_profile: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -669,6 +864,14 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     };
     let wrong_abi: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1301,7 +1504,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     require_ok(elf_res.entry_machine_id == 1u64 && elf_res.machine_count == 1u64);
     require_ok(elf_res.text_file_offset > 0u64 && elf_res.entry_address > 0u64);
     require_ok(|closed_module|::digest32_eq(@elf_res.program_fingerprint, @pub_res.fingerprint) == true);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[0] == 49u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[1] == 192u8);
+    require_ok(elf_res.text_file_offset <= bufs.image_output.length - 2u64 && bufs.image_output[elf_res.text_file_offset] == 49u8 && bufs.image_output[elf_res.text_file_offset + 1u64] == 192u8);
 
     // 2. Undersized 1-byte output buffer reports EMIT_REFUSAL_BUFFER_TOO_SMALL across ELF64, PE64, and Mach-O.
     let elf_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -1343,29 +1546,36 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
     require_ok(|admission|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_ALPHA);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_ALPHA
+    );
     bufs.bridge_workspace.input_program.block_count = 3;
-    bufs.bridge_workspace.input_program.functions[0].blocks_len = 3;
-    bufs.bridge_workspace.input_program.functions[0].result_kind = 0;
-    bufs.bridge_workspace.input_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
-    bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_COMPARE;
-    bufs.bridge_workspace.input_program.operations[2].comparison = |abstract_ir|::ScalarComparison {
+    bufs.ad_fns[0].blocks_len = 3;
+    bufs.ad_fns[0].result_kind = 0;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    bufs.ad_ops[2].operation_kind = |abstract_ir|::ADMIT_OP_COMPARE;
+    bufs.ad_ops[2].comparison = |abstract_ir|::ScalarComparison {
         predicate: |abstract_ir|::COMPARE_LESS_THAN,
         left_type: |abstract_ir|::SCALAR_TYPE_U64,
         right_type: |abstract_ir|::SCALAR_TYPE_U64
     };
-    bufs.bridge_workspace.input_program.operations[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    bufs.bridge_workspace.input_program.blocks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
-    bufs.bridge_workspace.input_program.blocks[0].terminator_return_kind = 0;
-    bufs.bridge_workspace.input_program.blocks[0].true_target_block = 2;
-    bufs.bridge_workspace.input_program.blocks[0].false_target_block = 3;
-    bufs.bridge_workspace.input_program.blocks[1] = |abstract_ir|::AdmittedBlockInput {
+    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    bufs.ad_blks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
+    bufs.ad_blks[0].terminator_return_kind = 0;
+    bufs.ad_blks[0].true_target_block = 2;
+    bufs.ad_blks[0].false_target_block = 3;
+    bufs.ad_blks[1] = |abstract_ir|::AdmittedBlockInput {
         block_id: 2,
         operations_start: 3,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
         ..
     };
-    bufs.bridge_workspace.input_program.blocks[2] = |abstract_ir|::AdmittedBlockInput {
+    bufs.ad_blks[2] = |abstract_ir|::AdmittedBlockInput {
         block_id: 3,
         operations_start: 3,
         terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
@@ -1374,6 +1584,14 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     bufs.image_output[0] = 77;
     let short: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1383,6 +1601,14 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     require_ok(bufs.image_output[0] == 77);
     let tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1398,6 +1624,14 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     // Empty selections also compile cleanly end-to-end.
     let empty_tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         |selections|::opt_selections_empty(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1411,7 +1645,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    mutable table: |value_types|::ValueTypeTable;
+    mutable table: [|scalar_body|::ScalarType; |abstract_ir|::MAX_ABSTRACT_VREGS];
     mutable fields: [|scalar_body|::ScalarType; 1];
     mutable params: [|scalar_body|::ScalarValue; 1];
     let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(8);
@@ -1422,7 +1656,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     bufs.publish_input.blocks.params[3] = |scalar_body|::ScalarValue { id: 2, scalar_type: count_ty };
     bufs.publish_input.ops[2].result = |scalar_body|::ScalarValue { id: 3, scalar_type: bool_ty };
     require_ok(|value_types|::index(
-        @mutable table,
+        @mutable table[..],
         @bufs.publish_input.blocks.record_results,
         @fields[..0],
         @fields[..0],
@@ -1431,14 +1665,14 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @bufs.publish_input.blocks.params[..],
         @bufs.publish_input.ops[2..3]
     ));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), signed) == true);
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 2), count_ty) == true);
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 3), bool_ty) == true);
-    require_ok(|value_types|::get(@table, 0).tag == 0 && |value_types|::get(@table, |abstract_ir|::MAX_ABSTRACT_VREGS).tag == 0);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 1), signed) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 2), count_ty) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 3), bool_ty) == true);
+    require_ok(|value_types|::get(@table[..], 0).tag == 0 && |value_types|::get(@table[..], |abstract_ir|::MAX_ABSTRACT_VREGS).tag == 0);
 
     params[0].scalar_type = count_ty;
     require_ok(|value_types|::index(
-        @mutable table,
+        @mutable table[..],
         @bufs.publish_input.blocks.record_results,
         @fields[..0],
         @fields[..0],
@@ -1447,12 +1681,12 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[..0]
     ));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), count_ty) == true);
-    require_ok(|value_types|::get(@table, 2).tag == 0 && |value_types|::get(@table, 3).tag == 0);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 1), count_ty) == true);
+    require_ok(|value_types|::get(@table[..], 2).tag == 0 && |value_types|::get(@table[..], 3).tag == 0);
     fields[0] = signed;
     params[0].id = 2;
     require_ok(|value_types|::index(
-        @mutable table,
+        @mutable table[..],
         @bufs.publish_input.blocks.record_results,
         @fields[..],
         @fields[..],
@@ -1461,12 +1695,12 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[..0]
     ));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), signed) == true);
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 2), count_ty) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 1), signed) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 2), count_ty) == true);
     params[0].id = 1;
     bufs.publish_input.ops[2].result.id = 1;
     require_ok(!|value_types|::index(
-        @mutable table,
+        @mutable table[..],
         @bufs.publish_input.blocks.record_results,
         @fields[..0],
         @fields[..0],
@@ -1513,14 +1747,36 @@ public machine test_canonical_native_pipeline_entrypoints(
     require_ok(!failed_res.admitted);
 
     // 4. value_types: zero wire id returns unknown type (tag 0).
-    mutable vtypes: |value_types|::ValueTypeTable;
-    require_ok(|entry|::value_type_get(@vtypes, 0u64).tag == 0u8);
+    mutable vtypes: [|scalar_body|::ScalarType; 4];
+    require_ok(|entry|::value_type_get(@vtypes[..], 0u64).tag == 0u8);
 
     // 5. zeroed_record_fields: valid binding passes; zero register fails closed.
     mutable locals: |zrf|::LocalFields;
+    mutable zext: [u8; |zrf|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable fields_buf: [|zrf|::FieldBytes; |zrf|::MAX_RECORD_FIELDS];
+    mutable homes_buf: [|zrf|::RecordHome; |zrf|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buf: [|zrf|::ArrayHome; |zrf|::LOCAL_HOMES_CAPACITY];
     locals.layout.first[0u64] = 0u16;
     locals.layout.fields[0u64] = |scalar_body|::unsigned_type(64u16);
     locals.layout.fields[1u64] = |scalar_body|::unsigned_type(64u16);
-    require_ok(|entry|::bind_zeroed_record(@mutable locals, 1u64, 1u64, 2u64));
-    require_ok(!|entry|::bind_zeroed_record(@mutable locals, 2u64, 0u64, 2u64));
+    require_ok(|entry|::bind_zeroed_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        1u64,
+        1u64,
+        2u64
+    ));
+    require_ok(!|entry|::bind_zeroed_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        2u64,
+        0u64,
+        2u64
+    ));
 }

@@ -2,32 +2,333 @@
 // its own smaller workspace. Both paths share view and relation semantics.
 use solver/exact_home_solver.omg as exact;
 use solver/recolor.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const DOMAIN_LIMIT: u64 = 1024u64;
 public const CONFLICT_LIMIT: u64 = 4096u64;
 public const COPY_LIMIT: u64 = 1024u64;
 
 data Placement {
-    domains: [|recolor|::RecolorDomain; 1024];
-    neighbors: [u32; 8192];
-    affinities: [|recolor|::WeightedAffinity; 2048];
-    aliases: [u64; 192];
     costs: [u8; 64];
     volatile_views: u64;
-    homes: [u16; 1024];
-    colors: [u16; 1024];
-    change_domain: [u64; 2048];
-    change_old_view: [u16; 2048];
     view_counts: [u16; 64];
-    membership_epoch: [u64; 1024];
+}
+
+data PlacementBuffers [linear] {
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>;
+    neighbors: |dyn|::DynamicBuffer<u32>;
+    affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>;
+    aliases: |dyn|::DynamicBuffer<u64>;
+    homes: |dyn|::DynamicBuffer<u16>;
+    colors: |dyn|::DynamicBuffer<u16>;
+    change_domain: |dyn|::DynamicBuffer<u64>;
+    change_old_view: |dyn|::DynamicBuffer<u16>;
+    membership_epoch: |dyn|::DynamicBuffer<u64>;
+}
+
+machine alloc_zeroed<T [copy]>(
+    len: u64
+) -> |dyn|::CreateOutcome<T>
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<T>(len) {
+        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw } ->
+            match |dyn|::resize_zeroed::<T>(move raw, len) {
+                |dyn|::GrowOutcome::Failed { buffer as back } -> {
+                    |dyn|::release::<T>(move back);
+                    |dyn|::CreateOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
+            }
+    }
+}
+
+machine release_placement_buffers(
+    bufs: PlacementBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let PlacementBuffers {
+        domains,
+        neighbors,
+        affinities,
+        aliases,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        membership_epoch
+    } = move bufs;
+    |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+    |dyn|::release::<u32>(move neighbors);
+    |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
+    |dyn|::release::<u64>(move aliases);
+    |dyn|::release::<u16>(move homes);
+    |dyn|::release::<u16>(move colors);
+    |dyn|::release::<u64>(move change_domain);
+    |dyn|::release::<u16>(move change_old_view);
+    |dyn|::release::<u64>(move membership_epoch);
+}
+
+machine with_placement_buffers(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer as d } -> alloc_rest_1(views, masks, interference, early, copies, use_incumbent, homes, move d)
+    }
+}
+
+machine alloc_rest_1(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<u32>(8192u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as n } -> alloc_rest_2(views, masks, interference, early, copies, use_incumbent, homes, move d, move n)
+    }
+}
+
+machine alloc_rest_2(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    n: |dyn|::DynamicBuffer<u32>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<u32>(move n);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as a } -> alloc_rest_3(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a)
+    }
+}
+
+machine alloc_rest_3(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    n: |dyn|::DynamicBuffer<u32>,
+    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<u64>(192u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<u32>(move n);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as al } ->
+            alloc_rest_4(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al)
+    }
+}
+
+machine alloc_rest_4(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    n: |dyn|::DynamicBuffer<u32>,
+    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    al: |dyn|::DynamicBuffer<u64>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<u16>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<u32>(move n);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<u64>(move al);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as hm } ->
+            alloc_rest_5(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm)
+    }
+}
+
+machine alloc_rest_5(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    n: |dyn|::DynamicBuffer<u32>,
+    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    al: |dyn|::DynamicBuffer<u64>,
+    hm: |dyn|::DynamicBuffer<u16>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<u16>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<u32>(move n);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<u64>(move al);
+            |dyn|::release::<u16>(move hm);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as co } ->
+            alloc_rest_6(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm, move co)
+    }
+}
+
+machine alloc_rest_6(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    n: |dyn|::DynamicBuffer<u32>,
+    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    al: |dyn|::DynamicBuffer<u64>,
+    hm: |dyn|::DynamicBuffer<u16>,
+    co: |dyn|::DynamicBuffer<u16>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<u64>(2048u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<u32>(move n);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<u64>(move al);
+            |dyn|::release::<u16>(move hm);
+            |dyn|::release::<u16>(move co);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as cd } ->
+            alloc_rest_7(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm, move co, move cd)
+    }
+}
+
+machine alloc_rest_7(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    n: |dyn|::DynamicBuffer<u32>,
+    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    al: |dyn|::DynamicBuffer<u64>,
+    hm: |dyn|::DynamicBuffer<u16>,
+    co: |dyn|::DynamicBuffer<u16>,
+    cd: |dyn|::DynamicBuffer<u64>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<u16>(2048u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<u32>(move n);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<u64>(move al);
+            |dyn|::release::<u16>(move hm);
+            |dyn|::release::<u16>(move co);
+            |dyn|::release::<u64>(move cd);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as cv } ->
+            alloc_rest_8(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm, move co, move cd, move cv)
+    }
+}
+
+machine alloc_rest_8(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    n: |dyn|::DynamicBuffer<u32>,
+    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    al: |dyn|::DynamicBuffer<u64>,
+    hm: |dyn|::DynamicBuffer<u16>,
+    co: |dyn|::DynamicBuffer<u16>,
+    cd: |dyn|::DynamicBuffer<u64>,
+    cv: |dyn|::DynamicBuffer<u16>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed::<u64>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<u32>(move n);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<u64>(move al);
+            |dyn|::release::<u16>(move hm);
+            |dyn|::release::<u16>(move co);
+            |dyn|::release::<u64>(move cd);
+            |dyn|::release::<u16>(move cv);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as ep } -> {
+            mutable bufs: PlacementBuffers = PlacementBuffers {
+                domains: move d,
+                neighbors: move n,
+                affinities: move a,
+                aliases: move al,
+                homes: move hm,
+                colors: move co,
+                change_domain: move cd,
+                change_old_view: move cv,
+                membership_epoch: move ep
+            };
+            let result: bool8 = run_place_homes(views, masks, interference, early, copies, use_incumbent, homes, @mutable bufs);
+            release_placement_buffers(move bufs);
+            result
+        }
+    }
 }
 
 machine prepare_views(
     views: @[|exact|::ViewSpec],
     placement: @mutable Placement,
+    aliases: @mutable [u64],
     peer: u64
 )
-    requires peer <= views.length && views.length <= 64u64
+    requires aliases.length == 192u64 && peer <= views.length && views.length <= 64u64
     terminates by views.length - peer {
     transition peer < views.length {
         false -> {},
@@ -43,21 +344,21 @@ machine prepare_views(
                 true -> 0u8,
                 false -> 3u8
             };
-            placement.aliases[peer] = 0u64;
-            placement.aliases[64u64 + peer] = 0u64;
-            placement.aliases[128u64 + peer] = 0u64;
-            fill_row(views, placement, peer, 0u64);
-            prepare_views(views, placement, peer + 1u64)
+            aliases[peer] = 0u64;
+            aliases[64u64 + peer] = 0u64;
+            aliases[128u64 + peer] = 0u64;
+            fill_row(views, aliases, peer, 0u64);
+            prepare_views(views, placement, aliases, peer + 1u64)
         }
     }
 
     machine fill_row(
         views: @[|exact|::ViewSpec],
-        placement: @mutable Placement,
+        aliases: @mutable [u64],
         peer: u64,
         local: u64
     )
-        requires peer < views.length && views.length <= 64u64 && local <= views.length
+        requires aliases.length == 192u64 && peer < views.length && views.length <= 64u64 && local <= views.length
         terminates by views.length - local {
         transition local < views.length {
             false -> {},
@@ -67,23 +368,23 @@ machine prepare_views(
                 let other: |exact|::ViewSpec = views[peer];
                 match |exact|::views_interfere(candidate, other) {
                     true -> {
-                        placement.aliases[peer] = placement.aliases[peer] | bit;
+                        aliases[peer] = aliases[peer] | bit;
                     },
                     false -> {}
                 };
                 match |exact|::early_overlaps(candidate, other) {
                     true -> {
-                        placement.aliases[64u64 + peer] = placement.aliases[64u64 + peer] | bit;
+                        aliases[64u64 + peer] = aliases[64u64 + peer] | bit;
                     },
                     false -> {}
                 };
                 match |exact|::early_overlaps(other, candidate) {
                     true -> {
-                        placement.aliases[128u64 + peer] = placement.aliases[128u64 + peer] | bit;
+                        aliases[128u64 + peer] = aliases[128u64 + peer] | bit;
                     },
                     false -> {}
                 };
-                fill_row(views, placement, peer, local + 1u64)
+                fill_row(views, aliases, peer, local + 1u64)
             }
         }
     }
@@ -92,15 +393,17 @@ machine prepare_views(
 // Count each endpoint, prefix-sum the lengths, then scatter both directions.
 // Repeated copy edges retain independent votes.
 machine endpoint(
-    placement: @mutable Placement,
+    domains: @mutable [|recolor|::RecolorDomain],
+    neighbors: @mutable [u32],
+    affinities: @mutable [|recolor|::WeightedAffinity],
     domain: u64,
     peer: u64,
     tag: u32,
     copy: bool8,
     scatter: bool8
 ) -> bool8
-    requires domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT {
-    let row: |recolor|::RecolorDomain = placement.domains[domain];
+    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT {
+    let row: |recolor|::RecolorDomain = domains[domain];
     transition copy {
         true -> {
             let slot: u64 = (row.affinities_start as u64) + (row.affinities_len as u64);
@@ -109,7 +412,7 @@ machine endpoint(
                 true -> {
                     match scatter {
                         true -> {
-                            placement.affinities[slot] = |recolor|::WeightedAffinity {
+                            affinities[slot] = |recolor|::WeightedAffinity {
                                 partner_vreg: peer as u32,
                                 has_partner_domain: true,
                                 partner_domain: peer as u32,
@@ -118,7 +421,7 @@ machine endpoint(
                         },
                         false -> {}
                     };
-                    placement.domains[domain].affinities_len = row.affinities_len +% 1u32;
+                    domains[domain].affinities_len = row.affinities_len +% 1u32;
                     true
                 }
             }
@@ -130,11 +433,11 @@ machine endpoint(
                 true -> {
                     match scatter {
                         true -> {
-                            placement.neighbors[slot] = (peer as u32) | tag;
+                            neighbors[slot] = (peer as u32) | tag;
                         },
                         false -> {}
                     };
-                    placement.domains[domain].conflicts_len = row.conflicts_len +% 1u32;
+                    domains[domain].conflicts_len = row.conflicts_len +% 1u32;
                     true
                 }
             }
@@ -143,7 +446,9 @@ machine endpoint(
 }
 
 machine index_edges(
-    placement: @mutable Placement,
+    domains: @mutable [|recolor|::RecolorDomain],
+    neighbors: @mutable [u32],
+    affinities: @mutable [|recolor|::WeightedAffinity],
     count: u64,
     edges: @[|exact|::SolverEdge],
     early: bool8,
@@ -151,7 +456,7 @@ machine index_edges(
     scatter: bool8,
     index: u64
 ) -> bool8
-    requires index <= edges.length && count <= DOMAIN_LIMIT
+    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && index <= edges.length && count <= DOMAIN_LIMIT
     terminates by edges.length - index {
     transition index < edges.length {
         false -> true,
@@ -166,8 +471,10 @@ machine index_edges(
                 true -> |recolor|::EARLY_USE,
                 false -> 0u32
             };
-            transition left < count && right < count && endpoint(placement, left, right, forward, copy, scatter) && endpoint(
-                    placement,
+            transition left < count && right < count && endpoint(domains, neighbors, affinities, left, right, forward, copy, scatter) && endpoint(
+                    domains,
+                    neighbors,
+                    affinities,
                     right,
                     left,
                     reverse,
@@ -175,68 +482,71 @@ machine index_edges(
                     scatter
                 ) {
                 false -> false,
-                true -> index_edges(placement, count, edges, early, copy, scatter, index + 1u64)
+                true -> index_edges(domains, neighbors, affinities, count, edges, early, copy, scatter, index + 1u64)
             }
         }
     }
 }
 
 machine rows(
-    placement: @mutable Placement,
+    domains: @mutable [|recolor|::RecolorDomain],
+    p_homes: @mutable [u16],
     masks: @[u64],
     index: u64,
     conflicts: u32,
     copies: u32,
     prefix: bool8
 )
-    requires index <= masks.length && masks.length <= DOMAIN_LIMIT
+    requires domains.length == DOMAIN_LIMIT && p_homes.length == DOMAIN_LIMIT && index <= masks.length && masks.length <= DOMAIN_LIMIT
     terminates by masks.length - index {
     transition index < masks.length {
         false -> {},
         true -> {
             let next_conflict: u32 = match prefix {
-                true -> conflicts +% placement.domains[index].conflicts_len,
+                true -> conflicts +% domains[index].conflicts_len,
                 false -> 0u32
             };
             let next_copy: u32 = match prefix {
-                true -> copies +% placement.domains[index].affinities_len,
+                true -> copies +% domains[index].affinities_len,
                 false -> 0u32
             };
-            placement.domains[index] = |recolor|::RecolorDomain {
+            domains[index] = |recolor|::RecolorDomain {
                 leader_vreg: index as u32,
                 candidates_mask: masks[index],
                 conflicts_start: conflicts,
                 affinities_start: copies,
                 ..
             };
-            placement.homes[index] = |recolor|::RECOLOR_VIEW_NONE;
-            rows(placement, masks, index + 1u64, next_conflict, next_copy, prefix)
+            p_homes[index] = |recolor|::RECOLOR_VIEW_NONE;
+            rows(domains, p_homes, masks, index + 1u64, next_conflict, next_copy, prefix)
         }
     }
 }
 
 machine available_views(
-    placement: @Placement,
+    neighbors: @[u32],
+    aliases: @[u64],
+    p_homes: @[u16],
     cursor: u64,
     end: u64,
     available: u64
 ) -> u64
-    requires cursor <= end && end <= 8192u64
+    requires neighbors.length == 8192u64 && aliases.length == 192u64 && p_homes.length == DOMAIN_LIMIT && cursor <= end && end <= 8192u64
     terminates by end - cursor {
     transition cursor < end {
         false -> available,
         true -> {
-            let neighbor: u32 = placement.neighbors[cursor];
+            let neighbor: u32 = neighbors[cursor];
             let peer: u64 = (neighbor & 0x3fffffffu32) as u64;
             let view: u64 = match peer < DOMAIN_LIMIT {
-                true -> placement.homes[peer] as u64,
+                true -> p_homes[peer] as u64,
                 false -> 64u64
             };
             let blocked: u64 = match view < 64u64 {
-                true -> |recolor|::blocked_views(@placement.aliases[..], neighbor, view),
+                true -> |recolor|::blocked_views(@aliases[..], neighbor, view),
                 false -> 0u64
             };
-            available_views(placement, cursor + 1u64, end, available & (18446744073709551615u64 ^ blocked))
+            available_views(neighbors, aliases, p_homes, cursor + 1u64, end, available & (18446744073709551615u64 ^ blocked))
         }
     }
 }
@@ -259,48 +569,61 @@ machine first_view(
 
 // Prefer an already placed copy partner within the cheapest legal tier.
 machine preferred_view(
-    placement: @Placement,
+    affinities: @[|recolor|::WeightedAffinity],
+    p_homes: @[u16],
     choices: u64,
     cursor: u64,
     remaining: u64
 ) -> u16
+    requires affinities.length == 2048u64 && p_homes.length == DOMAIN_LIMIT
     terminates by remaining {
     transition remaining > 0u64 && cursor < 2048u64 {
         false -> first_view(choices, 0u64),
         true -> {
-            let peer: u64 = placement.affinities[cursor].partner_domain as u64;
+            let peer: u64 = affinities[cursor].partner_domain as u64;
             let view: u64 = match peer < DOMAIN_LIMIT {
-                true -> placement.homes[peer] as u64,
+                true -> p_homes[peer] as u64,
                 false -> 64u64
             };
             transition view < 64u64 && (choices & (1u64 <<% view)) != 0u64 {
                 true -> view as u16,
-                false -> preferred_view(placement, choices, cursor + 1u64, remaining - 1u64)
+                false -> preferred_view(affinities, p_homes, choices, cursor + 1u64, remaining - 1u64)
             }
         }
     }
 }
 
 machine assign(
-    placement: @mutable Placement,
+    volatile_views: u64,
+    domains: @[|recolor|::RecolorDomain],
+    neighbors: @[u32],
+    affinities: @[|recolor|::WeightedAffinity],
+    aliases: @[u64],
+    p_homes: @mutable [u16],
     homes: @[u64],
     seed: bool8,
     domain: u64,
     missing: u64
 ) -> u64
-    requires domain <= homes.length && homes.length <= DOMAIN_LIMIT
+    requires domains.length == DOMAIN_LIMIT
+        && neighbors.length == 8192u64
+        && affinities.length == 2048u64
+        && aliases.length == 192u64
+        && p_homes.length == DOMAIN_LIMIT
+        && domain <= homes.length
+        && homes.length <= DOMAIN_LIMIT
     terminates by homes.length - domain {
     transition domain < homes.length {
         false -> missing,
         true -> {
-            let row: |recolor|::RecolorDomain = placement.domains[domain];
+            let row: |recolor|::RecolorDomain = domains[domain];
             let start: u64 = row.conflicts_start as u64;
             let end: u64 = start + (row.conflicts_len as u64);
             transition start <= end && end <= 8192u64 {
                 false -> DOMAIN_LIMIT + 1u64,
                 true -> {
-                    let available: u64 = available_views(placement, start, end, row.candidates_mask);
-                    let volatile: u64 = available & placement.volatile_views;
+                    let available: u64 = available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask);
+                    let volatile: u64 = available & volatile_views;
                     let view: u16 = match seed {
                         true ->
                             match homes[domain] < 64u64 {
@@ -309,7 +632,8 @@ machine assign(
                             },
                         false ->
                             preferred_view(
-                                placement,
+                                affinities,
+                                @p_homes[..],
                                 match volatile == 0u64 {
                                     true -> available,
                                     false -> volatile
@@ -318,7 +642,7 @@ machine assign(
                                 row.affinities_len as u64
                             )
                     };
-                    placement.homes[domain] = view;
+                    p_homes[domain] = view;
                     let next_missing: u64 = match view == |recolor|::RECOLOR_VIEW_NONE {
                         true ->
                             match missing == DOMAIN_LIMIT {
@@ -327,7 +651,7 @@ machine assign(
                             },
                         false -> missing
                     };
-                    assign(placement, homes, seed, domain + 1u64, next_missing)
+                    assign(volatile_views, domains, neighbors, affinities, aliases, p_homes, homes, seed, domain + 1u64, next_missing)
                 }
             }
         }
@@ -335,39 +659,47 @@ machine assign(
 }
 
 machine verify(
-    placement: @Placement,
+    domains: @[|recolor|::RecolorDomain],
+    neighbors: @[u32],
+    aliases: @[u64],
+    p_homes: @[u16],
     count: u64,
     domain: u64
 ) -> bool8
-    requires domain <= count && count <= DOMAIN_LIMIT
+    requires domains.length == DOMAIN_LIMIT
+        && neighbors.length == 8192u64
+        && aliases.length == 192u64
+        && p_homes.length == DOMAIN_LIMIT
+        && domain <= count
+        && count <= DOMAIN_LIMIT
     terminates by count - domain {
     transition domain < count {
         false -> true,
         true -> {
-            let row: |recolor|::RecolorDomain = placement.domains[domain];
+            let row: |recolor|::RecolorDomain = domains[domain];
             let start: u64 = row.conflicts_start as u64;
             let end: u64 = start + (row.conflicts_len as u64);
-            let view: u64 = placement.homes[domain] as u64;
-            transition start <= end && end <= 8192u64 && view < 64u64 && (available_views(placement, start, end, row.candidates_mask) & (1u64 <<% view)) != 0u64 {
+            let view: u64 = p_homes[domain] as u64;
+            transition start <= end && end <= 8192u64 && view < 64u64 && (available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask) & (1u64 <<% view)) != 0u64 {
                 false -> false,
-                true -> verify(placement, count, domain + 1u64)
+                true -> verify(domains, neighbors, aliases, p_homes, count, domain + 1u64)
             }
         }
     }
 }
 
 machine publish(
-    placement: @Placement,
+    p_homes: @[u16],
     homes: @mutable [u64],
     domain: u64
 )
-    requires domain <= homes.length && homes.length <= DOMAIN_LIMIT
+    requires p_homes.length == DOMAIN_LIMIT && domain <= homes.length && homes.length <= DOMAIN_LIMIT
     terminates by homes.length - domain {
     transition domain < homes.length {
         false -> {},
         true -> {
-            homes[domain] = placement.homes[domain] as u64;
-            publish(placement, homes, domain + 1u64)
+            homes[domain] = p_homes[domain] as u64;
+            publish(p_homes, homes, domain + 1u64)
         }
     }
 }
@@ -399,79 +731,124 @@ public machine place_homes(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    with_placement_buffers(views, masks, interference, early, copies, use_incumbent, homes)
+}
+
+machine run_place_homes(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool8,
+    homes: @mutable [u64],
+    bufs: @mutable PlacementBuffers
 ) -> bool8 {
-    mutable placement: Placement;
-    placement.volatile_views = 0u64;
-    let count: u64 = masks.length;
-    let allowed: u64 = match views.length < 64u64 {
-        true -> (1u64 << views.length) -% 1u64,
-        false -> 18446744073709551615u64
-    };
-    transition count <= DOMAIN_LIMIT && homes.length == count && views.length <= 64u64 && interference.length <= CONFLICT_LIMIT && early.length <= CONFLICT_LIMIT - interference.length
-            && copies.length <= COPY_LIMIT && valid_masks(masks, allowed, 0u64) {
+    let b_domains: @mutable [|recolor|::RecolorDomain] = |dyn|::as_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.domains);
+    let b_neighbors: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.neighbors);
+    let b_affinities: @mutable [|recolor|::WeightedAffinity] = |dyn|::as_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.affinities);
+    let b_aliases: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.aliases);
+    let b_homes: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.homes);
+    let b_colors: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.colors);
+    let b_change_domain: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.change_domain);
+    let b_change_old_view: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.change_old_view);
+    let b_membership_epoch: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.membership_epoch);
+    transition b_domains.length == DOMAIN_LIMIT && b_neighbors.length == 8192u64 && b_affinities.length == 2048u64 && b_aliases.length == 192u64
+            && b_homes.length == DOMAIN_LIMIT && b_colors.length == DOMAIN_LIMIT && b_change_domain.length == 2048u64 && b_change_old_view.length == 2048u64
+            && b_membership_epoch.length == DOMAIN_LIMIT {
         false -> false,
         true -> {
-            prepare_views(views, @mutable placement, 0u64);
-            rows(@mutable placement, masks, 0u64, 0u32, 0u32, false);
-            let counted: bool8 = index_edges(@mutable placement, count, interference, false, false, false, 0u64) && index_edges(
-                @mutable placement,
-                count,
-                early,
-                true,
-                false,
-                false,
-                0u64
-            ) && index_edges(@mutable placement, count, copies, false, true, false, 0u64);
-            rows(@mutable placement, masks, 0u64, 0u32, 0u32, true);
-            transition counted && index_edges(@mutable placement, count, interference, false, false, true, 0u64) && index_edges(
-                    @mutable placement,
-                    count,
-                    early,
-                    true,
-                    false,
-                    true,
-                    0u64
-                ) && index_edges(@mutable placement, count, copies, false, true, true, 0u64) {
+            mutable placement: Placement;
+            placement.volatile_views = 0u64;
+            let count: u64 = masks.length;
+            let allowed: u64 = match views.length < 64u64 {
+                true -> (1u64 << views.length) -% 1u64,
+                false -> 18446744073709551615u64
+            };
+            transition count <= DOMAIN_LIMIT && homes.length == count && views.length <= 64u64 && interference.length <= CONFLICT_LIMIT && early.length <= CONFLICT_LIMIT - interference.length
+                    && copies.length <= COPY_LIMIT && valid_masks(masks, allowed, 0u64) {
                 false -> false,
                 true -> {
-                    let missing: u64 = assign(@mutable placement, @homes[..], use_incumbent, 0u64, DOMAIN_LIMIT);
-                    let members: [u32; 1] = [0u32];
-                    let repaired: bool8 = missing == DOMAIN_LIMIT || (!use_incumbent && missing < count && |recolor|::recolor_repair(
+                    prepare_views(views, @mutable placement, b_aliases, 0u64);
+                    rows(b_domains, b_homes, masks, 0u64, 0u32, 0u32, false);
+                    let counted: bool8 = index_edges(b_domains, b_neighbors, b_affinities, count, interference, false, false, false, 0u64) && index_edges(
+                        b_domains,
+                        b_neighbors,
+                        b_affinities,
                         count,
-                        @placement.domains[..],
-                        @members[..],
-                        @placement.neighbors[..],
-                        @placement.affinities[..],
-                        @placement.aliases[..],
-                        @placement.costs[..],
-                        missing,
-                        @mutable placement.homes[..]
-                    ));
-                    transition repaired && (!use_incumbent || verify(@placement, count, 0u64)) {
+                        early,
+                        true,
+                        false,
+                        false,
+                        0u64
+                    ) && index_edges(b_domains, b_neighbors, b_affinities, count, copies, false, true, false, 0u64);
+                    rows(b_domains, b_homes, masks, 0u64, 0u32, 0u32, true);
+                    transition counted && index_edges(b_domains, b_neighbors, b_affinities, count, interference, false, false, true, 0u64) && index_edges(
+                            b_domains,
+                            b_neighbors,
+                            b_affinities,
+                            count,
+                            early,
+                            true,
+                            false,
+                            true,
+                            0u64
+                        ) && index_edges(b_domains, b_neighbors, b_affinities, count, copies, false, true, true, 0u64) {
                         false -> false,
                         true -> {
-                            _ = |recolor|::recolor_coalesce_into(
-                                count,
-                                @placement.domains[..],
-                                @members[..],
-                                @placement.neighbors[..],
-                                @placement.affinities[..],
-                                @placement.aliases[..],
-                                @placement.costs[..],
-                                |recolor|::RECOLOR_REPAIR_BUDGET,
-                                |recolor|::RECOLOR_EXCHANGE_BUDGET,
-                                @mutable placement.homes[..],
-                                @mutable placement.colors[..],
-                                @mutable placement.change_domain[..],
-                                @mutable placement.change_old_view[..],
-                                @mutable placement.view_counts[..],
-                                @mutable placement.membership_epoch[..]
+                            let missing: u64 = assign(
+                                placement.volatile_views,
+                                @b_domains[..],
+                                @b_neighbors[..],
+                                @b_affinities[..],
+                                @b_aliases[..],
+                                b_homes,
+                                @homes[..],
+                                use_incumbent,
+                                0u64,
+                                DOMAIN_LIMIT
                             );
-                            transition verify(@placement, count, 0u64) {
+                            let members: [u32; 1] = [0u32];
+                            let repaired: bool8 = missing == DOMAIN_LIMIT || (!use_incumbent && missing < count && |recolor|::recolor_repair(
+                                count,
+                                @b_domains[..],
+                                @members[..],
+                                @b_neighbors[..],
+                                @b_affinities[..],
+                                @b_aliases[..],
+                                @placement.costs[..],
+                                missing,
+                                b_homes
+                            ));
+                            transition repaired && (!use_incumbent || verify(@b_domains[..], @b_neighbors[..], @b_aliases[..], @b_homes[..], count, 0u64)) {
                                 false -> false,
                                 true -> {
-                                    publish(@placement, homes, 0u64);
-                                    true
+                                    _ = |recolor|::recolor_coalesce_into(
+                                        count,
+                                        @b_domains[..],
+                                        @members[..],
+                                        @b_neighbors[..],
+                                        @b_affinities[..],
+                                        @b_aliases[..],
+                                        @placement.costs[..],
+                                        |recolor|::RECOLOR_REPAIR_BUDGET,
+                                        |recolor|::RECOLOR_EXCHANGE_BUDGET,
+                                        b_homes,
+                                        b_colors,
+                                        b_change_domain,
+                                        b_change_old_view,
+                                        @mutable placement.view_counts[..],
+                                        b_membership_epoch
+                                    );
+                                    transition verify(@b_domains[..], @b_neighbors[..], @b_aliases[..], @b_homes[..], count, 0u64) {
+                                        false -> false,
+                                        true -> {
+                                            publish(@b_homes[..], homes, 0u64);
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -485,7 +862,8 @@ public machine place_homes(
 public machine place_scalar_homes(
     problem: @|exact|::SolverProblem,
     homes: @mutable [u64]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition problem.view_count <= 64u64 && problem.domain_count <= 32u64 && problem.interference_len <= 128u64 && problem.early_len <= 128u64
             && problem.copies_len <= 128u64 {
         false -> false,
@@ -508,7 +886,8 @@ public machine solve_prepared_homes(
     problem: @|exact|::SolverProblem,
     max_trials: u64,
     workspace: @mutable |exact|::ExactSolverWorkspace
-) -> |exact|::SolveResult {
+) -> |exact|::SolveResult
+    reaches |vm|::OsPageMemory {
     let count: u64 = problem.domain_count;
     transition count <= 32u64 && place_scalar_homes(problem, @mutable workspace.assigned_homes[0u64..count]) {
         false -> |exact|::solve_exact_homes(problem, max_trials, workspace),

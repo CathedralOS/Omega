@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Canonical entry point and facade for Stage 03 `home_assignment`.
 //
 // Directory map:
@@ -332,7 +333,8 @@ public machine ha_pick_preferred_view(
 public machine ha_place_scalar_homes(
     problem: @|es|::SolverProblem,
     homes: @mutable [u64]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     |prod|::place_scalar_homes(problem, homes)
 }
 
