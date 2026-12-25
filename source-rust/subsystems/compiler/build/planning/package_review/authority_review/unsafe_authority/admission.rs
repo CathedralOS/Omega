@@ -3,6 +3,7 @@
 // use.
 use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::PackageKeyIdentity;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedUnsafePath {
@@ -16,6 +17,6 @@ pub enum ReviewedUnsafeAdmission {
     Dependency {
         requester: Option<PackageKeyIdentity>, // `None` when requested by unowned user source.
         target: PackageKeyIdentity,            // Dependency package being entered.
-        alias: String,                         // Registration alias on the incoming edge.
+        alias: Arc<str>,                       // Registration alias on the incoming edge.
     },
 }

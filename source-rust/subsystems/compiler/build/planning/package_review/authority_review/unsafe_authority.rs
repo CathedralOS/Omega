@@ -13,6 +13,7 @@ pub use admission::{ReviewedUnsafeAdmission, ReviewedUnsafePath};
 use language_core::core_vocabulary::UnsafeAtom;
 use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::{OperationId, PackageKeyIdentity};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedUnsafeAuthority {
@@ -25,7 +26,7 @@ pub struct ReviewedUnsafeAuthority {
 /// registrations select the same package with different ceilings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedUnsafeDependency {
-    pub alias: String, // Registration alias distinguishing parallel edges to the same target.
+    pub alias: Arc<str>, // Registration alias distinguishing parallel edges to the same target.
     pub target: PackageKeyIdentity, // Selected dependency package identity.
     pub admits: Vec<UnsafeAtom>, // Unsafe atoms admitted across this specific edge.
 }
@@ -121,7 +122,7 @@ pub(in crate::planning::package_review) fn attach_admitted_paths_resolved(
             Some(dep) => ReviewedUnsafeAdmission::Dependency {
                 requester: dep.requester,
                 target: dep.target,
-                alias: dep.alias.clone(),
+                alias: Arc::from(dep.alias.as_str()),
             },
         };
         let path = ReviewedUnsafePath { admission, calls };
@@ -221,7 +222,7 @@ mod tests {
             ReviewedUnsafeAdmission::Dependency {
                 requester: Some(package),
                 target: dependency_target,
-                alias: "sys".to_owned(),
+                alias: "sys".into(),
             }
         );
     }

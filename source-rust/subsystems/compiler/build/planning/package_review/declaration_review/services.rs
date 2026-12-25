@@ -3,6 +3,7 @@ use super::super::declarations::unavailable;
 use diagnostics::Diagnostic;
 use review_evidence::record::{PackageReviewServiceIdentity, PackageReviewTypeIdentity};
 use semantic_vocabulary::ServiceId;
+use std::sync::Arc;
 use terminal_psi::TerminalModule;
 
 #[derive(Clone)]
@@ -15,7 +16,7 @@ pub(in crate::planning::package_review) struct ReviewedService {
 /// `TerminalModule` services without reading `TypedTrees`.
 #[derive(Clone)]
 pub struct ReviewedServiceDeclaration {
-    pub exact_identity: String, // Key matched against `ServiceSchema::declaration` text.
+    pub exact_identity: Arc<str>, // Key matched against `ServiceSchema::declaration` text.
     pub nominal: review_evidence::record::PackageReviewNominalIdentity,
     pub is_applied: bool, // True when the service's receiver application must be recorded alongside `nominal`.
 }
@@ -29,13 +30,13 @@ pub(in crate::planning::package_review) fn identities_from_declarations(
     if module.interfaces.services.is_empty() {
         return Ok(Vec::new());
     }
-    let mut indexed: Vec<(String, usize)> = declarations
+    let mut indexed: Vec<(&str, usize)> = declarations
         .iter()
         .enumerate()
-        .map(|(index, declaration)| (declaration.exact_identity.clone(), index))
+        .map(|(index, declaration)| (declaration.exact_identity.as_ref(), index))
         .collect();
     if indexed.len() > 1 {
-        indexed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        indexed.sort_unstable_by(|a, b| a.0.cmp(b.0));
     }
     let mut surfaces = Vec::with_capacity(module.interfaces.service_schemas.len());
     for schema in &module.interfaces.service_schemas {
@@ -105,9 +106,9 @@ enum DeclarationLookup<T> {
 
 /// Looks up `key` in a key-sorted slice using a single binary search plus an
 /// O(1) adjacent uniqueness check.
-fn lookup_declaration_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> DeclarationLookup<T> {
-    let start = first_sorted_index_by(entries, |entry| entry.0.as_str() < key);
-    let Some((found_key, value)) = entries.get(start) else {
+fn lookup_declaration_by_key<T: Copy>(entries: &[(&str, T)], key: &str) -> DeclarationLookup<T> {
+    let start = first_sorted_index_by(entries, |entry| entry.0 < key);
+    let Some(&(found_key, value)) = entries.get(start) else {
         return DeclarationLookup::Missing;
     };
     if found_key != key {
@@ -115,11 +116,11 @@ fn lookup_declaration_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Dec
     }
     if entries
         .get(start + 1)
-        .is_some_and(|(next_key, _)| next_key == key)
+        .is_some_and(|&(next_key, _)| next_key == key)
     {
         return DeclarationLookup::Duplicate;
     }
-    DeclarationLookup::Unique(*value)
+    DeclarationLookup::Unique(value)
 }
 
 fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
@@ -176,7 +177,7 @@ fn lookup_sorted_by_key<T, K: Ord>(
 }
 
 #[cfg(test)]
-fn unique_entry_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Option<T> {
+fn unique_entry_by_key<T: Copy>(entries: &[(&str, T)], key: &str) -> Option<T> {
     match lookup_declaration_by_key(entries, key) {
         DeclarationLookup::Unique(value) => Some(value),
         DeclarationLookup::Missing | DeclarationLookup::Duplicate => None,
@@ -190,10 +191,10 @@ mod tests {
     #[test]
     fn unique_entry_by_key_accepts_unique_and_rejects_missing_or_duplicate() {
         let entries = vec![
-            ("alpha".to_owned(), 10u32),
-            ("beta".to_owned(), 20u32),
-            ("beta".to_owned(), 21u32),
-            ("gamma".to_owned(), 30u32),
+            ("alpha", 10u32),
+            ("beta", 20u32),
+            ("beta", 21u32),
+            ("gamma", 30u32),
         ];
         assert_eq!(unique_entry_by_key(&entries, "alpha"), Some(10));
         assert_eq!(unique_entry_by_key(&entries, "gamma"), Some(30));

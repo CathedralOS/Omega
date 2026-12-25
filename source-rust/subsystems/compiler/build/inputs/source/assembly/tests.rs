@@ -390,7 +390,7 @@ fn successor_selects_only_the_requested_build_from_its_frozen_package() {
         std::fs::rename(&root, &moved).unwrap();
         std::os::unix::fs::symlink(moved, &root).unwrap();
     }
-    let predecessors = [initial.clone()];
+    let predecessors = [std::sync::Arc::from(initial.as_path())];
     let prepare = |path: &Path, capture: Option<&crate::CapturedLocalSource>| {
         ImmutableSourceParseCheckpoint::prepare(
             super::CapturedBuildEntry::Successor {

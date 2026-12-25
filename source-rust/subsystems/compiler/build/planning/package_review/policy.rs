@@ -1843,7 +1843,7 @@ fn reviewed_unsafe_dependencies(
         admits.sort_unstable();
         admits.dedup();
         dependencies.push(super::ReviewedUnsafeDependency {
-            alias,
+            alias: alias.into(),
             target: acquisition.package,
             admits,
         });

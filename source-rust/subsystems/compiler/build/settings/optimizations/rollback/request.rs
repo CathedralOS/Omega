@@ -55,7 +55,7 @@ impl OptimizationRollback {
         for name in iter {
             requested_disabled.push(
                 Optimization::from_build_case_name(name)
-                    .ok_or_else(|| OptimizationRollbackInputError::UnknownName(name.to_owned()))?,
+                    .ok_or_else(|| OptimizationRollbackInputError::UnknownName(name.into()))?,
             );
         }
         Self::new(requested_disabled)
@@ -95,7 +95,7 @@ impl OptimizationRollback {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptimizationRollbackInputError {
-    UnknownName(String),
+    UnknownName(std::sync::Arc<str>),
     DuplicateRule(Optimization),
 }
 

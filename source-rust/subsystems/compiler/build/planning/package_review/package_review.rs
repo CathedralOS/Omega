@@ -47,6 +47,7 @@ use package_compilation::{
     CheckedSourceCustody, IndependentComponentDescription, RestrictedBuildRequest,
 };
 use review_evidence::record::{PackagePolicyBaseline, SemanticBindingReviewCandidate};
+use std::sync::Arc;
 use target::TargetProfile;
 
 #[non_exhaustive]
@@ -54,7 +55,7 @@ pub struct CheckedPackagePolicy {
     pub sources: CheckedSourceCustody, // Sealed to the published Psi program fingerprint.
     pub source_completion_accounting:
         source_compiler::compile_time_invocations::SourceCompletionAccounting,
-    pub selected_build_machine_identity: String,
+    pub selected_build_machine_identity: Arc<str>,
     pub preparations: Vec<ReviewedPreparation>,
     pub unsafe_authority: ReviewedUnsafeAuthority,
     pub native_execution: ReviewedNativeExecution,
@@ -220,7 +221,7 @@ impl crate::ProductStage<'_> {
             policy,
             unsafe_authority,
             native_execution,
-            selected_build_machine_identity,
+            selected_build_machine_identity: selected_build_machine_identity.into(),
             preparations: product.reviewed_preparations()?,
             restricted_build_requests: input.restricted_build_requests,
             sources,
@@ -300,13 +301,13 @@ pub struct SourceFreePackageReviewInputs<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFreePackageReviewReport {
     pub package: semantic_vocabulary::PackageKeyIdentity,
-    pub surface_service_names: Vec<(semantic_vocabulary::ServiceId, String)>,
+    pub surface_service_names: Vec<(semantic_vocabulary::ServiceId, Arc<str>)>,
     pub unsafe_services: Vec<semantic_vocabulary::ServiceId>,
     pub load_services: Vec<semantic_vocabulary::ServiceId>,
     pub foreign_services: Vec<semantic_vocabulary::ServiceId>,
     pub entry_contract_services: Vec<semantic_vocabulary::ServiceId>,
     pub accounted_services: Vec<semantic_vocabulary::ServiceId>, // Sorted, deduplicated union of unsafe, load, foreign, and entry-contract services.
-    pub selected_build_machine_identity: Option<String>,
+    pub selected_build_machine_identity: Option<Arc<str>>,
 }
 
 /// End-to-end zero-`TypedTrees` package review over Stage 07's
@@ -339,7 +340,7 @@ pub fn review_package_from_accepted_summary(
         .map(|reviewed| {
             (
                 reviewed.id,
-                providers::surface_service_name_from_reviewed(reviewed).to_owned(),
+                Arc::from(providers::surface_service_name_from_reviewed(reviewed)),
             )
         })
         .collect();
@@ -380,7 +381,7 @@ pub fn review_package_from_accepted_summary(
                 inputs.build_machine_candidates.iter().cloned(),
                 |source_id| source_map.is_none_or(|map| map.source_is_selected(source_id)),
             )?;
-            Ok::<_, Vec<Diagnostic>>(entry.callable_identity.clone())
+            Ok::<_, Vec<Diagnostic>>(Arc::from(entry.callable_identity.as_str()))
         })
         .transpose()?;
     Ok(SourceFreePackageReviewReport {

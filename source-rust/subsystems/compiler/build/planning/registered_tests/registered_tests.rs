@@ -542,7 +542,7 @@ fn discover_registered_test_roots(
             .operands
             .get(1)
             .map(|adapter_op| plan::PlannedTestAdapter {
-                path: adapter_op.path.clone(),
+                path: adapter_op.path.as_str().into(),
                 source_span: adapter_op.source_span,
             });
         let group_name = if trait_args.is_empty() {
@@ -797,9 +797,14 @@ fn discover_registered_test_roots(
                 }
             }
             group_roots.push(plan::PlannedTestRoot {
-                group: parsed.group_name.clone(),
-                tags: parsed.config.tags.clone(),
-                name: machine_name,
+                group: parsed.group_name.as_str().into(),
+                tags: parsed
+                    .config
+                    .tags
+                    .iter()
+                    .map(|tag| std::sync::Arc::from(tag.as_str()))
+                    .collect(),
+                name: machine_name.into(),
                 declaration: source_admission::RetainedDeclaration::from_source_occurrence(
                     file.clone(),
                     machine_span.span,
@@ -816,12 +821,12 @@ fn discover_registered_test_roots(
             (
                 left.declaration.source().source_id.0,
                 left.declaration.span().start,
-                left.name.as_str(),
+                left.name.as_ref(),
             )
                 .cmp(&(
                     right.declaration.source().source_id.0,
                     right.declaration.span().start,
-                    right.name.as_str(),
+                    right.name.as_ref(),
                 ))
         });
         group_unrunnable.sort_by(|left, right| {
