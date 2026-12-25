@@ -201,6 +201,20 @@ impl<'a> HelperEmitter<'a> {
             Instruction::Label(done),
         ]);
     }
+
+    fn emit_nonneg_shr_binary(&mut self) {
+        for step in [32u32, 16, 8, 4, 2, 1] {
+            let skip = self.label();
+            self.out.extend([
+                Instruction::Imm(AUXILIARY, u64::from(step)),
+                Instruction::JumpLess(RIGHT_SCRATCH, AUXILIARY, skip),
+                Instruction::Sub(RIGHT_SCRATCH, AUXILIARY),
+                Instruction::Imm(TEMP1, 1u64 << step),
+                Instruction::Div(SCRATCH, TEMP1),
+                Instruction::Label(skip),
+            ]);
+        }
+    }
 }
 
 fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
@@ -337,31 +351,54 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
         }
         AlphaRuntimeHelper::ShiftLeft64 => {
             // IN: SCRATCH = val, RIGHT_SCRATCH = count; OUT: SCRATCH.
-            // Preserves TEMP2..TEMP7, R128..R255.
-            let loop_head = e.label();
+            // O(log n) binary exponentiation (at most 6 steps); preserves TEMP2..TEMP7, R128..R255.
+            let in_range = e.label();
             let done = e.label();
             e.out.extend([
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Label(loop_head),
                 Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Add(SCRATCH, SCRATCH),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(loop_head),
-                Instruction::Label(done),
-                Instruction::Return,
+                Instruction::Imm(AUXILIARY, 64),
+                Instruction::JumpLess(RIGHT_SCRATCH, AUXILIARY, in_range),
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::Jump(done),
+                Instruction::Label(in_range),
             ]);
+            for step in [32u32, 16, 8, 4, 2, 1] {
+                let skip = e.label();
+                e.out.extend([
+                    Instruction::Imm(AUXILIARY, u64::from(step)),
+                    Instruction::JumpLess(RIGHT_SCRATCH, AUXILIARY, skip),
+                    Instruction::Sub(RIGHT_SCRATCH, AUXILIARY),
+                ]);
+                if step == 1 {
+                    e.out.push(Instruction::Add(SCRATCH, SCRATCH));
+                } else {
+                    e.out.extend([
+                        Instruction::Imm(TEMP1, 1u64 << step),
+                        Instruction::Mul(SCRATCH, TEMP1),
+                    ]);
+                }
+                e.out.push(Instruction::Label(skip));
+            }
+            e.out
+                .extend([Instruction::Label(done), Instruction::Return]);
         }
         AlphaRuntimeHelper::ShiftRightU64 => {
             // IN: SCRATCH = val, RIGHT_SCRATCH = count; OUT: SCRATCH.
-            // Preserves TEMP4..TEMP7, R128..R255.
+            // O(log n) binary exponentiation (at most 7 DIVs); preserves TEMP4..TEMP7, R128..R255.
+            let in_range = e.label();
             let rest = e.label();
             let done = e.label();
             e.out.extend([
                 Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Imm(TEMP2, 2),
+                Instruction::Imm(AUXILIARY, 64),
+                Instruction::JumpLess(RIGHT_SCRATCH, AUXILIARY, in_range),
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::Jump(done),
+                Instruction::Label(in_range),
                 Instruction::Imm(TEMP3, u64::MAX),
                 Instruction::JumpLess(TEMP3, SCRATCH, rest),
+                Instruction::Imm(TEMP1, 1),
+                Instruction::Imm(TEMP2, 2),
                 Instruction::Imm(AUXILIARY, 1u64 << 63),
                 Instruction::Add(SCRATCH, AUXILIARY),
                 Instruction::Div(SCRATCH, TEMP2),
@@ -369,42 +406,40 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
                 Instruction::Add(SCRATCH, AUXILIARY),
                 Instruction::Sub(RIGHT_SCRATCH, TEMP1),
                 Instruction::Label(rest),
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(rest),
-                Instruction::Label(done),
-                Instruction::Return,
             ]);
+            e.emit_nonneg_shr_binary();
+            e.out
+                .extend([Instruction::Label(done), Instruction::Return]);
         }
         AlphaRuntimeHelper::ShiftRightI64 => {
             // IN: SCRATCH = val, RIGHT_SCRATCH = count; OUT: SCRATCH.
-            // Preserves TEMP4..TEMP7, R128..R255.
-            let loop_head = e.label();
-            let nonneg = e.label();
-            let neg_loop = e.label();
-            let neg_done = e.label();
+            // O(log n) binary exponentiation (at most 6 DIVs); preserves TEMP4..TEMP7, R128..R255.
+            let is_neg = e.label();
+            let do_shift = e.label();
+            let in_range = e.label();
+            let after_shift = e.label();
             let done = e.label();
             e.out.extend([
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Imm(TEMP2, 2),
-                Instruction::Imm(TEMP3, 0),
-                Instruction::JumpLess(SCRATCH, TEMP3, neg_loop),
-                Instruction::Label(nonneg),
                 Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(nonneg),
-                Instruction::Label(neg_loop),
+                Instruction::Imm(TEMP3, 0),
+                Instruction::JumpLess(SCRATCH, TEMP3, is_neg),
+                Instruction::Jump(do_shift),
+                Instruction::Label(is_neg),
+                Instruction::Imm(TEMP3, 1),
                 Instruction::Imm(AUXILIARY, u64::MAX),
                 Instruction::Sub(AUXILIARY, SCRATCH),
                 Instruction::Mov(SCRATCH, AUXILIARY),
-                Instruction::Label(loop_head),
-                Instruction::JumpZero(RIGHT_SCRATCH, neg_done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(loop_head),
-                Instruction::Label(neg_done),
+                Instruction::Label(do_shift),
+                Instruction::Imm(AUXILIARY, 64),
+                Instruction::JumpLess(RIGHT_SCRATCH, AUXILIARY, in_range),
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::Jump(after_shift),
+                Instruction::Label(in_range),
+            ]);
+            e.emit_nonneg_shr_binary();
+            e.out.extend([
+                Instruction::Label(after_shift),
+                Instruction::JumpZero(TEMP3, done),
                 Instruction::Imm(AUXILIARY, u64::MAX),
                 Instruction::Sub(AUXILIARY, SCRATCH),
                 Instruction::Mov(SCRATCH, AUXILIARY),
@@ -500,19 +535,32 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
         }
         AlphaRuntimeHelper::CopyBytes => {
             // IN: TEMP1 = dst, TEMP2 = src, TEMP3 = byte_count.
-            // Advances TEMP1 and TEMP2; preserves TEMP5..TEMP7, AUXILIARY, R128..R255.
-            let loop_label = e.label();
+            // Copies 8 bytes per iteration while remaining >= 8, then finishes
+            // with a 1-byte tail loop. Advances TEMP1 and TEMP2; preserves
+            // TEMP5..TEMP7, AUXILIARY, R128..R255.
+            let word_loop = e.label();
+            let tail_init = e.label();
+            let byte_loop = e.label();
             let done = e.label();
             e.out.extend([
+                Instruction::Label(word_loop),
+                Instruction::JumpLess(TEMP3, STRIDE, tail_init),
+                Instruction::Load(RIGHT_SCRATCH, TEMP2),
+                Instruction::Store(TEMP1, RIGHT_SCRATCH),
+                Instruction::Add(TEMP1, STRIDE),
+                Instruction::Add(TEMP2, STRIDE),
+                Instruction::Sub(TEMP3, STRIDE),
+                Instruction::Jump(word_loop),
+                Instruction::Label(tail_init),
                 Instruction::Imm(TEMP4, 1),
-                Instruction::Label(loop_label),
+                Instruction::Label(byte_loop),
                 Instruction::JumpZero(TEMP3, done),
                 Instruction::LoadByte(RIGHT_SCRATCH, TEMP2),
                 Instruction::StoreByte(TEMP1, RIGHT_SCRATCH),
                 Instruction::Add(TEMP1, TEMP4),
                 Instruction::Add(TEMP2, TEMP4),
                 Instruction::Sub(TEMP3, TEMP4),
-                Instruction::Jump(loop_label),
+                Instruction::Jump(byte_loop),
                 Instruction::Label(done),
                 Instruction::Return,
             ]);
