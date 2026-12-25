@@ -24,6 +24,7 @@ machine section(
 
 machine encode(
     declaration: @|iface|::Signature,
+    sig_params: @[|iface|::Parameter],
     module: @[u8],
     name: @[u8],
     wit: @[u8],
@@ -110,7 +111,7 @@ machine encode(
                     ];
                     |emit|::copy_bytes_bounded(@mutable scratch[..], 0, @run[..], run.length)
                 },
-                false -> encode_function(declaration, scratch)
+                false -> encode_function(declaration, sig_params, scratch)
             };
             cursor = section(out, cursor, |cm|::COMP_SECTION_COMPONENT_TYPE, @scratch[..], types);
             scratch[0] = 1;
@@ -182,28 +183,30 @@ machine encode(
 
 machine encode_function(
     signature: @|iface|::Signature,
+    sig_params: @[|iface|::Parameter],
     scratch: @mutable [u8]
 ) -> |leb|::EncodeResult
     requires scratch.length == 4096u64 {
     scratch[0] = 1;
     scratch[1] = |validator|::COMP_TYPE_TAG_FUNC;
-    transition signature.count <= signature.params.length {
+    transition signature.count <= sig_params.length && signature.count <= |iface|::MAX_FLAT_PARAMS {
         false -> |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. },
         true -> {
             let count: |leb|::EncodeResult = |leb|::encode_u32(@mutable scratch[..], 2, signature.count as u32);
-            encode_params(signature, 0, @mutable scratch[..], count)
+            encode_params(signature, sig_params, 0, @mutable scratch[..], count)
         }
     }
 }
 
 machine encode_params(
     signature: @|iface|::Signature,
+    sig_params: @[|iface|::Parameter],
     index: u64,
     out: @mutable [u8],
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
-    requires index <= signature.params.length
-    terminates by signature.params.length - index {
+    requires index <= sig_params.length
+    terminates by sig_params.length - index {
     let invalid: |leb|::EncodeResult = |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
     transition {
         cursor.status != |leb|::CODEC_OK -> cursor,
@@ -216,9 +219,9 @@ machine encode_params(
             let result: [u8; 2] = [form, signature.result.primitive];
             |emit|::copy_bytes_bounded(out, cursor.next_cursor, @result[..], result.length)
         },
-        index >= signature.params.length -> invalid,
+        index >= sig_params.length -> invalid,
         _ -> {
-            let parameter: |iface|::Parameter = signature.params[index];
+            let parameter: |iface|::Parameter = sig_params[index];
             transition parameter.length <= parameter.name.length {
                 false -> invalid,
                 true -> {
@@ -228,7 +231,7 @@ machine encode_params(
                         true -> {
                             let ty: [u8; 1] = [parameter.scalar.primitive];
                             let end: |leb|::EncodeResult = |emit|::copy_bytes_bounded(out, named.next_cursor, @ty[..], 1);
-                            encode_params(signature, index + 1, out, end)
+                            encode_params(signature, sig_params, index + 1, out, end)
                         }
                     }
                 }

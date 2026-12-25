@@ -4945,10 +4945,12 @@ public machine emit_component(
                 @mutable module[..]
             );
             mutable signature: |iface|::Signature;
+            mutable sig_params: [|iface|::Parameter; |iface|::MAX_FLAT_PARAMS];
             transition {
                 core.status != WASM_COMPILE_OK -> failed_component(core.status, core.validator_status),
                 core.wasm_byte_length > module.length -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
-                !|iface|::describe(surface, @core, @mutable signature) -> failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
+                !|iface|::describe(surface, @core, @mutable signature, @mutable sig_params[..]) ->
+                    failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
                 _ -> {
                     match |dyn|::allocate_zeroed::<u8>(4096u64) {
                         |dyn|::CreateOutcome::Failed -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
@@ -4961,6 +4963,7 @@ public machine emit_component(
                                 false -> {
                                     let wit: |leb|::EncodeResult = |iface|::render(
                                         @signature,
+                                        @sig_params[..],
                                         package_name_bytes,
                                         export_name,
                                         @mutable kebab_scratch[..],
@@ -4974,6 +4977,7 @@ public machine emit_component(
                                         _ -> {
                                             let encoded: |leb|::EncodeResult = |component_binary|::encode(
                                                 @signature,
+                                                @sig_params[..],
                                                 @module[..core.wasm_byte_length],
                                                 export_name,
                                                 @wit_output[..wit.next_cursor],

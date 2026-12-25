@@ -136,34 +136,38 @@ machine place_inputs(
     layout: |bound_ir|::ScalarCallLayout,
     direct: bool8,
     widths: @[u16],
+    rows: @mutable [|bound_ir|::ScalarInput],
     inputs: @mutable |frame_proto|::ScalarInputs
 ) -> bool8 {
     let count: u64 = widths.length;
     inputs.stack_bytes = 0;
     transition {
-        count > |bound_ir|::MAX_PARAMETERS || layout.register_count > layout.registers.length -> false,
+        count > |bound_ir|::MAX_PARAMETERS || count > rows.length || layout.register_count > layout.registers.length -> false,
         count > layout.register_count && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 || abi == |frame_proto|::ABI_ALPHA) ->
-            direct && |frame_proto|::direct_inputs(abi, widths, inputs),
-        _ -> bank(@layout.registers[..layout.register_count], inputs, count, 0)
+            direct && |frame_proto|::direct_inputs(abi, widths, rows, inputs),
+        _ -> bank(@layout.registers[..layout.register_count], rows, count, 0)
     }
 
     machine bank(
         registers: @[u8],
-        plan: @mutable |frame_proto|::ScalarInputs,
+        rows: @mutable [|bound_ir|::ScalarInput],
         count: u64,
         index: u64
     ) -> bool8
-        requires index <= count && count <= |bound_ir|::MAX_PARAMETERS
+        requires index <= count && count <= rows.length
         terminates by count - index {
         transition index < count {
             false -> true,
             true -> {
-                let register_id: u8 = match index < registers.length {
-                    true -> registers[index],
-                    false -> |bound_ir|::PHYS_REG_NONE
+                rows[index] = |bound_ir|::ScalarInput {
+                    register: match index < registers.length {
+                        true -> registers[index],
+                        false -> |bound_ir|::PHYS_REG_NONE
+                    },
+                    offset: 0,
+                    bytes: 8
                 };
-                plan.rows[index] = |bound_ir|::ScalarInput { register: register_id, bytes: 8, .. };
-                bank(registers, plan, count, index + 1)
+                bank(registers, rows, count, index + 1)
             }
         }
     }
@@ -173,15 +177,16 @@ machine parameter_inputs(
     function: @|selected_ir|::SelectedFunctionEntry,
     abi: u8,
     layout: |bound_ir|::ScalarCallLayout,
+    rows: @mutable [|bound_ir|::ScalarInput],
     inputs: @mutable |frame_proto|::ScalarInputs
 ) -> bool8 {
     mutable bits: [u16; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = function.parameter_count;
-    transition count <= bits.length {
+    transition count <= bits.length && count <= rows.length {
         false -> false,
         true -> {
             widths(function, @mutable bits[..count], 0);
-            place_inputs(abi, layout, true, @bits[..count], inputs)
+            place_inputs(abi, layout, true, @bits[..count], rows, inputs)
         }
     }
 
@@ -726,26 +731,208 @@ machine initialize_views(
 
 // Conflict edges live in AllocBuffers.edges.
 
+// Symmetrize the `count x active` conflict bitmatrix in O(D * W + E) using word skipping so
+// edge extraction only scans each domain's own row words once.
+machine symmetrize_conflicts(
+    conflicts_buf: @mutable [u64],
+    count: u64,
+    active: u64,
+    domain: u64
+)
+    requires count <= MAX_DOMAINS && active <= DOMAIN_WORDS && domain <= count && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
+    terminates by count - domain {
+    transition domain < count {
+        false -> {},
+        true -> {
+            let row_base: u64 = domain * DOMAIN_WORDS;
+            let dst_word: u64 = domain >> 6u64;
+            let dst_bit: u64 = 1u64 << (domain & 63u64);
+            symmetrize_row_words(conflicts_buf, count, active, domain, row_base, dst_word, dst_bit, 0u64);
+            symmetrize_conflicts(conflicts_buf, count, active, domain + 1u64)
+        }
+    }
+
+    machine symmetrize_row_words(
+        conflicts_buffer: @mutable [u64],
+        domain_limit: u64,
+        active_word_count: u64,
+        domain_index: u64,
+        row_base: u64,
+        target_word: u64,
+        target_bit: u64,
+        word_index: u64
+    )
+        requires domain_limit <= MAX_DOMAINS
+            && active_word_count <= DOMAIN_WORDS
+            && domain_index < domain_limit
+            && row_base == domain_index * DOMAIN_WORDS
+            && target_word < DOMAIN_WORDS
+            && word_index <= active_word_count
+            && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
+        terminates by active_word_count - word_index {
+        transition word_index < active_word_count {
+            false -> {},
+            true -> {
+                let word_bits: u64 = conflicts_buffer[row_base + word_index];
+                match word_bits != 0u64 {
+                    true -> symmetrize_word_bits(conflicts_buffer, domain_limit, domain_index, target_word, target_bit, word_index << 6u64, word_bits),
+                    false -> {}
+                };
+                symmetrize_row_words(conflicts_buffer, domain_limit, active_word_count, domain_index, row_base, target_word, target_bit, word_index + 1u64)
+            }
+        }
+    }
+
+    machine symmetrize_word_bits(
+        conflicts_buffer: @mutable [u64],
+        domain_limit: u64,
+        domain_index: u64,
+        target_word: u64,
+        target_bit: u64,
+        base_peer: u64,
+        remaining_bits: u64
+    )
+        requires domain_limit <= MAX_DOMAINS && domain_index < domain_limit && target_word < DOMAIN_WORDS && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
+        terminates by remaining_bits {
+        transition remaining_bits == 0u64 {
+            true -> {},
+            false -> {
+                let bit_index: u64 = trailing_zeros_u64(remaining_bits);
+                let peer: u64 = base_peer +% bit_index;
+                let next_bits: u64 = remaining_bits & (remaining_bits - 1u64);
+                transition peer < MAX_DOMAINS {
+                    false -> symmetrize_word_bits(conflicts_buffer, domain_limit, domain_index, target_word, target_bit, base_peer, next_bits),
+                    true -> {
+                        match peer < domain_limit && peer != domain_index {
+                            true -> {
+                                let peer_word_index: u64 = peer * DOMAIN_WORDS + target_word;
+                                conflicts_buffer[peer_word_index] = conflicts_buffer[peer_word_index] | target_bit;
+                            },
+                            false -> {}
+                        };
+                        symmetrize_word_bits(conflicts_buffer, domain_limit, domain_index, target_word, target_bit, base_peer, next_bits)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine trailing_zeros_u64(
+    word: u64
+) -> u64 {
+    transition word == 0u64 {
+        true -> 64u64,
+        false -> {
+            let low32_zero: bool8 = (word & 4294967295u64) == 0u64;
+            let value1: u64 = match low32_zero {
+                true -> word >> 32u64,
+                false -> word
+            };
+            let count1: u64 = match low32_zero {
+                true -> 32u64,
+                false -> 0u64
+            };
+
+            let low16_zero: bool8 = (value1 & 65535u64) == 0u64;
+            let value2: u64 = match low16_zero {
+                true -> value1 >> 16u64,
+                false -> value1
+            };
+            let count2: u64 = match low16_zero {
+                true -> count1 + 16u64,
+                false -> count1
+            };
+
+            let low8_zero: bool8 = (value2 & 255u64) == 0u64;
+            let value3: u64 = match low8_zero {
+                true -> value2 >> 8u64,
+                false -> value2
+            };
+            let count3: u64 = match low8_zero {
+                true -> count2 + 8u64,
+                false -> count2
+            };
+
+            let low4_zero: bool8 = (value3 & 15u64) == 0u64;
+            let value4: u64 = match low4_zero {
+                true -> value3 >> 4u64,
+                false -> value3
+            };
+            let count4: u64 = match low4_zero {
+                true -> count3 + 4u64,
+                false -> count3
+            };
+
+            let low2_zero: bool8 = (value4 & 3u64) == 0u64;
+            let value5: u64 = match low2_zero {
+                true -> value4 >> 2u64,
+                false -> value4
+            };
+            let count5: u64 = match low2_zero {
+                true -> count4 + 2u64,
+                false -> count4
+            };
+
+            match (value5 & 1u64) == 0u64 {
+                true -> count5 + 1u64,
+                false -> count5
+            }
+        }
+    }
+}
+
+// Extracts all conflict edges `(peer, domain)` with `peer < domain` in strictly ascending `peer`
+// order by skipping zero 64-bit words in O(W + deg(domain)) instead of O(domain).
 machine connect_previous(
     state: @mutable VregAllocationState,
     conflicts_buf: @[u64],
     edges_buf: @mutable [|exact|::SolverEdge],
     domain: u64,
-    peer: u64
+    word_index: u64,
+    word_limit: u64
 ) -> bool8
-    requires peer <= domain && domain < MAX_DOMAINS && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
-    terminates by domain - peer {
-    transition peer < domain {
+    requires domain < MAX_DOMAINS && word_limit <= DOMAIN_WORDS && word_index <= word_limit && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
+    terminates by word_limit - word_index {
+    transition word_index < word_limit {
         false -> true,
         true -> {
-            let slot: u64 = state.edges_count;
-            transition {
-                !conflicts(conflicts_buf, domain, peer) -> connect_previous(state, conflicts_buf, edges_buf, domain, peer + 1u64),
-                slot >= edges_buf.length -> false,
-                _ -> {
-                    edges_buf[slot] = |exact|::SolverEdge { left_domain: peer, right_domain: domain };
-                    state.edges_count = slot + 1u64;
-                    connect_previous(state, conflicts_buf, edges_buf, domain, peer + 1u64)
+            let raw_bits: u64 = conflicts_buf[domain * DOMAIN_WORDS + word_index];
+            let base_peer: u64 = word_index << 6u64;
+            let masked_bits: u64 = match word_index + 1u64 == word_limit && (domain & 63u64) != 0u64 {
+                true -> raw_bits & ((1u64 << (domain & 63u64)) - 1u64),
+                false -> raw_bits
+            };
+            transition emit_word_edges(state, edges_buf, domain, base_peer, masked_bits) {
+                false -> false,
+                true -> connect_previous(state, conflicts_buf, edges_buf, domain, word_index + 1u64, word_limit)
+            }
+        }
+    }
+
+    machine emit_word_edges(
+        allocation_state: @mutable VregAllocationState,
+        edges_buffer: @mutable [|exact|::SolverEdge],
+        domain_index: u64,
+        base_peer: u64,
+        remaining_bits: u64
+    ) -> bool8
+        terminates by remaining_bits {
+        transition remaining_bits == 0u64 {
+            true -> true,
+            false -> {
+                let slot: u64 = allocation_state.edges_count;
+                transition slot >= edges_buffer.length {
+                    true -> false,
+                    false -> {
+                        let bit_index: u64 = trailing_zeros_u64(remaining_bits);
+                        edges_buffer[slot] = |exact|::SolverEdge {
+                            left_domain: base_peer +% bit_index,
+                            right_domain: domain_index
+                        };
+                        allocation_state.edges_count = slot + 1u64;
+                        emit_word_edges(allocation_state, edges_buffer, domain_index, base_peer, remaining_bits & (remaining_bits - 1u64))
+                    }
                 }
             }
         }
@@ -1276,33 +1463,39 @@ machine place_with_exchanges(
         && b_parameters.length >= DOMAIN_WORDS {
     state.edges_count = 0u64;
     let count: u64 = state.problem.domain_count;
-    transition count <= MAX_DOMAINS && collect_edges(state, @b_conflicts[..], b_edges, count, 0u64) {
+    let copies: u64 = state.problem.copies_len;
+    let views: u64 = state.pool_len;
+    transition count <= MAX_DOMAINS && count <= |production|::DOMAIN_LIMIT && copies <= MAX_SOLVER_COPIES && copies <= |production|::COPY_LIMIT
+            && views <= MAX_PHYS_POOL {
         false -> false,
         true -> {
-            let conflicts_len: u64 = state.edges_count;
-            let copies: u64 = state.problem.copies_len;
-            let views: u64 = state.pool_len;
-            transition conflicts_len <= MAX_SOLVER_EDGES && copies <= MAX_SOLVER_COPIES && views <= MAX_PHYS_POOL {
+            transition collect_edges(state, @b_conflicts[..], b_edges, count, 0u64) {
                 false -> false,
-                true ->
-                    |production|::place_homes_with_scratch(
-                        @state.problem.views[0u64..views],
-                        @b_domain_masks[0u64..count],
-                        @b_edges[0u64..conflicts_len],
-                        @b_edges[0u64..0u64],
-                        @b_copies[0u64..copies],
-                        false,
-                        @mutable b_homes[0u64..count],
-                        placement_domains,
-                        placement_neighbors,
-                        placement_affinities,
-                        placement_aliases,
-                        placement_homes,
-                        placement_colors,
-                        placement_change_domain,
-                        placement_change_old_view,
-                        placement_membership_epoch
-                    )
+                true -> {
+                    let conflicts_len: u64 = state.edges_count;
+                    transition conflicts_len <= MAX_SOLVER_EDGES && conflicts_len <= |production|::CONFLICT_LIMIT {
+                        false -> false,
+                        true ->
+                            |production|::place_homes_with_scratch(
+                                @state.problem.views[0u64..views],
+                                @b_domain_masks[0u64..count],
+                                @b_edges[0u64..conflicts_len],
+                                @b_edges[0u64..0u64],
+                                @b_copies[0u64..copies],
+                                false,
+                                @mutable b_homes[0u64..count],
+                                placement_domains,
+                                placement_neighbors,
+                                placement_affinities,
+                                placement_aliases,
+                                placement_homes,
+                                placement_colors,
+                                placement_change_domain,
+                                placement_change_old_view,
+                                placement_membership_epoch
+                            )
+                    }
+                }
             }
         }
     }
@@ -1319,7 +1512,7 @@ machine place_with_exchanges(
         transition domain < count {
             false -> true,
             true -> {
-                transition connect_previous(st, conflicts_buf, edges_buf, domain, 0u64) {
+                transition connect_previous(st, conflicts_buf, edges_buf, domain, 0u64, active_words(domain)) {
                     false -> false,
                     true -> collect_edges(st, conflicts_buf, edges_buf, count, domain + 1u64)
                 }
@@ -1441,6 +1634,7 @@ machine plan_registers(
             initialize_views(state, 0u64);
             let active: u64 = active_words(count);
             clear_slots(b_occupants, b_blocked, 0u64, state.pool_len, active);
+            symmetrize_conflicts(b_conflicts, count, active, 0u64);
             let copies: u64 = state.problem.copies_len;
             let crossings: u64 = crossing_count(@b_crossing[..], active, 0, 0);
             let capacity: u64 = match crossings == 0u64 {
@@ -2900,6 +3094,7 @@ machine needs_saved_home(
 
 machine bind_call_arguments(
     state: @VregAllocationState,
+    outgoing_rows: @[|bound_ir|::ScalarInput],
     b_domain_of: @[u64],
     b_vregs: @[u64],
     b_homes: @[u64],
@@ -3002,11 +3197,11 @@ machine bind_call_arguments(
                     @b_crossing[..],
                     @b_parameters[..],
                     source
-                ) && index < state.outgoing.rows.length {
+                ) && index < outgoing_rows.length {
                 false -> false,
                 true -> {
                     arguments[index] = |bound_ir|::CallArgument {
-                        target: state.outgoing.rows[index],
+                        target: outgoing_rows[index],
                         preg: home_register(
                             state,
                             @b_domain_of[..],
@@ -3062,6 +3257,7 @@ machine bind_call_arguments(
                     };
                     bind_call_arguments(
                         state,
+                        outgoing_rows,
                         @b_domain_of[..],
                         @b_vregs[..],
                         @b_homes[..],
@@ -3401,28 +3597,11 @@ machine allocate_destination_vreg(
                             state.planned && domain < MAX_DOMAINS {
                                 true -> b_homes[domain], false -> find_free_pool_slot(
                                     state,
-                                    @b_domain_of[..],
                                     @b_vregs[..],
-                                    @b_homes[..],
-                                    @b_defined[..],
                                     @b_assigned_preg[..],
-                                    @b_assigned_spill[..],
                                     @b_domain_masks[..],
-                                    @b_copy_peer[..],
-                                    @b_copies[..],
-                                    @b_edges[..],
-                                    @b_occupants[..],
-                                    @b_blocked[..],
-                                    @b_offsets[..],
-                                    @b_targets[..],
-                                    @b_sub_offsets[..],
-                                    @b_uses[..],
-                                    @b_kills[..],
-                                    @b_entries[..],
-                                    @b_exits[..],
                                     @b_conflicts[..],
                                     @b_crossing[..],
-                                    @b_parameters[..],
                                     0u64,
                                     limit,
                                     domain
@@ -3485,366 +3664,118 @@ machine allocate_destination_vreg(
         }
     }
 
+    // Checks that no conflicting prior domain (< `domain`) already holds `preg`
+    // by skipping zero words in the symmetrized `b_conflicts` row in O(W + deg(domain)).
     machine slot_available(
-        state: @VregAllocationState,
-        b_domain_of: @[u64],
-        b_vregs: @[u64],
-        b_homes: @[u64],
-        b_defined: @[bool8],
-        b_assigned_preg: @[u8],
-        b_assigned_spill: @[u16],
-        b_domain_masks: @[u64],
-        b_copy_peer: @[u64],
-        b_copies: @[|exact|::SolverEdge],
-        b_edges: @[|exact|::SolverEdge],
-        b_occupants: @[u64],
-        b_blocked: @[u64],
-        b_offsets: @[u32],
-        b_targets: @[u32],
-        b_sub_offsets: @[u32],
-        b_uses: @[u64],
-        b_kills: @[u64],
-        b_entries: @[u64],
-        b_exits: @[u64],
-        b_conflicts: @[u64],
-        b_crossing: @[u64],
-        b_parameters: @[u64],
+        vregs_buffer: @[u64],
+        assigned_preg_buffer: @[u8],
+        conflicts_buffer: @[u64],
         domain: u64,
         preg: u8,
-        peer: u64
+        word_index: u64,
+        word_limit: u64
     ) -> bool8
-        requires b_domain_of.length >= MAX_TRACKED_VREGS
-            && b_vregs.length >= MAX_DOMAINS
-            && b_homes.length >= MAX_DOMAINS
-            && b_defined.length >= MAX_TRACKED_VREGS
-            && b_assigned_preg.length >= MAX_TRACKED_VREGS
-            && b_assigned_spill.length >= MAX_TRACKED_VREGS
-            && b_domain_masks.length >= MAX_DOMAINS
-            && b_copy_peer.length >= MAX_DOMAINS
-            && b_copies.length >= MAX_SOLVER_COPIES
-            && b_edges.length >= MAX_SOLVER_EDGES
-            && b_occupants.length >= SLOT_MATRIX_WORDS
-            && b_blocked.length >= SLOT_MATRIX_WORDS
-            && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
-            && b_targets.length >= MAX_FLOW_EDGES
-            && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64
-            && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_conflicts.length >= CONFLICT_MATRIX_WORDS
-            && b_crossing.length >= DOMAIN_WORDS
-            && b_parameters.length >= DOMAIN_WORDS
-            && b_domain_of.length >= MAX_TRACKED_VREGS
-            && b_vregs.length >= MAX_DOMAINS
-            && b_homes.length >= MAX_DOMAINS
-            && b_defined.length >= MAX_TRACKED_VREGS
-            && b_assigned_preg.length >= MAX_TRACKED_VREGS
-            && b_assigned_spill.length >= MAX_TRACKED_VREGS
-            && b_domain_masks.length >= MAX_DOMAINS
-            && b_copy_peer.length >= MAX_DOMAINS
-            && b_copies.length >= MAX_SOLVER_COPIES
-            && b_edges.length >= MAX_SOLVER_EDGES
-            && b_occupants.length >= SLOT_MATRIX_WORDS
-            && b_blocked.length >= SLOT_MATRIX_WORDS
-            && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
-            && b_targets.length >= MAX_FLOW_EDGES
-            && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64
-            && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_conflicts.length >= CONFLICT_MATRIX_WORDS
-            && b_crossing.length >= DOMAIN_WORDS
-            && b_parameters.length >= DOMAIN_WORDS
+        requires vregs_buffer.length >= MAX_DOMAINS
+            && assigned_preg_buffer.length >= MAX_TRACKED_VREGS
+            && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
             && domain < MAX_DOMAINS
-            && peer <= domain
-        terminates by domain - peer {
-        transition peer < domain {
+            && word_limit <= DOMAIN_WORDS
+            && word_index <= word_limit
+        terminates by word_limit - word_index {
+        transition word_index < word_limit {
             false -> true,
             true -> {
-                let other: u64 = b_vregs[peer];
-                transition other < MAX_TRACKED_VREGS && (b_assigned_preg[other] != preg || !conflicts(@b_conflicts[..], domain, peer)) {
+                let raw_bits: u64 = conflicts_buffer[domain * DOMAIN_WORDS + word_index];
+                let masked_bits: u64 = match word_index + 1u64 == word_limit && (domain & 63u64) != 0u64 {
+                    true -> raw_bits & ((1u64 << (domain & 63u64)) - 1u64),
+                    false -> raw_bits
+                };
+                transition word_conflicts_clear(vregs_buffer, assigned_preg_buffer, preg, word_index << 6u64, masked_bits) {
                     false -> false,
-                    true ->
-                        slot_available(
-                            state,
-                            @b_domain_of[..],
-                            @b_vregs[..],
-                            @b_homes[..],
-                            @b_defined[..],
-                            @b_assigned_preg[..],
-                            @b_assigned_spill[..],
-                            @b_domain_masks[..],
-                            @b_copy_peer[..],
-                            @b_copies[..],
-                            @b_edges[..],
-                            @b_occupants[..],
-                            @b_blocked[..],
-                            @b_offsets[..],
-                            @b_targets[..],
-                            @b_sub_offsets[..],
-                            @b_uses[..],
-                            @b_kills[..],
-                            @b_entries[..],
-                            @b_exits[..],
-                            @b_conflicts[..],
-                            @b_crossing[..],
-                            @b_parameters[..],
-                            domain,
-                            preg,
-                            peer + 1u64
-                        )
+                    true -> slot_available(vregs_buffer, assigned_preg_buffer, conflicts_buffer, domain, preg, word_index + 1u64, word_limit)
+                }
+            }
+        }
+
+        machine word_conflicts_clear(
+            vregs_slice: @[u64],
+            assigned_slice: @[u8],
+            target_preg: u8,
+            base_peer: u64,
+            remaining_bits: u64
+        ) -> bool8
+            requires vregs_slice.length >= MAX_DOMAINS && assigned_slice.length >= MAX_TRACKED_VREGS
+            terminates by remaining_bits {
+            transition remaining_bits == 0u64 {
+                true -> true,
+                false -> {
+                    let bit_index: u64 = trailing_zeros_u64(remaining_bits);
+                    let peer: u64 = base_peer +% bit_index;
+                    transition peer < MAX_DOMAINS {
+                        false -> false,
+                        true -> {
+                            let other: u64 = vregs_slice[peer];
+                            transition other < MAX_TRACKED_VREGS && assigned_slice[other] != target_preg {
+                                false -> false,
+                                true -> word_conflicts_clear(vregs_slice, assigned_slice, target_preg, base_peer, remaining_bits & (remaining_bits - 1u64))
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    // The fallback obeys the same domain masks as the whole-function
-    // solver. No live value may occupy a register used for reloads.
     machine available_for_spills(
         state: @VregAllocationState,
-        b_domain_of: @[u64],
         b_vregs: @[u64],
-        b_homes: @[u64],
-        b_defined: @[bool8],
         b_assigned_preg: @[u8],
-        b_assigned_spill: @[u16],
         b_domain_masks: @[u64],
-        b_copy_peer: @[u64],
-        b_copies: @[|exact|::SolverEdge],
-        b_edges: @[|exact|::SolverEdge],
-        b_occupants: @[u64],
-        b_blocked: @[u64],
-        b_offsets: @[u32],
-        b_targets: @[u32],
-        b_sub_offsets: @[u32],
-        b_uses: @[u64],
-        b_kills: @[u64],
-        b_entries: @[u64],
-        b_exits: @[u64],
         b_conflicts: @[u64],
         b_crossing: @[u64],
-        b_parameters: @[u64],
         domain: u64,
         slot: u64
     ) -> bool8
-        requires b_domain_of.length >= MAX_TRACKED_VREGS
-            && b_vregs.length >= MAX_DOMAINS
-            && b_homes.length >= MAX_DOMAINS
-            && b_defined.length >= MAX_TRACKED_VREGS
+        requires b_vregs.length >= MAX_DOMAINS
             && b_assigned_preg.length >= MAX_TRACKED_VREGS
-            && b_assigned_spill.length >= MAX_TRACKED_VREGS
             && b_domain_masks.length >= MAX_DOMAINS
-            && b_copy_peer.length >= MAX_DOMAINS
-            && b_copies.length >= MAX_SOLVER_COPIES
-            && b_edges.length >= MAX_SOLVER_EDGES
-            && b_occupants.length >= SLOT_MATRIX_WORDS
-            && b_blocked.length >= SLOT_MATRIX_WORDS
-            && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
-            && b_targets.length >= MAX_FLOW_EDGES
-            && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64
-            && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS
             && b_conflicts.length >= CONFLICT_MATRIX_WORDS
-            && b_crossing.length >= DOMAIN_WORDS
-            && b_parameters.length >= DOMAIN_WORDS
-            && b_domain_of.length >= MAX_TRACKED_VREGS
-            && b_vregs.length >= MAX_DOMAINS
-            && b_homes.length >= MAX_DOMAINS
-            && b_defined.length >= MAX_TRACKED_VREGS
-            && b_assigned_preg.length >= MAX_TRACKED_VREGS
-            && b_assigned_spill.length >= MAX_TRACKED_VREGS
-            && b_domain_masks.length >= MAX_DOMAINS
-            && b_copy_peer.length >= MAX_DOMAINS
-            && b_copies.length >= MAX_SOLVER_COPIES
-            && b_edges.length >= MAX_SOLVER_EDGES
-            && b_occupants.length >= SLOT_MATRIX_WORDS
-            && b_blocked.length >= SLOT_MATRIX_WORDS
-            && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
-            && b_targets.length >= MAX_FLOW_EDGES
-            && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64
-            && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_conflicts.length >= CONFLICT_MATRIX_WORDS
-            && b_crossing.length >= DOMAIN_WORDS
-            && b_parameters.length >= DOMAIN_WORDS {
-        transition slot < MAX_PHYS_POOL && domain < MAX_DOMAINS {
+            && b_crossing.length >= DOMAIN_WORDS {
+        transition slot < MAX_PHYS_POOL && domain < MAX_DOMAINS && domain < state.problem.domain_count {
             false -> false,
             true -> {
                 let register: u8 = state.pool_reg_codes[slot];
                 register != state.spills.left && register != state.spills.right && (!state.has_fixed_registers || register != state.spills.result)
-                    && (b_domain_masks[domain] & (1u64 << slot)) != 0 && (!needs_saved_home(@b_crossing[..], domain) || state.pool_is_callee_saved[slot])
-                    && slot_available(
-                    state,
-                    @b_domain_of[..],
-                    @b_vregs[..],
-                    @b_homes[..],
-                    @b_defined[..],
-                    @b_assigned_preg[..],
-                    @b_assigned_spill[..],
-                    @b_domain_masks[..],
-                    @b_copy_peer[..],
-                    @b_copies[..],
-                    @b_edges[..],
-                    @b_occupants[..],
-                    @b_blocked[..],
-                    @b_offsets[..],
-                    @b_targets[..],
-                    @b_sub_offsets[..],
-                    @b_uses[..],
-                    @b_kills[..],
-                    @b_entries[..],
-                    @b_exits[..],
-                    @b_conflicts[..],
-                    @b_crossing[..],
-                    @b_parameters[..],
-                    domain,
-                    register,
-                    0
-                )
+                    && (b_domain_masks[domain] & (1u64 << slot)) != 0 && (!needs_saved_home(b_crossing, domain) || state.pool_is_callee_saved[slot])
+                    && slot_available(b_vregs, b_assigned_preg, b_conflicts, domain, register, 0u64, active_words(domain))
             }
         }
     }
 
     machine find_free_pool_slot(
         target: @VregAllocationState,
-        b_domain_of: @[u64],
         b_vregs: @[u64],
-        b_homes: @[u64],
-        b_defined: @[bool8],
         b_assigned_preg: @[u8],
-        b_assigned_spill: @[u16],
         b_domain_masks: @[u64],
-        b_copy_peer: @[u64],
-        b_copies: @[|exact|::SolverEdge],
-        b_edges: @[|exact|::SolverEdge],
-        b_occupants: @[u64],
-        b_blocked: @[u64],
-        b_offsets: @[u32],
-        b_targets: @[u32],
-        b_sub_offsets: @[u32],
-        b_uses: @[u64],
-        b_kills: @[u64],
-        b_entries: @[u64],
-        b_exits: @[u64],
         b_conflicts: @[u64],
         b_crossing: @[u64],
-        b_parameters: @[u64],
         slot_index: u64,
         limit: u64,
         domain: u64
     ) -> u64
-        requires b_domain_of.length >= MAX_TRACKED_VREGS
-            && b_vregs.length >= MAX_DOMAINS
-            && b_homes.length >= MAX_DOMAINS
-            && b_defined.length >= MAX_TRACKED_VREGS
+        requires b_vregs.length >= MAX_DOMAINS
             && b_assigned_preg.length >= MAX_TRACKED_VREGS
-            && b_assigned_spill.length >= MAX_TRACKED_VREGS
             && b_domain_masks.length >= MAX_DOMAINS
-            && b_copy_peer.length >= MAX_DOMAINS
-            && b_copies.length >= MAX_SOLVER_COPIES
-            && b_edges.length >= MAX_SOLVER_EDGES
-            && b_occupants.length >= SLOT_MATRIX_WORDS
-            && b_blocked.length >= SLOT_MATRIX_WORDS
-            && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
-            && b_targets.length >= MAX_FLOW_EDGES
-            && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64
-            && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS
             && b_conflicts.length >= CONFLICT_MATRIX_WORDS
             && b_crossing.length >= DOMAIN_WORDS
-            && b_parameters.length >= DOMAIN_WORDS
-            && b_domain_of.length >= MAX_TRACKED_VREGS
-            && b_vregs.length >= MAX_DOMAINS
-            && b_homes.length >= MAX_DOMAINS
-            && b_defined.length >= MAX_TRACKED_VREGS
-            && b_assigned_preg.length >= MAX_TRACKED_VREGS
-            && b_assigned_spill.length >= MAX_TRACKED_VREGS
-            && b_domain_masks.length >= MAX_DOMAINS
-            && b_copy_peer.length >= MAX_DOMAINS
-            && b_copies.length >= MAX_SOLVER_COPIES
-            && b_edges.length >= MAX_SOLVER_EDGES
-            && b_occupants.length >= SLOT_MATRIX_WORDS
-            && b_blocked.length >= SLOT_MATRIX_WORDS
-            && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
-            && b_targets.length >= MAX_FLOW_EDGES
-            && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64
-            && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-            && b_conflicts.length >= CONFLICT_MATRIX_WORDS
-            && b_crossing.length >= DOMAIN_WORDS
-            && b_parameters.length >= DOMAIN_WORDS
             && slot_index <= limit
             && limit <= MAX_PHYS_POOL
         terminates by limit - slot_index {
         transition slot_index < limit {
             true ->
-                match available_for_spills(
-                        target,
-                        @b_domain_of[..],
-                        @b_vregs[..],
-                        @b_homes[..],
-                        @b_defined[..],
-                        @b_assigned_preg[..],
-                        @b_assigned_spill[..],
-                        @b_domain_masks[..],
-                        @b_copy_peer[..],
-                        @b_copies[..],
-                        @b_edges[..],
-                        @b_occupants[..],
-                        @b_blocked[..],
-                        @b_offsets[..],
-                        @b_targets[..],
-                        @b_sub_offsets[..],
-                        @b_uses[..],
-                        @b_kills[..],
-                        @b_entries[..],
-                        @b_exits[..],
-                        @b_conflicts[..],
-                        @b_crossing[..],
-                        @b_parameters[..],
-                        domain,
-                        slot_index
-                    ) {
+                match available_for_spills(target, b_vregs, b_assigned_preg, b_domain_masks, b_conflicts, b_crossing, domain, slot_index) {
                     true -> slot_index,
-                    false ->
-                        find_free_pool_slot(
-                            target,
-                            @b_domain_of[..],
-                            @b_vregs[..],
-                            @b_homes[..],
-                            @b_defined[..],
-                            @b_assigned_preg[..],
-                            @b_assigned_spill[..],
-                            @b_domain_masks[..],
-                            @b_copy_peer[..],
-                            @b_copies[..],
-                            @b_edges[..],
-                            @b_occupants[..],
-                            @b_blocked[..],
-                            @b_offsets[..],
-                            @b_targets[..],
-                            @b_sub_offsets[..],
-                            @b_uses[..],
-                            @b_kills[..],
-                            @b_entries[..],
-                            @b_exits[..],
-                            @b_conflicts[..],
-                            @b_crossing[..],
-                            @b_parameters[..],
-                            slot_index + 1u64,
-                            limit,
-                            domain
-                        )
+                    false -> find_free_pool_slot(target, b_vregs, b_assigned_preg, b_domain_masks, b_conflicts, b_crossing, slot_index + 1u64, limit, domain)
                 },
             false -> limit
         }
@@ -3948,6 +3879,7 @@ machine unpin_crossing_parameters(
 machine publish_parameter_moves(
     function: @|selected_ir|::SelectedFunctionEntry,
     state: @VregAllocationState,
+    incoming_rows: @[|bound_ir|::ScalarInput],
     b_domain_of: @[u64],
     b_vregs: @[u64],
     b_homes: @[u64],
@@ -4034,7 +3966,7 @@ machine publish_parameter_moves(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && incoming_rows.length == |bound_ir|::MAX_PARAMETERS
     terminates by |bound_ir|::MAX_PARAMETERS - index {
     transition index < |bound_ir|::MAX_PARAMETERS && (b_parameters[0] & (1u64 << index)) != 0u64 {
         false -> mask,
@@ -4044,9 +3976,9 @@ machine publish_parameter_moves(
                 true -> {
                     bf_parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index] = |bound_ir|::ParameterMove {
                         carrier: function.parameter_carriers[index],
-                        source: state.incoming.rows[index].register,
-                        stack_offset: state.incoming.rows[index].offset,
-                        stack_bytes: state.incoming.rows[index].bytes,
+                        source: incoming_rows[index].register,
+                        stack_offset: incoming_rows[index].offset,
+                        stack_bytes: incoming_rows[index].bytes,
                         destination: b_assigned_preg[index + 1u64],
                         spill_slot: b_assigned_spill[index + 1u64]
                     };
@@ -4056,6 +3988,7 @@ machine publish_parameter_moves(
             publish_parameter_moves(
                 function,
                 state,
+                incoming_rows,
                 @b_domain_of[..],
                 @b_vregs[..],
                 @b_homes[..],
@@ -4224,6 +4157,7 @@ machine prebind_parameters(
     abi: u8,
     param_count: u64,
     param_index: u64,
+    incoming_rows: @[|bound_ir|::ScalarInput],
     state: @mutable VregAllocationState,
     b_domain_of: @mutable [u64],
     b_vregs: @mutable [u64],
@@ -4276,10 +4210,10 @@ machine prebind_parameters(
         false -> true,
         true -> {
             let vreg_id: u64 = param_index + 1u64;
-            transition vreg_id >= MAX_TRACKED_VREGS || param_index >= state.incoming.rows.length {
+            transition vreg_id >= MAX_TRACKED_VREGS || param_index >= incoming_rows.length {
                 true -> false,
                 false -> {
-                    let abi_preg: u8 = state.incoming.rows[param_index].register;
+                    let abi_preg: u8 = incoming_rows[param_index].register;
                     // X13..X15 are outside the allocatable pool. Save
                     // their incoming values before any spill traffic.
                     let relocate: bool8 = abi_preg == |bound_ir|::PHYS_REG_NONE || ((abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64)
@@ -4335,6 +4269,7 @@ machine prebind_parameters(
                                 abi,
                                 param_count,
                                 param_index + 1u64,
+                                incoming_rows,
                                 state,
                                 b_domain_of,
                                 b_vregs,
@@ -6007,16 +5942,19 @@ public machine allocate_with_scratch(
                                         state.outgoing.stack_bytes = 0;
                                         true
                                     },
-                                    false ->
+                                    false -> {
+                                        mutable outgoing_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
                                         first <= bf_arg_rows.length && count <= bf_arg_rows.length - first && offset <= si_arg_vregs.length && count <= si_arg_vregs.length - offset
                                             && offset <= si_arg_param_bits.length && count <= si_arg_param_bits.length - offset && place_inputs(
                                             out_prog.abi,
                                             |bound_ir|::argument_bank(out_prog.scalar_calls, source.target_arch, inst.result_storage_bytes != 0),
                                             is_call_op,
                                             @si_arg_param_bits[offset..offset + count],
+                                            @mutable outgoing_rows[..],
                                             @mutable state.outgoing
                                         ) && bind_call_arguments(
                                             state,
+                                            @outgoing_rows[..],
                                             @b_domain_of[..],
                                             @b_vregs[..],
                                             @b_homes[..],
@@ -6043,6 +5981,7 @@ public machine allocate_with_scratch(
                                             @mutable bf_arg_rows[first..first + count],
                                             0
                                         )
+                                    }
                                 };
                                 transition !args_ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
@@ -6761,15 +6700,18 @@ public machine allocate_with_scratch(
                             func_blocks_len
                         );
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
+                        mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
                         let p_ok: bool8 = func.parameter_count <= capacity && parameter_inputs(
                             func,
                             selected_abi,
                             |bound_ir|::argument_bank(out_prog.scalar_calls, source.target_arch, func.indirect_result),
+                            @mutable incoming_rows[..],
                             @mutable state.incoming
                         ) && prebind_parameters(
                             selected_abi,
                             func.parameter_count,
                             0u64,
+                            @incoming_rows[..],
                             state,
                             b_domain_of,
                             b_vregs,
@@ -7084,6 +7026,7 @@ public machine allocate_with_scratch(
                                                         let moves: u64 = publish_parameter_moves(
                                                             func,
                                                             state,
+                                                            @incoming_rows[..],
                                                             @b_domain_of[..],
                                                             @b_vregs[..],
                                                             @b_homes[..],

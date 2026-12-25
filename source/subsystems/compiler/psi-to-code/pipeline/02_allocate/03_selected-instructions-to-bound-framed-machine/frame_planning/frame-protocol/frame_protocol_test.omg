@@ -1,6 +1,7 @@
 // Tests for native Stage 03 frame protocol planning and physical stack demand projection.
 
 use frame_protocol.omg as fp;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use physical_stack_demand.omg as sd;
 
 public trait FrameProtocolTests {
@@ -1060,16 +1061,17 @@ public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout(
     let bits: [u16; 19] = [
         64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 1, 13, 24, 64
     ];
+    mutable rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
     mutable inputs: |fp|::ScalarInputs;
-    expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..], @mutable inputs));
-    expect(inputs.rows[7].register == 7 && inputs.rows[8].register == 9 && inputs.rows[14].register == 15);
-    expect(inputs.rows[15].offset == 0 && inputs.rows[16].offset == 8 && inputs.rows[17].offset == 16 && inputs.rows[18].offset == 24);
+    expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
+    expect(rows[7].register == 7 && rows[8].register == 9 && rows[14].register == 15);
+    expect(rows[15].offset == 0 && rows[16].offset == 8 && rows[17].offset == 16 && rows[18].offset == 24);
     expect(inputs.stack_bytes == 32);
-    expect(|fp|::direct_inputs(|fp|::ABI_DARWIN_AAPCS64, @bits[..], @mutable inputs));
-    expect(inputs.rows[15].offset == 0 && inputs.rows[16].offset == 2 && inputs.rows[17].offset == 4 && inputs.rows[18].offset == 8);
-    expect(inputs.rows[15].bytes == 1 && inputs.rows[16].bytes == 2 && inputs.rows[17].bytes == 4 && inputs.rows[18].bytes == 8);
+    expect(|fp|::direct_inputs(|fp|::ABI_DARWIN_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
+    expect(rows[15].offset == 0 && rows[16].offset == 2 && rows[17].offset == 4 && rows[18].offset == 8);
+    expect(rows[15].bytes == 1 && rows[16].bytes == 2 && rows[17].bytes == 4 && rows[18].bytes == 8);
     expect(inputs.stack_bytes == 16);
-    expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..15], @mutable inputs) && inputs.stack_bytes == 0);
+    expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..15], @mutable rows[..], @mutable inputs) && inputs.stack_bytes == 0);
 }
 
 // Mirrors Rust `frame_planning/stack_demand/physical.rs` (`158641cac`):
