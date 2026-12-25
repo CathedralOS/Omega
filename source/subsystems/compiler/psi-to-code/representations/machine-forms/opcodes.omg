@@ -57,6 +57,7 @@ public const OP_MUL_RI: u8 = 40u8;
 public const OP_TEST_RR: u8 = 41u8;
 public const OP_TEST_RI: u8 = 42u8;
 public const OP_ROR_RI: u8 = 43u8;
+public const ROR_WIDTH_32: u8 = 32u8;
 public const OP_CSEL: u8 = 44u8;
 public const OP_MNEG: u8 = 45u8;
 public const OP_UBFX: u8 = 46u8;

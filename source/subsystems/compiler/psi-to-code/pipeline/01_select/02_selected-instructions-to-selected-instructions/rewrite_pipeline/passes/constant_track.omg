@@ -67,6 +67,7 @@ public data VregTrack [copy] {
     has_imm_def: bool8;
     imm_def_opcode: u8;
     imm_def_shift: u8;
+    imm_def_aux: u8;
     has_rr_def: bool8;
     rr_def_opcode: u8;
     is_dirty: bool8;
@@ -144,6 +145,12 @@ data ImmReassocResult [copy] {
     opcode: u8;
     src_vreg: u64;
     imm: u64;
+    shift: u8;
+}
+
+public data Rotate32Match [copy] {
+    matched: bool8;
+    base_vreg: u64;
     shift: u8;
 }
 

@@ -557,22 +557,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
                                 },
                                 false -> none_res
                             },
-                        |selected_ir|::SEL_OP_ROR_RI ->
-                            match {
-                                lhs_known && shift < 64u8 -> {
-                                    let rot_val: u64 = match shift == 0u8 {
-                                        true -> lhs_val,
-                                        false -> {
-                                            let right_sh: u64 = (shift as u64) & 63u64;
-                                            let left_sh: u64 = (64u64 -% right_sh) & 63u64;
-                                            (lhs_val >> right_sh) | (lhs_val <<% left_sh)
-                                        }
-                                    };
-                                    ConstantFoldOutcome { kind: 1u8, value: rot_val, copy_src: 0u64 }
-                                },
-                                shift == 0u8 && !inst.writes_flags -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
-                                _ -> none_res
-                            },
+                        |selected_ir|::SEL_OP_ROR_RI -> fold_ror_ri(aux, shift, lhs_known, lhs_val, inst.writes_flags, left_v, tracks),
                         |selected_ir|::SEL_OP_UBFX ->
                             match lhs_known && shift >= 1u8 && shift <= 63u8 && imm >= 1u64 && imm <= (64u64 -% (shift as u64)) {
                                 true -> {
@@ -653,6 +638,11 @@ machine compute_result_clean_bits(
         |selected_ir|::SEL_OP_ZEXT_U8 -> 8u8,
         |selected_ir|::SEL_OP_ZEXT_U16 -> 16u8,
         |selected_ir|::SEL_OP_ZEXT_U32 -> 32u8,
+        |selected_ir|::SEL_OP_ROR_RI ->
+            match inst.auxiliary_kind == |selected_ir|::SEL_ROR_WIDTH_32 {
+                true -> 32u8,
+                false -> 64u8
+            },
         |selected_ir|::SEL_OP_UBFX ->
             match inst.immediate_value >= 1u64 && inst.immediate_value <= 64u64 {
                 true -> inst.immediate_value as u8,
@@ -917,5 +907,140 @@ machine update_pending_commuted_cmp_at(
                     }
             },
         false -> {}
+    }
+}
+
+machine is_u32_mask_def(
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
+    vreg: u64
+) -> bool8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, vreg) && (tracks[vreg].imm_def_opcode == |selected_ir|::SEL_OP_ZEXT_U32
+        || ((tracks[vreg].imm_def_opcode == |selected_ir|::SEL_OP_AND_MASK || tracks[vreg].imm_def_opcode == |selected_ir|::SEL_OP_AND_RI) && tracks[vreg].imm_def_imm == 4294967295u64))
+}
+
+machine try_match_rotate32_ordered(
+    shr_arm: u64,
+    shl_arm: u64,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> |ctrack|::Rotate32Match
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    let no_match: |ctrack|::Rotate32Match = |ctrack|::Rotate32Match { matched: false, base_vreg: 0u64, shift: 0u8 };
+    match shr_arm < |ctrack|::MAX_REWRITE_VREGS && shl_arm < |ctrack|::MAX_REWRITE_VREGS && is_u32_mask_def(tracks, bv_defined, shl_arm) {
+        false -> no_match,
+        true -> {
+            let shr_node: u64 = match is_u32_mask_def(tracks, bv_defined, shr_arm) {
+                true -> tracks[shr_arm].imm_def_src as u64,
+                false -> shr_arm
+            };
+            let shl_node: u64 = tracks[shl_arm].imm_def_src as u64;
+            match shr_node < |ctrack|::MAX_REWRITE_VREGS && shl_node < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::source_unchanged(bv_defined, shr_node, shr_arm)
+                    && |ctrack|::source_unchanged(bv_defined, shl_node, shl_arm) && |ctrack|::imm_def_live(tracks, bv_defined, shr_node) && |ctrack|::imm_def_live(
+                    tracks,
+                    bv_defined,
+                    shl_node
+                ) && tracks[shr_node].imm_def_opcode == |selected_ir|::SEL_OP_SHR_U_RI && tracks[shl_node].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI {
+                false -> no_match,
+                true -> {
+                    let shr_sh: u8 = tracks[shr_node].imm_def_shift;
+                    let shl_sh: u8 = tracks[shl_node].imm_def_shift;
+                    match shr_sh >= 1u8 && shr_sh <= 31u8 && shl_sh >= 1u8 && shl_sh <= 31u8 && (shr_sh as u64) + (shl_sh as u64) == 32u64 {
+                        false -> no_match,
+                        true -> {
+                            let shr_in: u64 = tracks[shr_node].imm_def_src as u64;
+                            let shl_in: u64 = tracks[shl_node].imm_def_src as u64;
+                            let shr_in_masked: bool8 = is_u32_mask_def(tracks, bv_defined, shr_in);
+                            let shr_in_clean: bool8 = shr_in < |ctrack|::MAX_REWRITE_VREGS && tracks[shr_in].clean_bits <= 32u8;
+                            match shr_in_masked || shr_in_clean {
+                                false -> no_match,
+                                true -> {
+                                    let base_shr: u64 = match shr_in < |ctrack|::MAX_REWRITE_VREGS && shr_in_masked {
+                                        true -> tracks[shr_in].imm_def_src as u64,
+                                        false -> shr_in
+                                    };
+                                    let shl_in_masked: bool8 = is_u32_mask_def(tracks, bv_defined, shl_in);
+                                    let base_shl: u64 = match shl_in < |ctrack|::MAX_REWRITE_VREGS && shl_in_masked {
+                                        true -> tracks[shl_in].imm_def_src as u64,
+                                        false -> shl_in
+                                    };
+                                    let same_base: bool8 = base_shr == base_shl || (shr_in_clean && shr_in == shl_in) || (shr_in_clean && shr_in == base_shl)
+                                        || (shr_in_masked && base_shr == shl_in);
+                                    let chosen_base: u64 = match shr_in_clean && (shr_in == shl_in || shr_in == base_shl) {
+                                        true -> shr_in,
+                                        false -> base_shr
+                                    };
+                                    match same_base && chosen_base < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::source_unchanged(bv_defined, chosen_base, shr_arm)
+                                            && |ctrack|::source_unchanged(bv_defined, chosen_base, shl_arm) {
+                                        true -> |ctrack|::Rotate32Match { matched: true, base_vreg: chosen_base, shift: shr_sh },
+                                        false -> no_match
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine try_match_rotate32(
+    rot_lhs: u64,
+    rot_rhs: u64,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> |ctrack|::Rotate32Match
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    let first: |ctrack|::Rotate32Match = try_match_rotate32_ordered(rot_lhs, rot_rhs, tracks, bv_defined);
+    match first.matched {
+        true -> first,
+        false -> try_match_rotate32_ordered(rot_rhs, rot_lhs, tracks, bv_defined)
+    }
+}
+
+machine fold_ror_ri(
+    aux: u8,
+    shift: u8,
+    lhs_known: bool8,
+    lhs_val: u64,
+    writes_flags: bool8,
+    left_v: u64,
+    tracks: @[|ctrack|::VregTrack]
+) -> ConstantFoldOutcome
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
+    let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
+    match aux == |selected_ir|::SEL_ROR_WIDTH_32 {
+        true ->
+            match {
+                lhs_known && shift < 32u8 -> {
+                    let lo32: u64 = lhs_val & 4294967295u64;
+                    let right_sh: u64 = (shift as u64) & 31u64;
+                    let left_sh: u64 = (32u64 -% right_sh) & 31u64;
+                    let rot_val: u64 = match shift == 0u8 {
+                        true -> lo32,
+                        false -> ((lo32 >> right_sh) | (lo32 <<% left_sh)) & 4294967295u64
+                    };
+                    ConstantFoldOutcome { kind: 1u8, value: rot_val, copy_src: 0u64 }
+                },
+                shift == 0u8 && !writes_flags && left_v < |ctrack|::MAX_REWRITE_VREGS && tracks[left_v].clean_bits <= 32u8 ->
+                    ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
+                _ -> none_res
+            },
+        false ->
+            match {
+                aux == 0u8 && lhs_known && shift < 64u8 -> {
+                    let right_sh: u64 = (shift as u64) & 63u64;
+                    let left_sh: u64 = (64u64 -% right_sh) & 63u64;
+                    let rot_val: u64 = match shift == 0u8 {
+                        true -> lhs_val,
+                        false -> (lhs_val >> right_sh) | (lhs_val <<% left_sh)
+                    };
+                    ConstantFoldOutcome { kind: 1u8, value: rot_val, copy_src: 0u64 }
+                },
+                aux == 0u8 && shift == 0u8 && !writes_flags -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
+                _ -> none_res
+            }
     }
 }

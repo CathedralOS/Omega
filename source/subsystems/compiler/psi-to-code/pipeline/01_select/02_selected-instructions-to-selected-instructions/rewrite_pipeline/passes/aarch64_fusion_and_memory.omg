@@ -367,12 +367,28 @@ machine fuse_aarch64_cmp_rr_at(
     };
 }
 
-machine classify_arm64_logical_shift_tag(
+public machine classify_arm64_alu_shift_tag(
+    vreg: u64,
+    alu_aux: u8,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> u8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    ensures result <= 4u8 {
+    let tag: u8 = classify_arm64_logical_shift_tag(vreg, tracks, bv_defined);
+    match tag == 4u8 && alu_aux < 3u8 {
+        true -> 0u8,
+        false -> tag
+    }
+}
+
+public machine classify_arm64_logical_shift_tag(
     vreg: u64,
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 ) -> u8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    ensures result <= 4u8 {
     match vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, vreg) {
         false -> 0u8,
         true ->
@@ -380,7 +396,11 @@ machine classify_arm64_logical_shift_tag(
                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
                 |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
-                |selected_ir|::SEL_OP_ROR_RI -> 4u8,
+                |selected_ir|::SEL_OP_ROR_RI ->
+                    match tracks[vreg].imm_def_aux == 0u8 {
+                        true -> 4u8,
+                        false -> 0u8
+                    },
                 _ -> |ctrack|::REWRITE_TAG_NONE
             }
     }

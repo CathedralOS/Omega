@@ -15,6 +15,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
 use canonical_native_pipeline.omg as driver;
+use page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use tier6b_incremental_backend.omg as t6b;
@@ -33,14 +34,7 @@ public data PsiartCanonicalNativeWorkspace {
 }
 
 data AdmittedInputBuffers [linear] {
-    ad_types: |dyn|::DynamicBuffer<u8>;
-    ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
-    ad_args: |dyn|::DynamicBuffer<u32>;
-    ad_ev_idx: |dyn|::DynamicBuffer<u16>;
-    ad_ev_rows: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence>;
-    ad_fns: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>;
-    ad_blks: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>;
-    ad_ops: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>;
+    slab: |page_slab|::PageHetero8<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>;
 }
 
 data AdmittedInputBuffersOutcome {
@@ -52,180 +46,25 @@ machine ad_release(
     bufs: AdmittedInputBuffers
 )
     reaches |vm|::OsPageMemory {
-    let AdmittedInputBuffers {
-        ad_types,
-        ad_bindings,
-        ad_args,
-        ad_ev_idx,
-        ad_ev_rows,
-        ad_fns,
-        ad_blks,
-        ad_ops
-    } = move bufs;
-    |dyn|::release::<u8>(move ad_types);
-    |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
-    |dyn|::release::<u32>(move ad_args);
-    |dyn|::release::<u16>(move ad_ev_idx);
-    |dyn|::release::<|abstract_ir|::IntegerEvidence>(move ad_ev_rows);
-    |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
-    |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move ad_blks);
-    |dyn|::release::<|abstract_ir|::AdmittedOpInput>(move ad_ops);
+    let AdmittedInputBuffers { slab } = move bufs;
+    |page_slab|::release_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(move slab);
 }
 
 machine ad_alloc(
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(65536u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_types } -> ad_alloc_1(move ad_types)
-    }
-}
-
-machine ad_alloc_1(
-    ad_types: |dyn|::DynamicBuffer<u8>
-) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move ad_types);
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_bindings } -> ad_alloc_2(move ad_types, move ad_bindings)
-    }
-}
-
-machine ad_alloc_2(
-    ad_types: |dyn|::DynamicBuffer<u8>,
-    ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>
-) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move ad_types);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_args } -> ad_alloc_3(move ad_types, move ad_bindings, move ad_args)
-    }
-}
-
-machine ad_alloc_3(
-    ad_types: |dyn|::DynamicBuffer<u8>,
-    ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
-    ad_args: |dyn|::DynamicBuffer<u32>
-) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move ad_types);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
-            |dyn|::release::<u32>(move ad_args);
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_ev_idx } -> ad_alloc_4(move ad_types, move ad_bindings, move ad_args, move ad_ev_idx)
-    }
-}
-
-machine ad_alloc_4(
-    ad_types: |dyn|::DynamicBuffer<u8>,
-    ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
-    ad_args: |dyn|::DynamicBuffer<u32>,
-    ad_ev_idx: |dyn|::DynamicBuffer<u16>
-) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(|abstract_ir|::MAX_INTEGER_EVIDENCE) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move ad_types);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
-            |dyn|::release::<u32>(move ad_args);
-            |dyn|::release::<u16>(move ad_ev_idx);
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_ev_rows } -> ad_alloc_5(move ad_types, move ad_bindings, move ad_args, move ad_ev_idx, move ad_ev_rows)
-    }
-}
-
-machine ad_alloc_5(
-    ad_types: |dyn|::DynamicBuffer<u8>,
-    ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
-    ad_args: |dyn|::DynamicBuffer<u32>,
-    ad_ev_idx: |dyn|::DynamicBuffer<u16>,
-    ad_ev_rows: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence>
-) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move ad_types);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
-            |dyn|::release::<u32>(move ad_args);
-            |dyn|::release::<u16>(move ad_ev_idx);
-            |dyn|::release::<|abstract_ir|::IntegerEvidence>(move ad_ev_rows);
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_fns } -> ad_alloc_6(move ad_types, move ad_bindings, move ad_args, move ad_ev_idx, move ad_ev_rows, move ad_fns)
-    }
-}
-
-machine ad_alloc_6(
-    ad_types: |dyn|::DynamicBuffer<u8>,
-    ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
-    ad_args: |dyn|::DynamicBuffer<u32>,
-    ad_ev_idx: |dyn|::DynamicBuffer<u16>,
-    ad_ev_rows: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence>,
-    ad_fns: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>
-) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move ad_types);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
-            |dyn|::release::<u32>(move ad_args);
-            |dyn|::release::<u16>(move ad_ev_idx);
-            |dyn|::release::<|abstract_ir|::IntegerEvidence>(move ad_ev_rows);
-            |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_blks } ->
-            ad_alloc_7(move ad_types, move ad_bindings, move ad_args, move ad_ev_idx, move ad_ev_rows, move ad_fns, move ad_blks)
-    }
-}
-
-machine ad_alloc_7(
-    ad_types: |dyn|::DynamicBuffer<u8>,
-    ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
-    ad_args: |dyn|::DynamicBuffer<u32>,
-    ad_ev_idx: |dyn|::DynamicBuffer<u16>,
-    ad_ev_rows: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence>,
-    ad_fns: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>,
-    ad_blks: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>
-) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move ad_types);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
-            |dyn|::release::<u32>(move ad_args);
-            |dyn|::release::<u16>(move ad_ev_idx);
-            |dyn|::release::<|abstract_ir|::IntegerEvidence>(move ad_ev_rows);
-            |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
-            |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move ad_blks);
-            AdmittedInputBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ad_ops } ->
-            AdmittedInputBuffersOutcome::Ok {
-                bufs: AdmittedInputBuffers {
-                    ad_types: move ad_types,
-                    ad_bindings: move ad_bindings,
-                    ad_args: move ad_args,
-                    ad_ev_idx: move ad_ev_idx,
-                    ad_ev_rows: move ad_ev_rows,
-                    ad_fns: move ad_fns,
-                    ad_blks: move ad_blks,
-                    ad_ops: move ad_ops
-                }
-            }
+    match |page_slab|::alloc_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(
+            65536u64,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_INTEGER_EVIDENCE,
+            |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
+            |abstract_ir|::MAX_ABSTRACT_BLOCKS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        ) {
+        |page_slab|::PageHetero8Outcome::Failed -> AdmittedInputBuffersOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> AdmittedInputBuffersOutcome::Ok { bufs: AdmittedInputBuffers { slab: move slab } }
     }
 }
 
@@ -507,14 +346,14 @@ machine emit_inspected_program(
         AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
             mutable ad_bufs: AdmittedInputBuffers = move ad_raw;
-            let ad_types: @mutable [u8] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_types);
-            let ad_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_bindings);
-            let ad_args: @mutable [u32] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_args);
-            let ad_ev_idx: @mutable [u16] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ev_idx);
-            let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ev_rows);
-            let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_fns);
-            let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_blks);
-            let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ops);
+            let ad_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable ad_bufs.slab.tree.lo.lo.a);
+            let ad_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_bufs.slab.tree.lo.lo.b);
+            let ad_args: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable ad_bufs.slab.tree.lo.hi.a);
+            let ad_ev_idx: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable ad_bufs.slab.tree.lo.hi.b);
+            let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_bufs.slab.tree.hi.lo.a);
+            let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_bufs.slab.tree.hi.lo.b);
+            let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_bufs.slab.tree.hi.hi.a);
+            let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_bufs.slab.tree.hi.hi.b);
             let outcome: |driver|::CanonicalNativeResult = match ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
                     && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
                     && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
@@ -661,14 +500,14 @@ public machine compile_saved_psi_wasm_with_bufs(
                         AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, request.selected_profile),
                         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
                             mutable ad_bufs: AdmittedInputBuffers = move ad_raw;
-                            let ad_types: @mutable [u8] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_types);
-                            let ad_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_bindings);
-                            let ad_args: @mutable [u32] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_args);
-                            let ad_ev_idx: @mutable [u16] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ev_idx);
-                            let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ev_rows);
-                            let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_fns);
-                            let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_blks);
-                            let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ops);
+                            let ad_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable ad_bufs.slab.tree.lo.lo.a);
+                            let ad_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_bufs.slab.tree.lo.lo.b);
+                            let ad_args: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable ad_bufs.slab.tree.lo.hi.a);
+                            let ad_ev_idx: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable ad_bufs.slab.tree.lo.hi.b);
+                            let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_bufs.slab.tree.hi.lo.a);
+                            let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_bufs.slab.tree.hi.lo.b);
+                            let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_bufs.slab.tree.hi.hi.a);
+                            let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_bufs.slab.tree.hi.hi.b);
                             let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
                                     && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
                                     && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
@@ -800,14 +639,14 @@ public machine compile_program_wasm(
                 AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
                 AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
                     mutable ad_bufs: AdmittedInputBuffers = move ad_raw;
-                    let ad_types: @mutable [u8] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_types);
-                    let ad_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_bindings);
-                    let ad_args: @mutable [u32] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_args);
-                    let ad_ev_idx: @mutable [u16] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ev_idx);
-                    let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ev_rows);
-                    let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_fns);
-                    let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_blks);
-                    let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ops);
+                    let ad_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable ad_bufs.slab.tree.lo.lo.a);
+                    let ad_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_bufs.slab.tree.lo.lo.b);
+                    let ad_args: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable ad_bufs.slab.tree.lo.hi.a);
+                    let ad_ev_idx: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable ad_bufs.slab.tree.lo.hi.b);
+                    let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_bufs.slab.tree.hi.lo.a);
+                    let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_bufs.slab.tree.hi.lo.b);
+                    let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_bufs.slab.tree.hi.hi.a);
+                    let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_bufs.slab.tree.hi.hi.b);
                     let ad_ok: bool8 = ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
                         && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
                         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
@@ -1077,8 +916,13 @@ machine run_incremental_summary_phase(
                                 @mutable digs_m,
                                 @mutable dirty_m
                             );
-                            let run_res: |t6b|::Tier6bRunResult = match !summarized {
-                                true -> failed_inc_capacity(fn_count, profile),
+                            transition !summarized {
+                                true -> {
+                                    |dyn|::release::<|sec6|::MachineSummary>(move sums_m);
+                                    |dyn|::release::<[u8; 32]>(move digs_m);
+                                    |dyn|::release::<bool8>(move dirty_m);
+                                    failed_inc_capacity(fn_count, profile)
+                                },
                                 false -> {
                                     let sel_digest: [u8; 32] = |t6b|::tier6b_compute_selections_digest(
                                         @mutable incremental_workspace.tier6b.digest_enc,
@@ -1106,7 +950,7 @@ machine run_incremental_summary_phase(
                                         @mutable dirty_m,
                                         @mutable incremental_workspace.tier6b
                                     );
-                                    |t6b|::tier6b_run_incremental(
+                                    let run_res: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
                                         @workspace.input_program,
                                         ad_types,
                                         ad_bindings,
@@ -1127,13 +971,13 @@ machine run_incremental_summary_phase(
                                         @mutable workspace.pipeline_workspace,
                                         image_output,
                                         snapshot_output
-                                    )
+                                    );
+                                    |dyn|::release::<|sec6|::MachineSummary>(move sums_m);
+                                    |dyn|::release::<[u8; 32]>(move digs_m);
+                                    |dyn|::release::<bool8>(move dirty_m);
+                                    run_res
                                 }
-                            };
-                            |dyn|::release::<|sec6|::MachineSummary>(move sums_m);
-                            |dyn|::release::<[u8; 32]>(move digs_m);
-                            |dyn|::release::<bool8>(move dirty_m);
-                            run_res
+                            }
                         }
                     }
             }
@@ -1246,14 +1090,14 @@ machine run_inc_with_ad_alloc(
                 image_output,
                 snapshot_output,
                 ids,
-                |dyn|::as_mut_slice::<u8>(@mutable ad_b.ad_types),
-                |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_b.ad_bindings),
-                |dyn|::as_mut_slice::<u32>(@mutable ad_b.ad_args),
-                |dyn|::as_mut_slice::<u16>(@mutable ad_b.ad_ev_idx),
-                |dyn|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_b.ad_ev_rows),
-                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_b.ad_fns),
-                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_b.ad_blks),
-                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_b.ad_ops),
+                |page_slab|::as_chunk_mut_slice::<u8>(@mutable ad_b.slab.tree.lo.lo.a),
+                |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_b.slab.tree.lo.lo.b),
+                |page_slab|::as_chunk_mut_slice::<u32>(@mutable ad_b.slab.tree.lo.hi.a),
+                |page_slab|::as_chunk_mut_slice::<u16>(@mutable ad_b.slab.tree.lo.hi.b),
+                |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_b.slab.tree.hi.lo.a),
+                |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_b.slab.tree.hi.lo.b),
+                |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_b.slab.tree.hi.hi.a),
+                |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_b.slab.tree.hi.hi.b),
                 scratch
             );
             ad_release(move ad_b);

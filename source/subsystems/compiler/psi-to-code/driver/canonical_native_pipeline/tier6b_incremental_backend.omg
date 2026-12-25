@@ -55,6 +55,7 @@
 //     * BLAKE3 domain digest (`"omega-tier6b-native-backend-v1\0"`) over header + directory + body.
 
 use canonical_native_pipeline.omg as driver;
+use page_slab.omg;
 use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
@@ -2782,20 +2783,20 @@ public machine tier6b_run_incremental(
                 },
             |driver|::BoundDynAlloc::Ok { bufs as bf_raw } -> {
                 mutable bf_b: |driver|::BoundDynBufs = move bf_raw;
-                let si_functions: @mutable [|selected_ir|::SelectedFunctionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions);
-                let si_blocks: @mutable [|selected_ir|::SelectedBlockEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks);
-                let si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions);
-                let si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators);
-                let si_trapping: @mutable [|selected_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping);
-                let si_arg_vregs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs);
-                let si_arg_param_bits: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits);
-                let bf_functions: @mutable [|bound_ir|::BoundFunctionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions);
-                let bf_parameter_moves: @mutable [|bound_ir|::ParameterMove] = |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves);
-                let bf_blocks: @mutable [|bound_ir|::BoundBlockEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks);
-                let bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions);
-                let bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators);
-                let bf_trapping: @mutable [|bound_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping);
-                let bf_arg_rows: @mutable [|bound_ir|::CallArgument] = |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows);
+                let si_functions: @mutable [|selected_ir|::SelectedFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.slab.tree.lo.lo.a);
+                let si_blocks: @mutable [|selected_ir|::SelectedBlockEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.slab.tree.lo.lo.b);
+                let si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.slab.tree.lo.hi.a);
+                let si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.slab.tree.lo.hi.b);
+                let si_trapping: @mutable [|selected_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.slab.tree.hi.lo.a);
+                let si_arg_vregs: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable si_b.slab.tree.hi.lo.b);
+                let si_arg_param_bits: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable si_b.slab.tree.hi.hi.a);
+                let bf_functions: @mutable [|bound_ir|::BoundFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.slab.tree.lo.lo.a);
+                let bf_parameter_moves: @mutable [|bound_ir|::ParameterMove] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.slab.tree.lo.lo.b);
+                let bf_blocks: @mutable [|bound_ir|::BoundBlockEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.slab.tree.lo.hi.a);
+                let bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.slab.tree.lo.hi.b);
+                let bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.slab.tree.hi.lo.a);
+                let bf_trapping: @mutable [|bound_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.slab.tree.hi.lo.b);
+                let bf_arg_rows: @mutable [|bound_ir|::CallArgument] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.slab.tree.hi.hi.a);
                 let outcome: Tier6bRunOutcome = match fn_count <= sums.length && fn_count <= digs.length && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
                         && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
                         && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
@@ -2827,14 +2828,14 @@ public machine tier6b_run_incremental(
                             ad_fns,
                             ad_blks,
                             ad_ops,
-                            |dyn|::as_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bt_b.bt_functions),
-                            |dyn|::as_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bt_b.bt_blocks),
-                            |dyn|::as_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable bt_b.bt_terminators),
-                            |dyn|::as_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable bt_b.bt_operations),
-                            |dyn|::as_mut_slice::<u32>(@mutable bt_b.bt_arguments),
-                            |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bt_b.bt_bindings),
-                            |dyn|::as_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bt_b.bt_facts),
-                            |dyn|::as_mut_slice::<u8>(@mutable bt_b.bt_types),
+                            |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bt_b.slab.tree.lo.lo.a),
+                            |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bt_b.slab.tree.lo.lo.b),
+                            |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable bt_b.slab.tree.lo.hi.a),
+                            |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable bt_b.slab.tree.lo.hi.b),
+                            |page_slab|::as_chunk_mut_slice::<u32>(@mutable bt_b.slab.tree.hi.lo.a),
+                            |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bt_b.slab.tree.hi.lo.b),
+                            |page_slab|::as_chunk_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bt_b.slab.tree.hi.hi.a),
+                            |page_slab|::as_chunk_mut_slice::<u8>(@mutable bt_b.slab.tree.hi.hi.b),
                             si_functions,
                             si_blocks,
                             si_instructions,
