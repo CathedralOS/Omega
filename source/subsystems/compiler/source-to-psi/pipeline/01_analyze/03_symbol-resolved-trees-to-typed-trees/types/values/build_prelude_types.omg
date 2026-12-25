@@ -295,8 +295,7 @@ machine seed_prelude_data_lifetimes(
     let prelude_flags: @[bool8] = |rside|::build_prelude_data_slice(resolved);
     let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
     let lifetime_counts: @[u32] = |rside|::data_lifetime_count_slice(resolved);
-    transition limit <= |rside|::MAX_SYMBOLS && limit <= typed.data_parameters.length && limit <= prelude_flags.length && limit <= kinds.length
-            && limit <= lifetime_counts.length {
+    transition limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length {
         false -> {},
         true -> walk(prelude_flags, kinds, lifetime_counts, typed, 0u64, limit)
     }
@@ -309,12 +308,13 @@ machine seed_prelude_data_lifetimes(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= prelude_flags.length && limit <= kinds.length && limit <= lifetime_counts.length
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length
         terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
-                match slot < typed.data_parameters.length && prelude_flags[slot] && kinds[slot] == |rside|::KIND_DATA && lifetime_counts[slot] > 0u32 {
+                match slot < typed.data_parameters.length && slot < prelude_flags.length && slot < lifetime_counts.length && prelude_flags[slot]
+                        && kinds[slot] == |rside|::KIND_DATA && lifetime_counts[slot] > 0u32 {
                     true -> {
                         mutable row_w_314: |tside|::DataParameters = |tside|::data_parameters_get(typed, slot);
                         row_w_314.lifetimes = lifetime_counts[slot];

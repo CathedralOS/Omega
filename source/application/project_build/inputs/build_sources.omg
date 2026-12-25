@@ -547,7 +547,7 @@ machine admit_pages_with_prelude(
             let parsed: |batch|::BatchResult = match reuse_prelude {
                 true -> {
                     |packed|::block_clear(additional);
-                    transition copy_prelude_into(@prelude.block, additional, @workspace.files[..], scratch, 0u64, |prelude|::PRELUDE_UNIT_COUNT) {
+                    match copy_prelude_into(@prelude.block, additional, @workspace.files[..], scratch, 0u64, |prelude|::PRELUDE_UNIT_COUNT) {
                         false -> |batch|::BatchResult::PageCapacity,
                         true -> parse_range(workspace, additional, scratch, product_pool, prelude_end, end, used)
                     }
