@@ -3,9 +3,9 @@
 // plus negative lex/UTF-8 and verification-gate controls.
 
 use format/format.omg as fmt;
-use format/printer_emit.omg as pe;
+use format/printer/emit.omg as pe;
 use format/rules.omg as rl;
-use format/scan.omg as sc;
+use format/printer/scan.omg as sc;
 use format/stream.omg as st;
 
 public data FormatTestBufs {

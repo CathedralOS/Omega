@@ -3,7 +3,7 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use format/rules.omg as rules_mod;
 use format/stream.omg;
-use format/scan.omg as scan_mod;
+use format/printer/scan.omg as scan_mod;
 
 public data OutBuf [copy] {
     len: u64;

@@ -4,8 +4,8 @@
 
 use format/rules.omg as rl;
 use format/stream.omg as st;
-use format/scan.omg as sc;
-use format/printer.omg as pr;
+use format/printer/scan.omg as sc;
+use format/printer/printer.omg as pr;
 use format/verify.omg as vf;
 
 public const FMT_OK: u8 = 0;

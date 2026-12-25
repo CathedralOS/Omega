@@ -2275,6 +2275,98 @@ public machine split_comma_list(
     }
 }
 
+machine finish_transition_arms(
+    top: @mutable u64,
+    base: u64,
+    ok: bool8
+) -> SplitSpan {
+    let final_top: u64 = $top;
+    let len: u64 = match final_top >= base {
+        true -> final_top - base,
+        _ -> 0
+    };
+    SplitSpan { base: base, len: len, ok: ok }
+}
+
+machine scan_transition_arms(
+    tokens: @[|stream|::CodeToken],
+    delim_match: @[u32],
+    pos: u64,
+    end: u64,
+    scratch: @mutable [ListItem],
+    top: @mutable u64,
+    base: u64
+) -> SplitSpan
+    requires pos <= end
+    terminates by end - pos {
+    transition pos < end {
+        true -> {
+            let arrow_pos: u64 = find_top_level(tokens, delim_match, pos, end, |stream|::FK_ARROW);
+            transition arrow_pos == 0 {
+                true -> {
+                    let ok: bool8 = push_item(scratch, top, pos, end, 0);
+                    finish_transition_arms(top, base, ok)
+                },
+                _ -> {
+                    let arrow: u64 = arrow_pos - 1;
+                    let rhs: u64 = arrow + 1;
+                    let rbrace_pos: u64 = match rhs < end && tok_kind(tokens, rhs) == |stream|::FK_LBRACE {
+                        true -> find_matching_delim(delim_match, rhs, end),
+                        _ -> 0
+                    };
+                    transition rbrace_pos > 0 && rbrace_pos <= end {
+                        true -> {
+                            let rbrace: u64 = rbrace_pos - 1;
+                            let has_comma: bool8 = rbrace + 1 < end && tok_kind(tokens, rbrace + 1) == |stream|::FK_COMMA && rbrace + 1 < 4294967294u64;
+                            let ok: bool8 = match has_comma {
+                                true -> push_item(scratch, top, pos, rbrace + 1, rbrace + 2),
+                                _ -> push_item(scratch, top, pos, rbrace + 1, 0)
+                            };
+                            transition ok {
+                                true -> {
+                                    let next_pos: u64 = match has_comma {
+                                        true -> rbrace + 2,
+                                        _ -> rbrace + 1
+                                    };
+                                    transition next_pos <= end && end - next_pos < end - pos {
+                                        true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
+                                        _ -> finish_transition_arms(top, base, true)
+                                    }
+                                },
+                                _ -> finish_transition_arms(top, base, false)
+                            }
+                        },
+                        _ -> {
+                            let comma_pos: u64 = find_top_level(tokens, delim_match, rhs, end, |stream|::FK_COMMA);
+                            transition comma_pos > 0 && comma_pos <= end {
+                                true -> {
+                                    let comma: u64 = comma_pos - 1;
+                                    let ok: bool8 = push_item(scratch, top, pos, comma, comma_pos);
+                                    transition ok {
+                                        true -> {
+                                            let next_pos: u64 = comma + 1;
+                                            transition next_pos <= end && end - next_pos < end - pos {
+                                                true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
+                                                _ -> finish_transition_arms(top, base, true)
+                                            }
+                                        },
+                                        _ -> finish_transition_arms(top, base, false)
+                                    }
+                                },
+                                _ -> {
+                                    let ok: bool8 = push_item(scratch, top, pos, end, 0);
+                                    finish_transition_arms(top, base, ok)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> finish_transition_arms(top, base, true)
+    }
+}
+
 public machine split_transition_arms(
     tokens: @[|stream|::CodeToken],
     delim_match: @[u32],
@@ -2287,98 +2379,6 @@ public machine split_transition_arms(
     transition start < end {
         true -> scan_transition_arms(tokens, delim_match, start, end, scratch, top, base),
         _ -> SplitSpan { base: base, len: 0, ok: true }
-    }
-
-    machine finish_transition_arms(
-        top: @mutable u64,
-        base: u64,
-        ok: bool8
-    ) -> SplitSpan {
-        let final_top: u64 = $top;
-        let len: u64 = match final_top >= base {
-            true -> final_top - base,
-            _ -> 0
-        };
-        SplitSpan { base: base, len: len, ok: ok }
-    }
-
-    machine scan_transition_arms(
-        tokens: @[|stream|::CodeToken],
-        delim_match: @[u32],
-        pos: u64,
-        end: u64,
-        scratch: @mutable [ListItem],
-        top: @mutable u64,
-        base: u64
-    ) -> SplitSpan
-        requires pos <= end
-        terminates by end - pos {
-        transition pos < end {
-            true -> {
-                let arrow_pos: u64 = find_top_level(tokens, delim_match, pos, end, |stream|::FK_ARROW);
-                transition arrow_pos == 0 {
-                    true -> {
-                        let ok: bool8 = push_item(scratch, top, pos, end, 0);
-                        finish_transition_arms(top, base, ok)
-                    },
-                    _ -> {
-                        let arrow: u64 = arrow_pos - 1;
-                        let rhs: u64 = arrow + 1;
-                        let rbrace_pos: u64 = match rhs < end && tok_kind(tokens, rhs) == |stream|::FK_LBRACE {
-                            true -> find_matching_delim(delim_match, rhs, end),
-                            _ -> 0
-                        };
-                        transition rbrace_pos > 0 && rbrace_pos <= end {
-                            true -> {
-                                let rbrace: u64 = rbrace_pos - 1;
-                                let has_comma: bool8 = rbrace + 1 < end && tok_kind(tokens, rbrace + 1) == |stream|::FK_COMMA && rbrace + 1 < 4294967294u64;
-                                let ok: bool8 = match has_comma {
-                                    true -> push_item(scratch, top, pos, rbrace + 1, rbrace + 2),
-                                    _ -> push_item(scratch, top, pos, rbrace + 1, 0)
-                                };
-                                transition ok {
-                                    true -> {
-                                        let next_pos: u64 = match has_comma {
-                                            true -> rbrace + 2,
-                                            _ -> rbrace + 1
-                                        };
-                                        transition next_pos <= end && end - next_pos < end - pos {
-                                            true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
-                                            _ -> finish_transition_arms(top, base, true)
-                                        }
-                                    },
-                                    _ -> finish_transition_arms(top, base, false)
-                                }
-                            },
-                            _ -> {
-                                let comma_pos: u64 = find_top_level(tokens, delim_match, rhs, end, |stream|::FK_COMMA);
-                                transition comma_pos > 0 && comma_pos <= end {
-                                    true -> {
-                                        let comma: u64 = comma_pos - 1;
-                                        let ok: bool8 = push_item(scratch, top, pos, comma, comma_pos);
-                                        transition ok {
-                                            true -> {
-                                                let next_pos: u64 = comma + 1;
-                                                transition next_pos <= end && end - next_pos < end - pos {
-                                                    true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
-                                                    _ -> finish_transition_arms(top, base, true)
-                                                }
-                                            },
-                                            _ -> finish_transition_arms(top, base, false)
-                                        }
-                                    },
-                                    _ -> {
-                                        let ok: bool8 = push_item(scratch, top, pos, end, 0);
-                                        finish_transition_arms(top, base, ok)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> finish_transition_arms(top, base, true)
-        }
     }
 }
 

@@ -1489,8 +1489,6 @@
 96 source/subsystems/source/analysis/wire/encode.omg
 64 source/subsystems/source/complexity/inputs_and_estimate.omg
 80 source/subsystems/source/complexity/report.omg
-56 source/subsystems/source/format/printer.omg
-52 source/subsystems/source/format/scan.omg
 56 source/subsystems/source/requires.omg
 72 source/subsystems/source/rewrite/plan.omg
 52 source/subsystems/source/rewrite/transaction.omg

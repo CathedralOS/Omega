@@ -6,8 +6,8 @@
 
 use format/rules.omg as rules_mod;
 use format/stream.omg;
-use format/scan.omg as scan_mod;
-use format/printer_emit.omg;
+use format/printer/scan.omg as scan_mod;
+use format/printer/emit.omg as printer_emit;
 
 public const BLOCK_FILE: u8 = 0;
 public const BLOCK_MACHINE_BODY: u8 = 1;
@@ -1076,6 +1076,112 @@ machine start_parenthesized_expression(
 }
 
 // --- Strictly tail-recursive frame driver loop ------------------------------
+
+machine emit_transition_arm_rhs(
+    source_bytes: @[u8],
+    tokens: @[|stream|::CodeToken],
+    token_count: u64,
+    comments: @[|stream|::Comment],
+    delim_match: @[u32],
+    generic_close: @[u32],
+    rules: |rules_mod|::FormatRules,
+    arrow: u64,
+    rhs_start: u64,
+    arm_end: u64,
+    indent: u64,
+    frames: @mutable [PrintFrame],
+    frame_stack_pointer: @mutable u64,
+    output_bytes: @mutable [u8],
+    out_buffer: @mutable |printer_emit|::OutBuf
+) {
+    let flat_rhs: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, rhs_start, arm_end);
+    let rhs_is_block: bool8 = |scan_mod|::tok_kind(tokens, rhs_start) == |stream|::FK_LBRACE;
+    let rhs_is_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, rhs_start, arm_end);
+    let arrow_trailing: bool8 = |printer_emit|::has_trailing(tokens, arrow);
+    let rhs_ld: bool8 = |printer_emit|::has_leading(tokens, rhs_start);
+    let current_column: u64 = |printer_emit|::col(out_buffer);
+    let fits: bool8 = rules.max_width > 0 && current_column <= rules.max_width - 1 && flat_rhs <= (rules.max_width - 1) - current_column;
+    let rhs_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
+    match {
+        rhs_is_block && !arrow_trailing && !rhs_ld -> {
+            |printer_emit|::push_byte(output_bytes, out_buffer, 32);
+            start_inline_brace_block(
+                source_bytes,
+                tokens,
+                comments,
+                delim_match,
+                rules,
+                rhs_start,
+                arm_end,
+                indent,
+                frames,
+                frame_stack_pointer,
+                output_bytes,
+                out_buffer
+            );
+        },
+        !rhs_is_block && !rhs_is_multiline && !arrow_trailing && !rhs_ld && fits -> {
+            |printer_emit|::push_byte(output_bytes, out_buffer, 32);
+            push_frame(
+                frames,
+                frame_stack_pointer,
+                out_buffer,
+                PrintFrame {
+                    kind: FRM_EXPR_RANGE,
+                    flags: 0,
+                    subkind: 0,
+                    a: rhs_start,
+                    b: rhs_start,
+                    c: arm_end,
+                    d: 0,
+                    e: 0,
+                    f: 0,
+                    indent: rhs_ind
+                }
+            );
+        },
+        _ -> {
+            |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, arrow, output_bytes, out_buffer);
+            |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, rhs_start, rhs_ind, false, output_bytes, out_buffer);
+            |printer_emit|::start_line(output_bytes, out_buffer, rhs_ind);
+            match rhs_is_block {
+                true ->
+                    start_inline_brace_block(
+                        source_bytes,
+                        tokens,
+                        comments,
+                        delim_match,
+                        rules,
+                        rhs_start,
+                        arm_end,
+                        rhs_ind,
+                        frames,
+                        frame_stack_pointer,
+                        output_bytes,
+                        out_buffer
+                    ),
+                _ ->
+                    push_frame(
+                        frames,
+                        frame_stack_pointer,
+                        out_buffer,
+                        PrintFrame {
+                            kind: FRM_EXPR_RANGE,
+                            flags: 0,
+                            subkind: 0,
+                            a: rhs_start,
+                            b: rhs_start,
+                            c: arm_end,
+                            d: 0,
+                            e: 0,
+                            f: 0,
+                            indent: rhs_ind
+                        }
+                    )
+            };
+        }
+    };
+}
 
 public machine print(
     source_bytes: @[u8],
@@ -2196,113 +2302,24 @@ public machine print(
                         |printer_emit|::emit_token_text(source_bytes, tokens, comments, arrow, output_bytes, out_buffer);
                         let rhs_start: u64 = arrow1;
                         match rhs_start < arm_end {
-                            true -> {
-                                let flat_rhs: u64 = |scan_mod|::measure_inline_width(
+                            true ->
+                                emit_transition_arm_rhs(
                                     source_bytes,
                                     tokens,
                                     token_count,
                                     comments,
+                                    delim_match,
                                     generic_close,
+                                    rules,
+                                    arrow,
                                     rhs_start,
-                                    arm_end
-                                );
-                                let rhs_is_block: bool8 = |scan_mod|::tok_kind(tokens, rhs_start) == |stream|::FK_LBRACE;
-                                let rhs_is_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, rhs_start, arm_end);
-                                let arrow_trailing: bool8 = |printer_emit|::has_trailing(tokens, arrow);
-                                let rhs_ld: bool8 = |printer_emit|::has_leading(tokens, rhs_start);
-                                let current_column: u64 = |printer_emit|::col(out_buffer);
-                                let fits: bool8 = rules.max_width > 0 && current_column <= rules.max_width - 1 && flat_rhs <= (rules.max_width - 1) - current_column;
-                                let rhs_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
-                                match {
-                                    rhs_is_block && !arrow_trailing && !rhs_ld -> {
-                                        |printer_emit|::push_byte(output_bytes, out_buffer, 32);
-                                        start_inline_brace_block(
-                                            source_bytes,
-                                            tokens,
-                                            comments,
-                                            delim_match,
-                                            rules,
-                                            rhs_start,
-                                            arm_end,
-                                            indent,
-                                            frames,
-                                            frame_stack_pointer,
-                                            output_bytes,
-                                            out_buffer
-                                        );
-                                    },
-                                    !rhs_is_block && !rhs_is_multiline && !arrow_trailing && !rhs_ld && fits -> {
-                                        |printer_emit|::push_byte(output_bytes, out_buffer, 32);
-                                        push_frame(
-                                            frames,
-                                            frame_stack_pointer,
-                                            out_buffer,
-                                            PrintFrame {
-                                                kind: FRM_EXPR_RANGE,
-                                                flags: 0,
-                                                subkind: 0,
-                                                a: rhs_start,
-                                                b: rhs_start,
-                                                c: arm_end,
-                                                d: 0,
-                                                e: 0,
-                                                f: 0,
-                                                indent: rhs_ind
-                                            }
-                                        );
-                                    },
-                                    _ -> {
-                                        |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, arrow, output_bytes, out_buffer);
-                                        |printer_emit|::emit_leading_comments_and_blank(
-                                            source_bytes,
-                                            tokens,
-                                            comments,
-                                            rules,
-                                            rhs_start,
-                                            rhs_ind,
-                                            false,
-                                            output_bytes,
-                                            out_buffer
-                                        );
-                                        |printer_emit|::start_line(output_bytes, out_buffer, rhs_ind);
-                                        match rhs_is_block {
-                                            true ->
-                                                start_inline_brace_block(
-                                                    source_bytes,
-                                                    tokens,
-                                                    comments,
-                                                    delim_match,
-                                                    rules,
-                                                    rhs_start,
-                                                    arm_end,
-                                                    rhs_ind,
-                                                    frames,
-                                                    frame_stack_pointer,
-                                                    output_bytes,
-                                                    out_buffer
-                                                ),
-                                            _ ->
-                                                push_frame(
-                                                    frames,
-                                                    frame_stack_pointer,
-                                                    out_buffer,
-                                                    PrintFrame {
-                                                        kind: FRM_EXPR_RANGE,
-                                                        flags: 0,
-                                                        subkind: 0,
-                                                        a: rhs_start,
-                                                        b: rhs_start,
-                                                        c: arm_end,
-                                                        d: 0,
-                                                        e: 0,
-                                                        f: 0,
-                                                        indent: rhs_ind
-                                                    }
-                                                )
-                                        };
-                                    }
-                                };
-                            },
+                                    arm_end,
+                                    indent,
+                                    frames,
+                                    frame_stack_pointer,
+                                    output_bytes,
+                                    out_buffer
+                                ),
                             _ -> |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, arrow, output_bytes, out_buffer)
                         };
                     },
