@@ -4041,3 +4041,129 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
         "x86-64 IPRA callee must not hoist loop reloads into unwritten caller-saved GPRs"
     );
 }
+
+#[test]
+fn x86_64_backward_liveness_preserves_win64_rsi_and_rdi_restores() {
+    // Win64 treats `%rsi` (bit 6) and `%rdi` (bit 7) as callee-saved non-volatile
+    // GPRs. Both `compute_x86_64_live_in_out_into` exit masks and
+    // `x86_64_call_arg_live_mask` must include bits 6 and 7 so dead-write
+    // elimination never drops a Win64 non-volatile restore before a call or exit.
+    let mov_r12_rsi = [0x4c, 0x89, 0xe6]; // mov %r12, %rsi
+    let mov_r13_rdi = [0x4c, 0x89, 0xef]; // mov %r13, %rdi
+    let mov_r12_rcx = [0x4c, 0x89, 0xe1]; // mov %r12, %rcx (volatile on both ABIs)
+
+    let mut rows = vec![
+        make_row(
+            0,
+            0,
+            mov_r12_rsi.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ),
+        make_row(
+            1,
+            3,
+            mov_r13_rdi.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ),
+        make_row(
+            2,
+            6,
+            mov_r12_rcx.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ),
+    ];
+    let live_mask = super::X86_64_CALLEE_SAVED_UNION_AND_RSP;
+    assert_ne!(live_mask & (1u32 << 6), 0);
+    assert_ne!(live_mask & (1u32 << 7), 0);
+    assert_eq!(live_mask & (1u32 << 1), 0);
+
+    super::x86::peephole::optimize_with_branch(&mut rows, true, live_mask as u16, None);
+    assert_eq!(
+        rows[0].bytes.as_slice(),
+        mov_r12_rsi,
+        "must preserve Win64 callee-saved %rsi restore"
+    );
+    assert_eq!(
+        rows[1].bytes.as_slice(),
+        mov_r13_rdi,
+        "must preserve Win64 callee-saved %rdi restore"
+    );
+    assert!(
+        rows[2].bytes.is_empty(),
+        "volatile %rcx write should still be eliminated"
+    );
+
+    let exit_controls = [
+        FunctionFragmentControlProvenance::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        },
+        FunctionFragmentControlProvenance::Crash {
+            psi_edge: EdgeId::new(2).unwrap(),
+            cause: terminal_psi::CrashCause::Trap,
+        },
+    ];
+    for control in exit_controls {
+        let fragment = FunctionFragment {
+            machine: MachineId::new(901).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: 9,
+            bytes: [mov_r12_rsi, mov_r13_rdi, mov_r12_rcx].concat(),
+            blocks: vec![
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(0),
+                    offset: 0,
+                    byte_count: 9,
+                    instructions: vec![
+                        make_row(
+                            0,
+                            0,
+                            mov_r12_rsi.to_vec(),
+                            FunctionFragmentControlProvenance::None,
+                        ),
+                        make_row(
+                            1,
+                            3,
+                            mov_r13_rdi.to_vec(),
+                            FunctionFragmentControlProvenance::None,
+                        ),
+                        make_row(
+                            2,
+                            6,
+                            mov_r12_rcx.to_vec(),
+                            FunctionFragmentControlProvenance::None,
+                        ),
+                    ],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(1),
+                    offset: 9,
+                    byte_count: 0,
+                    instructions: vec![make_row(3, 9, Vec::new(), control)],
+                },
+            ],
+        };
+        let mut scratch = super::LivenessScratch::default();
+        super::compute_x86_64_live_in_out_into(&fragment, None, &mut scratch);
+        assert_ne!(
+            scratch.exit_live[1] & (1u32 << 6),
+            0,
+            "exit_live must keep Win64 callee-saved %rsi live"
+        );
+        assert_ne!(
+            scratch.exit_live[1] & (1u32 << 7),
+            0,
+            "exit_live must keep Win64 callee-saved %rdi live"
+        );
+        assert_ne!(
+            scratch.live_out[0] & (1u32 << 6),
+            0,
+            "predecessor live_out must keep Win64 callee-saved %rsi live"
+        );
+        assert_ne!(
+            scratch.live_out[0] & (1u32 << 7),
+            0,
+            "predecessor live_out must keep Win64 callee-saved %rdi live"
+        );
+    }
+}

@@ -10,6 +10,35 @@ pub fn linear_array_backing(declaration: &terminal_psi::StructuralTypeDeclaratio
         && matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })
 }
 
+/// A view borrows a collection inside an owned linear aggregate without
+/// transferring its elements or claims. The aggregate itself must not carry
+/// a root linear claim, and every live result claim must be provably disjoint
+/// from the borrowed field path.
+pub fn linear_collection_backing_disjoint<'a>(
+    declarations: impl terminal_semantics::StructuralDeclarations<'a>,
+    declaration: &terminal_psi::StructuralTypeDeclaration,
+    claims: &[terminal_psi::StructuralResultClaimBinding],
+    field_path: &[terminal_psi::StructuralPathSegment],
+) -> bool {
+    if declaration.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+        || declaration.owns_linear_claim
+    {
+        return false;
+    }
+    if matches!(declaration.shape, StructuralTypeShape::FixedArray { .. }) {
+        return claims.is_empty();
+    }
+    !field_path.is_empty()
+        && claims.iter().all(|claim| {
+            terminal_semantics::structural_claim_paths_may_overlap(
+                declarations.clone(),
+                declaration.id,
+                &claim.path,
+                field_path,
+            ) == Some(false)
+        })
+}
+
 pub struct ProjectedCollection<'types> {
     pub shape: std::borrow::Cow<'types, StructuralTypeShape>,
     pub offset: u32, // Byte offset from the enclosing storage region root.
@@ -134,7 +163,32 @@ pub fn collection_view_region_geometry(
     declarations: &NativeGeometry<'_>,
     region: terminal_psi::ElementViewRegion,
 ) -> Option<CollectionViewGeometry> {
+    collection_view_region_geometry_with_claims(
+        source,
+        argument,
+        view_type,
+        declarations,
+        region,
+        None,
+    )
+}
+
+pub fn collection_view_region_geometry_with_claims(
+    source: &terminal_psi::StructuralParameterDeclaration,
+    argument: &terminal_psi::StructuralArgument,
+    view_type: StructuralTypeId,
+    declarations: &NativeGeometry<'_>,
+    region: terminal_psi::ElementViewRegion,
+    home_claims: Option<&[terminal_psi::StructuralResultClaimBinding]>,
+) -> Option<CollectionViewGeometry> {
     use terminal_psi::{StructuralAccess, StructuralMultiplicity};
+    let (field_path, byte_window) = match argument.path.last() {
+        Some(StructuralPathSegment::FixedRange { start, end }) => (
+            &argument.path[..argument.path.len() - 1],
+            Some((*start, *end)),
+        ),
+        _ => (&argument.path[..], None),
+    };
     if source.place != argument.place
         || !matches!(
             (source.access, argument.access),
@@ -152,8 +206,17 @@ pub fn collection_view_region_geometry(
         || !(source.multiplicity == StructuralMultiplicity::Unrestricted
             || ((source.multiplicity == StructuralMultiplicity::Affine
                 || (source.multiplicity == StructuralMultiplicity::Linear
-                    && find_structural_type(declarations, source.structural_type)
-                        .is_some_and(linear_array_backing)))
+                    && find_structural_type(declarations, source.structural_type).is_some_and(
+                        |declaration| match home_claims {
+                            Some(claims) => linear_collection_backing_disjoint(
+                                declarations.iter(),
+                                declaration,
+                                claims,
+                                field_path,
+                            ),
+                            None => linear_array_backing(declaration),
+                        },
+                    )))
                 && source.access == StructuralAccess::Owned
                 && matches!(
                     argument.access,
@@ -168,13 +231,6 @@ pub fn collection_view_region_geometry(
     {
         return None;
     }
-    let (field_path, byte_window) = match argument.path.last() {
-        Some(StructuralPathSegment::FixedRange { start, end }) => (
-            &argument.path[..argument.path.len() - 1],
-            Some((*start, *end)),
-        ),
-        _ => (&argument.path[..], None),
-    };
     let view_shape = &find_structural_type(declarations, view_type)?.shape;
     let view_element = match view_shape {
         StructuralTypeShape::ElementView {
@@ -482,4 +538,183 @@ fn activation_claim_bytes(
         && find_structural_type(declarations, source.structural_type).is_some_and(|declaration| {
             declaration.owns_linear_claim && declaration.shape.is_borrowed_byte_carrier()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        AuthoredRecordStorage, ClaimId, IntegerSign, IntegerType, ScalarType,
+    };
+    use terminal_psi::{
+        ArrayExtent, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralResultClaimBinding, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    fn test_declaration(
+        id: u32,
+        multiplicity: StructuralMultiplicity,
+        owns_linear_claim: bool,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(u64::from(id)).unwrap(),
+            identity: TerminalIdentityIndex(id),
+            shape,
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim,
+            no_code_affine_cleanup: false,
+            multiplicity,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+        }
+    }
+
+    fn field(id: u32, field_type: StructuralFieldType) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(u64::from(id)).unwrap(),
+            identity: TerminalIdentityIndex(id),
+            relevance: terminal_psi::BindingRelevance::Relevant,
+            field_type,
+            inline_carrier: None,
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn linear_collection_backing_accepts_disjoint_record_field_and_fails_closed() {
+        let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let claim_leaf = test_declaration(
+            1,
+            StructuralMultiplicity::Linear,
+            true,
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+            }),
+        );
+        let data_array = test_declaration(
+            2,
+            StructuralMultiplicity::Unrestricted,
+            false,
+            StructuralTypeShape::FixedArray {
+                element: StructuralTypeId::new(4).unwrap(),
+                length: ArrayExtent::Literal(4),
+            },
+        );
+        let elem = test_declaration(
+            4,
+            StructuralMultiplicity::Unrestricted,
+            false,
+            StructuralTypeShape::PrimitiveScalar(u64_type),
+        );
+        let record = test_declaration(
+            3,
+            StructuralMultiplicity::Linear,
+            false,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    field(
+                        10,
+                        StructuralFieldType::Structural(StructuralTypeId::new(2).unwrap()),
+                    ),
+                    field(
+                        20,
+                        StructuralFieldType::Structural(StructuralTypeId::new(1).unwrap()),
+                    ),
+                ],
+                storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                    byte_size: 40,
+                    byte_alignment: 8,
+                }),
+            },
+        );
+        let linear_array = test_declaration(
+            5,
+            StructuralMultiplicity::Linear,
+            false,
+            StructuralTypeShape::FixedArray {
+                element: StructuralTypeId::new(1).unwrap(),
+                length: ArrayExtent::Literal(2),
+            },
+        );
+        let mut root_claim_record = record.clone();
+        root_claim_record.id = StructuralTypeId::new(6).unwrap();
+        root_claim_record.owns_linear_claim = true;
+        let types = [
+            claim_leaf,
+            data_array,
+            record.clone(),
+            elem,
+            linear_array.clone(),
+            root_claim_record.clone(),
+        ];
+        let claim = StructuralResultClaimBinding {
+            claim: ClaimId::new(1).unwrap(),
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(20))],
+        };
+        let disjoint_path = [StructuralPathSegment::Field(TerminalIdentityIndex(10))];
+        let overlapping_path = [StructuralPathSegment::Field(TerminalIdentityIndex(20))];
+        let non_static_path = [
+            StructuralPathSegment::Field(TerminalIdentityIndex(10)),
+            StructuralPathSegment::RuntimeIndex {
+                index: semantic_vocabulary::ValueId::new(1).unwrap(),
+                obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+            },
+        ];
+
+        assert!(linear_collection_backing_disjoint(
+            types.iter(),
+            &record,
+            std::slice::from_ref(&claim),
+            &disjoint_path,
+        ));
+        assert!(linear_collection_backing_disjoint(
+            types.iter(),
+            &record,
+            &[],
+            &disjoint_path,
+        ));
+        assert!(!linear_collection_backing_disjoint(
+            types.iter(),
+            &record,
+            std::slice::from_ref(&claim),
+            &overlapping_path,
+        ));
+        assert!(!linear_collection_backing_disjoint(
+            types.iter(),
+            &record,
+            std::slice::from_ref(&claim),
+            &[],
+        ));
+        assert!(!linear_collection_backing_disjoint(
+            types.iter(),
+            &record,
+            std::slice::from_ref(&claim),
+            &non_static_path,
+        ));
+        assert!(!linear_collection_backing_disjoint(
+            types.iter(),
+            &root_claim_record,
+            &[],
+            &disjoint_path,
+        ));
+        assert!(linear_collection_backing_disjoint(
+            types.iter(),
+            &linear_array,
+            &[],
+            &[],
+        ));
+        assert!(!linear_collection_backing_disjoint(
+            types.iter(),
+            &linear_array,
+            std::slice::from_ref(&claim),
+            &[],
+        ));
+    }
 }

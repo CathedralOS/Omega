@@ -920,25 +920,36 @@ fn live_aggregate_backing(
     structural_types: &StructuralTypeLookup<'_>,
     homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
     place: PlaceId,
+    field_path: &[StructuralPathSegment],
+    access: StructuralAccess,
 ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
     let home = homes.get(&place)?;
-    use legalized_operations::structural_inputs::structural_reference_input::collection_views::linear_array_backing;
-    let linear_array = home.multiplicity() == terminal_psi::StructuralMultiplicity::Linear
-        && structural_types
-            .get(home.structural_type())
-            .copied()
-            .is_some_and(linear_array_backing);
-    if home.place() != place
-        || home.access() != StructuralAccess::Owned
-        || (!linear_array
-            && !matches!(
-                home.multiplicity(),
-                terminal_psi::nonlinear_multiplicity_pair_pattern!()
-            ))
-        || home.has_claims()
-    {
+    if home.place() != place || home.access() != StructuralAccess::Owned {
         return None;
     }
-    let source = home.argument_source();
-    Some((home.structural_type(), source))
+    use legalized_operations::structural_inputs::structural_reference_input::collection_views::{
+        linear_array_backing, linear_collection_backing_disjoint,
+    };
+    let allowed = match home.multiplicity() {
+        terminal_psi::StructuralMultiplicity::Linear => {
+            matches!(access, terminal_psi::reading_borrow_pair_pattern!())
+                && structural_types
+                    .get(home.structural_type())
+                    .copied()
+                    .is_some_and(|declaration| match home.claims() {
+                        Some(claims) => linear_collection_backing_disjoint(
+                            structural_types.declarations(),
+                            declaration,
+                            claims,
+                            field_path,
+                        ),
+                        None => !home.has_claims() && linear_array_backing(declaration),
+                    })
+        }
+        terminal_psi::nonlinear_multiplicity_pair_pattern!() => !home.has_claims(),
+    };
+    if !allowed {
+        return None;
+    }
+    Some((home.structural_type(), home.argument_source()))
 }

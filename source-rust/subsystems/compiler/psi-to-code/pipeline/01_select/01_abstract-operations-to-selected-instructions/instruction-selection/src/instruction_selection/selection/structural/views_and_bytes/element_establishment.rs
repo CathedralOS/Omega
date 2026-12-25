@@ -15,7 +15,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
     SelectedInstructionKind, VirtualRegisterId,
 };
 use crate::instruction_selection::selection::primitive_local_input::read_parameter;
-use crate::instruction_selection::structural_inputs::structural_reference_input::collection_view_region_geometry;
+use crate::instruction_selection::structural_inputs::structural_reference_input::collection_view_region_geometry_with_claims;
 use selected_instructions::{LocalStorageSlotId, SelectedLocalStorageSlot};
 use semantic_vocabulary::{IntegerValue, StructuralPlaceKind};
 use terminal_psi::{StructuralAccess, StructuralTypeShape};
@@ -215,12 +215,13 @@ pub(crate) fn establish(
     else {
         return Err(invalid());
     };
-    let Some(geometry) = collection_view_region_geometry(
+    let Some(geometry) = collection_view_region_geometry_with_claims(
         root,
         source,
         result.structural_type,
         function.geometry(),
         *region,
+        home.map(|(_, home)| home.claims.as_slice()),
     ) else {
         return Err(invalid());
     };

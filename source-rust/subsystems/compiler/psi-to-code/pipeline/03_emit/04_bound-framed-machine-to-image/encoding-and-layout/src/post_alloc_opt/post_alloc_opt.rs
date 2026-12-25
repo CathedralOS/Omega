@@ -590,15 +590,8 @@ fn compute_x86_64_live_in_out_into(
                 row.control,
                 FunctionFragmentControlProvenance::Return { .. }
             ) {
-                scratch.exit_live[src] |= (1u32 << 0)
-                    | (1u32 << 2)
-                    | (1u32 << 3)
-                    | (1u32 << 4)
-                    | (1u32 << 5)
-                    | (1u32 << 12)
-                    | (1u32 << 13)
-                    | (1u32 << 14)
-                    | (1u32 << 15);
+                scratch.exit_live[src] |=
+                    (1u32 << 0) | (1u32 << 2) | X86_64_CALLEE_SAVED_UNION_AND_RSP;
                 terminated = true;
             } else if matches!(
                 row.control,
@@ -606,13 +599,7 @@ fn compute_x86_64_live_in_out_into(
                     | FunctionFragmentControlProvenance::OperationTrap { .. }
                     | FunctionFragmentControlProvenance::Crash { .. }
             ) {
-                scratch.exit_live[src] |= (1u32 << 3)
-                    | (1u32 << 4)
-                    | (1u32 << 5)
-                    | (1u32 << 12)
-                    | (1u32 << 13)
-                    | (1u32 << 14)
-                    | (1u32 << 15);
+                scratch.exit_live[src] |= X86_64_CALLEE_SAVED_UNION_AND_RSP;
                 terminated = true;
             } else if matches!(
                 row.control,
@@ -805,13 +792,26 @@ fn x86_64_gpr_bit(register: calling_conventions::MachineRegister) -> Option<u8> 
     }
 }
 
+/// Union of System V AMD64 and Win64 callee-saved GPRs plus `rsp`:
+/// `rbx (3), rsp (4), rbp (5), rsi (6), rdi (7), r12..=r15 (12..=15)`.
+/// Backward liveness must keep the union live so dead-write elimination never
+/// drops a Win64 non-volatile restore of `rsi` or `rdi` (unlike forward
+/// spill-slot tracking, which conservatively keeps only the intersection).
+const X86_64_CALLEE_SAVED_UNION_AND_RSP: u32 = (1u32 << 3)
+    | (1u32 << 4)
+    | (1u32 << 5)
+    | (1u32 << 6)
+    | (1u32 << 7)
+    | (1u32 << 12)
+    | (1u32 << 13)
+    | (1u32 << 14)
+    | (1u32 << 15);
+
 fn x86_64_call_arg_live_mask(
     callee: semantic_vocabulary::MachineId,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
 ) -> u32 {
     use calling_conventions::{IndirectPointerLocation, ValueLocation};
-    const CALLEE_SAVED_AND_RSP: u32 =
-        (1 << 3) | (1 << 4) | (1 << 5) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15);
     let Some(abi) = contracts.and_then(|c| c.function_abi(callee)) else {
         return 0xffff;
     };
@@ -821,7 +821,7 @@ fn x86_64_call_arg_live_mask(
     {
         return 0xffff;
     }
-    let mut live = CALLEE_SAVED_AND_RSP;
+    let mut live = X86_64_CALLEE_SAVED_UNION_AND_RSP;
     for param in &abi.call_plan.parameters {
         for loc in &param.locations {
             match loc {
