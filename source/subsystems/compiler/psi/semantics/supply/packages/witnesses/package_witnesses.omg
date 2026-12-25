@@ -923,6 +923,36 @@ machine bind_opened_witnesses_with_slots(
         0u64
     )
 
+    machine bind_one_opened_witness(
+        from: u64,
+        to: u64,
+        bindings_out: @mutable [WitnessBinding],
+        binding_slots: @mutable [u16],
+        binding_mask: u64,
+        binding_count: u64
+    ) -> CallableBindResult
+        requires bindings_out.length <= PW_PROBE_WIDE_CAP && binding_count <= bindings_out.length
+        requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
+        ensures result.binding_count <= bindings_out.length {
+        let found: u64 = pw_binding_lookup(@bindings_out[..], binding_count, @binding_slots[..], binding_mask, from);
+        match found < binding_count && found < bindings_out.length {
+            true ->
+                match bindings_out[found].actual == to {
+                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
+                    true -> CallableBindResult { admitted: true, binding_count: binding_count }
+                },
+            false ->
+                match binding_count < bindings_out.length {
+                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
+                    true -> {
+                        bindings_out[binding_count] = WitnessBinding { formal: from, actual: to };
+                        pw_binding_insert(binding_count, from, binding_slots, binding_mask);
+                        CallableBindResult { admitted: true, binding_count: binding_count + 1u64 }
+                    }
+                }
+        }
+    }
+
     machine bind_loop(
         opened_witnesses: @[u64],
         opened_slots: @[u16],
@@ -977,51 +1007,32 @@ machine bind_opened_witnesses_with_slots(
                                 match pw_u64_probe_contains(known_types, known_slots, known_mask, to) {
                                     false -> CallableBindResult { admitted: false, binding_count: binding_count },
                                     true -> {
-                                        let found: u64 = pw_binding_lookup(@bindings_out[..], binding_count, @binding_slots[..], binding_mask, from);
-                                        match found < binding_count && found < bindings_out.length {
+                                        let step: CallableBindResult = bind_one_opened_witness(
+                                            from,
+                                            to,
+                                            bindings_out,
+                                            binding_slots,
+                                            binding_mask,
+                                            binding_count
+                                        );
+                                        match step.admitted {
+                                            false -> step,
                                             true ->
-                                                match bindings_out[found].actual == to {
-                                                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
-                                                    true ->
-                                                        bind_loop(
-                                                            opened_witnesses,
-                                                            opened_slots,
-                                                            opened_mask,
-                                                            known_types,
-                                                            known_slots,
-                                                            known_mask,
-                                                            required_params,
-                                                            supplied_params,
-                                                            index + 1u64,
-                                                            bindings_out,
-                                                            binding_slots,
-                                                            binding_mask,
-                                                            binding_count
-                                                        )
-                                                },
-                                            false ->
-                                                match binding_count < bindings_out.length {
-                                                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
-                                                    true -> {
-                                                        bindings_out[binding_count] = WitnessBinding { formal: from, actual: to };
-                                                        pw_binding_insert(binding_count, from, binding_slots, binding_mask);
-                                                        bind_loop(
-                                                            opened_witnesses,
-                                                            opened_slots,
-                                                            opened_mask,
-                                                            known_types,
-                                                            known_slots,
-                                                            known_mask,
-                                                            required_params,
-                                                            supplied_params,
-                                                            index + 1u64,
-                                                            bindings_out,
-                                                            binding_slots,
-                                                            binding_mask,
-                                                            binding_count + 1u64
-                                                        )
-                                                    }
-                                                }
+                                                bind_loop(
+                                                    opened_witnesses,
+                                                    opened_slots,
+                                                    opened_mask,
+                                                    known_types,
+                                                    known_slots,
+                                                    known_mask,
+                                                    required_params,
+                                                    supplied_params,
+                                                    index + 1u64,
+                                                    bindings_out,
+                                                    binding_slots,
+                                                    binding_mask,
+                                                    step.binding_count
+                                                )
                                         }
                                     }
                                 }

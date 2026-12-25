@@ -461,15 +461,9 @@ public data DmaOrderingEvent [copy] {
     mapping_era: u64;
 }
 
-public machine validate_dma_transfer_confinement(
+machine validate_dma_transfer_header(
     receipt: DmaConfinementReceipt,
-    direction: u8,
-    space_id: u64,
-    addr_start: u64,
-    addr_len: u64,
-    mapping_era: u64,
-    lineage_id: u64,
-    required_rights_mask: u32
+    direction: u8
 ) -> u8
     reaches none {
     match direction > DMA_DIR_BIDIRECTIONAL {
@@ -483,19 +477,37 @@ public machine validate_dma_transfer_confinement(
                         false ->
                             match direction == DMA_DIR_BIDIRECTIONAL && !receipt.has_coherence_protocol {
                                 true -> DMA_ERR_BIDIR_REQUIRES_COHERENCE,
-                                false ->
-                                    match receipt.space_id != space_id || receipt.mapping_era != mapping_era || receipt.lineage_id != lineage_id {
-                                        true -> DMA_ERR_ERA_OR_LINEAGE_MISMATCH,
-                                        false ->
-                                            match (receipt.granted_rights_mask & required_rights_mask) != required_rights_mask {
-                                                true -> DMA_ERR_RIGHTS_INSUFFICIENT,
-                                                false ->
-                                                    match addr_start < receipt.confined_start || addr_len > receipt.confined_len || (addr_start - receipt.confined_start) >(receipt.confined_len - addr_len) {
-                                                        true -> DMA_ERR_RANGE_OVERBROAD,
-                                                        false -> DMA_OK
-                                                    }
-                                            }
-                                    }
+                                false -> DMA_OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_dma_transfer_confinement(
+    receipt: DmaConfinementReceipt,
+    direction: u8,
+    space_id: u64,
+    addr_start: u64,
+    addr_len: u64,
+    mapping_era: u64,
+    lineage_id: u64,
+    required_rights_mask: u32
+) -> u8
+    reaches none {
+    let header_status: u8 = validate_dma_transfer_header(receipt, direction);
+    match header_status != DMA_OK {
+        true -> header_status,
+        false ->
+            match receipt.space_id != space_id || receipt.mapping_era != mapping_era || receipt.lineage_id != lineage_id {
+                true -> DMA_ERR_ERA_OR_LINEAGE_MISMATCH,
+                false ->
+                    match (receipt.granted_rights_mask & required_rights_mask) != required_rights_mask {
+                        true -> DMA_ERR_RIGHTS_INSUFFICIENT,
+                        false ->
+                            match addr_start < receipt.confined_start || addr_len > receipt.confined_len || (addr_start - receipt.confined_start) >(receipt.confined_len - addr_len) {
+                                true -> DMA_ERR_RANGE_OVERBROAD,
+                                false -> DMA_OK
                             }
                     }
             }

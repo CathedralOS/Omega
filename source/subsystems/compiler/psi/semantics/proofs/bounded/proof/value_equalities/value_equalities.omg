@@ -499,6 +499,89 @@ public machine ve_lookup_slice(
     }
 }
 
+machine ve_build_index_loop(
+    handle: @mutable ValueEqualitiesHeader,
+    defs: @[ScalarDef],
+    other_defs: @[u64],
+    index_entries: @mutable [TermBucketEntry],
+    index_buckets: @mutable [u32],
+    count: u64,
+    index: u64
+) -> u8
+    requires count <= other_defs.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        true -> {
+            let position: u64 = other_defs[index];
+            match position < defs.length {
+                true -> {
+                    let hash: u64 = scalar_key_hash(defs[position].left);
+                    let st: u8 = insert_into_other_index_slice(handle, index_entries, index_buckets, hash, position);
+                    match st != VE_OK {
+                        true -> st,
+                        false -> ve_build_index_loop(handle, defs, other_defs, index_entries, index_buckets, count, index + 1u64)
+                    }
+                },
+                false -> VE_ERR_FULL
+            }
+        },
+        false -> VE_OK
+    }
+}
+
+machine ve_insert_other_def_slice(
+    handle: @mutable ValueEqualitiesHeader,
+    defs: @mutable [ScalarDef],
+    other_defs: @mutable [u64],
+    index_entries: @mutable [TermBucketEntry],
+    index_buckets: @mutable [u32],
+    position: u64,
+    left: ScalarKey,
+    right: ScalarKey
+) -> u8
+    requires position < defs.length {
+    let other_len: u64 = handle.other_def_len;
+    match other_len >= other_defs.length {
+        true -> VE_ERR_FULL,
+        false -> {
+            let need_buckets: u64 = match handle.index_active {
+                true -> 1u64,
+                false ->
+                    match other_len + 1u64 >= VE_HASH_THRESHOLD {
+                        true -> other_len + 1u64,
+                        false -> 0u64
+                    }
+            };
+            let index_can_fit: bool8 = match need_buckets == 0u64 {
+                true -> true,
+                false ->
+                    index_buckets.length > 0u64 && index_entries.length >= need_buckets && handle.index_len <= index_entries.length - need_buckets
+                        && handle.index_len + need_buckets <= 4294967294u64 && count_empty_u32_buckets(index_buckets, 0u64, 0u64) >= need_buckets
+            };
+            match !index_can_fit {
+                true -> VE_ERR_FULL,
+                false -> {
+                    defs[position] = ScalarDef { left: left, right: right };
+                    handle.def_len = position + 1u64;
+                    other_defs[other_len] = position;
+                    handle.other_def_len = other_len + 1u64;
+                    match handle.index_active {
+                        true -> insert_into_other_index_slice(handle, index_entries, index_buckets, scalar_key_hash(left), position),
+                        false ->
+                            match other_len + 1u64 >= VE_HASH_THRESHOLD {
+                                true -> {
+                                    handle.index_active = true;
+                                    ve_build_index_loop(handle, defs, other_defs, index_entries, index_buckets, other_len + 1u64, 0u64)
+                                },
+                                false -> VE_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `ValueEqualities::from_semantic_axioms` per-axiom insertion.
 public machine ve_add_equality_slice(
     handle: @mutable ValueEqualitiesHeader,
@@ -557,67 +640,7 @@ public machine ve_add_equality_slice(
                                                 }
                                             }
                                         },
-                                        false -> {
-                                            let on: u64 = handle.other_def_len;
-                                            match on >= other_defs.length {
-                                                true -> VE_ERR_FULL,
-                                                false -> {
-                                                    let need_buckets: u64 = match handle.index_active {
-                                                        true -> 1u64,
-                                                        false ->
-                                                            match on + 1u64 >= VE_HASH_THRESHOLD {
-                                                                true -> on + 1u64,
-                                                                false -> 0u64
-                                                            }
-                                                    };
-                                                    let index_can_fit: bool8 = match need_buckets == 0u64 {
-                                                        true -> true,
-                                                        false ->
-                                                            index_buckets.length > 0u64 && index_entries.length >= need_buckets && handle.index_len <= index_entries.length - need_buckets
-                                                                && handle.index_len + need_buckets <= 4294967294u64 && count_empty_u32_buckets(
-                                                                index_buckets,
-                                                                0u64,
-                                                                0u64
-                                                            ) >= need_buckets
-                                                    };
-                                                    match !index_can_fit {
-                                                        true -> VE_ERR_FULL,
-                                                        false -> {
-                                                            defs[position] = ScalarDef { left: left, right: right };
-                                                            handle.def_len = position + 1u64;
-                                                            other_defs[on] = position;
-                                                            handle.other_def_len = on + 1u64;
-                                                            match handle.index_active {
-                                                                true ->
-                                                                    insert_into_other_index_slice(
-                                                                        handle,
-                                                                        index_entries,
-                                                                        index_buckets,
-                                                                        scalar_key_hash(left),
-                                                                        position
-                                                                    ),
-                                                                false ->
-                                                                    match on + 1u64 >= VE_HASH_THRESHOLD {
-                                                                        true -> {
-                                                                            handle.index_active = true;
-                                                                            build_index_loop(
-                                                                                handle,
-                                                                                defs,
-                                                                                other_defs,
-                                                                                index_entries,
-                                                                                index_buckets,
-                                                                                on + 1u64,
-                                                                                0u64
-                                                                            )
-                                                                        },
-                                                                        false -> VE_OK
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        false -> ve_insert_other_def_slice(handle, defs, other_defs, index_entries, index_buckets, position, left, right)
                                     }
                             }
                         }
@@ -639,36 +662,6 @@ public machine ve_add_equality_slice(
                 shift_value_defs(rows, slot, prev)
             },
             false -> {}
-        }
-    }
-
-    machine build_index_loop(
-        handle: @mutable ValueEqualitiesHeader,
-        defs: @[ScalarDef],
-        other_defs: @[u64],
-        index_entries: @mutable [TermBucketEntry],
-        index_buckets: @mutable [u32],
-        count: u64,
-        index: u64
-    ) -> u8
-        requires count <= other_defs.length && index <= count
-        terminates by count - index {
-        transition index < count {
-            true -> {
-                let position: u64 = other_defs[index];
-                match position < defs.length {
-                    true -> {
-                        let hash: u64 = scalar_key_hash(defs[position].left);
-                        let st: u8 = insert_into_other_index_slice(handle, index_entries, index_buckets, hash, position);
-                        match st != VE_OK {
-                            true -> st,
-                            false -> build_index_loop(handle, defs, other_defs, index_entries, index_buckets, count, index + 1u64)
-                        }
-                    },
-                    false -> VE_ERR_FULL
-                }
-            },
-            false -> VE_OK
         }
     }
 }

@@ -603,6 +603,72 @@ public machine callable_storage_contract(
     walk_storage_contract_loop(types, segments, 0u64, true, root_type_id, false, 0u64)
 }
 
+data StorageContractStep [copy] {
+    ok: bool8;
+    has_current: bool8;
+    current_type_id: u64;
+    has_leaf: bool8;
+    leaf_contract_id: u64;
+}
+
+machine step_storage_contract_segment(
+    owner: TypeDeclSpec,
+    segment: StorageSegment
+) -> StorageContractStep {
+    let invalid: StorageContractStep = StorageContractStep {
+        ok: false,
+        has_current: false,
+        current_type_id: 0u64,
+        has_leaf: false,
+        leaf_contract_id: 0u64
+    };
+    let descend: StorageContractStep = StorageContractStep {
+        ok: true,
+        has_current: true,
+        current_type_id: owner.child_type_id,
+        has_leaf: false,
+        leaf_contract_id: 0u64
+    };
+    match segment.kind == SEG_FIELD {
+        true ->
+            match owner.shape == SHAPE_RECORD && owner.field_id == segment.id_or_index && !owner.field_erased {
+                false -> invalid,
+                true ->
+                    match owner.field_is_scalar {
+                        true -> StorageContractStep {
+                                ok: true,
+                                has_current: false,
+                                current_type_id: 0u64,
+                                has_leaf: true,
+                                leaf_contract_id: owner.contract_id
+                            },
+                        false -> descend
+                    }
+            },
+        false ->
+            match segment.kind == SEG_FIXED_INDEX {
+                true ->
+                    match owner.shape == SHAPE_FIXED_ARRAY && segment.id_or_index < owner.array_len {
+                        true -> descend,
+                        false -> invalid
+                    },
+                false ->
+                    match segment.kind == SEG_ANY_ELEMENT {
+                        true ->
+                            match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
+                                true -> descend,
+                                false -> invalid
+                            },
+                        false ->
+                            match segment.kind == SEG_REFERENT && owner.shape == SHAPE_REFERENCE {
+                                true -> descend,
+                                false -> invalid
+                            }
+                    }
+            }
+    }
+}
+
 machine walk_storage_contract_loop(
     types: @[TypeDeclSpec],
     segments: @[StorageSegment],
@@ -645,57 +711,19 @@ machine walk_storage_contract_loop(
                     match owner_res.found && owner_res.index < types.length {
                         false -> ContractLookup { found: false, contract_id: 0u64 },
                         true -> {
-                            let owner: TypeDeclSpec = types[owner_res.index];
-                            let seg: StorageSegment = segments[entry_index];
-                            match seg.kind == SEG_FIELD {
+                            let step: StorageContractStep = step_storage_contract_segment(types[owner_res.index], segments[entry_index]);
+                            match step.ok {
+                                false -> ContractLookup { found: false, contract_id: 0u64 },
                                 true ->
-                                    match owner.shape == SHAPE_RECORD && owner.field_id == seg.id_or_index && !owner.field_erased {
-                                        false -> ContractLookup { found: false, contract_id: 0u64 },
-                                        true ->
-                                            match owner.field_is_scalar {
-                                                true -> walk_storage_contract_loop(types, segments, entry_index + 1u64, false, 0u64, true, owner.contract_id),
-                                                false -> walk_storage_contract_loop(types, segments, entry_index + 1u64, true, owner.child_type_id, false, 0u64)
-                                            }
-                                    },
-                                false ->
-                                    match seg.kind == SEG_FIXED_INDEX {
-                                        true ->
-                                            match owner.shape == SHAPE_FIXED_ARRAY && seg.id_or_index < owner.array_len {
-                                                true -> walk_storage_contract_loop(types, segments, entry_index + 1u64, true, owner.child_type_id, false, 0u64),
-                                                false -> ContractLookup { found: false, contract_id: 0u64 }
-                                            },
-                                        false ->
-                                            match seg.kind == SEG_ANY_ELEMENT {
-                                                true ->
-                                                    match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
-                                                        true ->
-                                                            walk_storage_contract_loop(
-                                                                types,
-                                                                segments,
-                                                                entry_index + 1u64,
-                                                                true,
-                                                                owner.child_type_id,
-                                                                false,
-                                                                0u64
-                                                            ),
-                                                        false -> ContractLookup { found: false, contract_id: 0u64 }
-                                                    },
-                                                false ->
-                                                    match seg.kind == SEG_REFERENT && owner.shape == SHAPE_REFERENCE {
-                                                        true ->
-                                                            walk_storage_contract_loop(
-                                                                types,
-                                                                segments,
-                                                                entry_index + 1u64,
-                                                                true,
-                                                                owner.child_type_id,
-                                                                false,
-                                                                0u64
-                                                            ),
-                                                        false -> ContractLookup { found: false, contract_id: 0u64 }
-                                                    }
-                                            }
-                                    }
+                                    walk_storage_contract_loop(
+                                        types,
+                                        segments,
+                                        entry_index + 1u64,
+                                        step.has_current,
+                                        step.current_type_id,
+                                        step.has_leaf,
+                                        step.leaf_contract_id
+                                    )
                             }
                         }
                     }

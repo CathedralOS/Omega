@@ -2429,6 +2429,52 @@ machine check_polynomial_divisibility(
     }
 }
 
+machine check_math_remainder_polynomial(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    dividend_index: u32,
+    divisor_value: i64
+) -> MathRemainderVerdict
+    requires premises.length <= MAX_PREMISES {
+    mutable divisible: DivisibleTable;
+    let divisible_len: u64 = collect_divisible_variables(math_terms, scalar_terms, premises, divisor_value, @mutable divisible, 0u64, 0u64);
+    divisible.len = divisible_len;
+    let expanded: MathPolynomial = expand_dividend_polynomial(math_terms, scalar_terms, premises, dividend_index);
+    let expanded_len: u64 = expanded.len;
+    transition !expanded.ok || expanded_len > MAX_POLY_MONOMIALS || divisible_len > MAX_PREMISES {
+        true -> MathRemainderVerdict::PolynomialMismatch,
+        false ->
+            match check_polynomial_divisibility(@expanded, expanded_len, divisor_value, @divisible, divisible_len, 0u64) {
+                true -> MathRemainderVerdict::Valid,
+                false -> MathRemainderVerdict::DivisibilityMismatch
+            }
+    }
+}
+
+machine check_math_remainder_after_divisor(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    dividend_index: u32,
+    divisor_value: i64
+) -> MathRemainderVerdict
+    requires premises.length <= MAX_PREMISES {
+    let shallow: u8 = try_check_shallow_remainder(math_terms, scalar_terms, premises, dividend_index, divisor_value);
+    match shallow == 1u8 {
+        true -> MathRemainderVerdict::Valid,
+        false ->
+            match shallow == 2u8 {
+                true -> MathRemainderVerdict::DivisibilityMismatch,
+                false ->
+                    match shallow == 3u8 {
+                        true -> MathRemainderVerdict::PolynomialMismatch,
+                        false -> check_math_remainder_polynomial(math_terms, scalar_terms, premises, dividend_index, divisor_value)
+                    }
+            }
+    }
+}
+
 // Mirrors `math_remainder_zero.rs::check` 1:1.
 public machine check_math_remainder_zero(
     math_terms: @[MathTermNode],
@@ -2446,61 +2492,7 @@ public machine check_math_remainder_zero(
                 false ->
                     match premises.length > MAX_PREMISES {
                         true -> MathRemainderVerdict::PolynomialMismatch,
-                        false -> {
-                            let shallow: u8 = try_check_shallow_remainder(
-                                math_terms,
-                                scalar_terms,
-                                premises,
-                                goal.dividend_index,
-                                resolved_divisor.divisor_value
-                            );
-                            match shallow == 1u8 {
-                                true -> MathRemainderVerdict::Valid,
-                                false ->
-                                    match shallow == 2u8 {
-                                        true -> MathRemainderVerdict::DivisibilityMismatch,
-                                        false ->
-                                            match shallow == 3u8 {
-                                                true -> MathRemainderVerdict::PolynomialMismatch,
-                                                false -> {
-                                                    mutable divisible: DivisibleTable;
-                                                    let divisible_len: u64 = collect_divisible_variables(
-                                                        math_terms,
-                                                        scalar_terms,
-                                                        premises,
-                                                        resolved_divisor.divisor_value,
-                                                        @mutable divisible,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    divisible.len = divisible_len;
-                                                    let expanded: MathPolynomial = expand_dividend_polynomial(
-                                                        math_terms,
-                                                        scalar_terms,
-                                                        premises,
-                                                        goal.dividend_index
-                                                    );
-                                                    let expanded_len: u64 = expanded.len;
-                                                    transition !expanded.ok || expanded_len > MAX_POLY_MONOMIALS || divisible_len > MAX_PREMISES {
-                                                        true -> MathRemainderVerdict::PolynomialMismatch,
-                                                        false ->
-                                                            match check_polynomial_divisibility(
-                                                                    @expanded,
-                                                                    expanded_len,
-                                                                    resolved_divisor.divisor_value,
-                                                                    @divisible,
-                                                                    divisible_len,
-                                                                    0u64
-                                                                ) {
-                                                                true -> MathRemainderVerdict::Valid,
-                                                                false -> MathRemainderVerdict::DivisibilityMismatch
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
+                        false -> check_math_remainder_after_divisor(math_terms, scalar_terms, premises, goal.dividend_index, resolved_divisor.divisor_value)
                     }
             }
         }

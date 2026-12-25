@@ -216,6 +216,138 @@ public machine loc_table_lookup_slices(
     }
 }
 
+machine loc_table_intern_linear(
+    locs: @mutable [TransportLocKey],
+    hashes: @mutable [u64],
+    byte_length: u64,
+    buckets: @mutable [u64],
+    key: TransportLocKey
+) -> LocInternSliceResult
+    requires byte_length <= locs.length && byte_length <= hashes.length {
+    let hit: LocLookupResult = linear_find_loc(@locs[0u64..byte_length], 0u64, key);
+    transition (hit.found) {
+        true -> LocInternSliceResult {
+                ok: true,
+                id: hit.id,
+                next_len: byte_length,
+                table_active: false
+            },
+        false -> {
+            transition (byte_length < locs.length && byte_length < hashes.length && byte_length < LOC_EMPTY_BUCKET) {
+                false -> LocInternSliceResult {
+                        ok: false,
+                        id: 0u64,
+                        next_len: byte_length,
+                        table_active: false
+                    },
+                true -> {
+                    let new_len: u64 = byte_length + 1u64;
+                    transition (new_len > LOC_LINEAR_LIMIT) {
+                        true -> {
+                            transition (buckets.length < new_len) {
+                                true -> LocInternSliceResult {
+                                        ok: false,
+                                        id: 0u64,
+                                        next_len: byte_length,
+                                        table_active: false
+                                    },
+                                false -> {
+                                    locs[byte_length] = key;
+                                    clear_buckets_slice(buckets, 0u64);
+                                    transition (populate_buckets_slice_loop(@locs[..], hashes, buckets, 0u64, new_len)) {
+                                        true -> LocInternSliceResult {
+                                                ok: true,
+                                                id: byte_length,
+                                                next_len: new_len,
+                                                table_active: true
+                                            },
+                                        false -> LocInternSliceResult {
+                                                ok: false,
+                                                id: 0u64,
+                                                next_len: byte_length,
+                                                table_active: false
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            locs[byte_length] = key;
+                            LocInternSliceResult {
+                                ok: true,
+                                id: byte_length,
+                                next_len: new_len,
+                                table_active: false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine loc_table_intern_hashed(
+    locs: @mutable [TransportLocKey],
+    hashes: @mutable [u64],
+    byte_length: u64,
+    buckets: @mutable [u64],
+    key: TransportLocKey
+) -> LocInternSliceResult
+    requires byte_length <= locs.length && byte_length <= hashes.length {
+    transition (buckets.length == 0u64) {
+        true -> LocInternSliceResult {
+                ok: false,
+                id: 0u64,
+                next_len: byte_length,
+                table_active: true
+            },
+        false -> {
+            let handle: u64 = loc_key_hash(key);
+            let outcome: BucketProbeResult = probe_lookup_slice(
+                @locs[..],
+                @hashes[..],
+                byte_length,
+                @buckets[..],
+                key,
+                handle,
+                handle % buckets.length,
+                buckets.length
+            );
+            transition (outcome.found) {
+                true -> LocInternSliceResult {
+                        ok: true,
+                        id: outcome.id,
+                        next_len: byte_length,
+                        table_active: true
+                    },
+                false -> {
+                    transition (outcome.has_empty && outcome.empty_slot < buckets.length && byte_length < locs.length && byte_length < hashes.length
+                            && byte_length < LOC_EMPTY_BUCKET) {
+                        false -> LocInternSliceResult {
+                                ok: false,
+                                id: 0u64,
+                                next_len: byte_length,
+                                table_active: true
+                            },
+                        true -> {
+                            locs[byte_length] = key;
+                            hashes[byte_length] = handle;
+                            buckets[outcome.empty_slot] = byte_length;
+                            LocInternSliceResult {
+                                ok: true,
+                                id: byte_length,
+                                next_len: byte_length + 1u64,
+                                table_active: true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine loc_table_intern_slices(
     locs: @mutable [TransportLocKey],
     hashes: @mutable [u64],
@@ -233,122 +365,8 @@ public machine loc_table_intern_slices(
             },
         true -> {
             transition (table_active) {
-                false -> {
-                    let hit: LocLookupResult = linear_find_loc(@locs[0u64..byte_length], 0u64, key);
-                    transition (hit.found) {
-                        true -> LocInternSliceResult {
-                                ok: true,
-                                id: hit.id,
-                                next_len: byte_length,
-                                table_active: false
-                            },
-                        false -> {
-                            transition (byte_length < locs.length && byte_length < hashes.length && byte_length < LOC_EMPTY_BUCKET) {
-                                false -> LocInternSliceResult {
-                                        ok: false,
-                                        id: 0u64,
-                                        next_len: byte_length,
-                                        table_active: false
-                                    },
-                                true -> {
-                                    let new_len: u64 = byte_length + 1u64;
-                                    transition (new_len > LOC_LINEAR_LIMIT) {
-                                        true -> {
-                                            transition (buckets.length < new_len) {
-                                                true -> LocInternSliceResult {
-                                                        ok: false,
-                                                        id: 0u64,
-                                                        next_len: byte_length,
-                                                        table_active: false
-                                                    },
-                                                false -> {
-                                                    locs[byte_length] = key;
-                                                    clear_buckets_slice(buckets, 0u64);
-                                                    transition (populate_buckets_slice_loop(@locs[..], hashes, buckets, 0u64, new_len)) {
-                                                        true -> LocInternSliceResult {
-                                                                ok: true,
-                                                                id: byte_length,
-                                                                next_len: new_len,
-                                                                table_active: true
-                                                            },
-                                                        false -> LocInternSliceResult {
-                                                                ok: false,
-                                                                id: 0u64,
-                                                                next_len: byte_length,
-                                                                table_active: false
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            locs[byte_length] = key;
-                                            LocInternSliceResult {
-                                                ok: true,
-                                                id: byte_length,
-                                                next_len: new_len,
-                                                table_active: false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                true -> {
-                    transition (buckets.length == 0u64) {
-                        true -> LocInternSliceResult {
-                                ok: false,
-                                id: 0u64,
-                                next_len: byte_length,
-                                table_active: true
-                            },
-                        false -> {
-                            let handle: u64 = loc_key_hash(key);
-                            let outcome: BucketProbeResult = probe_lookup_slice(
-                                @locs[..],
-                                @hashes[..],
-                                byte_length,
-                                @buckets[..],
-                                key,
-                                handle,
-                                handle % buckets.length,
-                                buckets.length
-                            );
-                            transition (outcome.found) {
-                                true -> LocInternSliceResult {
-                                        ok: true,
-                                        id: outcome.id,
-                                        next_len: byte_length,
-                                        table_active: true
-                                    },
-                                false -> {
-                                    transition (outcome.has_empty && outcome.empty_slot < buckets.length && byte_length < locs.length && byte_length < hashes.length
-                                            && byte_length < LOC_EMPTY_BUCKET) {
-                                        false -> LocInternSliceResult {
-                                                ok: false,
-                                                id: 0u64,
-                                                next_len: byte_length,
-                                                table_active: true
-                                            },
-                                        true -> {
-                                            locs[byte_length] = key;
-                                            hashes[byte_length] = handle;
-                                            buckets[outcome.empty_slot] = byte_length;
-                                            LocInternSliceResult {
-                                                ok: true,
-                                                id: byte_length,
-                                                next_len: byte_length + 1u64,
-                                                table_active: true
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                false -> loc_table_intern_linear(locs, hashes, byte_length, buckets, key),
+                true -> loc_table_intern_hashed(locs, hashes, byte_length, buckets, key)
             }
         }
     }

@@ -446,6 +446,28 @@ machine contains_u64_prefix(
     }
 }
 
+machine required_fact_holds_into(
+    selected_explicit: @[RefinementFact],
+    selected_declared_result: @[RefinementFact],
+    edges: @[DomainEdge],
+    req: RefinementFact,
+    visited: @mutable [u64]
+) -> RefinementCheckResult {
+    let exp_res: RefinementCheckResult = any_fact_proves_into(selected_explicit, edges, req, false, visited, 0u64);
+    match !exp_res.ok {
+        true -> RefinementCheckResult { ok: false, holds: false },
+        false ->
+            match exp_res.holds {
+                true -> RefinementCheckResult { ok: true, holds: true },
+                false ->
+                    match req.is_result && !req.has_case_projection {
+                        true -> any_fact_proves_into(selected_declared_result, edges, req, true, visited, 0u64),
+                        false -> RefinementCheckResult { ok: true, holds: false }
+                    }
+            }
+    }
+}
+
 machine check_required_loop_into(
     required: @[RefinementFact],
     selected_explicit: @[RefinementFact],
@@ -459,37 +481,10 @@ machine check_required_loop_into(
     match index >= required.length {
         true -> RefinementCheckResult { ok: true, holds: true },
         false -> {
-            let req: RefinementFact = required[index];
-            let exp_res: RefinementCheckResult = any_fact_proves_into(selected_explicit, edges, req, false, visited, 0u64);
-            match !exp_res.ok {
-                true -> RefinementCheckResult { ok: false, holds: false },
-                false ->
-                    match exp_res.holds {
-                        true -> check_required_loop_into(required, selected_explicit, selected_declared_result, edges, visited, index + 1u64),
-                        false ->
-                            match req.is_result && !req.has_case_projection {
-                                true -> {
-                                    let decl_res: RefinementCheckResult = any_fact_proves_into(selected_declared_result, edges, req, true, visited, 0u64);
-                                    match !decl_res.ok {
-                                        true -> RefinementCheckResult { ok: false, holds: false },
-                                        false ->
-                                            match decl_res.holds {
-                                                false -> RefinementCheckResult { ok: true, holds: false },
-                                                true ->
-                                                    check_required_loop_into(
-                                                        required,
-                                                        selected_explicit,
-                                                        selected_declared_result,
-                                                        edges,
-                                                        visited,
-                                                        index + 1u64
-                                                    )
-                                            }
-                                    }
-                                },
-                                false -> RefinementCheckResult { ok: true, holds: false }
-                            }
-                    }
+            let step: RefinementCheckResult = required_fact_holds_into(selected_explicit, selected_declared_result, edges, required[index], visited);
+            match !step.ok || !step.holds {
+                true -> step,
+                false -> check_required_loop_into(required, selected_explicit, selected_declared_result, edges, visited, index + 1u64)
             }
         }
     }
