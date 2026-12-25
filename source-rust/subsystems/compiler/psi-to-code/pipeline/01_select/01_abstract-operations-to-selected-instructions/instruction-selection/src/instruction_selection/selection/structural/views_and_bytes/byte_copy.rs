@@ -256,9 +256,33 @@ pub(crate) fn bulk(
     } else {
         address(builder, &to, provenance.clone())?
     };
-    // A streaming replacement of two vectors already has an exact extent. Keep the
+    // A streaming replacement of one or two vectors already has an exact extent. Keep the
     // source loads visible to vector promotion so a preceding producer can supply
-    // both registers without writing them out and reloading them as integers.
+    // the vector registers directly without spilling to memory and reloading as integers.
+    if streaming
+        && byte_size == 16
+        && builder.allow_vector128_copy
+        && let (Some(load), Some(store)) = (
+            builder.constraints.packed_load_128,
+            builder.constraints.packed_store_128_streaming,
+        )
+    {
+        let value = vector128_transport_register(builder, load, from.place, from.byte_offset)?;
+        access(builder, origin, &from, 0, 16, Written::None)?;
+        builder.emit(
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load,
+            &[source, value],
+            provenance.clone(),
+        )?;
+        access(builder, origin, &to, 0, byte_size, Written::Structural)?;
+        return builder.emit(
+            SelectedInstructionKind::PackedStore128Streaming { byte_offset: 0 },
+            store,
+            &[destination, value],
+            provenance,
+        );
+    }
     if streaming
         && byte_size == 32
         && builder.allow_vector128_copy
@@ -452,11 +476,39 @@ mod tests {
 
     #[test]
     fn streaming_pair_needs_exact_extent_vector_permission_and_target_support() {
-        for (bytes, vectors, target, paired) in [
-            (32, true, NativeTarget::macos_arm64(), true),
-            (32, true, NativeTarget::linux_arm64(), true),
-            (16, true, NativeTarget::macos_arm64(), false),
-            (32, false, NativeTarget::macos_arm64(), false),
+        for (bytes, vectors, target, expected_kind) in [
+            (
+                32,
+                true,
+                NativeTarget::macos_arm64(),
+                Some(SelectedInstructionKind::PackedStore128Pair {
+                    byte_offset: 0,
+                    streaming: true,
+                }),
+            ),
+            (
+                32,
+                true,
+                NativeTarget::linux_arm64(),
+                Some(SelectedInstructionKind::PackedStore128Pair {
+                    byte_offset: 0,
+                    streaming: true,
+                }),
+            ),
+            (
+                16,
+                true,
+                NativeTarget::macos_arm64(),
+                Some(SelectedInstructionKind::PackedStore128Streaming { byte_offset: 0 }),
+            ),
+            (
+                16,
+                true,
+                NativeTarget::linux_arm64(),
+                Some(SelectedInstructionKind::PackedStore128Streaming { byte_offset: 0 }),
+            ),
+            (16, false, NativeTarget::macos_arm64(), None),
+            (32, false, NativeTarget::macos_arm64(), None),
         ] {
             with_builder(target, |builder, row| {
                 builder.allow_vector128_copy = vectors;
@@ -482,32 +534,41 @@ mod tests {
                 )
                 .unwrap();
                 let instructions = &builder.instructions;
-                if paired {
-                    assert_eq!(instructions.len(), 3);
-                    for (index, offset) in [0, 16].into_iter().enumerate() {
+                match expected_kind {
+                    Some(store_kind @ SelectedInstructionKind::PackedStore128Pair { .. }) => {
+                        assert_eq!(instructions.len(), 3);
+                        for (index, offset) in [0, 16].into_iter().enumerate() {
+                            assert_eq!(
+                                instructions[index].kind,
+                                SelectedInstructionKind::PackedLoad128 {
+                                    byte_offset: offset
+                                }
+                            );
+                            assert_eq!(
+                                instructions[index].operands[1].virtual_register,
+                                instructions[2].operands[index + 1].virtual_register
+                            );
+                        }
+                        assert_eq!(instructions[2].kind, store_kind);
+                    }
+                    Some(store_kind @ SelectedInstructionKind::PackedStore128Streaming { .. }) => {
+                        assert_eq!(instructions.len(), 2);
                         assert_eq!(
-                            instructions[index].kind,
-                            SelectedInstructionKind::PackedLoad128 {
-                                byte_offset: offset
-                            }
+                            instructions[0].kind,
+                            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
                         );
                         assert_eq!(
-                            instructions[index].operands[1].virtual_register,
-                            instructions[2].operands[index + 1].virtual_register
+                            instructions[0].operands[1].virtual_register,
+                            instructions[1].operands[1].virtual_register
+                        );
+                        assert_eq!(instructions[1].kind, store_kind);
+                    }
+                    _ => {
+                        assert_eq!(
+                            instructions.last().unwrap().kind,
+                            SelectedInstructionKind::StreamingCopy
                         );
                     }
-                    assert_eq!(
-                        instructions[2].kind,
-                        SelectedInstructionKind::PackedStore128Pair {
-                            byte_offset: 0,
-                            streaming: true
-                        }
-                    );
-                } else {
-                    assert_eq!(
-                        instructions.last().unwrap().kind,
-                        SelectedInstructionKind::StreamingCopy
-                    );
                 }
             });
         }

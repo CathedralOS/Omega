@@ -393,6 +393,7 @@ fn declaration(
         } else if matches!(
             semantic,
             MachineSemanticKind::PackedStore128
+                | MachineSemanticKind::PackedStore128Streaming
                 | MachineSemanticKind::PackedStore64
                 | MachineSemanticKind::PackedStore32
                 | MachineSemanticKind::PackedStore32Indexed
@@ -649,6 +650,7 @@ fn declaration(
                 | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
                 | MachineSemanticKind::PackedLoad128
                 | MachineSemanticKind::PackedStore128
+                | MachineSemanticKind::PackedStore128Streaming
                 | MachineSemanticKind::PackedLoad128FramePair
                 | MachineSemanticKind::PackedStore128FramePair
                 | MachineSemanticKind::PackedLoad64ZeroExtend
@@ -1488,6 +1490,22 @@ fn encoded_effects(
                     byte_count,
                 },
             )
+        }
+        S::PackedStore128Streaming => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 16,
+                },
+            );
+            let mut clobbers = Vec::new();
+            for name in ["q30", "q31"] {
+                clobbers.extend(units(name)?);
+            }
+            effects.implicit_unit_clobbers = clobbers;
+            effects
         }
         S::PackedLoad32ZeroExtendIndexed => memory(
             vec![0, 1],
@@ -2337,6 +2355,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         MachineSemanticKind::PackedLoad128Pair | MachineSemanticKind::PackedStore128Pair => {
             MachineSizeKnowledge::ExactBytes(4)
         }
+        MachineSemanticKind::PackedStore128Streaming => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedConvertF16x4ToF32x4Reg
         | MachineSemanticKind::PackedConvertF32x4ToF16x4Reg => MachineSizeKnowledge::ExactBytes(16),
         MachineSemanticKind::PackedConvertF16x8ToF32x8Reg => MachineSizeKnowledge::ExactBytes(36),

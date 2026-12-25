@@ -40,6 +40,7 @@ fn displacement(kind: &mut SelectedInstructionKind) -> Option<&mut u32> {
         | PackedStore64 { byte_offset }
         | PackedLoad128 { byte_offset }
         | PackedStore128 { byte_offset }
+        | PackedStore128Streaming { byte_offset }
         | PackedLoad256 { byte_offset }
         | PackedStore256 { byte_offset }
         | PackedLoad512 { byte_offset }
@@ -76,13 +77,27 @@ pub(crate) fn fold_displacement(
         && architecture == target::Architecture::Aarch64
         && scale <= 16
         && kind.vector_metadata().is_some();
+    let is_streaming_store = matches!(
+        kind,
+        SelectedInstructionKind::PackedStore128Streaming { .. }
+    );
     let offset = displacement(&mut kind).ok_or(AddressFoldError::UnsupportedInstruction)?;
     let combined = offset
         .checked_add(producer_offset)
         .ok_or(AddressFoldError::UnsupportedOffset)?;
-    // EVEX compresses multiples of 64 that fit disp8*64. Keep the byte
-    // displacement intact so the encoder can use disp32 for every other value.
-    if !(admitted_offset(combined, scale, architecture) || (unscaled_vector && combined <= 255)) {
+    // AArch64 `stnp d, d` encodes a 7-bit unsigned multiple of 8 bytes (0..=504).
+    if is_streaming_store {
+        if !(architecture == target::Architecture::Aarch64
+            && combined.is_multiple_of(8)
+            && combined <= 504)
+        {
+            return Err(AddressFoldError::UnsupportedOffset);
+        }
+    } else if !(admitted_offset(combined, scale, architecture)
+        || (unscaled_vector && combined <= 255))
+    {
+        // EVEX compresses multiples of 64 that fit disp8*64. Keep the byte
+        // displacement intact so the encoder can use disp32 for every other value.
         return Err(AddressFoldError::UnsupportedOffset);
     }
     *offset = combined;

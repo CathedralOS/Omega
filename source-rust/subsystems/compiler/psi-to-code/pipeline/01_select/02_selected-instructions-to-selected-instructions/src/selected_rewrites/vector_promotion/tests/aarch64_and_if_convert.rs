@@ -12913,6 +12913,138 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
 }
 
 #[test]
+fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedBlocks, SelectedTerminator,
+    };
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let stream_key = keys.packed_store_128_streaming.expect("streaming key");
+    let stream_row = env.constraint(stream_key).unwrap();
+    let gpr = stream_row.operands[0].class;
+    let vec_class = stream_row.operands[1].class;
+    let ret_row = env.constraint(keys.return_unit).unwrap();
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let mk_vreg = |id: u32, scalar_type: ScalarType, class: register_model::RegisterClassId| {
+        VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type,
+            class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                parameter_index: id as usize,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        }
+    };
+    let mk_stream = |id: u32, byte_offset: u32, val: VirtualRegisterId| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::PackedStore128Streaming { byte_offset },
+        constraint: stream_key,
+        operands: (stream_row
+            .operands
+            .iter()
+            .zip([VirtualRegisterId(0), val])
+            .map(|(constraint, virtual_register)| SelectedOperand {
+                operand: constraint.operand,
+                virtual_register,
+                access: constraint.access,
+                class: constraint.class,
+                fixed_view: constraint.fixed_view,
+                tied_to: constraint.tied_to,
+                early_clobber: constraint.early_clobber,
+            })
+            .collect::<Vec<_>>())
+        .into(),
+        implicit_uses: (stream_row.implicit_uses.as_slice()).into(),
+        implicit_defs: (stream_row.implicit_defs.as_slice()).into(),
+        clobbers: (stream_row.clobbers.as_slice()).into(),
+        provenance: Default::default(),
+    };
+    let mut func = SelectedFunction {
+        contracts: std::sync::Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            boundary_settlements: Vec::new(),
+            memory_accesses: Vec::new(),
+            virtual_registers: vec![
+                mk_vreg(0, u64_ty, gpr),
+                mk_vreg(1, u128_ty, vec_class),
+                mk_vreg(2, u128_ty, vec_class),
+            ],
+            structural_block_parameters: Vec::new(),
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: SelectedBlocks::from(vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_stream(0, 16, VirtualRegisterId(2)),
+                mk_stream(1, 0, VirtualRegisterId(1)),
+                // Unpaired 16-byte streaming store at offset 64 stays streaming-single.
+                mk_stream(2, 64, VirtualRegisterId(1)),
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: keys.return_unit,
+                    operands: Vec::new().into(),
+                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                    clobbers: (ret_row.clobbers.as_slice()).into(),
+                    provenance: Default::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]),
+    };
+
+    assert!(!func.blocks[0].instructions[0].clobbers.is_empty());
+    assert!(super::pair_memory::pair_aarch64_loads_and_stores(
+        &mut func, &env, &keys
+    ));
+    let kinds: Vec<_> = func.blocks[0]
+        .instructions
+        .iter()
+        .map(|inst| inst.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::PackedStore128Pair {
+                byte_offset: 0,
+                streaming: true,
+            },
+            SelectedInstructionKind::PackedStore128Streaming { byte_offset: 64 },
+        ]
+    );
+    // Low offset (0 -> v1) becomes operand 1, high offset (16 -> v2) becomes operand 2,
+    // and pairing clears the q30/q31 scratch clobbers.
+    assert_eq!(
+        func.blocks[0].instructions[0].operands[1].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        func.blocks[0].instructions[0].operands[2].virtual_register,
+        VirtualRegisterId(2)
+    );
+    assert!(func.blocks[0].instructions[0].clobbers.is_empty());
+    assert!(!func.blocks[0].instructions[1].clobbers.is_empty());
+}
+
+#[test]
 fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_boolean() {
     use selected_instructions::{
         SelectedBlock, SelectedBlockOrigin, SelectedBlocks, SelectedSuccessor,

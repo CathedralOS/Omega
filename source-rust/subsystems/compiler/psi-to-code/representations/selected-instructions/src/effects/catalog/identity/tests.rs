@@ -166,6 +166,7 @@ fn keys() -> SelectedConstraintKeys {
             store64_pair: Some(instruction(1262)),
             packed_load128_pair: Some(instruction(1263)),
             packed_store128_pair: Some(instruction(1264)),
+            packed_store_128_streaming: Some(instruction(2042)),
             multiply_i64_immediate: Some(instruction(848)),
             multiply_add_i64: Some(instruction(1229)),
             packed_from_gpr64_pair: Some(instruction(938)),
@@ -1163,7 +1164,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 718] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 719] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1880,6 +1881,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 718] = [
     (MachineAlternativeFamily::Store64Pair, 648),
     (MachineAlternativeFamily::PackedLoad128Pair, 649),
     (MachineAlternativeFamily::PackedStore128Pair, 650),
+    (MachineAlternativeFamily::PackedStore128Streaming, 2042),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::VectorCopyBytes, 1949),
     (MachineAlternativeFamily::StreamingCopy, 1904),

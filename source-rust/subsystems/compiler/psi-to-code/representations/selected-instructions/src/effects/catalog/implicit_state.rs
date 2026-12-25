@@ -157,6 +157,7 @@ impl MachineAlternativeFamily {
             | Self::PackedStore64Indexed
             | Self::PackedLoad128Pair
             | Self::PackedStore128Pair
+            | Self::PackedStore128Streaming
             | Self::PackedMaterializeZero
             | Self::PackedFromGpr64ZeroExtend
             | Self::PackedBroadcastGpr

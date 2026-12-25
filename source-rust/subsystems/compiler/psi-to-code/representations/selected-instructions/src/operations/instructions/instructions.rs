@@ -767,6 +767,9 @@ pub enum SelectedInstructionKind {
     PackedStore128 {
         byte_offset: u32,
     },
+    PackedStore128Streaming {
+        byte_offset: u32,
+    },
     PackedUdotAddU8x16ToU32x4,
     PackedSdotAddI8x16ToI32x4,
     PackedUsdotAddU8I8x16ToI32x4,
@@ -1966,6 +1969,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Streaming { .. }
             | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
             | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4
             | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4

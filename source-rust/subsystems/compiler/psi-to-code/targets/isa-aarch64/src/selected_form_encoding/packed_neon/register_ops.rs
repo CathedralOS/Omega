@@ -247,6 +247,41 @@ pub(super) fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
+        Kind::PackedStore128Streaming { byte_offset } => {
+            // AArch64 has no single-Q `stnp`; emit `mov d(scratch), v(vec).d[1]` followed by
+            // `stnp d(vec), d(scratch), [base, #byte_offset]`. `imm7` scales by 8 bytes (`0..=504`).
+            if byte_offset % 8 != 0 || byte_offset > 504 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            check_alt(physical, alternative, Fam::PackedStore128Streaming)?;
+            let &[base_id, vec_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let vec = resolve_vec(physical, vec_id)?;
+            let scratch = if vec == 31 { 30_u8 } else { 31_u8 };
+            let imm7 = byte_offset / 8;
+            let words = [
+                0x5e18_0400_u32 | (u32::from(vec) << 5) | u32::from(scratch), // mov d(scratch), v(vec).d[1]
+                0x6c00_0000_u32
+                    | (imm7 << 15)
+                    | (u32::from(scratch) << 10)
+                    | (u32::from(base) << 5)
+                    | u32::from(vec), // stnp d(vec), d(scratch), [x(base), #byte_offset]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                Vec::new(),
+                ScratchRegisters::vectors(30, 2),
+                MemEff::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 16,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
         Kind::PackedLoad32ZeroExtendIndexed | Kind::PackedStore32Indexed => {
             let is_load = matches!(kind, Kind::PackedLoad32ZeroExtendIndexed);
             let family = if is_load {

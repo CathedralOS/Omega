@@ -874,6 +874,7 @@ macro_rules! effect_tag_arms {
             $enum::Store64Pair => 648,
             $enum::PackedLoad128Pair => 649,
             $enum::PackedStore128Pair => 650,
+            $enum::PackedStore128Streaming => 2042,
             $enum::PackedSanitizeTblIndicesU8x16Reg => 608,
             $enum::PackedTblU8x16RawReg => 609,
             $enum::PackedMulAddI16x8Reg => 615,

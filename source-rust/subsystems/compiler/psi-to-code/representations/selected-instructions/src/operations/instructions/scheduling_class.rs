@@ -564,6 +564,7 @@ impl SelectedInstructionKind {
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedDeinterleave4U8x16MemToRegs => Class::VecLoad,
             Self::PackedStore128 { .. }
+            | Self::PackedStore128Streaming { .. }
             | Self::PackedStore64 { .. }
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
