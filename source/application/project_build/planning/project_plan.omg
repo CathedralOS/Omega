@@ -39,6 +39,7 @@ use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as executio
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
@@ -1073,7 +1074,12 @@ machine lower_pages(
     crashes? Trap {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
-    transition length > used || used > inputs_pool.length {
+    let saved_types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable scratch.saved_types);
+    let saved_facts_slice: @mutable [|preparation|::PreparedPage] = |vm_pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable scratch.saved_facts);
+    let types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable scratch.types);
+    let facts_slice: @mutable [|preparation|::PreparedPage] = |vm_pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable scratch.facts);
+    transition length > used || used > inputs_pool.length || saved_types_slice.length == 0u64 || saved_facts_slice.length == 0u64 || types_slice.length == 0u64
+            || facts_slice.length == 0u64 {
         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         false -> {
             let additional_view: |packed|::View = |packed|::prefix(|packed|::view(additional), count);
@@ -1088,10 +1094,10 @@ machine lower_pages(
                 @mutable frontend_workspace.prepared,
                 prepared_pages,
                 adapters,
-                @mutable scratch.saved_types,
+                @mutable saved_types_slice[0u64],
                 @mutable scratch.parsed,
-                @mutable scratch.types,
-                @mutable scratch.facts
+                @mutable types_slice[0u64],
+                @mutable facts_slice[0u64]
             );
             transition result in |preparation|::ModuleResult::Complete {
                 true -> {
@@ -1108,11 +1114,11 @@ machine lower_pages(
                         @mutable frontend_workspace.typed,
                         @mutable frontend_workspace.prepared,
                         @mutable frontend_workspace.lowered,
-                        @mutable scratch.saved_types,
-                        @mutable scratch.saved_facts,
+                        @mutable saved_types_slice[0u64],
+                        @mutable saved_facts_slice[0u64],
                         @mutable scratch.parsed,
-                        @mutable scratch.types,
-                        @mutable scratch.facts
+                        @mutable types_slice[0u64],
+                        @mutable facts_slice[0u64]
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
                         true -> BatchStep::Ready,

@@ -5,7 +5,6 @@ use {system}/virtual_memory/pages.omg;
 // layout ceiling. Project commands share the same allocation policy.
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/inputs/slab_views.omg as views;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
@@ -242,28 +241,16 @@ machine allocate_with_scratch(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
+    transition |views|::create_scratch() {
+        |views|::ScratchOutcome::Failed -> {
             release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
             release_prepared(move prepared_pages);
             Allocation::Failed
         },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed } ->
-            allocate_with_product_pool(
-                move additional,
-                move additional_bindings,
-                move typed_pages,
-                move prepared_pages,
-                |views|::Scratch {
-                    parsed: move parsed,
-                    types: zero_value::<|typing|::TypedPage>(),
-                    facts: zero_value::<|preparation|::PreparedPage>(),
-                    saved_types: zero_value::<|typing|::TypedPage>(),
-                    saved_facts: zero_value::<|preparation|::PreparedPage>()
-                }
-            )
+        |views|::ScratchOutcome::Ok { scratch } ->
+            allocate_with_product_pool(move additional, move additional_bindings, move typed_pages, move prepared_pages, move scratch)
     }
 }
 
@@ -648,8 +635,7 @@ machine release_scratch(
     storage: |views|::Scratch
 )
     reaches |vm|::OsPageMemory {
-    let { parsed, .. } = move storage;
-    |syntax|::parsed_text_release(move parsed);
+    |views|::release_scratch(move storage);
 }
 
 // --- frontend::Stage06Scratch slab -----------------------------------------

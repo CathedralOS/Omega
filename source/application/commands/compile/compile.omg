@@ -552,32 +552,15 @@ machine prepare_targets(
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                     false
                 },
-                |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } ->
-                    blocks? prepare_batch_with_slabs(entry, directory, targets, request, inputs, @mutable slots[0], move owned_slabs, buffers)
+                |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
+                    mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
+                    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, @mutable slots[0], @mutable owned_pages, buffers);
+                    |page_slabs|::release_project(move owned_pages);
+                    built
+                }
             }
         }
     }
-}
-
-machine prepare_batch_with_slabs(
-    entry: @[u8],
-    directory: @[u8],
-    targets: |compile|::RequestedTargets,
-    request: |compile|::ProjectBuildRequest,
-    inputs: @|capture|::Inventory,
-    batch: @mutable BatchWorkspace,
-    owned_slabs: |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers
-) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable owned_pages, buffers);
-    |page_slabs|::release_project(move owned_pages);
-    built
 }
 
 machine prepare_batch(
