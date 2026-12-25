@@ -718,6 +718,33 @@ machine record_call_patch(
     }
 }
 
+machine record_deferred_call_patch(
+    writing: bool8,
+    deferred: bool8,
+    patch_offset: u64,
+    op: @|bound|::BoundInstructionEntry,
+    indirect: bool8,
+    patches: @mutable [AlphaCallPatch],
+    patch_cursor: @mutable PatchCursor
+) -> bool8 {
+    match {
+        !deferred -> true,
+        patch_offset > 4294967295u64 || op.call_arg_count > 255u16 -> false,
+        _ ->
+            record_call_patch(
+                writing,
+                patches,
+                patch_cursor,
+                AlphaCallPatch {
+                    patch_offset: patch_offset as u32,
+                    target_machine_id: op.call_target_id,
+                    parameter_count: op.call_arg_count as u8,
+                    indirect_result: indirect
+                }
+            )
+    }
+}
+
 machine resolve_direct_callee(
     t: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
@@ -1159,70 +1186,21 @@ machine block_index(
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let start: u64 = func.blocks_start;
     let len: u64 = func.blocks_len;
-    transition start >= bf_blocks.length || len == 0u64 || len > bf_blocks.length - start {
-        true -> bf_blocks.length,
-        false -> {
-            transition blocks_sorted {
-                true -> {
-                    let base_id: u64 = bf_blocks[start].block_id;
-                    transition id >= base_id {
-                        true -> {
-                            let offset: u64 = id - base_id;
-                            let candidate: u64 = start +% offset;
-                            transition offset < len && candidate < bf_blocks.length {
-                                true -> {
-                                    transition bf_blocks[candidate].block_id == id {
-                                        true -> candidate,
-                                        false ->
-                                            block_bsearch(
-                                                program,
-                                                bf_functions,
-                                                bf_parameter_moves,
-                                                bf_blocks,
-                                                bf_instructions,
-                                                bf_terminators,
-                                                bf_trapping,
-                                                bf_arg_rows,
-                                                id,
-                                                start,
-                                                len
-                                            )
-                                    }
-                                },
-                                false ->
-                                    block_bsearch(
-                                        program,
-                                        bf_functions,
-                                        bf_parameter_moves,
-                                        bf_blocks,
-                                        bf_instructions,
-                                        bf_terminators,
-                                        bf_trapping,
-                                        bf_arg_rows,
-                                        id,
-                                        start,
-                                        len
-                                    )
-                            }
-                        },
-                        false ->
-                            block_bsearch(
-                                program,
-                                bf_functions,
-                                bf_parameter_moves,
-                                bf_blocks,
-                                bf_instructions,
-                                bf_terminators,
-                                bf_trapping,
-                                bf_arg_rows,
-                                id,
-                                start,
-                                len
-                            )
-                    }
-                },
-                false ->
-                    block_index_linear(
+    transition {
+        start >= bf_blocks.length || len == 0u64 || len > bf_blocks.length - start -> bf_blocks.length,
+        !blocks_sorted ->
+            block_index_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, start, len),
+        _ -> {
+            let base_id: u64 = bf_blocks[start].block_id;
+            let offset: u64 = match id >= base_id {
+                true -> id - base_id,
+                false -> len
+            };
+            let candidate: u64 = start +% offset;
+            transition {
+                offset < len && candidate < bf_blocks.length && bf_blocks[candidate].block_id == id -> candidate,
+                _ ->
+                    block_bsearch(
                         program,
                         bf_functions,
                         bf_parameter_moves,
@@ -1998,26 +1976,7 @@ machine instructions(
                                     |tape|::byte(t, out, |tape|::JMP);
                                     let patch_offset: u64 = t.length;
                                     |tape|::word(t, out, address);
-                                    match deferred {
-                                        false -> true,
-                                        true -> {
-                                            match patch_offset <= 4294967295u64 && op.call_arg_count <= 255u16 {
-                                                false -> false,
-                                                true ->
-                                                    record_call_patch(
-                                                        t.writing,
-                                                        patches,
-                                                        patch_cursor,
-                                                        AlphaCallPatch {
-                                                            patch_offset: patch_offset as u32,
-                                                            target_machine_id: op.call_target_id,
-                                                            parameter_count: op.call_arg_count as u8,
-                                                            indirect_result: indirect
-                                                        }
-                                                    )
-                                            }
-                                        }
-                                    }
+                                    record_deferred_call_patch(t.writing, deferred, patch_offset, op, indirect, patches, patch_cursor)
                                 },
                                 false -> {
                                     match op.outgoing_bytes != 0 {
@@ -2034,26 +1993,7 @@ machine instructions(
                                         true -> |tape|::reset_const_cache(t),
                                         false -> {}
                                     };
-                                    let patch_ok: bool8 = match deferred {
-                                        false -> true,
-                                        true -> {
-                                            match patch_offset <= 4294967295u64 && op.call_arg_count <= 255u16 {
-                                                false -> false,
-                                                true ->
-                                                    record_call_patch(
-                                                        t.writing,
-                                                        patches,
-                                                        patch_cursor,
-                                                        AlphaCallPatch {
-                                                            patch_offset: patch_offset as u32,
-                                                            target_machine_id: op.call_target_id,
-                                                            parameter_count: op.call_arg_count as u8,
-                                                            indirect_result: indirect
-                                                        }
-                                                    )
-                                            }
-                                        }
-                                    };
+                                    let patch_ok: bool8 = record_deferred_call_patch(t.writing, deferred, patch_offset, op, indirect, patches, patch_cursor);
                                     match op.outgoing_bytes != 0 {
                                         true -> {
                                             |tape|::immediate(t, out, 3, op.outgoing_bytes as u64);
@@ -2517,78 +2457,62 @@ public machine emit_indirect_dispatch_stub(
     ) -> bool8
         requires sp <= wk_kind.length && wk_a.length == wk_kind.length && wk_b.length == wk_kind.length
         terminates by budget {
-        transition sp == 0u64 {
-            true -> true,
-            false ->
-                match budget == 0u64 {
-                    true -> false,
-                    false -> {
-                        let nsp: u64 = sp - 1u64;
-                        let kind: u8 = wk_kind[nsp];
-                        let a: u64 = wk_a[nsp];
-                        let b: u64 = wk_b[nsp];
-                        match kind == DISPATCH_FRAME_RESOLVE {
-                            true -> {
-                                |tape|::resolve(t, out, a);
-                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
-                            },
-                            false ->
-                                match a > b || b > targets.length {
-                                    true -> false,
-                                    false -> {
-                                        let len: u64 = b - a;
-                                        match len == 0u64 {
-                                            true -> {
-                                                |tape|::byte(t, out, |tape|::TRAP);
-                                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
-                                            },
-                                            false ->
-                                                match len == 1u64 {
-                                                    true ->
-                                                        match a >= targets.length {
-                                                            true -> false,
-                                                            false -> {
-                                                                let entry: IndirectDispatchTarget = targets[a];
-                                                                |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, entry.machine_id);
-                                                                |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
-                                                                |tape|::word(t, out, entry.address);
-                                                                |tape|::byte(t, out, |tape|::TRAP);
-                                                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
-                                                            }
-                                                        },
-                                                    false -> {
-                                                        let half: u64 = len / 2u64;
-                                                        let mid: u64 = a + half;
-                                                        match mid >= targets.length || wk_kind.length < 3u64 || nsp > wk_kind.length - 3u64 {
-                                                            true -> false,
-                                                            false -> {
-                                                                let pivot: IndirectDispatchTarget = targets[mid];
-                                                                |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, pivot.machine_id);
-                                                                |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
-                                                                |tape|::word(t, out, pivot.address);
-                                                                |tape|::pair(t, out, |tape|::JLT, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
-                                                                let left_patch: u64 = |tape|::forward(t, out);
-                                                                // Push left subtree, resolve label, then right subtree (LIFO -> right emits first).
-                                                                wk_kind[nsp] = DISPATCH_FRAME_SUBTREE;
-                                                                wk_a[nsp] = a;
-                                                                wk_b[nsp] = mid;
-                                                                wk_kind[nsp + 1u64] = DISPATCH_FRAME_RESOLVE;
-                                                                wk_a[nsp + 1u64] = left_patch;
-                                                                wk_b[nsp + 1u64] = 0u64;
-                                                                wk_kind[nsp + 2u64] = DISPATCH_FRAME_SUBTREE;
-                                                                wk_a[nsp + 2u64] = mid + 1u64;
-                                                                wk_b[nsp + 2u64] = b;
-                                                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp + 3u64, budget - 1u64)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
+        transition {
+            sp == 0u64 -> true,
+            budget == 0u64 -> false,
+            _ -> {
+                let nsp: u64 = sp - 1u64;
+                let kind: u8 = wk_kind[nsp];
+                let a: u64 = wk_a[nsp];
+                let b: u64 = wk_b[nsp];
+                transition {
+                    kind == DISPATCH_FRAME_RESOLVE -> {
+                        |tape|::resolve(t, out, a);
+                        step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                    },
+                    a > b || b > targets.length -> false,
+                    b - a == 0u64 -> {
+                        |tape|::byte(t, out, |tape|::TRAP);
+                        step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                    },
+                    b - a == 1u64 && a < targets.length -> {
+                        let entry: IndirectDispatchTarget = targets[a];
+                        |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, entry.machine_id);
+                        |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                        |tape|::word(t, out, entry.address);
+                        |tape|::byte(t, out, |tape|::TRAP);
+                        step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                    },
+                    b - a == 1u64 -> false,
+                    _ -> {
+                        let len: u64 = b - a;
+                        let half: u64 = len / 2u64;
+                        let mid: u64 = a + half;
+                        transition mid >= targets.length || wk_kind.length < 3u64 || nsp > wk_kind.length - 3u64 {
+                            true -> false,
+                            false -> {
+                                let pivot: IndirectDispatchTarget = targets[mid];
+                                |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, pivot.machine_id);
+                                |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                                |tape|::word(t, out, pivot.address);
+                                |tape|::pair(t, out, |tape|::JLT, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                                let left_patch: u64 = |tape|::forward(t, out);
+                                // Push left subtree, resolve label, then right subtree (LIFO -> right emits first).
+                                wk_kind[nsp] = DISPATCH_FRAME_SUBTREE;
+                                wk_a[nsp] = a;
+                                wk_b[nsp] = mid;
+                                wk_kind[nsp + 1u64] = DISPATCH_FRAME_RESOLVE;
+                                wk_a[nsp + 1u64] = left_patch;
+                                wk_b[nsp + 1u64] = 0u64;
+                                wk_kind[nsp + 2u64] = DISPATCH_FRAME_SUBTREE;
+                                wk_a[nsp + 2u64] = mid + 1u64;
+                                wk_b[nsp + 2u64] = b;
+                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp + 3u64, budget - 1u64)
+                            }
                         }
                     }
                 }
+            }
         }
     }
 }
