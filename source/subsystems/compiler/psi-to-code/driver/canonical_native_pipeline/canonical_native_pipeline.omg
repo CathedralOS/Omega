@@ -18,6 +18,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 
 use {psiart_to_admitted_input}/lowering/dense_values.omg as dv;
 use lowering/stack.omg;
+use page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_stack_demand}/model/physical_stack.omg as physical;
@@ -1472,50 +1473,14 @@ machine batch_end(
 }
 
 data CanonicalEmitBuffers [linear] {
+    u64_slab: |page_slab|::PageSlab8<u64>;
+    u8_slab: |page_slab|::PageSlab8<u8>;
+    u32_slab: |page_slab|::PageSlab2<u32>;
     fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>;
     sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>;
     calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>;
     nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>;
     st: |dyn|::DynamicBuffer<|demand|::DfsFrame>;
-    path: |dyn|::DynamicBuffer<u64>;
-    contrib: |dyn|::DynamicBuffer<u64>;
-    text_bytes: |dyn|::DynamicBuffer<u8>;
-    function_offsets: |dyn|::DynamicBuffer<u32>;
-    call_patch_offsets: |dyn|::DynamicBuffer<u32>;
-    block_ids: |dyn|::DynamicBuffer<u64>;
-    block_offsets: |dyn|::DynamicBuffer<u64>;
-    patch_text_offsets: |dyn|::DynamicBuffer<u64>;
-    patch_target_blocks: |dyn|::DynamicBuffer<u64>;
-    patch_kinds: |dyn|::DynamicBuffer<u8>;
-    patch_cond_codes: |dyn|::DynamicBuffer<u8>;
-    flags_dead_after_cache: |dyn|::DynamicBuffer<u8>;
-    signature_scratch: |dyn|::DynamicBuffer<u8>;
-    container_scratch: |dyn|::DynamicBuffer<u8>;
-}
-
-machine release_canonical_emit_buffers(
-    bufs: CanonicalEmitBuffers
-)
-    reaches |vm|::OsPageMemory {
-    |dyn|::release::<|physical|::PhysicalStackFunction>(move bufs.fns);
-    |dyn|::release::<|thk|::SlotCallSite>(move bufs.sc);
-    |dyn|::release::<|physical|::PhysicalStackCall>(move bufs.calls);
-    |dyn|::release::<|demand|::VisitNode>(move bufs.nodes);
-    |dyn|::release::<|demand|::DfsFrame>(move bufs.st);
-    |dyn|::release::<u64>(move bufs.path);
-    |dyn|::release::<u64>(move bufs.contrib);
-    |dyn|::release::<u8>(move bufs.text_bytes);
-    |dyn|::release::<u32>(move bufs.function_offsets);
-    |dyn|::release::<u32>(move bufs.call_patch_offsets);
-    |dyn|::release::<u64>(move bufs.block_ids);
-    |dyn|::release::<u64>(move bufs.block_offsets);
-    |dyn|::release::<u64>(move bufs.patch_text_offsets);
-    |dyn|::release::<u64>(move bufs.patch_target_blocks);
-    |dyn|::release::<u8>(move bufs.patch_kinds);
-    |dyn|::release::<u8>(move bufs.patch_cond_codes);
-    |dyn|::release::<u8>(move bufs.flags_dead_after_cache);
-    |dyn|::release::<u8>(move bufs.signature_scratch);
-    |dyn|::release::<u8>(move bufs.container_scratch);
 }
 
 data CanonicalEmitAllocOutcome {
@@ -1523,399 +1488,161 @@ data CanonicalEmitAllocOutcome {
     case Failed;
 }
 
+machine release_canonical_emit_buffers(
+    bufs: CanonicalEmitBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let CanonicalEmitBuffers { u64_slab, u8_slab, u32_slab, fns, sc, calls, nodes, st } = move bufs;
+    |dyn|::release::<|demand|::DfsFrame>(move st);
+    |dyn|::release::<|demand|::VisitNode>(move nodes);
+    |dyn|::release::<|physical|::PhysicalStackCall>(move calls);
+    |dyn|::release::<|thk|::SlotCallSite>(move sc);
+    |dyn|::release::<|physical|::PhysicalStackFunction>(move fns);
+    |page_slab|::release_slab2::<u32>(move u32_slab);
+    |page_slab|::release_slab8::<u8>(move u8_slab);
+    |page_slab|::release_slab8::<u64>(move u64_slab);
+}
+
 machine alloc_canonical_emit_buffers(
 ) -> CanonicalEmitAllocOutcome
     reaches |vm|::OsPageMemory {
-    let fn_cap: u64 = |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY;
-    let cp_cap: u64 = |stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY;
-    let txt_cap: u64 = |stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY;
-    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
-        |dyn|::CreateOutcome::Failed -> CanonicalEmitAllocOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as fns } ->
-            match |dyn|::allocate_zeroed::<|thk|::SlotCallSite>(cp_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move fns);
+    match |page_slab|::alloc_slab8::<u64>(
+            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (1u64) + (1u64),
+            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY),
+            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY),
+            |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY,
+            |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY,
+            (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY),
+            |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY,
+            1u64
+        ) {
+        |page_slab|::PageSlab8Outcome::Failed -> {
+            CanonicalEmitAllocOutcome::Failed
+        },
+        |page_slab|::PageSlab8Outcome::Ok { slab as v_u64_slab } -> {
+            match |page_slab|::alloc_slab8::<u8>(
+                    (|stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY) + (1u64) + (1u64),
+                    (|stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY),
+                    (|stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY),
+                    |stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY,
+                    |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY,
+                    (|stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY),
+                    |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY,
+                    1u64
+                ) {
+                |page_slab|::PageSlab8Outcome::Failed -> {
+                    |page_slab|::release_slab8::<u64>(move v_u64_slab);
                     CanonicalEmitAllocOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as sc } ->
-                    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackCall>(cp_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move sc);
-                            |dyn|::release(move fns);
+                |page_slab|::PageSlab8Outcome::Ok { slab as v_u8_slab } -> {
+                    match |page_slab|::alloc_slab2::<u32>(
+                            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY),
+                            |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY
+                        ) {
+                        |page_slab|::PageSlab2Outcome::Failed -> {
+                            |page_slab|::release_slab8::<u8>(move v_u8_slab);
+                            |page_slab|::release_slab8::<u64>(move v_u64_slab);
                             CanonicalEmitAllocOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as calls } ->
-                            match |dyn|::allocate_zeroed::<|demand|::VisitNode>(fn_cap) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move calls);
-                                    |dyn|::release(move sc);
-                                    |dyn|::release(move fns);
-                                    CanonicalEmitAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as nodes } ->
-                                    match |dyn|::allocate_zeroed::<|demand|::DfsFrame>(fn_cap) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move nodes);
-                                            |dyn|::release(move calls);
-                                            |dyn|::release(move sc);
-                                            |dyn|::release(move fns);
-                                            CanonicalEmitAllocOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as st } ->
-                                            alloc_canonical_emit_buffers_tail(fn_cap, cp_cap, txt_cap, move fns, move sc, move calls, move nodes, move st)
-                                    }
-                            }
+                        |page_slab|::PageSlab2Outcome::Ok { slab as v_u32_slab } -> {
+                            alloc_canonical_emit_buffers_s1(move v_u64_slab, move v_u8_slab, move v_u32_slab)
+                        }
                     }
+                }
             }
+        }
     }
 }
 
-machine alloc_canonical_emit_buffers_tail_s1(
-    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
-    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
-    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>,
-    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
-    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>,
-    path: |dyn|::DynamicBuffer<u64>,
-    contrib: |dyn|::DynamicBuffer<u64>,
-    text_bytes: |dyn|::DynamicBuffer<u8>,
-    function_offsets: |dyn|::DynamicBuffer<u32>,
-    call_patch_offsets: |dyn|::DynamicBuffer<u32>
+machine alloc_canonical_emit_buffers_s1(
+    v_u64_slab: |page_slab|::PageSlab8<u64>,
+    v_u8_slab: |page_slab|::PageSlab8<u8>,
+    v_u32_slab: |page_slab|::PageSlab2<u32>
 ) -> CanonicalEmitAllocOutcome
     reaches |vm|::OsPageMemory {
-    let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
-    let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    match |dyn|::allocate_zeroed::<u64>(blk_cap) {
+    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move call_patch_offsets);
-            |dyn|::release(move function_offsets);
-            |dyn|::release(move text_bytes);
-            |dyn|::release(move contrib);
-            |dyn|::release(move path);
-            |dyn|::release(move st);
-            |dyn|::release(move nodes);
-            |dyn|::release(move calls);
-            |dyn|::release(move sc);
-            |dyn|::release(move fns);
+            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+            |page_slab|::release_slab8::<u8>(move v_u8_slab);
+            |page_slab|::release_slab8::<u64>(move v_u64_slab);
             CanonicalEmitAllocOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as block_ids } ->
-            match |dyn|::allocate_zeroed::<u64>(blk_cap) {
+        |dyn|::CreateOutcome::Ok { buffer as v_fns } -> {
+            match |dyn|::allocate_zeroed::<|thk|::SlotCallSite>(|stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move block_ids);
-                    |dyn|::release(move call_patch_offsets);
-                    |dyn|::release(move function_offsets);
-                    |dyn|::release(move text_bytes);
-                    |dyn|::release(move contrib);
-                    |dyn|::release(move path);
-                    |dyn|::release(move st);
-                    |dyn|::release(move nodes);
-                    |dyn|::release(move calls);
-                    |dyn|::release(move sc);
-                    |dyn|::release(move fns);
+                    |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
+                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                    |page_slab|::release_slab8::<u8>(move v_u8_slab);
+                    |page_slab|::release_slab8::<u64>(move v_u64_slab);
                     CanonicalEmitAllocOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as block_offsets } ->
-                    match |dyn|::allocate_zeroed::<u64>(br_cap) {
+                |dyn|::CreateOutcome::Ok { buffer as v_sc } -> {
+                    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackCall>(|stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move block_offsets);
-                            |dyn|::release(move block_ids);
-                            |dyn|::release(move call_patch_offsets);
-                            |dyn|::release(move function_offsets);
-                            |dyn|::release(move text_bytes);
-                            |dyn|::release(move contrib);
-                            |dyn|::release(move path);
-                            |dyn|::release(move st);
-                            |dyn|::release(move nodes);
-                            |dyn|::release(move calls);
-                            |dyn|::release(move sc);
-                            |dyn|::release(move fns);
+                            |dyn|::release::<|thk|::SlotCallSite>(move v_sc);
+                            |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
+                            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                            |page_slab|::release_slab8::<u8>(move v_u8_slab);
+                            |page_slab|::release_slab8::<u64>(move v_u64_slab);
                             CanonicalEmitAllocOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as patch_text_offsets } ->
-                            match |dyn|::allocate_zeroed::<u64>(br_cap) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move patch_text_offsets);
-                                    |dyn|::release(move block_offsets);
-                                    |dyn|::release(move block_ids);
-                                    |dyn|::release(move call_patch_offsets);
-                                    |dyn|::release(move function_offsets);
-                                    |dyn|::release(move text_bytes);
-                                    |dyn|::release(move contrib);
-                                    |dyn|::release(move path);
-                                    |dyn|::release(move st);
-                                    |dyn|::release(move nodes);
-                                    |dyn|::release(move calls);
-                                    |dyn|::release(move sc);
-                                    |dyn|::release(move fns);
-                                    CanonicalEmitAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as patch_target_blocks } ->
-                                    alloc_canonical_emit_buffers_tail_s2(
-                                        move fns,
-                                        move sc,
-                                        move calls,
-                                        move nodes,
-                                        move st,
-                                        move path,
-                                        move contrib,
-                                        move text_bytes,
-                                        move function_offsets,
-                                        move call_patch_offsets,
-                                        move block_ids,
-                                        move block_offsets,
-                                        move patch_text_offsets,
-                                        move patch_target_blocks
-                                    )
-                            }
+                        |dyn|::CreateOutcome::Ok { buffer as v_calls } -> {
+                            alloc_canonical_emit_buffers_s2(move v_u64_slab, move v_u8_slab, move v_u32_slab, move v_fns, move v_sc, move v_calls)
+                        }
                     }
+                }
             }
+        }
     }
 }
 
-machine alloc_canonical_emit_buffers_tail_s2(
-    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
-    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
-    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>,
-    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
-    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>,
-    path: |dyn|::DynamicBuffer<u64>,
-    contrib: |dyn|::DynamicBuffer<u64>,
-    text_bytes: |dyn|::DynamicBuffer<u8>,
-    function_offsets: |dyn|::DynamicBuffer<u32>,
-    call_patch_offsets: |dyn|::DynamicBuffer<u32>,
-    block_ids: |dyn|::DynamicBuffer<u64>,
-    block_offsets: |dyn|::DynamicBuffer<u64>,
-    patch_text_offsets: |dyn|::DynamicBuffer<u64>,
-    patch_target_blocks: |dyn|::DynamicBuffer<u64>
+machine alloc_canonical_emit_buffers_s2(
+    v_u64_slab: |page_slab|::PageSlab8<u64>,
+    v_u8_slab: |page_slab|::PageSlab8<u8>,
+    v_u32_slab: |page_slab|::PageSlab2<u32>,
+    v_fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
+    v_sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
+    v_calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>
 ) -> CanonicalEmitAllocOutcome
     reaches |vm|::OsPageMemory {
-    let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
-    let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
-    let cnt_cap: u64 = |stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY;
-    match |dyn|::allocate_zeroed::<u8>(br_cap) {
+    match |dyn|::allocate_zeroed::<|demand|::VisitNode>(|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move patch_target_blocks);
-            |dyn|::release(move patch_text_offsets);
-            |dyn|::release(move block_offsets);
-            |dyn|::release(move block_ids);
-            |dyn|::release(move call_patch_offsets);
-            |dyn|::release(move function_offsets);
-            |dyn|::release(move text_bytes);
-            |dyn|::release(move contrib);
-            |dyn|::release(move path);
-            |dyn|::release(move st);
-            |dyn|::release(move nodes);
-            |dyn|::release(move calls);
-            |dyn|::release(move sc);
-            |dyn|::release(move fns);
+            |dyn|::release::<|physical|::PhysicalStackCall>(move v_calls);
+            |dyn|::release::<|thk|::SlotCallSite>(move v_sc);
+            |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
+            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+            |page_slab|::release_slab8::<u8>(move v_u8_slab);
+            |page_slab|::release_slab8::<u64>(move v_u64_slab);
             CanonicalEmitAllocOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as patch_kinds } ->
-            match |dyn|::allocate_zeroed::<u8>(br_cap) {
+        |dyn|::CreateOutcome::Ok { buffer as v_nodes } -> {
+            match |dyn|::allocate_zeroed::<|demand|::DfsFrame>(|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move patch_kinds);
-                    |dyn|::release(move patch_target_blocks);
-                    |dyn|::release(move patch_text_offsets);
-                    |dyn|::release(move block_offsets);
-                    |dyn|::release(move block_ids);
-                    |dyn|::release(move call_patch_offsets);
-                    |dyn|::release(move function_offsets);
-                    |dyn|::release(move text_bytes);
-                    |dyn|::release(move contrib);
-                    |dyn|::release(move path);
-                    |dyn|::release(move st);
-                    |dyn|::release(move nodes);
-                    |dyn|::release(move calls);
-                    |dyn|::release(move sc);
-                    |dyn|::release(move fns);
+                    |dyn|::release::<|demand|::VisitNode>(move v_nodes);
+                    |dyn|::release::<|physical|::PhysicalStackCall>(move v_calls);
+                    |dyn|::release::<|thk|::SlotCallSite>(move v_sc);
+                    |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
+                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                    |page_slab|::release_slab8::<u8>(move v_u8_slab);
+                    |page_slab|::release_slab8::<u64>(move v_u64_slab);
                     CanonicalEmitAllocOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as patch_cond_codes } ->
-                    match |dyn|::allocate_zeroed::<u8>(blk_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move patch_cond_codes);
-                            |dyn|::release(move patch_kinds);
-                            |dyn|::release(move patch_target_blocks);
-                            |dyn|::release(move patch_text_offsets);
-                            |dyn|::release(move block_offsets);
-                            |dyn|::release(move block_ids);
-                            |dyn|::release(move call_patch_offsets);
-                            |dyn|::release(move function_offsets);
-                            |dyn|::release(move text_bytes);
-                            |dyn|::release(move contrib);
-                            |dyn|::release(move path);
-                            |dyn|::release(move st);
-                            |dyn|::release(move nodes);
-                            |dyn|::release(move calls);
-                            |dyn|::release(move sc);
-                            |dyn|::release(move fns);
-                            CanonicalEmitAllocOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as flags_dead_after_cache } ->
-                            match |dyn|::allocate_zeroed::<u8>(sig_cap) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move flags_dead_after_cache);
-                                    |dyn|::release(move patch_cond_codes);
-                                    |dyn|::release(move patch_kinds);
-                                    |dyn|::release(move patch_target_blocks);
-                                    |dyn|::release(move patch_text_offsets);
-                                    |dyn|::release(move block_offsets);
-                                    |dyn|::release(move block_ids);
-                                    |dyn|::release(move call_patch_offsets);
-                                    |dyn|::release(move function_offsets);
-                                    |dyn|::release(move text_bytes);
-                                    |dyn|::release(move contrib);
-                                    |dyn|::release(move path);
-                                    |dyn|::release(move st);
-                                    |dyn|::release(move nodes);
-                                    |dyn|::release(move calls);
-                                    |dyn|::release(move sc);
-                                    |dyn|::release(move fns);
-                                    CanonicalEmitAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as signature_scratch } ->
-                                    match |dyn|::allocate_zeroed::<u8>(cnt_cap) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move signature_scratch);
-                                            |dyn|::release(move flags_dead_after_cache);
-                                            |dyn|::release(move patch_cond_codes);
-                                            |dyn|::release(move patch_kinds);
-                                            |dyn|::release(move patch_target_blocks);
-                                            |dyn|::release(move patch_text_offsets);
-                                            |dyn|::release(move block_offsets);
-                                            |dyn|::release(move block_ids);
-                                            |dyn|::release(move call_patch_offsets);
-                                            |dyn|::release(move function_offsets);
-                                            |dyn|::release(move text_bytes);
-                                            |dyn|::release(move contrib);
-                                            |dyn|::release(move path);
-                                            |dyn|::release(move st);
-                                            |dyn|::release(move nodes);
-                                            |dyn|::release(move calls);
-                                            |dyn|::release(move sc);
-                                            |dyn|::release(move fns);
-                                            CanonicalEmitAllocOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as container_scratch } ->
-                                            CanonicalEmitAllocOutcome::Ok {
-                                                buffers: CanonicalEmitBuffers {
-                                                    fns: move fns,
-                                                    sc: move sc,
-                                                    calls: move calls,
-                                                    nodes: move nodes,
-                                                    st: move st,
-                                                    path: move path,
-                                                    contrib: move contrib,
-                                                    text_bytes: move text_bytes,
-                                                    function_offsets: move function_offsets,
-                                                    call_patch_offsets: move call_patch_offsets,
-                                                    block_ids: move block_ids,
-                                                    block_offsets: move block_offsets,
-                                                    patch_text_offsets: move patch_text_offsets,
-                                                    patch_target_blocks: move patch_target_blocks,
-                                                    patch_kinds: move patch_kinds,
-                                                    patch_cond_codes: move patch_cond_codes,
-                                                    flags_dead_after_cache: move flags_dead_after_cache,
-                                                    signature_scratch: move signature_scratch,
-                                                    container_scratch: move container_scratch
-                                                }
-                                            }
-                                    }
-                            }
+                |dyn|::CreateOutcome::Ok { buffer as v_st } -> {
+                    CanonicalEmitAllocOutcome::Ok {
+                        buffers: CanonicalEmitBuffers {
+                            u64_slab: move v_u64_slab,
+                            u8_slab: move v_u8_slab,
+                            u32_slab: move v_u32_slab,
+                            fns: move v_fns,
+                            sc: move v_sc,
+                            calls: move v_calls,
+                            nodes: move v_nodes,
+                            st: move v_st
+                        }
                     }
+                }
             }
-    }
-}
-
-machine alloc_canonical_emit_buffers_tail(
-    fn_cap: u64,
-    cp_cap: u64,
-    txt_cap: u64,
-    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
-    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
-    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>,
-    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
-    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>
-) -> CanonicalEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(fn_cap) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move st);
-            |dyn|::release(move nodes);
-            |dyn|::release(move calls);
-            |dyn|::release(move sc);
-            |dyn|::release(move fns);
-            CanonicalEmitAllocOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as path } ->
-            match |dyn|::allocate_zeroed::<u64>(fn_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move path);
-                    |dyn|::release(move st);
-                    |dyn|::release(move nodes);
-                    |dyn|::release(move calls);
-                    |dyn|::release(move sc);
-                    |dyn|::release(move fns);
-                    CanonicalEmitAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as contrib } ->
-                    match |dyn|::allocate_zeroed::<u8>(txt_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move contrib);
-                            |dyn|::release(move path);
-                            |dyn|::release(move st);
-                            |dyn|::release(move nodes);
-                            |dyn|::release(move calls);
-                            |dyn|::release(move sc);
-                            |dyn|::release(move fns);
-                            CanonicalEmitAllocOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as text_bytes } ->
-                            match |dyn|::allocate_zeroed::<u32>(fn_cap) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move text_bytes);
-                                    |dyn|::release(move contrib);
-                                    |dyn|::release(move path);
-                                    |dyn|::release(move st);
-                                    |dyn|::release(move nodes);
-                                    |dyn|::release(move calls);
-                                    |dyn|::release(move sc);
-                                    |dyn|::release(move fns);
-                                    CanonicalEmitAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as function_offsets } ->
-                                    match |dyn|::allocate_zeroed::<u32>(cp_cap) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move function_offsets);
-                                            |dyn|::release(move text_bytes);
-                                            |dyn|::release(move contrib);
-                                            |dyn|::release(move path);
-                                            |dyn|::release(move st);
-                                            |dyn|::release(move nodes);
-                                            |dyn|::release(move calls);
-                                            |dyn|::release(move sc);
-                                            |dyn|::release(move fns);
-                                            CanonicalEmitAllocOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as call_patch_offsets } ->
-                                            alloc_canonical_emit_buffers_tail_s1(
-                                                move fns,
-                                                move sc,
-                                                move calls,
-                                                move nodes,
-                                                move st,
-                                                move path,
-                                                move contrib,
-                                                move text_bytes,
-                                                move function_offsets,
-                                                move call_patch_offsets
-                                            )
-                                    }
-                            }
-                    }
-            }
+        }
     }
 }
 
@@ -2164,7 +1891,7 @@ machine compile_batches_dynamic(
             // Alpha emits a tape. The other register targets must produce
             // a checked executable containing the final, relocated text.
             match result.admitted && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && (result.target_profile != selected_profile
-                    || !verify_native_executable(result, |dyn|::as_slice::<u8>(@bufs.text_bytes), @image_output[..])) {
+                    || !verify_native_executable(result, |page_slab|::as_slice::<u8>(@bufs.u8_slab.tree.lo.ab.left), @image_output[..])) {
                 true -> {
                     workspace.completed = AllocationSummary { .. };
                     result = CanonicalNativeResult {
@@ -2507,20 +2234,20 @@ machine call_compile_batches_checked_inner(
                 |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable bufs.calls),
                 |dyn|::as_mut_slice::<|demand|::VisitNode>(@mutable bufs.nodes),
                 |dyn|::as_mut_slice::<|demand|::DfsFrame>(@mutable bufs.st),
-                |dyn|::as_mut_slice::<u64>(@mutable bufs.path),
-                |dyn|::as_mut_slice::<u64>(@mutable bufs.contrib),
-                |dyn|::as_mut_slice::<u64>(@mutable bufs.block_ids),
-                |dyn|::as_mut_slice::<u64>(@mutable bufs.block_offsets),
-                |dyn|::as_mut_slice::<u64>(@mutable bufs.patch_text_offsets),
-                |dyn|::as_mut_slice::<u64>(@mutable bufs.patch_target_blocks),
-                |dyn|::as_mut_slice::<u8>(@mutable bufs.patch_kinds),
-                |dyn|::as_mut_slice::<u8>(@mutable bufs.patch_cond_codes),
-                |dyn|::as_mut_slice::<u8>(@mutable bufs.flags_dead_after_cache),
-                |dyn|::as_mut_slice::<u8>(@mutable bufs.signature_scratch),
-                |dyn|::as_mut_slice::<u8>(@mutable bufs.container_scratch),
-                |dyn|::as_mut_slice::<u8>(@mutable bufs.text_bytes),
-                |dyn|::as_mut_slice::<u32>(@mutable bufs.function_offsets),
-                |dyn|::as_mut_slice::<u32>(@mutable bufs.call_patch_offsets),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.ab.left),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.ab.right),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.cd.left),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.cd.right),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.ab.left),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.ab.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.ab.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.cd.left),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.cd.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.hi.ab.left),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.hi.ab.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.ab.left),
+                |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.left),
+                |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.right),
                 image_output,
                 first,
                 limit,

@@ -3237,3 +3237,113 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
     ) == |bound_ir|::ALLOC_OK);
     require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
 }
+
+public machine test_byte_sequence_equal_extra_args_and_invalid_vreg_refusal(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap {
+    // Positive twin: SEL_OP_BYTE_SEQUENCE_EQUAL reads left_ptr/right_ptr via
+    // source_left/source_right and left_count/right_count via inst.arguments.
+    bufs.selected = |selected_ir|::SelectedInstructionProgram {
+        admitted: true,
+        target_arch: |selected_ir|::SEL_ARCH_X86_64,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 5u64,
+        arguments: |selected_ir|::CallArguments { count: 2u64, .. },
+        ..
+    };
+    bufs.si_functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1,
+        entry_block_id: 1,
+        parameter_count: 0,
+        blocks_start: 0,
+        blocks_len: 1,
+        ..
+    };
+    bufs.si_blocks[0] = |selected_ir|::SelectedBlockEntry { block_id: 1, instructions_start: 0, instructions_len: 5, .. };
+    bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 1,
+        immediate_value: 0x1000u64,
+        ..
+    };
+    bufs.si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 2,
+        immediate_value: 0x2000u64,
+        ..
+    };
+    bufs.si_instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 3,
+        immediate_value: 2u64,
+        ..
+    };
+    bufs.si_instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 4,
+        immediate_value: 2u64,
+        ..
+    };
+    bufs.si_instructions[4] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL,
+        destination_vreg: 5,
+        source_left_vreg: 1,
+        source_right_vreg: 2,
+        arguments: |selected_ir|::CallArgumentSpan { start: 0u16, count: 2u16 },
+        ..
+    };
+    bufs.si_arg_vregs[0] = 3u64;
+    bufs.si_arg_vregs[1] = 4u64;
+    bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 5,
+        ..
+    };
+    let ok_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(ok_status == |bound_ir|::ALLOC_OK && bufs.bf_instructions[4].call_arg_count == 2u16);
+
+    // Negative twin: undefined vreg in SEL_OP_BYTE_SEQUENCE_EQUAL extra args fails closed.
+    bufs.si_arg_vregs[1] = 99u64;
+    let bad_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(bad_status == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
+}

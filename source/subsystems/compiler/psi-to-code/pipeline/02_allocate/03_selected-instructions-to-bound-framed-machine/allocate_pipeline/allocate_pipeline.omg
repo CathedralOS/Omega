@@ -2106,7 +2106,8 @@ machine scan_reverse(
                     let written: u64 = low_bit | high_bit;
                     let through: u64 = live & (~written);
                     let call: bool8 = operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-                    let arguments: u64 = match call {
+                    let has_extra_args: bool8 = call || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
+                    let arguments: u64 = match has_extra_args {
                         false -> 0u64,
                         true -> {
                             let span: |selected_ir|::CallArgumentSpan = si_instructions[index].arguments;
@@ -5258,9 +5259,10 @@ public machine allocate_with_scratch(
                     let high_v: u64 = (inst.high_result_vreg as u64);
                     let operation: u8 = inst.opcode;
                     let is_call: bool8 = operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                    let has_extra_args: bool8 = is_call || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
                     mutable next_uses: u64 = uses_acc;
                     mutable next_kills: u64 = kills_acc;
-                    match vstate.graph.fused_uses_valid && !is_call {
+                    match vstate.graph.fused_uses_valid && !has_extra_args {
                         true -> {
                             let left_v: u64 = (inst.source_left_vreg as u64);
                             let right_v: u64 = (inst.source_right_vreg as u64);
@@ -5290,7 +5292,7 @@ public machine allocate_with_scratch(
                             };
                         },
                         false -> {
-                            match is_call {
+                            match has_extra_args {
                                 true -> {
                                     vstate.graph.fused_uses_valid = false;
                                 },
