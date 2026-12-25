@@ -1611,24 +1611,15 @@ public machine ef_from_decimal_for_ieee_rounding(
     ) -> ExactFloatParseResult {
         transition underflow_sci_exp >= -255i128 && underflow_sci_exp <= -1i128 {
             true -> {
-                let abs_exp: u64 = (0i128 - underflow_sci_exp) as u64;
-                transition abs_exp <= 255u64 {
-                    true -> {
-                        let shift: u64 = abs_exp * 4u64;
-                        let numerator: |bn|::BigInt = match negative {
-                            true -> |bn|::bi_from_i64(-1i64),
-                            _ -> |bn|::bi_one()
-                        };
-                        let denominator: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), shift);
-                        ExactFloatParseResult {
-                            ok: true,
-                            value: |bn|::ef_finite(|bn|::BigRational { num: numerator, den: denominator, neg_zero: 0u8, valid: 1u8, _pad: 0u16 })
-                        }
-                    },
-                    _ -> ExactFloatParseResult {
-                            ok: true,
-                            value: |bn|::ef_finite(|bn|::br_signed_zero(negative))
-                        }
+                let shift: u64 = ((0i128 - underflow_sci_exp) * 4i128) as u64;
+                let numerator: |bn|::BigInt = match negative {
+                    true -> |bn|::bi_from_i64(-1i64),
+                    _ -> |bn|::bi_one()
+                };
+                let denominator: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), shift);
+                ExactFloatParseResult {
+                    ok: true,
+                    value: |bn|::ef_finite(|bn|::BigRational { num: numerator, den: denominator, neg_zero: 0u8, valid: 1u8, _pad: 0u16 })
                 }
             },
             _ -> ExactFloatParseResult {

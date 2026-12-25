@@ -99,36 +99,6 @@ machine wrapping_add_u64(
     sum_wrapping as - |numeric_policy|::Wrapping
 }
 
-machine wrapping_shl_u32(
-    value: u32,
-    shift_bits: u8
-) -> u32
-    requires shift_bits < 32u8 {
-    let value_wrapping: u32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
-    let shifted_wrapping: u32 in |numeric_policy|::Wrapping = value_wrapping << shift_bits;
-    shifted_wrapping as - |numeric_policy|::Wrapping
-}
-
-machine rotate_right_u32(
-    value: u32,
-    shift_bits: u8
-) -> u32
-    requires shift_bits > 0u8 && shift_bits < 32u8 {
-    (value >> shift_bits) | (value <<% (32u8 - shift_bits))
-}
-
-machine le_u32_from_bytes(
-    byte_0: u8,
-    byte_1: u8,
-    byte_2: u8,
-    byte_3: u8
-) -> u32 {
-    // Each byte occupies one lane, with no carry between lanes.
-    let low: u32 = wrapping_add_u32(byte_0 as u32, wrapping_shl_u32(byte_1 as u32, 8u8));
-    let high: u32 = wrapping_add_u32(wrapping_shl_u32(byte_2 as u32, 16u8), wrapping_shl_u32(byte_3 as u32, 24u8));
-    wrapping_add_u32(low, high)
-}
-
 machine words_from_le_bytes_64(
     block_bytes: @[u8; 64]
 ) -> [u32; 16] {
@@ -257,63 +227,6 @@ machine le_bytes_from_words_16(
         machine done() {
         }
     }
-}
-
-machine quarter_round_g(
-    state: @mutable [u32; 16],
-    index_a: u64,
-    index_b: u64,
-    index_c: u64,
-    index_d: u64,
-    message_first: u32,
-    message_second: u32
-)
-    requires index_a < 16u64 && index_b < 16u64 && index_c < 16u64 && index_d < 16u64 {
-    mutable left: u32 = state [index_a];
-    mutable right: u32 = state [index_b];
-    mutable count: u32 = state [index_c];
-    mutable depth: u32 = state [index_d];
-    left = wrapping_add_u32(wrapping_add_u32(left, right), message_first);
-    depth = rotate_right_u32(depth ^ left, 16u8);
-    count = wrapping_add_u32(count, depth);
-    right = rotate_right_u32(right ^ count, 12u8);
-    left = wrapping_add_u32(wrapping_add_u32(left, right), message_second);
-    depth = rotate_right_u32(depth ^ left, 8u8);
-    count = wrapping_add_u32(count, depth);
-    right = rotate_right_u32(right ^ count, 7u8);
-    state [index_a] = left;
-    state [index_b] = right;
-    state [index_c] = count;
-    state [index_d] = depth;
-}
-
-machine blake3_round_words(
-    state: @mutable [u32; 16],
-    m0: u32,
-    m1: u32,
-    m2: u32,
-    m3: u32,
-    m4: u32,
-    m5: u32,
-    m6: u32,
-    m7: u32,
-    m8: u32,
-    m9: u32,
-    m10: u32,
-    m11: u32,
-    m12: u32,
-    m13: u32,
-    m14: u32,
-    m15: u32
-) {
-    quarter_round_g(state, 0u64, 4u64, 8u64, 12u64, m0, m1);
-    quarter_round_g(state, 1u64, 5u64, 9u64, 13u64, m2, m3);
-    quarter_round_g(state, 2u64, 6u64, 10u64, 14u64, m4, m5);
-    quarter_round_g(state, 3u64, 7u64, 11u64, 15u64, m6, m7);
-    quarter_round_g(state, 0u64, 5u64, 10u64, 15u64, m8, m9);
-    quarter_round_g(state, 1u64, 6u64, 11u64, 12u64, m10, m11);
-    quarter_round_g(state, 2u64, 7u64, 8u64, 13u64, m12, m13);
-    quarter_round_g(state, 3u64, 4u64, 9u64, 14u64, m14, m15);
 }
 
 machine compress_rounds(
