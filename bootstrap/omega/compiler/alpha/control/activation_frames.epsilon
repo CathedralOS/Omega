@@ -38,22 +38,31 @@ machine OmegaScalarCompiler::emit_frame_address(@mutable self, reg: i32, address
 
 // Return 1 when evaluating `expression` never invokes another machine and
 // therefore never clobbers r198 or memory at/above the outgoing frame r198.
-machine OmegaScalarCompiler::place_is_call_free(@mutable self, expression: i32) -> i32 {
+// When `allow_deref == 0`, also require no pointer/slice dereferences so the
+// expression only reads direct cells of the current state (disjoint from any
+// sibling state's parameter cells in a shared machine frame).
+machine OmegaScalarCompiler::place_is_call_free(@mutable self, expression: i32, allow_deref: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Projection -> self.place_is_call_free(row.payload0)
-        OmegaExpressionKind::Indexed -> indexed_place(self.index_plans[expression])
-        _ -> 1
+    transition (allow_deref == 0) && (self.place_indirect[expression] != 0) {
+        true -> 0
+        _ -> kind(row)
+    }
+    machine kind(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Projection -> self.place_is_call_free(row.payload0, allow_deref)
+            OmegaExpressionKind::Indexed -> indexed_place(self.index_plans[expression])
+            _ -> 1
+        }
     }
     machine indexed_place(plan: OmegaIndexPlan) {
         transition plan.bound_kind {
-            OmegaIndexBoundKind::SliceLength -> self.expr_is_call_free(plan.selector)
-            _ -> (self.place_is_call_free(plan.collection) == 1) && (self.expr_is_call_free(plan.selector) == 1)
+            OmegaIndexBoundKind::SliceLength -> (allow_deref == 1) && (self.expr_is_call_free(plan.selector, allow_deref) == 1)
+            _ -> (self.place_is_call_free(plan.collection, allow_deref) == 1) && (self.expr_is_call_free(plan.selector, allow_deref) == 1)
         }
     }
 }
 
-machine OmegaScalarCompiler::expr_is_call_free(@mutable self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::expr_is_call_free(@mutable self, expression: i32, allow_deref: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> 1
         OmegaCheckedValueKind::WideLiteral -> 1
@@ -62,23 +71,28 @@ machine OmegaScalarCompiler::expr_is_call_free(@mutable self, expression: i32) -
         OmegaCheckedValueKind::NullaryCase -> 1
         OmegaCheckedValueKind::ConstantBorrow -> 1
         OmegaCheckedValueKind::ConstantArray -> 1
-        OmegaCheckedValueKind::ConstantElement -> self.expr_is_call_free(self.index_plans[expression].selector)
+        OmegaCheckedValueKind::ConstantElement -> self.expr_is_call_free(self.index_plans[expression].selector, allow_deref)
         OmegaCheckedValueKind::ConstantField -> 1
         OmegaCheckedValueKind::QuotedBytes -> 1
+        OmegaCheckedValueKind::QuotedBytesArray -> 1
         OmegaCheckedValueKind::ZeroValue -> 1
         OmegaCheckedValueKind::ForwardedReference -> 1
-        OmegaCheckedValueKind::Place -> self.place_is_call_free(expression)
-        OmegaCheckedValueKind::IndexedRead -> self.place_is_call_free(expression)
-        OmegaCheckedValueKind::Borrow -> self.place_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::Place -> self.place_is_call_free(expression, allow_deref)
+        OmegaCheckedValueKind::IndexedRead -> self.place_is_call_free(expression, allow_deref)
+        OmegaCheckedValueKind::Borrow -> self.place_is_call_free(self.value_payloads[expression], allow_deref)
         OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
-        OmegaCheckedValueKind::SliceRead -> self.expr_is_call_free(
-            self.parser.indexed_expressions[self.parser.expressions[expression].payload0].index)
+        OmegaCheckedValueKind::SliceSubrange -> slice_subrange(self.slice_subranges[expression])
+        OmegaCheckedValueKind::SliceRead -> (allow_deref == 1) && (self.expr_is_call_free(
+            self.parser.indexed_expressions[self.parser.expressions[expression].payload0].index, allow_deref) == 1)
         OmegaCheckedValueKind::ProjectedRead -> projected()
-        OmegaCheckedValueKind::RepresentationCast -> self.expr_is_call_free(self.value_payloads[expression])
-        OmegaCheckedValueKind::LogicalNot -> self.expr_is_call_free(self.value_payloads[expression])
-        OmegaCheckedValueKind::UnsignedComplement -> self.expr_is_call_free(self.value_payloads[expression])
-        OmegaCheckedValueKind::SignedNegation -> self.expr_is_call_free(self.value_payloads[expression])
-        OmegaCheckedValueKind::LowBits -> self.expr_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::RecordLiteral -> record_fields(self.parser.struct_literals[self.parser.expressions[expression].payload0], 0)
+        OmegaCheckedValueKind::CaseLiteral -> record_fields(self.parser.struct_literals[self.parser.expressions[expression].payload0], 0)
+        OmegaCheckedValueKind::ArrayLiteral -> array_elements(self.parser.expressions[expression], 0)
+        OmegaCheckedValueKind::RepresentationCast -> self.expr_is_call_free(self.value_payloads[expression], allow_deref)
+        OmegaCheckedValueKind::LogicalNot -> self.expr_is_call_free(self.value_payloads[expression], allow_deref)
+        OmegaCheckedValueKind::UnsignedComplement -> self.expr_is_call_free(self.value_payloads[expression], allow_deref)
+        OmegaCheckedValueKind::SignedNegation -> self.expr_is_call_free(self.value_payloads[expression], allow_deref)
+        OmegaCheckedValueKind::LowBits -> self.expr_is_call_free(self.value_payloads[expression], allow_deref)
         OmegaCheckedValueKind::BooleanBinary -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::SignedComparison -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::NullarySumComparison -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
@@ -103,58 +117,184 @@ machine OmegaScalarCompiler::expr_is_call_free(@mutable self, expression: i32) -
     machine slice_range(range: OmegaSliceRange) {
         transition range.constant_image >= 0 {
             true -> 1
-            _ -> self.place_is_call_free(range.collection)
+            _ -> self.place_is_call_free(range.collection, allow_deref)
+        }
+    }
+    machine slice_subrange(range: OmegaSliceSubrange) {
+        transition ((range.start < 0) || (self.expr_is_call_free(range.start, allow_deref) == 1)) &&
+            ((range.end < 0) || (self.expr_is_call_free(range.end, allow_deref) == 1)) {
+            true -> subrange_backing(range.backing)
+            _ -> 0
+        }
+    }
+    machine subrange_backing(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place, extent} -> self.place_is_call_free(place, allow_deref)
+            _ -> 1
+        }
+    }
+    machine record_fields(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> record_field(row, offset)
+            _ -> 1
+        }
+    }
+    machine record_field(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition self.expr_is_call_free(self.parser.struct_literal_fields[row.first_field + offset].value, allow_deref) {
+            1 -> record_fields(row, offset + 1)
+            _ -> 0
+        }
+    }
+    machine array_elements(row: OmegaExpressionSyntax, offset: i32) {
+        transition offset < row.payload1 {
+            true -> array_element(row, offset)
+            _ -> 1
+        }
+    }
+    machine array_element(row: OmegaExpressionSyntax, offset: i32) {
+        transition self.expr_is_call_free(self.parser.call_arguments[row.payload0 + offset], allow_deref) {
+            1 -> array_elements(row, offset + 1)
+            _ -> 0
         }
     }
     machine projected() {
         let base: i32 = self.parser.expressions[expression].payload0;
         transition self.value_kinds[base] {
-            OmegaCheckedValueKind::Unchecked -> self.place_is_call_free(expression)
-            _ -> self.expr_is_call_free(base)
+            OmegaCheckedValueKind::Unchecked -> self.place_is_call_free(expression, allow_deref)
+            _ -> (allow_deref == 1) && (self.expr_is_call_free(base, allow_deref) == 1)
         }
     }
     machine binary_row(row: OmegaBinaryExpressionSyntax) {
-        return (self.expr_is_call_free(row.left) == 1) && (self.expr_is_call_free(row.right) == 1);
+        return (self.expr_is_call_free(row.left, allow_deref) == 1) && (self.expr_is_call_free(row.right, allow_deref) == 1);
     }
 }
 
-machine OmegaScalarCompiler::invocation_can_stage_direct(
+// Return 1 when argument `slot` of a self-transfer is the exact unchanged
+// parameter cell `target_param` itself.
+machine OmegaScalarCompiler::arg_is_identity_param(
+    @mutable self, slot: i32, target: i32, offset: i32
+) -> i32 {
+    let expr: i32 = self.parser.call_arguments[slot];
+    let cell: i32 = self.state_first_parameter(target) + offset;
+    transition self.cell_types[278528 + slot] == self.cell_types[cell] {
+        true -> check_kind(expr, cell)
+        _ -> 0
+    }
+    machine check_kind(expr: i32, cell: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> check_place(expr, cell)
+            OmegaCheckedValueKind::ForwardedReference -> self.value_payloads[expr] == cell
+            _ -> 0
+        }
+    }
+    machine check_place(expr: i32, cell: i32) {
+        transition self.parser.expressions[expr].kind {
+            OmegaExpressionKind::Path ->
+                (self.place_roots[expr] == cell) && (self.place_indirect[expr] == 0) &&
+                (self.place_offsets[expr] == 0) && (self.place_fields[expr] < 0)
+            _ -> 0
+        }
+    }
+}
+
+// Return 198 when direct staging into the outgoing frame r198 is valid,
+// 199 when direct staging into the shared frame r199 (sibling transfer) is valid,
+// or 0 otherwise.
+machine OmegaScalarCompiler::direct_staging_base(
+    @mutable self, first_argument: i32, count: i32, target: i32, kind: OmegaInvocationKind
+) -> i32 {
+    transition (count > 1) || (omega_value_is_indirect(self.parameter_types[self.state_first_parameter(target)]) == 1) {
+        true -> classify()
+        _ -> 0
+    }
+    machine classify() {
+        transition kind {
+            OmegaInvocationKind::Transfer -> classify_transfer()
+            _ -> classify_call()
+        }
+    }
+    machine classify_call() {
+        transition self.dynamic_frames {
+            1 -> check_args(0, 198, 1)
+            _ -> 0
+        }
+    }
+    machine classify_transfer() {
+        transition self.state_owners[target] != self.state_owners[self.emit_current_state] {
+            true -> classify_call()
+            _ -> classify_sibling()
+        }
+    }
+    machine classify_sibling() {
+        transition target != self.emit_current_state {
+            true -> check_sibling_first()
+            _ -> 0
+        }
+    }
+    machine check_sibling_first() {
+        transition self.expr_is_call_free(self.parser.call_arguments[first_argument], 1) {
+            1 -> check_args(1, 199, 0)
+            _ -> 0
+        }
+    }
+    machine check_args(offset: i32, base: i32, allow_deref: i32) {
+        transition offset < count {
+            true -> test_arg(offset, base, allow_deref)
+            _ -> base
+        }
+    }
+    machine test_arg(offset: i32, base: i32, allow_deref: i32) {
+        transition self.expr_is_call_free(self.parser.call_arguments[first_argument + offset], allow_deref) {
+            1 -> check_args(offset + 1, base, allow_deref)
+            _ -> 0
+        }
+    }
+}
+
+// Return 1 when a call-free self-transfer has at least one unchanged identity
+// parameter that can be skipped completely.
+machine OmegaScalarCompiler::can_elide_self_transfer(
     @mutable self, first_argument: i32, count: i32, target: i32, kind: OmegaInvocationKind
 ) -> i32 {
     transition kind {
-        OmegaInvocationKind::Transfer -> 0
-        _ -> check_worthwhile()
+        OmegaInvocationKind::Transfer -> check_self()
+        _ -> 0
     }
-    machine check_worthwhile() {
-        transition (count > 1) || (omega_value_is_indirect(self.parameter_types[self.state_first_parameter(target)]) == 1) {
-            true -> check_arg(0)
+    machine check_self() {
+        transition target == self.emit_current_state {
+            true -> scan(0, 0)
             _ -> 0
         }
     }
-    machine check_arg(offset: i32) {
+    machine scan(offset: i32, found_identity: i32) {
         transition offset < count {
-            true -> test_arg(offset)
-            _ -> 1
+            true -> check_arg(offset, found_identity)
+            _ -> found_identity
         }
     }
-    machine test_arg(offset: i32) {
-        transition self.expr_is_call_free(self.parser.call_arguments[first_argument + offset]) {
-            1 -> check_arg(offset + 1)
+    machine check_arg(offset: i32, found_identity: i32) {
+        let slot: i32 = first_argument + offset;
+        transition self.expr_is_call_free(self.parser.call_arguments[slot], 1) {
+            1 -> scan(offset + 1, found_identity | self.arg_is_identity_param(slot, target, offset))
             _ -> 0
         }
     }
 }
 
-// For dynamic-frame calls whose arguments are all call-free, the outgoing
-// frame at r198 is strictly disjoint from the caller's frame and never touched
-// during argument evaluation, so each argument writes straight to [r198 + param]
-// without snapshot store/reload traffic.
+// Stage call-free arguments straight into `base` (r198 for dynamic outgoing
+// frames, or r199 for disjoint sibling-state transfers) without snapshots.
 machine OmegaScalarCompiler::emit_direct_invocation(
-    @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind
+    @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind, base: i32
 ) -> i32 {
-    transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) {
-        1 -> step(0, 0)
-        _ -> 0
+    transition base {
+        198 -> setup_next_frame()
+        _ -> step(0, 0)
+    }
+    machine setup_next_frame() {
+        transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) {
+            1 -> step(0, 0)
+            _ -> 0
+        }
     }
     machine step(offset: i32, stride: i32) {
         transition offset < count {
@@ -164,7 +304,7 @@ machine OmegaScalarCompiler::emit_direct_invocation(
     }
     machine store_arg(offset: i32, stride: i32, slot: i32) {
         transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
-            (self.emit_parameter_store(target, offset, 198) == 1) {
+            (self.emit_parameter_store(target, offset, base) == 1) {
             true -> element(offset, stride, 278528 + slot)
             _ -> 0
         }
@@ -194,7 +334,7 @@ machine OmegaScalarCompiler::emit_direct_invocation(
         transition kind {
             OmegaInvocationKind::ReturningCall -> framed_call()
             OmegaInvocationKind::NonreturningCall -> framed_jump()
-            _ -> 0
+            OmegaInvocationKind::Transfer -> tail()
         }
     }
     machine framed_call() {
@@ -205,18 +345,126 @@ machine OmegaScalarCompiler::emit_direct_invocation(
     machine framed_jump() {
         return (self.tape.emit_rr(2, 199, 198) == 1) && (self.tape.emit_jump_label(12, label) == 1);
     }
+    machine tail() {
+        transition base {
+            198 -> replace_frame(self.state_first_parameter(target) + count - 1)
+            _ -> self.tape.emit_jump_label(12, label)
+        }
+    }
+    machine replace_frame(last: i32) {
+        return (self.tape.emit_rr(2, 0, 198) == 1) && (self.tape.emit_rr(2, 1, 199) == 1) &&
+            (self.emit_copy_words(self.cell_offsets[last] + self.cell_sizes[last]) == 1) &&
+            (self.tape.emit_jump_label(12, label) == 1);
+    }
+}
+
+// For call-free self-transfers, skip unchanged identity parameters entirely
+// and keep the final changed scalar in r0 without a snapshot.
+machine OmegaScalarCompiler::emit_self_transfer(
+    @mutable self, first_argument: i32, count: i32, target: i32, label: i32
+) -> i32 {
+    transition true { true -> find_last(count - 1) }
+    machine find_last(offset: i32) {
+        transition offset >= 0 {
+            true -> test_last(offset)
+            _ -> self.tape.emit_jump_label(12, label)
+        }
+    }
+    machine test_last(offset: i32) {
+        transition self.arg_is_identity_param(first_argument + offset, target, offset) {
+            1 -> find_last(offset - 1)
+            _ -> choose_direct(offset)
+        }
+    }
+    machine choose_direct(last_changed: i32) {
+        transition omega_value_is_indirect(self.parameter_types[self.state_first_parameter(target) + last_changed]) {
+            1 -> evaluate(0, -1)
+            _ -> evaluate(0, last_changed)
+        }
+    }
+    machine evaluate(offset: i32, direct_last: i32) {
+        transition offset < count {
+            true -> eval_arg(offset, direct_last, first_argument + offset)
+            _ -> install_last(direct_last)
+        }
+    }
+    machine eval_arg(offset: i32, direct_last: i32, slot: i32) {
+        transition self.arg_is_identity_param(slot, target, offset) {
+            1 -> evaluate(offset + 1, direct_last)
+            _ -> eval_changed(offset, direct_last, slot)
+        }
+    }
+    machine eval_changed(offset: i32, direct_last: i32, slot: i32) {
+        transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
+            ((offset == direct_last) || (self.emit_value_store(278528 + slot) == 1)) {
+            true -> evaluate(offset + 1, direct_last)
+            _ -> 0
+        }
+    }
+    machine install_last(direct_last: i32) {
+        transition (direct_last < 0) || (self.emit_parameter_store(target, direct_last, 199) == 1) {
+            true -> transfer(0, direct_last, 0)
+            _ -> 0
+        }
+    }
+    machine transfer(offset: i32, direct_last: i32, stride: i32) {
+        transition offset < count {
+            true -> transfer_arg(offset, direct_last, stride, first_argument + offset)
+            _ -> ready(stride)
+        }
+    }
+    machine transfer_arg(offset: i32, direct_last: i32, stride: i32, slot: i32) {
+        transition (offset == direct_last) || (self.arg_is_identity_param(slot, target, offset) == 1) {
+            true -> transfer(offset + 1, direct_last, stride)
+            _ -> parameter(offset, direct_last, stride, 278528 + slot)
+        }
+    }
+    machine parameter(offset: i32, direct_last: i32, stride: i32, snapshot: i32) {
+        transition (self.emit_value_load(snapshot) == 1) &&
+            (self.emit_parameter_store(target, offset, 199) == 1) {
+            true -> element(offset, direct_last, stride, snapshot)
+            _ -> 0
+        }
+    }
+    machine element(offset: i32, direct_last: i32, stride: i32, snapshot: i32) {
+        transition omega_slice_element(self.parameter_types[self.state_first_parameter(target) + offset]) == omega_copy_element() {
+            true -> actual(offset, direct_last, stride, self.cell_types[snapshot])
+            _ -> transfer(offset + 1, direct_last, stride)
+        }
+    }
+    machine actual(offset: i32, direct_last: i32, stride: i32, view: i32) {
+        let size: i32 = self.slice_element_stride(view);
+        transition ((stride == 0) || (stride == size)) &&
+            ((size == 1) || ((size > 0) && (size % 8 == 0)) ||
+                ((omega_slice_element(view) == omega_copy_element()) && (target == self.emit_current_state))) {
+            true -> transfer(offset + 1, direct_last, size)
+            _ -> self.tape.fail_internal(target)
+        }
+    }
+    machine ready(stride: i32) {
+        transition (stride <= 0) || (self.tape.emit_imm(197, stride, 0) == 1) {
+            true -> self.tape.emit_jump_label(12, label)
+            _ -> 0
+        }
+    }
 }
 
 machine OmegaScalarCompiler::emit_arguments(
     @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind
 ) -> i32 {
     transition count > 0 {
-        true -> dispatch()
+        true -> dispatch(self.direct_staging_base(first_argument, count, target, kind))
         _ -> self.emit_staged_invocation(first_argument, count, target, label, kind, 0)
     }
-    machine dispatch() {
-        transition (self.dynamic_frames == 1) && (self.invocation_can_stage_direct(first_argument, count, target, kind) == 1) {
-            true -> self.emit_direct_invocation(first_argument, count, target, label, kind)
+    machine dispatch(base: i32) {
+        transition base > 0 {
+            true -> self.emit_direct_invocation(first_argument, count, target, label, kind, base)
+            _ -> check_self_transfer()
+        }
+    }
+    machine check_self_transfer() {
+        transition self.can_elide_self_transfer(first_argument, count, target, kind) {
+            1 -> self.emit_self_transfer(first_argument, count, target, label)
             _ -> layout(self.parameter_types[self.state_first_parameter(target) + count - 1])
         }
     }
