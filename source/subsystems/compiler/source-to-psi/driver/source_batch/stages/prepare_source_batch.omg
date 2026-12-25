@@ -910,7 +910,7 @@ machine publish_expressions(
     requires count <= |pside|::MAX_PREPARED_EXPRS {
     _ = |slice|::copy_range::<|pside|::ConstValue>(|pside|::expr_const_slice(prepared), @mutable page.expr_const[..], 0u64, 0u64, count);
     _ = |slice|::copy_range::<|pside|::PreparedCall>(|pside|::calls_slice(prepared), @mutable page.calls[..], 0u64, 0u64, count);
-    |pside|::clear_expressions(|pside|::expr_const_mut_slice(prepared), |pside|::calls_mut_slice(prepared), 0u64, count);
+    |pside|::clear_expression_prefix(prepared, count);
 }
 
 // A wholesale column clear stages its zero value in the frame of the machine
