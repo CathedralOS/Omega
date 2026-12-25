@@ -906,6 +906,11 @@ machine resolve_module_pages_with_scratch(
     }
 }
 
+const SMALL_ENTRY_IMPORTS: u64 = 64u64;
+const SMALL_INDEXED_FILES: u64 = 64u64;
+const SMALL_INDEXED_ALIASES: u64 = 256u64;
+const SMALL_SEEN_NAMES: u64 = 2048u64;
+
 machine resolve_captured_entry(
     entry: @[u8],
     file: |custody|::SourceFile,
@@ -917,10 +922,11 @@ machine resolve_captured_entry(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
-    mutable imports: [|selected|::SourceImportBinding; |rside|::MAX_FILE_ALIASES];
-    transition bind_all_parsed_imports_from_entry(entry, file, roots, bytes, additional, @mutable imports[..]) {
+    // Fast path (1.5 KiB vs 384 KiB): avoids touching 384 KiB stack on ordinary entries.
+    mutable small_imports: [|selected|::SourceImportBinding; SMALL_ENTRY_IMPORTS];
+    match bind_all_parsed_imports_from_entry(entry, file, roots, bytes, additional, @mutable small_imports[..]) {
         ImportBindResult::Complete { count } -> {
-            transition count <= imports.length {
+            transition count <= small_imports.length {
                 false -> ModuleResult::Capacity,
                 true ->
                     resolve_imported_with_entry(
@@ -930,15 +936,67 @@ machine resolve_captured_entry(
                         bytes,
                         additional,
                         |selected|::SourceRoots { deferred_bodies: |selected|::DeferredBodies::Installed, .. },
-                        @imports[..count],
+                        @small_imports[..count],
                         entry_binding,
                         bindings,
                         resolved
                     )
             }
         },
-        ImportBindResult::Capacity -> ModuleResult::Capacity,
+        ImportBindResult::Capacity -> resolve_captured_entry_dynamic(entry, file, roots, bytes, additional, entry_binding, bindings, resolved),
         _ -> ModuleResult::InvalidPage { index: 0 }
+    }
+
+    machine resolve_captured_entry_dynamic(
+        entry: @[u8],
+        file: |custody|::SourceFile,
+        roots: @|parser|::ParsedRootItems,
+        bytes: @[u8],
+        additional: |packed|::View,
+        entry_binding: @mutable ResolvedPage,
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<|selected|::SourceImportBinding>(|rside|::MAX_FILE_ALIASES) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable imports: |dyn|::DynamicBuffer<|selected|::SourceImportBinding> = move buffer;
+                let bind: ImportBindResult = bind_all_parsed_imports_from_entry(
+                    entry,
+                    file,
+                    roots,
+                    bytes,
+                    additional,
+                    |dyn|::as_mut_slice::<|selected|::SourceImportBinding>(@mutable imports)
+                );
+                let result: ModuleResult = match bind {
+                    ImportBindResult::Complete { count } ->
+                        match count <= imports.length {
+                            false -> ModuleResult::Capacity,
+                            true -> {
+                                let slice: @[|selected|::SourceImportBinding] = |dyn|::as_slice::<|selected|::SourceImportBinding>(@imports);
+                                resolve_imported_with_entry(
+                                    entry,
+                                    file,
+                                    roots,
+                                    bytes,
+                                    additional,
+                                    |selected|::SourceRoots { deferred_bodies: |selected|::DeferredBodies::Installed, .. },
+                                    @slice[..count],
+                                    entry_binding,
+                                    bindings,
+                                    resolved
+                                )
+                            }
+                        },
+                    ImportBindResult::Capacity -> ModuleResult::Capacity,
+                    _ -> ModuleResult::InvalidPage { index: 0 }
+                };
+                |dyn|::release::<|selected|::SourceImportBinding>(move imports);
+                result
+            }
+        }
     }
 }
 
@@ -1969,16 +2027,107 @@ machine resolve_exact(
     ) -> ModuleResult
         requires imports.length <= resolved.file_aliases.length
         requires selection.namespace_count <= selection.namespaces.length {
-        mutable page_slots: [PageSlot; |selected|::SRC_MAX_FILES * 2];
-        mutable targets: [bool8; |selected|::SRC_MAX_FILES];
         let page_capacity: u64 = bindings.length *| 2;
         transition {
-            bindings.length > targets.length || page_capacity > page_slots.length -> ModuleResult::Capacity,
-            !index_pages(additional, @mutable page_slots[..page_capacity], 0, bindings.length) -> ModuleResult::InvalidPage { index: bindings.length },
-            _ -> {
-                mark_targets(@page_slots[..page_capacity], imports, @mutable targets[..bindings.length], 0);
-                allocate_scopes(bytes, additional, selection, @targets[..bindings.length], bindings, resolved, 0);
-                let named: ModuleResult = bind_namespaces(bytes, additional, @page_slots[..page_capacity], selection, bindings, resolved, 0);
+            bindings.length > |selected|::SRC_MAX_FILES || page_capacity > |selected|::SRC_MAX_FILES * 2 -> ModuleResult::Capacity,
+            bindings.length <= SMALL_INDEXED_FILES && page_capacity <= SMALL_INDEXED_FILES * 2 -> {
+                mutable page_slots: [PageSlot; SMALL_INDEXED_FILES * 2];
+                mutable targets: [bool8; SMALL_INDEXED_FILES];
+                configure_with_buffers(
+                    entry,
+                    entry_file,
+                    roots,
+                    bytes,
+                    additional,
+                    selection,
+                    imports,
+                    bindings,
+                    resolved,
+                    scratch,
+                    product_entry,
+                    @mutable page_slots[..page_capacity],
+                    @mutable targets[..bindings.length]
+                )
+            },
+            _ -> configure_dynamic(entry, entry_file, roots, bytes, additional, selection, imports, bindings, resolved, scratch, product_entry, page_capacity)
+        }
+    }
+
+    machine configure_dynamic(
+        entry: @[u8],
+        entry_file: |custody|::SourceFile,
+        roots: @|parser|::ParsedRootItems,
+        bytes: @[u8],
+        additional: |packed|::View,
+        selection: @|selected|::SourceRoots,
+        imports: @[|selected|::SourceImportBinding],
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        scratch: @mutable |syntax|::ParsedText,
+        product_entry: bool8,
+        page_capacity: u64
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory
+        requires imports.length <= resolved.file_aliases.length
+        requires selection.namespace_count <= selection.namespaces.length {
+        match |dyn|::allocate_zeroed::<PageSlot>(page_capacity) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer as slot_buf } -> {
+                mutable page_slots: |dyn|::DynamicBuffer<PageSlot> = move slot_buf;
+                match |dyn|::allocate_zeroed::<bool8>(bindings.length) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<PageSlot>(move page_slots);
+                        ModuleResult::Capacity
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as target_buf } -> {
+                        mutable targets: |dyn|::DynamicBuffer<bool8> = move target_buf;
+                        let result: ModuleResult = configure_with_buffers(
+                            entry,
+                            entry_file,
+                            roots,
+                            bytes,
+                            additional,
+                            selection,
+                            imports,
+                            bindings,
+                            resolved,
+                            scratch,
+                            product_entry,
+                            |dyn|::as_mut_slice::<PageSlot>(@mutable page_slots),
+                            |dyn|::as_mut_slice::<bool8>(@mutable targets)
+                        );
+                        |dyn|::release::<bool8>(move targets);
+                        |dyn|::release::<PageSlot>(move page_slots);
+                        result
+                    }
+                }
+            }
+        }
+    }
+
+    machine configure_with_buffers(
+        entry: @[u8],
+        entry_file: |custody|::SourceFile,
+        roots: @|parser|::ParsedRootItems,
+        bytes: @[u8],
+        additional: |packed|::View,
+        selection: @|selected|::SourceRoots,
+        imports: @[|selected|::SourceImportBinding],
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        scratch: @mutable |syntax|::ParsedText,
+        product_entry: bool8,
+        page_slots: @mutable [PageSlot],
+        targets: @mutable [bool8]
+    ) -> ModuleResult
+        requires imports.length <= resolved.file_aliases.length
+        requires selection.namespace_count <= selection.namespaces.length {
+        transition !index_pages(additional, page_slots, 0, bindings.length) {
+            true -> ModuleResult::InvalidPage { index: bindings.length },
+            false -> {
+                mark_targets(@page_slots[..], imports, targets, 0);
+                allocate_scopes(bytes, additional, selection, @targets[..], bindings, resolved, 0);
+                let named: ModuleResult = bind_namespaces(bytes, additional, @page_slots[..], selection, bindings, resolved, 0);
                 transition named in ModuleResult::Complete {
                     false -> named,
                     true ->
@@ -1994,7 +2143,7 @@ machine resolve_exact(
                                             bytes,
                                             additional,
                                             imports,
-                                            @page_slots[..page_capacity],
+                                            @page_slots[..],
                                             @bindings[..],
                                             resolved,
                                             scratch,
@@ -2022,34 +2171,73 @@ machine resolve_exact(
         product_entry: bool8
     ) -> ModuleResult
         requires imports.length <= resolved.file_aliases.length {
-        transition imports.length == 0 {
-            true ->
+        let alias_capacity: u64 = imports.length *| 2;
+        transition {
+            imports.length == 0 ->
                 match !|rside|::is_ok(resolved) {
                     true -> ModuleResult::Capacity,
                     false -> ModuleResult::Complete
                 },
-            false -> {
-                mutable aliases: [u32; |rside|::MAX_FILE_ALIASES * 2];
-                let alias_capacity: u64 = imports.length *| 2;
-                transition alias_capacity > aliases.length {
-                    true -> ModuleResult::Capacity,
-                    false ->
-                        register(
-                            entry,
-                            entry_file,
-                            roots,
-                            bytes,
-                            pages,
-                            imports,
-                            slots,
-                            @mutable aliases[..alias_capacity],
-                            bindings,
-                            resolved,
-                            restored,
-                            product_entry,
-                            0
-                        )
-                }
+            alias_capacity > |rside|::MAX_FILE_ALIASES * 2 -> ModuleResult::Capacity,
+            alias_capacity <= SMALL_INDEXED_ALIASES -> {
+                mutable aliases: [u32; SMALL_INDEXED_ALIASES];
+                register(
+                    entry,
+                    entry_file,
+                    roots,
+                    bytes,
+                    pages,
+                    imports,
+                    slots,
+                    @mutable aliases[..alias_capacity],
+                    bindings,
+                    resolved,
+                    restored,
+                    product_entry,
+                    0
+                )
+            },
+            _ -> register_dynamic(entry, entry_file, roots, bytes, pages, imports, slots, bindings, resolved, restored, product_entry, alias_capacity)
+        }
+    }
+
+    machine register_dynamic(
+        entry: @[u8],
+        entry_file: |custody|::SourceFile,
+        roots: @|parser|::ParsedRootItems,
+        bytes: @[u8],
+        pages: |packed|::View,
+        imports: @[|selected|::SourceImportBinding],
+        slots: @[PageSlot],
+        bindings: @[ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        restored: @mutable |syntax|::ParsedText,
+        product_entry: bool8,
+        alias_capacity: u64
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory
+        requires imports.length <= resolved.file_aliases.length {
+        match |dyn|::allocate_zeroed::<u32>(alias_capacity) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable aliases: |dyn|::DynamicBuffer<u32> = move buffer;
+                let result: ModuleResult = register(
+                    entry,
+                    entry_file,
+                    roots,
+                    bytes,
+                    pages,
+                    imports,
+                    slots,
+                    |dyn|::as_mut_slice::<u32>(@mutable aliases),
+                    bindings,
+                    resolved,
+                    restored,
+                    product_entry,
+                    0
+                );
+                |dyn|::release::<u32>(move aliases);
+                result
             }
         }
     }
@@ -2066,8 +2254,43 @@ machine resolve_exact(
         // logical names within this Product instance. Build entries also
         // retain installed non-prelude toolchain library paths so service
         // reach ceilings match their Product counterparts.
-        mutable seen: [bool8; |rside|::MAX_NAMES];
-        retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, @mutable seen[..], 0)
+        let upper_bound: u64 = (resolved.names.count as u64) +| bindings.length +| 2u64;
+        transition upper_bound <= SMALL_SEEN_NAMES {
+            true -> {
+                mutable seen: [bool8; SMALL_SEEN_NAMES];
+                retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, @mutable seen[..], 0)
+            },
+            false -> retain_batch_filenames_dynamic(bytes, entry_file, pages, bindings, resolved, product_entry)
+        }
+    }
+
+    machine retain_batch_filenames_dynamic(
+        bytes: @[u8],
+        entry_file: |custody|::SourceFile,
+        pages: |packed|::View,
+        bindings: @[ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        product_entry: bool8
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<bool8>(|rside|::MAX_NAMES) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable seen: |dyn|::DynamicBuffer<bool8> = move buffer;
+                let result: ModuleResult = retain_filenames(
+                    bytes,
+                    entry_file,
+                    pages,
+                    bindings,
+                    resolved,
+                    product_entry,
+                    |dyn|::as_mut_slice::<bool8>(@mutable seen),
+                    0
+                );
+                |dyn|::release::<bool8>(move seen);
+                result
+            }
+        }
     }
 
     machine allocate_scopes(
@@ -2361,9 +2584,7 @@ machine resolve_exact(
         }
     }
 
-    // Isolated wide fallback keeps the 136 KiB buffers out of the per-file frame.
-    // The `enter` guard keeps the fallback self-recursive so call inlining cannot
-    // hoist those wide stack arrays back into `retain_filename`.
+    // Demand-zeroed wide fallback keeps the 136 KiB buffers off the stack entirely.
     machine retain_filename_wide(
         bytes: @[u8],
         file: |custody|::SourceFile,
@@ -2374,70 +2595,153 @@ machine resolve_exact(
         index: u64,
         enter: u8
     ) -> ModuleResult
+        reaches |vm|::OsPageMemory
         terminates by 1u8 -| enter {
         transition enter > 0u8 {
             true -> ModuleResult::InvalidPage { index: index },
-            false -> {
-                mutable path: [u8; 8192];
-                mutable starts: [u64; 4096];
-                mutable lengths: [u64; 4096];
-                let name: |custody|::LogicalFilenameResult = |custody|::logical_filename(
+            false ->
+                match |dyn|::allocate_zeroed::<u8>(8192u64) {
+                    |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+                    |dyn|::CreateOutcome::Ok { buffer as path_buf } -> {
+                        mutable path: |dyn|::DynamicBuffer<u8> = move path_buf;
+                        let result: ModuleResult = retain_filename_wide_starts(bytes, file, owner, local, resolved, seen, index, @mutable path);
+                        |dyn|::release::<u8>(move path);
+                        result
+                    }
+                }
+        }
+    }
+
+    machine retain_filename_wide_starts(
+        bytes: @[u8],
+        file: |custody|::SourceFile,
+        owner: u32,
+        local: bool8,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        seen: @mutable [bool8],
+        index: u64,
+        path: @mutable |dyn|::DynamicBuffer<u8>
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u64>(4096u64) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer as starts_buf } -> {
+                mutable starts: |dyn|::DynamicBuffer<u64> = move starts_buf;
+                let result: ModuleResult = retain_filename_wide_lengths(bytes, file, owner, local, resolved, seen, index, path, @mutable starts);
+                |dyn|::release::<u64>(move starts);
+                result
+            }
+        }
+    }
+
+    machine retain_filename_wide_lengths(
+        bytes: @[u8],
+        file: |custody|::SourceFile,
+        owner: u32,
+        local: bool8,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        seen: @mutable [bool8],
+        index: u64,
+        path: @mutable |dyn|::DynamicBuffer<u8>,
+        starts: @mutable |dyn|::DynamicBuffer<u64>
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u64>(4096u64) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer as lengths_buf } -> {
+                mutable lengths: |dyn|::DynamicBuffer<u64> = move lengths_buf;
+                let path_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(path);
+                let starts_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(starts);
+                let lengths_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable lengths);
+                let result: ModuleResult = retain_filename_wide_body(bytes, file, owner, local, resolved, seen, index, path_slice, starts_slice, lengths_slice);
+                |dyn|::release::<u64>(move lengths);
+                result
+            }
+        }
+    }
+
+    machine retain_filename_wide_body(
+        bytes: @[u8],
+        file: |custody|::SourceFile,
+        owner: u32,
+        local: bool8,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        seen: @mutable [bool8],
+        index: u64,
+        path: @mutable [u8],
+        starts: @mutable [u64],
+        lengths: @mutable [u64]
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory
+        requires starts.length == lengths.length {
+        let name: |custody|::LogicalFilenameResult = |custody|::logical_filename(file, bytes, path, starts, lengths);
+        transition {
+            name.status == |custody|::CUSTODY_ERR_CAPACITY || name.written > path.length -> ModuleResult::Capacity,
+            name.status != |custody|::CUSTODY_OK || name.written == 0 || owner == 0 || (owner as u64) > resolved.module_filename.length ->
+                ModuleResult::InvalidPage { index: index },
+            _ -> {
+                let id: u32 = |rside|::intern_name(@mutable resolved.names, @path[..name.written]);
+                let slot: u64 = (id as u64) -| 1;
+                transition {
+                    id == 0 || slot >= seen.length -> ModuleResult::Capacity,
+                    !local && resolved.imported_file_count >= |rside|::MAX_IMPORTED_FILES -> ModuleResult::Capacity,
+                    !local && !file.has_package_identity -> retain_toolchain_wide(bytes, file, owner, id, resolved, index, starts, lengths),
+                    !local ->
+                        match |rside|::retain_file(
+                                resolved,
+                                |rside|::ModuleFile {
+                                    scope: owner,
+                                    filename: id,
+                                    owner: |rside|::FileOwner::Package { key: file.package_identity }
+                                }
+                            ) {
+                            true -> ModuleResult::Complete,
+                            false -> ModuleResult::InvalidPage { index: index }
+                        },
+                    seen[slot] -> ModuleResult::InvalidPage { index: index },
+                    _ -> {
+                        seen[slot] = true;
+                        |rside|::mark_cold(resolved, |rside|::COLD_MODULE_FILENAME, (owner - 1) as u64);
+                        |rside|::module_filename_set(resolved, (owner - 1) as u64, id);
+                        ModuleResult::Complete
+                    }
+                }
+            }
+        }
+    }
+
+    machine retain_toolchain_wide(
+        bytes: @[u8],
+        file: |custody|::SourceFile,
+        owner: u32,
+        id: u32,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        index: u64,
+        starts: @mutable [u64],
+        lengths: @mutable [u64]
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory
+        requires starts.length == lengths.length {
+        match |dyn|::allocate_zeroed::<u8>(65536u64) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer as unit_buf } -> {
+                mutable unit: |dyn|::DynamicBuffer<u8> = move unit_buf;
+                mutable encoder: |digest|::DomainDigestEncoder;
+                let revision: |custody|::DigestResult = toolchain_revision(
+                    @mutable encoder,
                     file,
                     bytes,
-                    @mutable path[..],
-                    @mutable starts[..],
-                    @mutable lengths[..]
+                    |dyn|::as_mut_slice::<u8>(@mutable unit),
+                    starts,
+                    lengths
                 );
+                |dyn|::release::<u8>(move unit);
                 transition {
-                    name.status == |custody|::CUSTODY_ERR_CAPACITY || name.written > path.length -> ModuleResult::Capacity,
-                    name.status != |custody|::CUSTODY_OK || name.written == 0 || owner == 0 || (owner as u64) > resolved.module_filename.length ->
-                        retain_filename_wide(bytes, file, owner, local, resolved, seen, index, 1u8),
-                    _ -> {
-                        let id: u32 = |rside|::intern_name(@mutable resolved.names, @path[..name.written]);
-                        let slot: u64 = (id as u64) -| 1;
-                        transition {
-                            id == 0 || slot >= seen.length -> ModuleResult::Capacity,
-                            !local && resolved.imported_file_count >= |rside|::MAX_IMPORTED_FILES -> ModuleResult::Capacity,
-                            !local && !file.has_package_identity -> {
-                                mutable encoder: |digest|::DomainDigestEncoder;
-                                mutable unit: [u8; 65536];
-                                let revision: |custody|::DigestResult = toolchain_revision(
-                                    @mutable encoder,
-                                    file,
-                                    bytes,
-                                    @mutable unit[..],
-                                    @mutable starts[..],
-                                    @mutable lengths[..]
-                                );
-                                transition {
-                                    revision.status == |custody|::CUSTODY_ERR_CAPACITY -> ModuleResult::Capacity,
-                                    revision.status != |custody|::CUSTODY_OK -> ModuleResult::InvalidPage { index: index },
-                                    |rside|::retain_file(resolved, |rside|::ModuleFile { scope: owner, filename: id, owner: |rside|::FileOwner::Toolchain { revision: revision.digest } }) ->
-                                        ModuleResult::Complete,
-                                    _ -> ModuleResult::InvalidPage { index: index }
-                                }
-                            },
-                            !local ->
-                                match |rside|::retain_file(
-                                        resolved,
-                                        |rside|::ModuleFile {
-                                            scope: owner,
-                                            filename: id,
-                                            owner: |rside|::FileOwner::Package { key: file.package_identity }
-                                        }
-                                    ) {
-                                    true -> ModuleResult::Complete,
-                                    false -> ModuleResult::InvalidPage { index: index }
-                                },
-                            seen[slot] -> ModuleResult::InvalidPage { index: index },
-                            _ -> {
-                                seen[slot] = true;
-                                |rside|::mark_cold(resolved, |rside|::COLD_MODULE_FILENAME, (owner - 1) as u64);
-                                |rside|::module_filename_set(resolved, (owner - 1) as u64, id);
-                                ModuleResult::Complete
-                            }
-                        }
-                    }
+                    revision.status == |custody|::CUSTODY_ERR_CAPACITY -> ModuleResult::Capacity,
+                    revision.status != |custody|::CUSTODY_OK -> ModuleResult::InvalidPage { index: index },
+                    |rside|::retain_file(resolved, |rside|::ModuleFile { scope: owner, filename: id, owner: |rside|::FileOwner::Toolchain { revision: revision.digest } }) ->
+                        ModuleResult::Complete,
+                    _ -> ModuleResult::InvalidPage { index: index }
                 }
             }
         }
