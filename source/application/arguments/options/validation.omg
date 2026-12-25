@@ -1,3 +1,5 @@
+use subcommands.omg as tokens;
+
 public const CLI_USAGE_ERROR_EXIT: u8 = 64u8;
 public const TRUSTED_ARTIFACT_HEX_LEN: u64 = 64u64;
 
@@ -55,8 +57,6 @@ public machine parse_positive_u64(
 public data RunFlagValidation [copy] {
     case Valid;
     case TestsRequireSource;
-    case ConflictingInputSources;
-    case MissingOutputsForCases;
     case BuildDirsRequireSource;
     case BuildInputsRequireSource;
     case TrustedRequiresSavedPsi;
@@ -217,10 +217,24 @@ public machine find_directory_mapping_separator(
     }
 }
 
+public machine is_recognized_run_option(
+    token: @[u8]
+) -> bool8 {
+    |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "--tests") || |tokens|::bytes_equal(token, "--profile") || |tokens|::bytes_equal(
+        token,
+        "--group"
+    ) || |tokens|::bytes_equal(token, "--tag") || |tokens|::bytes_equal(token, "--exclude-tag") || |tokens|::bytes_equal(token, "--build-input")
+        || |tokens|::bytes_equal(token, "--optional-build-input") || |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(
+        token,
+        "--build-directories-readwrite"
+    ) || |tokens|::bytes_equal(token, "--run-directories-readonly") || |tokens|::bytes_equal(token, "--run-directories-readwrite") || |tokens|::bytes_equal(
+        token,
+        "--run-allow"
+    ) || |tokens|::bytes_equal(token, "--psi-work-budget") || |tokens|::bytes_equal(token, "--target") || |tokens|::bytes_equal(token, "--trusted-artifact")
+        || |tokens|::bytes_equal(token, "--max-psi-input-bytes") || |tokens|::bytes_equal(token, "--build-args") || |tokens|::bytes_equal(token, "--")
+}
+
 public machine validate_run_flag_combinations(
-    has_inputs_dir: bool8,
-    has_input_files: bool8,
-    has_outputs: bool8,
     is_saved_psi: bool8,
     has_build_dirs: bool8,
     has_build_inputs: bool8,
@@ -229,9 +243,7 @@ public machine validate_run_flag_combinations(
     tests: bool8
 ) -> RunFlagValidation {
     transition {
-        has_inputs_dir && has_input_files -> RunFlagValidation::ConflictingInputSources,
-        (has_inputs_dir || has_input_files) && !has_outputs -> RunFlagValidation::MissingOutputsForCases,
-        tests && (is_saved_psi || has_inputs_dir || has_input_files) -> RunFlagValidation::TestsRequireSource,
+        tests && is_saved_psi -> RunFlagValidation::TestsRequireSource,
         has_build_dirs && is_saved_psi -> RunFlagValidation::BuildDirsRequireSource,
         has_build_inputs && is_saved_psi -> RunFlagValidation::BuildInputsRequireSource,
         has_trusted_artifact && !is_saved_psi -> RunFlagValidation::TrustedRequiresSavedPsi,

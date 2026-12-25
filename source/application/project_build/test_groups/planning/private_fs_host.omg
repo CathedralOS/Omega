@@ -1,0 +1,172 @@
+// Live wiring from registered test-group `private_filesystem` configuration
+// (`AUD5-13`) into the decoupled pure-Omega `PrivateFilesystem` host runtime
+// (`create` / `release` / `seed_initial_file` / `read_declared_file`) and the
+// Terminal Psi interpreter's `private_fs_active` boundary gate.
+use {backend_target}/target_profile.omg as targets;
+use {interpreter_host_filesystem}/private_filesystem.omg as pfs;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/engine/private_fs_boundary.omg as pfs_boundary;
+use {omega_interpreter}/memory/storage.omg;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+
+public data TargetAbi [copy] {
+    case Supported(abi: u8);
+    case Unsupported;
+}
+
+public data PrivateFsHostSlot {
+    case Inactive;
+    case Active(filesystem: |pfs|::PrivateFilesystem);
+}
+
+public machine abi_for_target(
+    target: u8
+) -> TargetAbi
+    reaches none {
+    match {
+        target == |targets|::PROFILE_LINUX_X64 -> TargetAbi::Supported { abi: |pfs|::ABI_LINUX_X64 },
+        target == |targets|::PROFILE_LINUX_ARM64 -> TargetAbi::Supported { abi: |pfs|::ABI_LINUX_ARM64 },
+        target == |targets|::PROFILE_MACOS_ARM64 || target == |targets|::PROFILE_MACOS_X64 -> TargetAbi::Supported { abi: |pfs|::ABI_DARWIN_ARM64 },
+        _ -> TargetAbi::Unsupported
+    }
+}
+
+public machine supported(
+    target: u8
+) -> bool8
+    reaches none {
+    abi_for_target(target) in TargetAbi::Supported
+}
+
+public machine create_slot(
+) -> PrivateFsHostSlot
+    reaches none {
+    PrivateFsHostSlot::Inactive
+}
+
+public machine release_slot(
+    slot: PrivateFsHostSlot
+)
+    reaches |vmem|::OsPageMemory {
+    transition slot {
+        PrivateFsHostSlot::Inactive -> {},
+        PrivateFsHostSlot::Active { filesystem } -> |pfs|::release(move filesystem)
+    }
+}
+
+machine replace_slot(
+    slot: @mutable PrivateFsHostSlot,
+    replacement: PrivateFsHostSlot
+) -> PrivateFsHostSlot
+    reaches none {
+    let previous: PrivateFsHostSlot = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+// Always reset private filesystem custody before running a test entry so a
+// sibling group with `private_filesystem = false` can never inherit an active
+// private filesystem from an earlier group on the same VM.
+public machine prepare_vm(
+    vm: @mutable |storage|::InterpreterState,
+    target: u8,
+    enable: bool8
+) -> bool8
+    reaches none {
+    transition enable {
+        false -> {
+            |storage|::set_private_fs_active(vm, false);
+            true
+        },
+        true ->
+            match supported(target) {
+                false -> {
+                    |storage|::set_private_fs_active(vm, false);
+                    false
+                },
+                true -> {
+                    |storage|::set_private_fs_active(vm, true);
+                    true
+                }
+            }
+    }
+}
+
+public machine prepare_slot(
+    slot: @mutable PrivateFsHostSlot,
+    vm: @mutable |storage|::InterpreterState,
+    target: u8,
+    enable: bool8
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let previous: PrivateFsHostSlot = replace_slot(slot, PrivateFsHostSlot::Inactive);
+    release_slot(move previous);
+    transition enable {
+        false -> {
+            |storage|::set_private_fs_active(vm, false);
+            true
+        },
+        true -> {
+            transition abi_for_target(target) {
+                TargetAbi::Unsupported -> {
+                    |storage|::set_private_fs_active(vm, false);
+                    false
+                },
+                TargetAbi::Supported { abi } -> {
+                    transition |pfs|::create(abi) {
+                        |pfs|::CreateOutcome::Failed -> {
+                            |storage|::set_private_fs_active(vm, false);
+                            false
+                        },
+                        |pfs|::CreateOutcome::Ok { filesystem } -> {
+                            let discarded: PrivateFsHostSlot = replace_slot(slot, PrivateFsHostSlot::Active { filesystem: move filesystem });
+                            release_slot(move discarded);
+                            |storage|::set_private_fs_active(vm, true);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine seed_file(
+    slot: @mutable PrivateFsHostSlot,
+    path: @[u8],
+    contents: @[u8]
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition slot in PrivateFsHostSlot::Active {
+        false -> false,
+        true -> |pfs|::seed_initial_file(@mutable slot.filesystem, path, contents) == 0i64
+    }
+}
+
+public machine read_file(
+    slot: @PrivateFsHostSlot,
+    path: @[u8],
+    output: @mutable [u8]
+) -> |pfs|::FixtureReadOutcome
+    reaches |vmem|::OsPageMemory {
+    transition slot in PrivateFsHostSlot::Active {
+        false -> |pfs|::FixtureReadOutcome {
+                status: |pfs|::FIXTURE_READ_ERROR,
+                errno: |pfs|::ENOENT,
+                length: 0u64
+            },
+        true -> |pfs|::read_declared_file(@slot.filesystem, path, output.length, output)
+    }
+}
+
+public machine dispatch_pending(
+    semantic: @[u8],
+    vm: @mutable |storage|::InterpreterState,
+    slot: @mutable PrivateFsHostSlot
+) -> |engine|::OpOutcome
+    reaches |vmem|::OsPageMemory {
+    transition slot in PrivateFsHostSlot::Active {
+        false -> |engine|::OpOutcome { kind: 2u8, event: |engine|::RunEvent::SynchronizationRefused },
+        true -> |pfs_boundary|::exec_pending_private_fs_boundary(semantic, vm, @mutable slot.filesystem)
+    }
+}

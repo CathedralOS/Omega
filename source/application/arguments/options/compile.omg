@@ -31,9 +31,7 @@ public data PreparedProductKind [copy] {
 
 public data CompileFlagValidation [copy] {
     case Valid;
-    case NoOptWithDisableOptimization;
     case CheckWithOptimizationRollback;
-    case AssumptionsWithCheckOnly;
     case FloorOnlyRequiresCheck;
     case VerifyRequiresCheck;
     case CompareTestsInvalidMode;
@@ -150,10 +148,8 @@ public machine assumption_file_within_limit(
 }
 
 public machine validate_compile_flag_combinations(
-    no_opt: bool8,
     has_disabled_opts: bool8,
     check_only: bool8,
-    has_assumptions: bool8,
     floor_only: bool8,
     verify: bool8,
     compare_tests: bool8,
@@ -166,9 +162,7 @@ public machine validate_compile_flag_combinations(
     has_build_dir: bool8
 ) -> CompileFlagValidation {
     match {
-        no_opt && has_disabled_opts -> CompileFlagValidation::NoOptWithDisableOptimization,
-        check_only && (no_opt || has_disabled_opts) -> CompileFlagValidation::CheckWithOptimizationRollback,
-        check_only && has_assumptions -> CompileFlagValidation::AssumptionsWithCheckOnly,
+        check_only && has_disabled_opts -> CompileFlagValidation::CheckWithOptimizationRollback,
         floor_only && !check_only -> CompileFlagValidation::FloorOnlyRequiresCheck,
         verify && !check_only -> CompileFlagValidation::VerifyRequiresCheck,
         compare_tests && (check_only || has_emit_psi || is_saved_psi) -> CompileFlagValidation::CompareTestsInvalidMode,
@@ -176,7 +170,7 @@ public machine validate_compile_flag_combinations(
         has_max_psi_in && !is_saved_psi -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
         has_trusted_artifact && !is_saved_psi -> CompileFlagValidation::TrustedRequiresSavedPsi,
         is_saved_psi && has_saved_disallowed_flags -> CompileFlagValidation::SavedPsiDisallowedFlags,
-        has_emit_psi && (check_only || has_assumptions) -> CompileFlagValidation::EmitPsiDisallowedFlags,
+        has_emit_psi && check_only -> CompileFlagValidation::EmitPsiDisallowedFlags,
         has_emit_psi && has_build_dir -> CompileFlagValidation::EmitPsiWithBuildDir,
         _ -> CompileFlagValidation::Valid
     }
@@ -220,16 +214,9 @@ public data BuildOptions {
     tests: bool8;
     compare_tests: bool8;
     timings: bool8;
-    timings_tsv: bool8;
-    stats: bool8;
-    no_opt: bool8;
     disabled_opt_count: u64;
     disabled_opt_arg_indices: [u64; 32];
     disabled_opt_overflow: bool8;
-    dump_psi: bool8;
-    dump_checked: bool8;
-    dump_psi_opt: bool8;
-    dump_published: bool8;
     validator_mask: u8;
     every_validator: bool8;
     profile_arg_index: u64;
@@ -238,8 +225,6 @@ public data BuildOptions {
     psi_work_budget: u64;
     build_dir_mapping_count: u64;
     grants: BuildGrantState;
-    bootstrap_assumptions_arg_index: u64;
-    interrupt_delivery_assumptions_arg_index: u64;
     root_arg_index: u64;
     discovered_length: u64;
     directory_arg_index: u64;
@@ -281,7 +266,6 @@ public data BuildRefusal [copy] {
     case SavedSource;
     case CheckOnly;
     case RequiresBuild;
-    case NoOptWithDisableOptimization;
     case CheckWithOptimizationRollback;
     case MissingDisableOptimization;
     case InvalidDisableOptimization;
@@ -300,8 +284,6 @@ public data BuildRefusal [copy] {
     case MissingGrantValue;
     case InvalidGrantService;
     case InvalidGrantCombination;
-    case MissingAssumptionPath;
-    case AssumptionsWithCheckOnly;
 }
 
 public data BuildDecision [copy] {
@@ -309,6 +291,42 @@ public data BuildDecision [copy] {
     case DiscoverRoot;
     case Build(request: ProjectBuildRequest);
     case Refused(reason: BuildRefusal);
+}
+
+public data BuildSwitchMatch [copy] {
+    case Applied;
+    case Duplicate;
+    case Unrecognized;
+}
+
+machine set_option_switch(
+    flag: @mutable bool8
+) -> BuildSwitchMatch {
+    transition $flag {
+        true -> BuildSwitchMatch::Duplicate,
+        false -> {
+            $flag = true;
+            BuildSwitchMatch::Applied
+        }
+    }
+}
+
+public machine apply_build_switch(
+    token: @[u8],
+    options: @mutable BuildOptions
+) -> BuildSwitchMatch {
+    transition {
+        |tokens|::bytes_equal(token, "--help") -> set_option_switch(@mutable options.help),
+        |tokens|::bytes_equal(token, "--offline") -> set_option_switch(@mutable options.offline),
+        |tokens|::bytes_equal(token, "--check") -> set_option_switch(@mutable options.check_only),
+        |tokens|::bytes_equal(token, "--floor-only") -> set_option_switch(@mutable options.floor_only),
+        |tokens|::bytes_equal(token, "--verify") -> set_option_switch(@mutable options.verify),
+        |tokens|::bytes_equal(token, "--tests") -> set_option_switch(@mutable options.tests),
+        |tokens|::bytes_equal(token, "--compare-tests") -> set_option_switch(@mutable options.compare_tests),
+        |tokens|::bytes_equal(token, "--timings") -> set_option_switch(@mutable options.timings),
+        |tokens|::bytes_equal(token, "--every-validator") -> set_option_switch(@mutable options.every_validator),
+        _ -> BuildSwitchMatch::Unrecognized
+    }
 }
 
 public machine validator_flag_bit(
@@ -326,18 +344,14 @@ public machine finish_build_arguments(
     options: @BuildOptions
 ) -> BuildDecision {
     let has_disabled_opts: bool8 = options.disabled_opt_count > 0;
-    let has_assumptions: bool8 = options.bootstrap_assumptions_arg_index != 0 || options.interrupt_delivery_assumptions_arg_index != 0;
     let has_validators: bool8 = options.validator_mask != 0u8 || options.every_validator;
     let has_grants: bool8 = options.grants.allow_network || options.grants.allow_program_launch;
     let has_saved_disallowed: bool8 = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
-        || options.report_arg_index != 0 || options.timings || options.timings_tsv || options.stats || options.no_opt || has_disabled_opts || options.dump_psi
-        || options.dump_checked || options.dump_psi_opt || options.dump_published || has_validators || options.profile_arg_index != 0 || options.build_dir_mapping_count > 0
-        || has_assumptions || has_grants;
+        || options.report_arg_index != 0 || options.timings || has_disabled_opts || has_validators || options.profile_arg_index != 0 || options.build_dir_mapping_count > 0
+        || has_grants;
     let mode: CompileFlagValidation = validate_compile_flag_combinations(
-        options.no_opt,
         has_disabled_opts,
         options.check_only,
-        has_assumptions,
         options.floor_only,
         options.verify,
         options.tests || options.compare_tests,
@@ -351,9 +365,7 @@ public machine finish_build_arguments(
     );
     transition {
         options.help -> BuildDecision::Help,
-        mode in CompileFlagValidation::NoOptWithDisableOptimization -> BuildDecision::Refused { reason: BuildRefusal::NoOptWithDisableOptimization },
         mode in CompileFlagValidation::CheckWithOptimizationRollback -> BuildDecision::Refused { reason: BuildRefusal::CheckWithOptimizationRollback },
-        mode in CompileFlagValidation::AssumptionsWithCheckOnly -> BuildDecision::Refused { reason: BuildRefusal::AssumptionsWithCheckOnly },
         mode in CompileFlagValidation::FloorOnlyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::FloorOnly },
         mode in CompileFlagValidation::VerifyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::Verify },
         // Discovery precedes mode checks and can leave a path in the argument buffer.
@@ -398,16 +410,9 @@ public machine finish_build_arguments(
                     tests: options.tests || options.compare_tests,
                     compare_tests: options.compare_tests,
                     timings: options.timings,
-                    timings_tsv: options.timings_tsv,
-                    stats: options.stats,
-                    no_opt: options.no_opt,
                     disabled_opt_count: options.disabled_opt_count,
                     disabled_opt_arg_indices: options.disabled_opt_arg_indices,
                     disabled_opt_overflow: options.disabled_opt_overflow,
-                    dump_psi: options.dump_psi,
-                    dump_checked: options.dump_checked,
-                    dump_psi_opt: options.dump_psi_opt,
-                    dump_published: options.dump_published,
                     validator_mask: options.validator_mask,
                     every_validator: options.every_validator,
                     profile_arg_index: options.profile_arg_index,
@@ -415,8 +420,6 @@ public machine finish_build_arguments(
                     psi_work_budget: options.psi_work_budget,
                     build_dir_mapping_count: options.build_dir_mapping_count,
                     grants: options.grants,
-                    bootstrap_assumptions_arg_index: options.bootstrap_assumptions_arg_index,
-                    interrupt_delivery_assumptions_arg_index: options.interrupt_delivery_assumptions_arg_index,
                     verbose: options.verbose
                 }
             }
@@ -439,16 +442,9 @@ public data ProjectBuildRequest [copy] {
     tests: bool8;
     compare_tests: bool8;
     timings: bool8;
-    timings_tsv: bool8;
-    stats: bool8;
-    no_opt: bool8;
     disabled_opt_count: u64;
     disabled_opt_arg_indices: [u64; 32];
     disabled_opt_overflow: bool8;
-    dump_psi: bool8;
-    dump_checked: bool8;
-    dump_psi_opt: bool8;
-    dump_published: bool8;
     validator_mask: u8;
     every_validator: bool8;
     profile_arg_index: u64;
@@ -456,8 +452,6 @@ public data ProjectBuildRequest [copy] {
     psi_work_budget: u64;
     build_dir_mapping_count: u64;
     grants: BuildGrantState;
-    bootstrap_assumptions_arg_index: u64;
-    interrupt_delivery_assumptions_arg_index: u64;
     verbose: bool8;
 }
 

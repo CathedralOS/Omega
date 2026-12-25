@@ -118,70 +118,9 @@ public machine test_token_and_directory_mapping_policies()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap {
     let hex64: [u8; 64] = [
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8,
-        65u8,
-        66u8,
-        67u8,
-        68u8,
-        69u8,
-        70u8,
-        48u8,
-        49u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8
+        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 65u8, 66u8, 67u8, 68u8, 69u8, 70u8, 48u8, 49u8, 48u8,
+        49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8,
+        50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8
     ];
     assert_true(|cap|::trusted_artifact_digest_valid(@hex64[..]));
     mutable digest: [u8; 32];
@@ -217,25 +156,25 @@ public machine test_token_and_directory_mapping_policies()
 public machine test_flag_combination_validators()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap {
-    match |cap|::validate_run_flag_combinations(true, true, true, false, false, false, false, false, false) {
-        |cap|::RunFlagValidation::ConflictingInputSources -> {},
+    match |cap|::validate_run_flag_combinations(true, true, false, false, false, false) {
+        |cap|::RunFlagValidation::BuildDirsRequireSource -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, true, false, false, false, false, false, false, false) {
-        |cap|::RunFlagValidation::MissingOutputsForCases -> {},
+    match |cap|::validate_run_flag_combinations(true, false, true, false, false, false) {
+        |cap|::RunFlagValidation::BuildInputsRequireSource -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, false, false) {
+    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false) {
         |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true, false) {
+    match |cap|::validate_run_flag_combinations(true, false, false, true, true, false) {
         |cap|::RunFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
@@ -292,7 +231,7 @@ public machine test_run_policy_and_guest_argument_twins()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap {
     // Positive twins: saved Psi accepts --trusted-artifact and --max-psi-input-bytes; UTF-8 guest args without NUL pass.
-    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true, false) {
+    match |cap|::validate_run_flag_combinations(true, false, false, true, true, false) {
         |cap|::RunFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
@@ -303,13 +242,13 @@ public machine test_run_policy_and_guest_argument_twins()
     assert_true(|cap|::CLI_USAGE_ERROR_EXIT == 64u8);
 
     // Negative twins: source run rejects --max-psi-input-bytes and --trusted-artifact (trusted checked first); embedded NUL guest arg rejected.
-    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, true, false) {
+    match |cap|::validate_run_flag_combinations(false, false, false, true, true, false) {
         |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, false, true, false) {
+    match |cap|::validate_run_flag_combinations(false, false, false, false, true, false) {
         |cap|::RunFlagValidation::MaxBytesRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
@@ -322,12 +261,17 @@ public machine test_run_policy_and_guest_argument_twins()
 public machine test_registered_runs_require_source_without_runtime_cases()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap {
-    assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
-    assert_true(|cap|::validate_run_flag_combinations(false, false, false, true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
-    assert_true(|cap|::validate_run_flag_combinations(false, true, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
-    assert_true(|cap|::validate_run_flag_combinations(true, false, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
-    assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, true, true, false, false, true) in |cap|::RunFlagValidation::Valid);
-    assert_true(|cap|::validate_run_flag_combinations(false, false, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
+    assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
+    assert_true(|cap|::validate_run_flag_combinations(true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
+    assert_true(|cap|::validate_run_flag_combinations(false, true, true, false, false, true) in |cap|::RunFlagValidation::Valid);
+    // Positive & negative twins for recognized `omega run` flags: stripped flags are rejected.
+    assert_true(|cap|::is_recognized_run_option("--tests"));
+    assert_true(|cap|::is_recognized_run_option("--target"));
+    assert_true(|cap|::is_recognized_run_option("--run-allow"));
+    assert_true(!|cap|::is_recognized_run_option("--keep"));
+    assert_true(!|cap|::is_recognized_run_option("--input"));
+    assert_true(!|cap|::is_recognized_run_option("--inputs"));
+    assert_true(!|cap|::is_recognized_run_option("--outputs"));
 }
 
 public machine test_unified_options_entrypoints()
@@ -350,8 +294,8 @@ public machine test_unified_options_entrypoints()
     // validation: trusted artifact digest + run flag combination positive and fail-closed.
     assert_true(|entry|::trusted_artifact_digest_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
     assert_true(!|entry|::trusted_artifact_digest_valid("not-a-digest"));
-    assert_true(|entry|::validate_run_flag_combinations(false, false, false, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
-    assert_true(|entry|::validate_run_flag_combinations(false, false, false, true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
+    assert_true(|entry|::validate_run_flag_combinations(false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
+    assert_true(|entry|::validate_run_flag_combinations(true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
 }
 
 public machine test_selectors_retain_exact_spelling_once_per_flag()

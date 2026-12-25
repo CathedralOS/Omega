@@ -277,7 +277,7 @@ Run these from the repository root with the Rust compiler on PATH.
 The artifact commands assume an existing file and its producer-supplied manifest ID.
 
 ```sh
-omega build --no-opt --target linux_x86_64 --build-dir /tmp/omega-app source/application/build.omg
+omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/build.omg
 /tmp/omega-app/omega-program --version
 /tmp/omega-app/omega-program source parse samples/programs/basics/standalone/main.omg
 /tmp/omega-app/omega-program source format --check source/application/main.omg

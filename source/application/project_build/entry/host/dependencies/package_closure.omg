@@ -60,6 +60,7 @@ public const ADMISSION_DEPENDENCY_COUNT: u8 = 9u8;
 public const ADMISSION_NON_ORDINARY_DEPENDENCY: u8 = 10u8;
 public const ADMISSION_CHILD_QUERY: u8 = 11u8;
 public const ADMISSION_CHILD_SELECTIONS_CAPTURE: u8 = 12u8;
+public const ADMISSION_CHILD_AUDIT_SERVICE: u8 = 13u8;
 
 // A closure spans all Build invocations. The per-manifest limits apply
 // separately to each issuer, never to the transitive package graph.
@@ -77,6 +78,8 @@ public data Closure {
     // using it in an edge. Keep that fact after the child VM is reused.
     has_service_or_unsafe_requests: bool8;
     enabled_unsafe_atoms: u8;
+    service_audits: u64;
+    service_exclusions: u64;
     root: |graph|::PackageKeyDigest;
     count: u64;
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
@@ -105,6 +108,8 @@ public machine reset(
     result.child_natives = 0;
     result.has_service_or_unsafe_requests = false;
     result.enabled_unsafe_atoms = 0u8;
+    result.service_audits = 0u64;
+    result.service_exclusions = 0u64;
     result.count = 0;
     result.extent = 0;
     result.length = 0;
@@ -166,8 +171,11 @@ machine retain_requests_scoped(
     let reflected: bool8 = returned && known != 0 && known <= described && services <= host.roots.services.length && pending_services <= host.roots.deferred.length
         && host.roots.option_count <= host.roots.options.length;
     result.has_service_or_unsafe_requests = result.has_service_or_unsafe_requests || known != 0 || host.roots.unsafe_enables != 0;
-    let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables;
+    let policy_tickets: u64 = host.roots.boundary_acceptances +| host.roots.representation_selections +| host.roots.service_audits +| host.roots.service_exclusions;
+    let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables +| policy_tickets;
     let consumed_after_commit: u64 = consumed -| committed;
+    let audit_paths_ok: bool8 = host.roots.service_audits == 0 || (returned && host.roots.service_audits == |tickets|::service_audit_paths_slice(activation_buffers).length);
+    let exclusion_paths_ok: bool8 = host.roots.service_exclusions == 0 || (returned && host.roots.service_exclusions == |tickets|::service_exclusion_paths_slice(activation_buffers).length);
     // Both root applications and child packages may enable declared unsafe
     // atoms (low 4 bits). Stage 06 exports per-machine and program-wide unsafe
     // atom masks so publication enforces the enabled ceiling strictly.
@@ -185,17 +193,27 @@ machine retain_requests_scoped(
         result.requires_admission -> result.admission_reason,
         result.pending_providers != 0 -> ADMISSION_PENDING_PROVIDERS,
         !application && committed != 0 -> ADMISSION_CHILD_COMMITTED,
+        // AUD3-11: Only the root Application Build may declare `Build::audit_service::<Service>`.
+        !application && host.roots.service_audits != 0 -> ADMISSION_CHILD_AUDIT_SERVICE,
         providers != 0 && !pending && !child_provider_ok -> ADMISSION_PROVIDER_INVALID,
         natives != 0 && !native_ok -> ADMISSION_NATIVE_INVALID,
         groups != 0 && (!returned || groups > host.roots.groups.length) -> ADMISSION_GROUP_INVALID,
         host.roots.issued != consumed || consumed > |tickets|::pending_slice(activation_buffers).length || consumed < committed || consumed_after_commit != accounted ->
             ADMISSION_TICKET_MISMATCH,
+        !audit_paths_ok || !exclusion_paths_ok -> ADMISSION_TICKET_MISMATCH,
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
         count > host.dependencies.length -> ADMISSION_DEPENDENCY_COUNT,
         !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, host.programs.length, host.remaps.length, 0) ->
             ADMISSION_NON_ORDINARY_DEPENDENCY,
         _ -> ADMISSION_NONE
+    };
+    match reason == ADMISSION_NONE {
+        true -> {
+            result.service_audits = result.service_audits +| host.roots.service_audits;
+            result.service_exclusions = result.service_exclusions +| host.roots.service_exclusions;
+        },
+        false -> {}
     };
     match reason != ADMISSION_NONE {
         true -> {

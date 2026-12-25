@@ -397,7 +397,7 @@ machine execute_saved_checked(
                                                         @mutable vm
                                                     );
                                                     |storage|::release_interpreter_state(move vm);
-                                                    blocks? present(event, target, options.outputs_arg_index)
+                                                    blocks? present(event, target, 0u64)
                                                 }
                                             }
                                         }
@@ -857,7 +857,7 @@ machine compile_and_run(
                                     match {
                                         slot.exists && !|executable|::check_default_application(frontend_workspace, slot) ->
                                             source_failure("unsupported program entry contract"),
-                                        _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
+                                        _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
                                     }
                                 },
                                 _ -> {
@@ -876,7 +876,7 @@ machine compile_and_run(
                                         published,
                                         target,
                                         budget,
-                                        options.outputs_arg_index,
+                                        0u64,
                                         @mutable scratch.execution,
                                         @mutable slabs.dec_scratch[..],
                                         artifact_bytes
@@ -1010,7 +1010,7 @@ machine run_cli_entry(
                                     |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                                     |run_policy|::RUN_FAILURE_EXIT
                                 },
-                                GuestRunOutcome::Ran { event } -> blocks? present(event, target, options.outputs_arg_index)
+                                GuestRunOutcome::Ran { event } -> blocks? present(event, target, 0u64)
                             }
                         }
                     }
@@ -1285,7 +1285,7 @@ machine run_build_with_library_bytes(
                         true -> |run_policy|::compile_failure_exit_status(true, false),
                         false -> {
                             |project|::report_test_notes(test_outcome, @scratch.execution.runtime.dependencies.groups, target, false, "");
-                            blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
+                            blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
                         }
                     }
                 },
@@ -1341,7 +1341,7 @@ machine run_build_with_library_bytes(
                                         published,
                                         target,
                                         budget,
-                                        options.outputs_arg_index,
+                                        0u64,
                                         @mutable scratch.execution,
                                         @mutable slabs.root.dec_scratch[..],
                                         artifact_bytes

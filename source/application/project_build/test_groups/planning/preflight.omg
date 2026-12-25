@@ -1,6 +1,7 @@
 // Validate registration inputs before starting any engine. Missing engines are
 // per-test outcomes. They never discard another registration's roster.
 use planning/engine_plan.omg;
+use planning/private_fs_host.omg;
 use planning/roster.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
@@ -137,7 +138,7 @@ machine for_group(
             Result::Ready
         },
         _ -> {
-            let input: Result = validate_input(registration, row, index, phase);
+            let input: Result = validate_input(registration, row, target, index, phase);
             let first: u64 = plan.count;
             transition {
                 !(input in Result::Ready) -> input,
@@ -199,14 +200,16 @@ machine collect(
 public machine direct_input(
     registration: @|returned|::Registration,
     row: @|policy|::AdmittedTestGroupRow,
+    target: u8,
     index: u64
 ) -> Result {
-    validate_input(registration, row, index, Phase::Direct)
+    validate_input(registration, row, target, index, Phase::Direct)
 }
 
 machine validate_input(
     registration: @|returned|::Registration,
     row: @|policy|::AdmittedTestGroupRow,
+    target: u8,
     index: u64,
     phase: Phase
 ) -> Result {
@@ -215,7 +218,7 @@ machine validate_input(
         row.closed_requirement_symbol_id != 0 || (row.adapter_symbol_id != 0 && phase in Phase::Direct) ->
             Result::Incomplete { group: index, reason: Reason::Adapter },
         row.adapter_symbol_id > 4294967295 -> Result::Invalid,
-        registration.private_filesystem -> Result::Incomplete { group: index, reason: Reason::PrivateFilesystem },
+        registration.private_filesystem && !|private_fs_host|::supported(target) -> Result::Incomplete { group: index, reason: Reason::PrivateFilesystem },
         _ -> Result::Ready
     }
 }

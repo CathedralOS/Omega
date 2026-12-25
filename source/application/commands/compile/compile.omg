@@ -3,9 +3,6 @@ use commands/compile/profiles.omg;
 use {compiler_facade_installed_entry}/selected_sources.omg;
 use commands/compile/report.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
-use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use saved_program/identities.omg as index_pages;
 use saved_program/input.omg as snapshot;
 use read_file.omg as pages;
@@ -59,306 +56,6 @@ public machine list_profiles(
         },
         true -> blocks? |parsed|::inspect(|parsed|::Query::BuildProfiles, @argument[..end])
     }
-}
-
-const DUMP_DECL_INITIAL_BYTES: u64 = 65536u64;
-const DUMP_IDS_INITIAL_COUNT: u64 = 1024u64;
-
-data DumpScratch {
-    metadata: |mi|::EntryMetadataBuffer;
-    tables: |catalog|::ModuleCatalogTables;
-}
-
-machine write_hex32_stderr(
-    digest: @[u8; 32]
-)
-    reaches |process|::StandardError {
-    let digits: @[u8] = "0123456789abcdef";
-    mutable out: [u8; 64];
-    fill_hex32(digest, digits, @mutable out[..], 0u64);
-    |err|::ErrorConsole::write(@out[..]);
-
-    machine fill_hex32(
-        source: @[u8; 32],
-        digits: @[u8],
-        destination: @mutable [u8],
-        index: u64
-    )
-        requires index <= 32u64
-        requires digits.length == 16u64
-        requires destination.length == 64u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
-            false -> {},
-            true -> {
-                let byte: u64 = source[index] as u64;
-                destination[index * 2u64] = digits[(byte >> 4u64) & 15u64];
-                destination[index * 2u64 + 1u64] = digits[byte & 15u64];
-                fill_hex32(source, digits, destination, index + 1u64)
-            }
-        }
-    }
-}
-
-machine write_entry_stderr(
-    entry: |prefix|::CallableEntry
-)
-    reaches |process|::StandardError {
-    match entry {
-        |prefix|::CallableEntry::None -> |err|::ErrorConsole::write("none"),
-        |prefix|::CallableEntry::Machine { id } -> {
-            |err|::ErrorConsole::write("machine:");
-            write_u64_stderr(id);
-        },
-        |prefix|::CallableEntry::Boundary { id } -> {
-            |err|::ErrorConsole::write("boundary:");
-            write_u64_stderr(id);
-        }
-    };
-}
-
-machine has_any_dump(
-    request: |compile|::ProjectBuildRequest
-) -> bool8 {
-    request.dump_psi || request.dump_checked || request.dump_psi_opt || request.dump_published
-}
-
-machine emit_psi_dumps_in_slot(
-    scope: @[u8],
-    artifact: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    emission: @|executable|::Workspace,
-    slot: @mutable DumpScratch
-) -> bool8
-    reaches |process|::StandardError + |vm|::OsPageMemory
-    terminates?
-    crashes? Trap {
-    transition |db|::allocate::<|prefix|::IdentitySlot>(DUMP_IDS_INITIAL_COUNT) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("omega: could not allocate --dump-* identity buffer");
-            false
-        },
-        |db|::CreateOutcome::Ok { buffer as id_raw } ->
-            match |db|::resize_zeroed::<|prefix|::IdentitySlot>(move id_raw, DUMP_IDS_INITIAL_COUNT) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<|prefix|::IdentitySlot>(move unchanged);
-                    |err|::ErrorConsole::write_line("omega: could not allocate --dump-* identity buffer");
-                    false
-                },
-                |db|::GrowOutcome::Ok { buffer as sized_ids } -> {
-                    mutable active_ids: |db|::DynamicBuffer<|prefix|::IdentitySlot> = move sized_ids;
-                    let ok: bool8 = emit_psi_dumps_with_ids(
-                        scope,
-                        artifact,
-                        request,
-                        emission,
-                        slot,
-                        |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable active_ids)
-                    );
-                    |db|::release::<|prefix|::IdentitySlot>(move active_ids);
-                    ok
-                }
-            }
-    }
-}
-
-machine emit_psi_dumps_with_ids(
-    scope: @[u8],
-    artifact: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    emission: @|executable|::Workspace,
-    slot: @mutable DumpScratch,
-    ids: @mutable [|prefix|::IdentitySlot]
-) -> bool8
-    reaches |process|::StandardError + |vm|::OsPageMemory
-    terminates?
-    crashes? Trap {
-    transition |db|::allocate::<u8>(DUMP_DECL_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("omega: could not allocate --dump-* declaration buffer");
-            false
-        },
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, DUMP_DECL_INITIAL_BYTES) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |err|::ErrorConsole::write_line("omega: could not allocate --dump-* declaration buffer");
-                    false
-                },
-                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                    mutable active: |db|::DynamicBuffer<u8> = move sized;
-                    let ok: bool8 = emit_psi_dumps_with_decls(scope, artifact, request, emission, slot, ids, |db|::as_mut_slice::<u8>(@mutable active));
-                    |db|::release::<u8>(move active);
-                    ok
-                }
-            }
-    }
-}
-
-machine emit_psi_dumps_with_decls(
-    scope: @[u8],
-    artifact: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    emission: @|executable|::Workspace,
-    slot: @mutable DumpScratch,
-    ids: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8]
-) -> bool8
-    reaches |process|::StandardError
-    terminates?
-    crashes? Trap {
-    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), ids, declarations, @mutable slot.metadata, @mutable slot.tables) {
-        |mi|::ModuleInspection::Module { summary } -> {
-            write_dump_sections(scope, @summary, request, emission);
-            true
-        },
-        _ -> {
-            |err|::ErrorConsole::write_line("omega: could not inspect published Psi artifact for --dump-*");
-            false
-        }
-    }
-}
-
-machine emit_psi_dumps_in_slots(
-    scope: @[u8],
-    artifact: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    emission: @|executable|::Workspace,
-    slots: @mutable [DumpScratch]
-) -> bool8
-    reaches |process|::StandardError + |vm|::OsPageMemory
-    terminates?
-    crashes? Trap {
-    transition slots.length > 0u64 {
-        false -> false,
-        true -> emit_psi_dumps_in_slot(scope, artifact, request, emission, @mutable slots[0])
-    }
-}
-
-machine emit_psi_dumps(
-    scope: @[u8],
-    artifact: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    emission: @|executable|::Workspace
-) -> bool8
-    reaches |process|::StandardError + |vm|::OsPageMemory
-    terminates?
-    crashes? Trap {
-    transition !has_any_dump(request) || artifact.length == 0u64 {
-        true -> true,
-        false -> {
-            transition |vm_pages|::allocate_zeroed::<DumpScratch>(1u64) {
-                |vm_pages|::ZeroedAllocation::Failed -> {
-                    |err|::ErrorConsole::write_line("omega: could not allocate --dump-* inspection buffer");
-                    false
-                },
-                |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-                    mutable storage: |vm_pages|::PageBuffer<DumpScratch> = move owned;
-                    let ok: bool8 = emit_psi_dumps_in_slots(scope, artifact, request, emission, |vm_pages|::as_mut_slice::<DumpScratch>(@mutable storage));
-                    |vm_pages|::release_plain::<DumpScratch>(move storage);
-                    ok
-                }
-            }
-        }
-    }
-}
-
-machine write_dump_sections(
-    scope: @[u8],
-    summary: @|mi|::ModuleSummary,
-    request: |compile|::ProjectBuildRequest,
-    emission: @|executable|::Workspace
-)
-    reaches |process|::StandardError {
-    match request.dump_psi {
-        true -> {
-            |err|::ErrorConsole::write("=== dump-psi (");
-            |err|::ErrorConsole::write(scope);
-            |err|::ErrorConsole::write_line(") ===");
-            |err|::ErrorConsole::write("psi fingerprint=");
-            write_hex32_stderr(@summary.identity.program_fingerprint);
-            |err|::ErrorConsole::write(" machines=");
-            write_u64_stderr(summary.counts.machine_count);
-            |err|::ErrorConsole::write(" types=");
-            write_u64_stderr(summary.counts.structural_type_count);
-            |err|::ErrorConsole::write(" domains=");
-            write_u64_stderr(summary.counts.structural_domain_count);
-            |err|::ErrorConsole::write(" services=");
-            write_u64_stderr(summary.counts.service_count);
-            |err|::ErrorConsole::write(" boundaries=");
-            write_u64_stderr(summary.counts.boundary_machine_count);
-            |err|::ErrorConsole::write(" entry=");
-            write_entry_stderr(summary.entry);
-            |err|::ErrorConsole::write_line("");
-        },
-        false -> {}
-    };
-    match request.dump_checked {
-        true -> {
-            |err|::ErrorConsole::write("=== dump-checked (");
-            |err|::ErrorConsole::write(scope);
-            |err|::ErrorConsole::write_line(") ===");
-            |err|::ErrorConsole::write("checked machines=");
-            write_u64_stderr(summary.counts.machine_count);
-            |err|::ErrorConsole::write(" evidence_seals=");
-            write_u64_stderr(summary.seal_count);
-            |err|::ErrorConsole::write(" matched_seals=");
-            write_u64_stderr(summary.matched_seal_count);
-            |err|::ErrorConsole::write(" provider_candidates=");
-            write_u64_stderr(summary.counts.provider_candidate_count);
-            |err|::ErrorConsole::write(" boundaries=");
-            write_u64_stderr(summary.counts.boundary_machine_count);
-            |err|::ErrorConsole::write(" entry=");
-            write_entry_stderr(summary.entry);
-            |err|::ErrorConsole::write_line("");
-        },
-        false -> {}
-    };
-    match request.dump_psi_opt {
-        true -> {
-            |err|::ErrorConsole::write("=== dump-psi-opt (");
-            |err|::ErrorConsole::write(scope);
-            |err|::ErrorConsole::write_line(") ===");
-            |err|::ErrorConsole::write("psi-opt opt=");
-            match emission.has_optimization_override && emission.optimization_mask == 0u128 {
-                true -> |err|::ErrorConsole::write("bypassed"),
-                false -> |err|::ErrorConsole::write("enabled")
-            };
-            |err|::ErrorConsole::write(" optimization_bytes=");
-            write_u64_stderr(summary.sections.optimization_len);
-            |err|::ErrorConsole::write(" input_semantic=");
-            write_hex32_stderr(@summary.identity.program_fingerprint);
-            |err|::ErrorConsole::write(" optimization_identity=");
-            write_hex32_stderr(@summary.optimization_identity);
-            |err|::ErrorConsole::write_line("");
-        },
-        false -> {}
-    };
-    match request.dump_published {
-        true -> {
-            |err|::ErrorConsole::write("=== dump-published (");
-            |err|::ErrorConsole::write(scope);
-            |err|::ErrorConsole::write_line(") ===");
-            |err|::ErrorConsole::write("published semantic_bytes=");
-            write_u64_stderr(summary.sections.semantic_len);
-            |err|::ErrorConsole::write(" optimization_bytes=");
-            write_u64_stderr(summary.sections.optimization_len);
-            |err|::ErrorConsole::write(" machines=");
-            write_u64_stderr(summary.counts.machine_count);
-            |err|::ErrorConsole::write(" types=");
-            write_u64_stderr(summary.counts.structural_type_count);
-            |err|::ErrorConsole::write(" domains=");
-            write_u64_stderr(summary.counts.structural_domain_count);
-            |err|::ErrorConsole::write(" services=");
-            write_u64_stderr(summary.counts.service_count);
-            |err|::ErrorConsole::write(" boundaries=");
-            write_u64_stderr(summary.counts.boundary_machine_count);
-            |err|::ErrorConsole::write(" entry=");
-            write_entry_stderr(summary.entry);
-            |err|::ErrorConsole::write_line("");
-        },
-        false -> {}
-    };
 }
 
 machine write_u64_stderr(
@@ -435,60 +132,6 @@ machine format_u64_digits(
     }
 }
 
-machine check_assumption_file(
-    arg_index: u64,
-    argument: @mutable [u8]
-) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition arg_index == 0u64 {
-        true -> true,
-        false -> {
-            transition |argv|::ProcessArgumentReader::read_argument(arg_index, argument) {
-                |argv|::ArgumentRead::Ok { length } -> {
-                    transition length > 0 && length <= argument.length {
-                        false -> {
-                            |err|::ErrorConsole::write_line("cannot inspect installation assumption record");
-                            false
-                        },
-                        true -> {
-                            let path: @[u8] = @argument[..length];
-                            transition blocks? |pages|::read(path) {
-                                |pages|::Result::Loaded { buffer, length as file_len } -> {
-                                    let within: bool8 = |compile|::assumption_file_within_limit(file_len);
-                                    |pages|::release(move buffer);
-                                    match within {
-                                        false -> {
-                                            |err|::ErrorConsole::write_line("installation assumption record exceeds 1 MiB");
-                                            false
-                                        },
-                                        true -> {
-                                            |err|::ErrorConsole::write_line("omega: installation assumption records are not yet decoded by the hosted compiler");
-                                            false
-                                        }
-                                    }
-                                },
-                                _ -> {
-                                    |err|::ErrorConsole::write("cannot read installation assumption record ");
-                                    |err|::ErrorConsole::write_line(path);
-                                    false
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    |err|::ErrorConsole::write_line("cannot inspect installation assumption record");
-                    false
-                }
-            }
-        }
-    }
-}
-
 machine apply_rollback_scope(
     request: |compile|::ProjectBuildRequest,
     parsed: |opt_req|::OptimizationRollbackBuildResult,
@@ -554,11 +197,6 @@ machine resolve_disabled_optimizations(
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError {
     transition {
-        request.no_opt -> {
-            $has_override = true;
-            $effective_mask = 0u128;
-            true
-        },
         request.disabled_opt_count == 0u64 && !request.disabled_opt_overflow -> {
             $has_override = false;
             $effective_mask = |opt_req|::OPT_ALL_MASK;
@@ -700,18 +338,6 @@ machine write_stage_timing_text(
     |err|::ErrorConsole::write_line(" ms");
 }
 
-machine write_stage_timing_tsv(
-    label: @[u8],
-    delta: u64,
-    freq: u64
-)
-    reaches |process|::StandardError {
-    |err|::ErrorConsole::write(label);
-    |err|::ErrorConsole::write("\t");
-    write_u64_stderr(ticks_to_ms(delta, freq));
-    |err|::ErrorConsole::write_line("");
-}
-
 machine emit_compile_observations(
     request: |compile|::ProjectBuildRequest,
     ok: bool8,
@@ -719,7 +345,7 @@ machine emit_compile_observations(
     timings: @|build|::StageTimings
 )
     reaches |process|::StandardError + |time_host|::TimeHost {
-    match request.timings || request.timings_tsv || request.stats {
+    match request.timings {
         true -> {
             let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
             let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
@@ -728,43 +354,19 @@ machine emit_compile_observations(
                 false -> 0u64
             };
             let elapsed_ms: u64 = ticks_to_ms(delta, freq);
-            match request.timings || request.stats {
+            match timings.enabled {
                 true -> {
-                    match timings.enabled {
-                        true -> {
-                            write_stage_timing_text("open_root_build", timings.open_root_build_ticks, freq);
-                            write_stage_timing_text("run_root_build", timings.run_root_build_ticks, freq);
-                            write_stage_timing_text("dependency_acquire", timings.dependency_acquire_ticks, freq);
-                            write_stage_timing_text("product_prepare", timings.product_prepare_ticks, freq);
-                            write_stage_timing_text("native_emit", timings.native_emit_ticks, freq);
-                        },
-                        false -> {}
-                    };
-                    |err|::ErrorConsole::write("elapsed: ");
-                    write_u64_stderr(elapsed_ms);
-                    |err|::ErrorConsole::write_line(" ms");
+                    write_stage_timing_text("open_root_build", timings.open_root_build_ticks, freq);
+                    write_stage_timing_text("run_root_build", timings.run_root_build_ticks, freq);
+                    write_stage_timing_text("dependency_acquire", timings.dependency_acquire_ticks, freq);
+                    write_stage_timing_text("product_prepare", timings.product_prepare_ticks, freq);
+                    write_stage_timing_text("native_emit", timings.native_emit_ticks, freq);
                 },
                 false -> {}
             };
-            match request.timings_tsv {
-                true -> {
-                    |err|::ErrorConsole::write_line("stage\tmilliseconds");
-                    match timings.enabled {
-                        true -> {
-                            write_stage_timing_tsv("open_root_build", timings.open_root_build_ticks, freq);
-                            write_stage_timing_tsv("run_root_build", timings.run_root_build_ticks, freq);
-                            write_stage_timing_tsv("dependency_acquire", timings.dependency_acquire_ticks, freq);
-                            write_stage_timing_tsv("product_prepare", timings.product_prepare_ticks, freq);
-                            write_stage_timing_tsv("native_emit", timings.native_emit_ticks, freq);
-                        },
-                        false -> {}
-                    };
-                    |err|::ErrorConsole::write("total\t");
-                    write_u64_stderr(elapsed_ms);
-                    |err|::ErrorConsole::write_line("");
-                },
-                false -> {}
-            };
+            |err|::ErrorConsole::write("elapsed: ");
+            write_u64_stderr(elapsed_ms);
+            |err|::ErrorConsole::write_line(" ms");
         },
         false -> {}
     };
@@ -781,7 +383,7 @@ public machine run_build(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let start_ticks: u64 = match request.timings || request.timings_tsv || request.stats {
+    let start_ticks: u64 = match request.timings {
         true -> |time_host|::TimeHost::monotonic_ticks(),
         false -> 0u64
     };
@@ -810,10 +412,7 @@ public machine run_build(
     transition unsupported {
         true -> false,
         false -> {
-            let assumptions_ok: bool8 = blocks? check_assumption_file(request.bootstrap_assumptions_arg_index, argument) && blocks? check_assumption_file(
-                request.interrupt_delivery_assumptions_arg_index,
-                argument
-            );
+            let assumptions_ok: bool8 = true;
             transition assumptions_ok {
                 false -> false,
                 true -> {
@@ -1719,7 +1318,7 @@ machine compile_batch_with_subject(
         false -> false,
         true -> {
             let workspace: @mutable |frontend|::Stage06Workspace = @mutable workspaces[0];
-            let timings_enabled: bool8 = request.timings || request.timings_tsv || request.stats;
+            let timings_enabled: bool8 = request.timings;
             project.timings = |build|::StageTimings { enabled: timings_enabled, .. };
             let open_t0: u64 = match timings_enabled {
                 true -> |time_host|::TimeHost::monotonic_ticks(),
@@ -1947,19 +1546,7 @@ machine plan_targets(
                         }
                     }
             };
-            let dumped_ok: bool8 = match ok && has_any_dump(request) && !(request.mode in |compile|::ProjectBuildModeKind::Check) {
-                true ->
-                    match request.input.saved {
-                        true -> emit_psi_dumps(name, artifact, request, emission),
-                        false ->
-                            match emission.last_written > 0u64 && emission.last_written <= artifact_buf.length {
-                                true -> emit_psi_dumps(name, @artifact_buf[..emission.last_written], request, emission),
-                                false -> true
-                            }
-                    },
-                false -> ok
-            };
-            let target_ok: bool8 = ok && dumped_ok;
+            let target_ok: bool8 = ok;
             match target_ok && !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check {
                 true -> {
                     let selected: u64 = selected_file_count(project);

@@ -1,0 +1,190 @@
+// Live Build policy enforcement in `source/application/project_build/`:
+// - `BA1-09`: Build behavior exclusions (`exclude_service`,
+//   `exclude_physical_authority`, `exclude_crash`) via
+//   `compiler_build_model/policy/behavior_exclusions.omg`.
+// - `AUD3-11`: Root critical-service audit policy (`audit_service`) via
+//   `build_package_review/policy_and_preparations.omg`.
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {build_package_review}/policy_and_preparations.omg as review_policy;
+use {compiler_build_model}/policy/behavior_exclusions.omg as exclusions;
+
+public data ExclusionEnforcement [copy] {
+    status: u8;
+    merged_count: u64;
+    exclusion_index: u64;
+    evidence_index: u64;
+    source_site_id: u32;
+}
+
+// Monotonically union `existing` and `incoming` behavior exclusions (covering
+// `EXCLUSION_CRASH_CAUSE`, `EXCLUSION_PHYSICAL_AUTHORITY_CLASS`, and
+// `EXCLUSION_SERVICE`) and evaluate them fail-closed against composed
+// executable evidence.
+public machine enforce_behavior_exclusions(
+    pool: @[u8],
+    existing: @[|exclusions|::PublishedBehaviorExclusionSpan],
+    existing_count: u64,
+    incoming: @[|exclusions|::PublishedBehaviorExclusionSpan],
+    evidence: @[|exclusions|::ExecutableBehaviorEvidence],
+    evidence_complete: bool8,
+    merged_out: @mutable [|exclusions|::PublishedBehaviorExclusionSpan]
+) -> ExclusionEnforcement
+    requires existing_count <= existing.length {
+    let merged: |exclusions|::PublishBatchResult = |exclusions|::merge_behavior_exclusions_union(pool, existing, existing_count, incoming, merged_out);
+    transition !merged.ok || merged.count > merged_out.length {
+        true ->
+            ExclusionEnforcement {
+                status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
+                merged_count: 0u64,
+                exclusion_index: 0u64,
+                evidence_index: 0u64,
+                source_site_id: 0u32
+            },
+        false -> {
+            let verdict: |exclusions|::BehaviorExclusionCheckResult = |exclusions|::evaluate_behavior_exclusions(
+                pool,
+                @merged_out[..merged.count],
+                evidence,
+                evidence_complete
+            );
+            ExclusionEnforcement {
+                status: verdict.status,
+                merged_count: merged.count,
+                exclusion_index: verdict.exclusion_index,
+                evidence_index: verdict.evidence_index,
+                source_site_id: verdict.source_site_id
+            }
+        }
+    }
+}
+
+// Convert live executed `Build::exclude_service::<Service>` spans recorded in
+// `ActivationBuffers` into `PublishedBehaviorExclusionSpan` entries backed by
+// `host.service_paths` and evaluate them against the Product's service reach
+// evidence (using the same `host.service_paths` identity pool).
+public machine enforce_executed_service_exclusions(
+    host: @|tickets|::Activation,
+    buffers: @|tickets|::ActivationBuffers,
+    evidence: @[|exclusions|::ExecutableBehaviorEvidence],
+    evidence_complete: bool8,
+    scratch: @mutable [|exclusions|::PublishedBehaviorExclusionSpan]
+) -> |exclusions|::BehaviorExclusionCheckResult {
+    let recorded: @[|paths|::PathSpan] = |tickets|::service_exclusion_paths_slice(buffers);
+    let pool_len: u64 = host.service_bytes;
+    transition {
+        !host.returned || host.active ->
+            |exclusions|::BehaviorExclusionCheckResult {
+                status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
+                exclusion_index: 0u64,
+                evidence_index: 0u64,
+                source_site_id: 0u32
+            },
+        host.service_exclusions != recorded.length || pool_len > host.service_paths.length ->
+            |exclusions|::BehaviorExclusionCheckResult {
+                status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
+                exclusion_index: 0u64,
+                evidence_index: 0u64,
+                source_site_id: 0u32
+            },
+        recorded.length > scratch.length ->
+            |exclusions|::BehaviorExclusionCheckResult {
+                status: |exclusions|::EXCLUSION_OUTCOME_CAPACITY,
+                exclusion_index: 0u64,
+                evidence_index: 0u64,
+                source_site_id: 0u32
+            },
+        _ -> {
+            let pool: @[u8] = @host.service_paths[..pool_len];
+            transition build_service_exclusions(pool, recorded, scratch, 0u64) {
+                false ->
+                    |exclusions|::BehaviorExclusionCheckResult {
+                        status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
+                        exclusion_index: 0u64,
+                        evidence_index: 0u64,
+                        source_site_id: 0u32
+                    },
+                true -> |exclusions|::evaluate_behavior_exclusions(pool, @scratch[..recorded.length], evidence, evidence_complete)
+            }
+        }
+    }
+
+    machine build_service_exclusions(
+        pool: @[u8],
+        recorded: @[|paths|::PathSpan],
+        output: @mutable [|exclusions|::PublishedBehaviorExclusionSpan],
+        index: u64
+    ) -> bool8
+        requires recorded.length <= output.length && index <= recorded.length
+        terminates by recorded.length - index {
+        transition index == recorded.length {
+            true -> true,
+            false -> {
+                let span: |paths|::PathSpan = recorded[index];
+                let authored: |exclusions|::AuthoredBehaviorExclusionSpan = |exclusions|::AuthoredBehaviorExclusionSpan {
+                    kind: |exclusions|::EXCLUSION_SERVICE,
+                    tag: 0u8,
+                    target_symbol: 0u32,
+                    selecting_machine: 0u32,
+                    service_identity_start: span.offset,
+                    service_identity_len: span.len,
+                    service_name_start: span.offset,
+                    service_name_len: span.len,
+                    source_span: |exclusions|::SourceSpanRecord { file_id: 0u32, start_byte: 0u32, end_byte: 0u32 }
+                };
+                let published: |exclusions|::PublishExclusionSpanResult = |exclusions|::publish_behavior_exclusion_span(pool, @authored);
+                match published.ok {
+                    false -> false,
+                    true -> {
+                        output[index] = published.exclusion;
+                        build_service_exclusions(pool, recorded, output, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// `AUD3-11`: Enforce root-only `Build::audit_service::<Service>` admission
+// against a completed activation and merge resolved boundary-trait service
+// identities into the critical audit set.
+public machine enforce_root_audit_services(
+    is_root_activation: bool8,
+    host: @|tickets|::Activation,
+    buffers: @|tickets|::ActivationBuffers,
+    existing_ids: @[u64],
+    existing_count: u64,
+    incoming: @[|review_policy|::CriticalAuditRegistration],
+    out_ids: @mutable [u64]
+) -> |review_policy|::AuditMergeResult
+    requires existing_count <= existing_ids.length
+    ensures result.count <= out_ids.length {
+    let recorded: @[|paths|::PathSpan] = |tickets|::service_audit_paths_slice(buffers);
+    transition {
+        !is_root_activation && (host.service_audits != 0u64 || recorded.length != 0u64 || incoming.length != 0u64) ->
+            |review_policy|::AuditMergeResult {
+                status: |review_policy|::AUDIT_MERGE_ERR_NOT_ROOT,
+                count: 0u64,
+                failing_index: 0u64
+            },
+        !host.returned || host.active || host.service_audits != recorded.length || incoming.length != recorded.length ->
+            |review_policy|::AuditMergeResult {
+                status: |review_policy|::AUDIT_MERGE_ERR_UNRESOLVED,
+                count: 0u64,
+                failing_index: 0u64
+            },
+        _ -> |review_policy|::merge_critical_audit_services(existing_ids, existing_count, incoming, out_ids)
+    }
+}
+
+public machine classify_audit_delta(
+    service_id: u64,
+    critical_ids: @[u64],
+    critical_count: u64,
+    has_baseline: bool8,
+    in_baseline: bool8,
+    baseline_widened: bool8
+) -> u8
+    requires critical_count <= critical_ids.length {
+    |review_policy|::classify_critical_service_delta(service_id, critical_ids, critical_count, has_baseline, in_baseline, baseline_widened)
+}

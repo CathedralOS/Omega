@@ -221,11 +221,24 @@ public machine test_later_unsupported_inputs_stop_both_runners_before_execution(
     check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::Adapter));
     rows[1].closed_requirement_symbol_id = 0;
     groups[1].private_filesystem = true;
-    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, available), |policy|::Reason::PrivateFilesystem));
-    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::PrivateFilesystem));
-    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare), |policy|::Reason::PrivateFilesystem));
+    // Positive twin: supported POSIX targets admit private_filesystem live.
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], |targets|::PROFILE_LINUX_X64, available) in |policy|::Result::Ready);
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], |targets|::PROFILE_LINUX_X64, psi) in |policy|::Result::Ready);
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], |targets|::PROFILE_LINUX_X64, compare) in |policy|::Result::Ready);
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], |targets|::PROFILE_MACOS_ARM64, psi) in |policy|::Result::Ready);
+    // Negative twin: unsupported targets (e.g. RISC-V / UEFI) still refuse fail-closed.
+    let riscv: u8 = |targets|::PROFILE_LINUX_RISCV64;
+    check(incomplete(
+        |policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], riscv, available),
+        |policy|::Reason::PrivateFilesystem
+    ));
+    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], riscv, psi), |policy|::Reason::PrivateFilesystem));
+    check(incomplete(
+        |policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], riscv, compare),
+        |policy|::Reason::PrivateFilesystem
+    ));
     groups[1].disabled = true;
-    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], riscv, psi) in |policy|::Result::Ready);
     groups[1].disabled = false;
     groups[1].private_filesystem = false;
     rows[1].requirement_symbol_id = 4294967296;

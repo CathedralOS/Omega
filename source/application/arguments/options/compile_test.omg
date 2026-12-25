@@ -77,31 +77,31 @@ public machine test_batch_outcome_and_product_planning()
 public machine test_compile_flag_combination_matrix()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    match |pb|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false, false, false) {
-        |pb|::CompileFlagValidation::NoOptWithDisableOptimization -> {},
+    match |pb|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false) {
+        |pb|::CompileFlagValidation::CheckWithOptimizationRollback -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, false, false, true, false, false, false, false, false, false, false, false, false) {
+    match |pb|::validate_compile_flag_combinations(false, false, true, false, false, false, false, false, false, false, false, false) {
         |pb|::CompileFlagValidation::FloorOnlyRequiresCheck -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, true, true, false, false, false, false, false, false) {
+    match |pb|::validate_compile_flag_combinations(false, false, false, false, true, true, false, false, false, false, false, false) {
         |pb|::CompileFlagValidation::CompareTestsInvalidMode -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, false, true, false, false, false, false, false, true) {
+    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, true, false, false, false, false, false, true) {
         |pb|::CompileFlagValidation::EmitPsiWithBuildDir -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, false, false, true, false, true, true, false, true) {
+    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, true, false, true, true, false, true) {
         |pb|::CompileFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
@@ -341,6 +341,22 @@ public machine test_check_after_root_discovery()
 public machine test_wired_build_flags_and_refusal_twins()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
+    // Positive twin: recognized build switches apply once and detect duplicates.
+    mutable switch_opts: |pb|::BuildOptions = |pb|::BuildOptions { .. };
+    assert_true(|pb|::apply_build_switch("--timings", @mutable switch_opts) in |pb|::BuildSwitchMatch::Applied);
+    assert_true(switch_opts.timings);
+    assert_true(|pb|::apply_build_switch("--timings", @mutable switch_opts) in |pb|::BuildSwitchMatch::Duplicate);
+    // Negative twin: stripped un-specced build flags are rejected as unrecognized.
+    assert_true(|pb|::apply_build_switch("--no-opt", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--dump-psi", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--dump-checked", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--dump-psi-opt", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--dump-published", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--stats", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--timings-tsv", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--bootstrap-assumptions", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|pb|::apply_build_switch("--interrupt-delivery-assumptions", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+
     // Exact validator lookup.
     assert_true(|pb|::validator_flag_bit("TargetOperationCorrespondence") == 1u8);
     assert_true(|pb|::validator_flag_bit("FixedFrameCorrespondence") == 2u8);
@@ -351,13 +367,6 @@ public machine test_wired_build_flags_and_refusal_twins()
     mutable options: |pb|::BuildOptions = |pb|::BuildOptions {
         root_arg_index: 2,
         timings: true,
-        timings_tsv: true,
-        stats: true,
-        no_opt: true,
-        dump_psi: true,
-        dump_checked: true,
-        dump_psi_opt: true,
-        dump_published: true,
         validator_mask: 5u8,
         every_validator: true,
         profile_arg_index: 4,
@@ -367,37 +376,27 @@ public machine test_wired_build_flags_and_refusal_twins()
         psi_work_budget: 5000u64,
         build_dir_mapping_count: 1,
         grants: |pb|::BuildGrantState { allow_network: true, allow_program_launch: true },
-        bootstrap_assumptions_arg_index: 8,
-        interrupt_delivery_assumptions_arg_index: 10,
         ..
     };
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Build { request } -> {
-            assert_true(request.timings && request.timings_tsv && request.stats && request.no_opt);
-            assert_true(request.dump_psi && request.dump_checked && request.dump_psi_opt && request.dump_published);
+            assert_true(request.timings);
             assert_true(request.validator_mask == 5u8 && request.every_validator && request.profile_arg_index == 4);
             assert_true(request.tests && !request.compare_tests);
             assert_true(request.has_psi_work_budget && request.psi_work_budget == 5000u64);
             assert_true(request.build_dir_mapping_count == 1 && request.grants.allow_network && request.grants.allow_program_launch);
-            assert_true(request.bootstrap_assumptions_arg_index == 8 && request.interrupt_delivery_assumptions_arg_index == 10);
         },
         _ -> assert_true(false)
     };
 
-    // Negative twin: --no-opt combined with --disable-optimization.
+    // Positive: --disable-optimization propagates into ProjectBuildRequest.
     options.disabled_opt_count = 1;
     options.disabled_opt_arg_indices[0] = 9u64;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::NoOptWithDisableOptimization),
-        _ -> assert_true(false)
-    };
-    options.no_opt = false;
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Build { request } ->
             assert_true(request.disabled_opt_count == 1u64 && request.disabled_opt_arg_indices[0] == 9u64 && !request.disabled_opt_overflow),
         _ -> assert_true(false)
     };
-    options.no_opt = true;
     options.disabled_opt_count = 0;
 
     // Negative twin: test selectors and work budget require --tests or --compare-tests.
@@ -414,30 +413,11 @@ public machine test_wired_build_flags_and_refusal_twins()
         _ -> assert_true(false)
     };
 
-    // Negative twin: installation assumptions refused with --check and --emit-psi.
-    mutable check_assumptions: |pb|::BuildOptions = |pb|::BuildOptions {
-        bare: true,
-        check_only: true,
-        root_arg_index: 2,
-        bootstrap_assumptions_arg_index: 4,
-        ..
-    };
-    match |pb|::finish_build_arguments(@check_assumptions) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::AssumptionsWithCheckOnly),
-        _ -> assert_true(false)
-    };
-    check_assumptions.check_only = false;
-    check_assumptions.psi.path_index = 6;
-    match |pb|::finish_build_arguments(@check_assumptions) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::PsiWithCheck),
-        _ -> assert_true(false)
-    };
-
     // Negative twin: newly wired build flags refused on saved .psi input.
     mutable saved_timings: |pb|::BuildOptions = |pb|::BuildOptions {
         bare: true,
         root_arg_index: 2,
-        timings_tsv: true,
+        timings: true,
         input: |pb|::PsiInput { saved: true, trusted: true, .. },
         ..
     };
@@ -446,27 +426,21 @@ public machine test_wired_build_flags_and_refusal_twins()
         _ -> assert_true(false)
     };
 
-    // Negative twin: --check refuses --no-opt and --disable-optimization (RollbackScope::Check parity).
-    mutable check_no_opt: |pb|::BuildOptions = |pb|::BuildOptions {
+    // Negative twin: --check refuses --disable-optimization (RollbackScope::Check parity).
+    mutable check_rollback: |pb|::BuildOptions = |pb|::BuildOptions {
         bare: true,
         check_only: true,
-        no_opt: true,
+        disabled_opt_count: 1,
         root_arg_index: 2,
         ..
     };
-    match |pb|::finish_build_arguments(@check_no_opt) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckWithOptimizationRollback),
-        _ -> assert_true(false)
-    };
-    check_no_opt.no_opt = false;
-    check_no_opt.disabled_opt_count = 1;
-    match |pb|::finish_build_arguments(@check_no_opt) {
+    match |pb|::finish_build_arguments(@check_rollback) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckWithOptimizationRollback),
         _ -> assert_true(false)
     };
     // Positive twin: removing optimization rollback allows --check.
-    check_no_opt.disabled_opt_count = 0;
-    match |pb|::finish_build_arguments(@check_no_opt) {
+    check_rollback.disabled_opt_count = 0;
+    match |pb|::finish_build_arguments(@check_rollback) {
         |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::Check),
         _ -> assert_true(false)
     };

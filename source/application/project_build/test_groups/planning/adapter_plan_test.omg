@@ -1,6 +1,7 @@
 use planning/adapter_plan.omg;
 use planning/preflight.omg;
 use planning/roster.omg;
+use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_driver_product_declarations}/product_declarations.omg as declarations;
 use {compiler_facade}/publication/test_discovery.omg as tests;
@@ -72,6 +73,9 @@ public machine test_adapter_candidates_preserve_each_satisfier()
     check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Incomplete);
     rows[1].closed_requirement_symbol_id = 0;
     groups[1].private_filesystem = true;
-    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Incomplete);
+    // Positive twin: supported POSIX target admits private_filesystem in candidate preflight.
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], |targets|::PROFILE_LINUX_X64, route) in |preflight|::Result::Ready);
+    // Negative twin: unsupported target refuses fail-closed and clears candidate roster.
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], |targets|::PROFILE_LINUX_RISCV64, route) in |preflight|::Result::Incomplete);
     check(plan.count == 0 && plan.group_count == 0);
 }
