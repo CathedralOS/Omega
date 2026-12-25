@@ -141,12 +141,11 @@ machine collect(
                 true -> |input|::cursor_code(stream, stop),
                 false -> separator
             };
+            let pending_slot: u64 = parser.expressions.lists.pending_count;
             transition {
-                !|expr_state|::push_value(
-                    @mutable parser.expressions.lists,
-                    |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable parser.expressions.pending),
-                    handle
-                ) -> Result::Incomplete,
+                !|expr_state|::ensure_pending_slot(@mutable parser.expressions, pending_slot) -> Result::Incomplete,
+                !|expr_state|::push_value(@mutable parser.expressions.lists, |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable parser.expressions.pending), handle) ->
+                    Result::Incomplete,
                 separated && (parenthesized || code != |input|::PUNCT_RIGHT_BRACE) -> {
                     transition remaining > 1 {
                         false -> Result::Incomplete,
@@ -159,10 +158,8 @@ machine collect(
                 _ -> {
                     let count: u64 = parser.expressions.lists.pending_count;
                     let used: u64 = table.expressions.handle_count as u64;
-                    transition count <= |dyn|::len::<|spans|::PageHandle>(@parser.expressions.pending)
-                            && used <= table.expressions.expression_handles.length
-                            && count <= table.expressions.expression_handles.length - used
-                            && count <= 4294967295u64 - used {
+                    transition count <= |dyn|::len::<|spans|::PageHandle>(@parser.expressions.pending) && used <= table.expressions.expression_handles.length
+                            && count <= table.expressions.expression_handles.length - used && count <= 4294967295u64 - used {
                         false -> Result::Incomplete,
                         true -> {
                             parser.expressions.lists.page_used = table.expressions.handle_count;

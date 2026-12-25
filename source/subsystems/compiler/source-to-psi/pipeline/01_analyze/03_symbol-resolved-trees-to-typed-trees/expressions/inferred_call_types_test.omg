@@ -34,63 +34,72 @@ public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
     // As in bind_native<Locator>, only the third parameter determines
     // the generic argument. Each call shares a single typed source batch.
     match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-    |symbols|::init_side_table(@mutable resolved);
-    let operation: u32 = |symbols|::intern_name(@mutable resolved.names, "bind_native");
-    let locator: u32 = |symbols|::intern_name(@mutable resolved.names, "Locator");
-    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_STATE, |symbols|::ROOT_SYMBOL, operation, true, 0, 0, 11);
-    let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, locator, false, 0, 12, 19);
-    check(owner != 0 && binder != 0);
+            |symbols|::init_side_table(@mutable resolved);
+            let operation: u32 = |symbols|::intern_name(@mutable resolved.names, "bind_native");
+            let locator: u32 = |symbols|::intern_name(@mutable resolved.names, "Locator");
+            let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_STATE, |symbols|::ROOT_SYMBOL, operation, true, 0, 0, 11);
+            let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, locator, false, 0, 12, 19);
+            check(owner != 0 && binder != 0);
 
-    match |trees|::syntax_tree_tables_create() {
-        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
-        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
-            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
-    |trees|::clear(@mutable tables);
-    tables.expressions.count = 3;
-    tables.expressions.handle_count = 3;
-    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0, |rel|::PageHandle { generation: 1, arena_index: 1 });
-    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 1, |rel|::PageHandle { generation: 1, arena_index: 2 });
-    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 2, |rel|::PageHandle { generation: 1, arena_index: 3 });
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    |types|::init_typed_side_table(@mutable typed);
-    let formal: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
-    check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
-    check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
-    check(|types|::append_type_arg(@mutable typed.pool, formal));
-    let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 3, |types|::TYPE_UNIT);
-    |types|::expr_types_set(@mutable typed, 0, |types|::TYPE_U64);
-    |types|::expr_types_set(@mutable typed, 1, |types|::TYPE_U64);
-    |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_U8);
-    let first: u32 = apply(@tables, @resolved, owner, signature, @mutable typed);
-    check(first != 0 && typed.pool.args_count == 4 && |types|::pool_args_get(@typed.pool, 3) == |types|::TYPE_U8);
-    check(apply(@tables, @resolved, owner, signature, @mutable typed) == first);
-    check(typed.pool.args_count == 4);
-    |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_BOOL);
-    let second: u32 = apply(@tables, @resolved, owner, signature, @mutable typed);
-    check(second != 0 && second != first && typed.pool.args_count == 5 && |types|::pool_args_get(@typed.pool, 4) == |types|::TYPE_BOOL);
-    |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_U8);
-    check(apply(@tables, @resolved, owner, signature, @mutable typed) == first);
-    check(typed.pool.args_count == 5 && |types|::pool_args_get(@typed.pool, 3) == |types|::TYPE_U8 && |types|::pool_args_get(@typed.pool, 4) == |types|::TYPE_BOOL && |types|::is_ok(@typed));
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    tables.expressions.count = 3;
+                    tables.expressions.handle_count = 3;
+                    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0, |rel|::PageHandle { generation: 1, arena_index: 1 });
+                    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 1, |rel|::PageHandle { generation: 1, arena_index: 2 });
+                    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 2, |rel|::PageHandle { generation: 1, arena_index: 3 });
+                    match |types|::typed_syntax_side_table_create() {
+                        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                            |types|::init_typed_side_table(@mutable typed);
+                            let formal: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+                            check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+                            check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+                            check(|types|::append_type_arg(@mutable typed.pool, formal));
+                            let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 3, |types|::TYPE_UNIT);
+                            |types|::expr_types_set(@mutable typed, 0, |types|::TYPE_U64);
+                            |types|::expr_types_set(@mutable typed, 1, |types|::TYPE_U64);
+                            |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_U8);
+                            let first: u32 = apply(@tables, @resolved, owner, signature, @mutable typed);
+                            check(first != 0 && typed.pool.args_count == 4 && |types|::pool_args_get(@typed.pool, 3) == |types|::TYPE_U8);
+                            check(apply(@tables, @resolved, owner, signature, @mutable typed) == first);
+                            check(typed.pool.args_count == 4);
+                            |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_BOOL);
+                            let second: u32 = apply(@tables, @resolved, owner, signature, @mutable typed);
+                            check(second != 0 && second != first && typed.pool.args_count == 5 && |types|::pool_args_get(@typed.pool, 4) == |types|::TYPE_BOOL);
+                            |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_U8);
+                            check(apply(@tables, @resolved, owner, signature, @mutable typed) == first);
+                            check(typed.pool.args_count == 5 && |types|::pool_args_get(@typed.pool, 3) == |types|::TYPE_U8 && |types|::pool_args_get(
+                                @typed.pool,
+                                4
+                            ) == |types|::TYPE_BOOL && |types|::is_ok(@typed));
 
-    // No room for a distinct application must still refuse, with the
-    // argument extent and previously interned arguments intact.
-    typed.pool.args_count = |types|::MAX_TYPE_ARGS as u32;
-    |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_U16);
-    check(apply(@tables, @resolved, owner, signature, @mutable typed) == 0);
-    check(typed.refusal.kind == |types|::TYPE_REFUSAL_CAPACITY && typed.pool.args_count as u64 == |types|::MAX_TYPE_ARGS);
-    check(|types|::pool_args_get(@typed.pool, 3) == |types|::TYPE_U8 && |types|::pool_args_get(@typed.pool, 4) == |types|::TYPE_BOOL);
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
-            |trees|::syntax_tree_tables_release(move tables);
-        }
-    };
+                            // No room for a distinct application must still refuse, with the
+                            // argument extent and previously interned arguments intact.
+                            typed.pool.args_count = |types|::MAX_TYPE_ARGS as u32;
+                            |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_U16);
+                            check(apply(@tables, @resolved, owner, signature, @mutable typed) == 0);
+                            check(typed.refusal.kind == |types|::TYPE_REFUSAL_CAPACITY && typed.pool.args_count as u64 == |types|::MAX_TYPE_ARGS);
+                            check(|types|::pool_args_get(@typed.pool, 3) == |types|::TYPE_U8 && |types|::pool_args_get(@typed.pool, 4) == |types|::TYPE_BOOL);
+                            |types|::typed_syntax_side_table_release(move typed);
+                        }
+                    };
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
             |symbols|::resolved_syntax_side_table_release(move resolved);
         }
     };
@@ -100,41 +109,45 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
     satisfies InferredArgumentTests::run
     crashes? Trap {
     match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-    |symbols|::init_side_table(@mutable resolved);
-    let name: u32 = |symbols|::intern_name(@mutable resolved.names, "DllImport");
-    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name, true, 0, 0, 9);
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    |types|::init_typed_side_table(@mutable typed);
-    let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
-    mutable lengths: |constructors|::Arguments;
-    lengths.owner = owner;
-    lengths.inferred = true;
-    lengths.parameters.count = 3;
-    lengths.selected[0] = |types|::intern_u64_argument(@mutable typed.pool, 24);
-    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 14);
-    lengths.selected[2] = |types|::intern_u64_argument(@mutable typed.pool, 0);
-    let first: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
-    check(first != 0 && typed.pool.args_count == 3);
-    check(|constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0) == first);
-    check(typed.pool.args_count == 3);
-    let prior: u32 = lengths.selected[1];
-    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 15);
-    let second: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
-    check(second != 0 && second != first && typed.pool.args_count == 6 && |types|::is_ok(@typed));
-    check(|types|::pool_args_get(@typed.pool, 1) == prior && |types|::pool_args_get(@typed.pool, 4) == lengths.selected[1]);
+            |symbols|::init_side_table(@mutable resolved);
+            let name: u32 = |symbols|::intern_name(@mutable resolved.names, "DllImport");
+            let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name, true, 0, 0, 9);
+            match |types|::typed_syntax_side_table_create() {
+                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                    |types|::init_typed_side_table(@mutable typed);
+                    let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
+                    mutable lengths: |constructors|::Arguments;
+                    lengths.owner = owner;
+                    lengths.inferred = true;
+                    lengths.parameters.count = 3;
+                    lengths.selected[0] = |types|::intern_u64_argument(@mutable typed.pool, 24);
+                    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 14);
+                    lengths.selected[2] = |types|::intern_u64_argument(@mutable typed.pool, 0);
+                    let first: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
+                    check(first != 0 && typed.pool.args_count == 3);
+                    check(|constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0) == first);
+                    check(typed.pool.args_count == 3);
+                    let prior: u32 = lengths.selected[1];
+                    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 15);
+                    let second: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
+                    check(second != 0 && second != first && typed.pool.args_count == 6 && |types|::is_ok(@typed));
+                    check(|types|::pool_args_get(@typed.pool, 1) == prior && |types|::pool_args_get(@typed.pool, 4) == lengths.selected[1]);
 
-    // An old, still-owned span cannot be presented as the staged suffix.
-    check(|type_declarations|::finish_instance(owner, 0, 3, @mutable typed) == 0);
-    check(typed.pool.args_count == 6 && typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
+                    // An old, still-owned span cannot be presented as the staged suffix.
+                    check(|type_declarations|::finish_instance(owner, 0, 3, @mutable typed) == 0);
+                    check(typed.pool.args_count == 6 && typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+                    |types|::typed_syntax_side_table_release(move typed);
+                }
+            };
             |symbols|::resolved_syntax_side_table_release(move resolved);
         }
     };
@@ -144,44 +157,49 @@ public machine test_constructor_arguments_fit_one_parameter_page()
     satisfies InferredArgumentTests::run
     crashes? Trap {
     match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-    |symbols|::init_side_table(@mutable resolved);
-    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    |types|::init_typed_side_table(@mutable typed);
-    let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
-    mutable inferred: |constructors|::Arguments;
-    inferred.owner = owner;
-    inferred.inferred = true;
-    inferred.parameters = |rel|::page_handle_span(0, |declarations|::TYPE_PARAMETER_CAPACITY as u32, 1);
-    check(inferred.selected.length == |declarations|::TYPE_PARAMETER_CAPACITY);
-    let length: u32 = |types|::intern_u64_argument(@mutable typed.pool, 4);
-    fill(@mutable inferred.selected[..], length, |declarations|::TYPE_PARAMETER_CAPACITY);
-    let applied: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0);
-    check(applied != |types|::TYPE_NONE && |types|::type_data_c(@typed.pool, applied) == inferred.parameters.count);
-    let used: u32 = typed.pool.args_count;
-    check(used == inferred.parameters.count && |types|::pool_args_get(@typed.pool, |declarations|::TYPE_PARAMETER_CAPACITY - 1) == length);
+            |symbols|::init_side_table(@mutable resolved);
+            let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
+            match |types|::typed_syntax_side_table_create() {
+                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                    |types|::init_typed_side_table(@mutable typed);
+                    let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
+                    mutable inferred: |constructors|::Arguments;
+                    inferred.owner = owner;
+                    inferred.inferred = true;
+                    inferred.parameters = |rel|::page_handle_span(0, |declarations|::TYPE_PARAMETER_CAPACITY as u32, 1);
+                    check(inferred.selected.length == |declarations|::TYPE_PARAMETER_CAPACITY);
+                    let length: u32 = |types|::intern_u64_argument(@mutable typed.pool, 4);
+                    fill(@mutable inferred.selected[..], length, |declarations|::TYPE_PARAMETER_CAPACITY);
+                    let applied: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0);
+                    check(applied != |types|::TYPE_NONE && |types|::type_data_c(@typed.pool, applied) == inferred.parameters.count);
+                    let used: u32 = typed.pool.args_count;
+                    check(used == inferred.parameters.count && |types|::pool_args_get(@typed.pool, |declarations|::TYPE_PARAMETER_CAPACITY - 1) == length);
 
-    // An incomplete application must give back the entire staged prefix.
-    inferred.selected[|declarations|::TYPE_PARAMETER_CAPACITY - 1] = |types|::TYPE_NONE;
-    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
-    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH && typed.pool.args_count == used);
-    typed.refusal = |types|::TypeRefusal { .. };
-    inferred.parameters.count = (|declarations|::TYPE_PARAMETER_CAPACITY + 1) as u32;
-    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
-    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == used);
+                    // An incomplete application must give back the entire staged prefix.
+                    inferred.selected[|declarations|::TYPE_PARAMETER_CAPACITY - 1] = |types|::TYPE_NONE;
+                    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
+                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH && typed.pool.args_count == used);
+                    typed.refusal = |types|::TypeRefusal { .. };
+                    inferred.parameters.count = (|declarations|::TYPE_PARAMETER_CAPACITY + 1) as u32;
+                    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
+                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == used);
 
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
+                    |types|::typed_syntax_side_table_release(move typed);
+                }
+            };
             |symbols|::resolved_syntax_side_table_release(move resolved);
         }
     };
+
     machine fill(
         selected: @mutable [u32],
         value: u32,
@@ -203,95 +221,113 @@ public machine test_const_generic_call_inference_and_array_equation_twins()
     satisfies InferredArgumentTests::run
     crashes? Trap {
     match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-    |symbols|::init_side_table(@mutable resolved);
-    let gate_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Gate");
-    let read_name: u32 = |symbols|::intern_name(@mutable resolved.names, "read_gate");
-    let sel_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Selected");
-    let gate_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, gate_name, false, 0, 0, 4);
-    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, read_name, false, 0, 5, 14);
-    let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, sel_name, false, 0, 15, 23);
-    check(gate_sym != 0 && owner != 0 && binder != 0);
+            |symbols|::init_side_table(@mutable resolved);
+            let gate_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Gate");
+            let read_name: u32 = |symbols|::intern_name(@mutable resolved.names, "read_gate");
+            let sel_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Selected");
+            let gate_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, gate_name, false, 0, 0, 4);
+            let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, read_name, false, 0, 5, 14);
+            let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, sel_name, false, 0, 15, 23);
+            check(gate_sym != 0 && owner != 0 && binder != 0);
 
-    match |trees|::syntax_tree_tables_create() {
-        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
-        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
-            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
-    |trees|::clear(@mutable tables);
-    tables.expressions.count = 1;
-    tables.expressions.handle_count = 1;
-    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0, |rel|::PageHandle { generation: 1, arena_index: 1 });
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    tables.expressions.count = 1;
+                    tables.expressions.handle_count = 1;
+                    |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0, |rel|::PageHandle { generation: 1, arena_index: 1 });
 
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    |types|::init_typed_side_table(@mutable typed);
-    let binder_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
-    let formal_arg_start: u32 = typed.pool.args_count;
-    check(|types|::append_type_arg(@mutable typed.pool, binder_ty));
-    let formal_gate: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, gate_sym, formal_arg_start, 1);
-    let formal_ref: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, formal_gate, |types|::REF_ACCESS_SHARED, 0);
-    let sig_start: u32 = typed.pool.args_count;
-    check(|types|::append_type_arg(@mutable typed.pool, formal_ref));
-    let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, sig_start, 1, |types|::TYPE_U8);
+                    match |types|::typed_syntax_side_table_create() {
+                        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                            |types|::init_typed_side_table(@mutable typed);
+                            let binder_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+                            let formal_arg_start: u32 = typed.pool.args_count;
+                            check(|types|::append_type_arg(@mutable typed.pool, binder_ty));
+                            let formal_gate: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, gate_sym, formal_arg_start, 1);
+                            let formal_ref: u32 = |types|::intern_type(
+                                @mutable typed.pool,
+                                |types|::TY_KIND_REFERENCE,
+                                formal_gate,
+                                |types|::REF_ACCESS_SHARED,
+                                0
+                            );
+                            let sig_start: u32 = typed.pool.args_count;
+                            check(|types|::append_type_arg(@mutable typed.pool, formal_ref));
+                            let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, sig_start, 1, |types|::TYPE_U8);
 
-    let zero_const: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
-    let actual_arg_start: u32 = typed.pool.args_count;
-    check(|types|::append_type_arg(@mutable typed.pool, zero_const));
-    let actual_gate: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, gate_sym, actual_arg_start, 1);
-    let actual_ref: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, actual_gate, |types|::REF_ACCESS_SHARED, 0);
-    |types|::expr_types_set(@mutable typed, 0, actual_ref);
+                            let zero_const: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
+                            let actual_arg_start: u32 = typed.pool.args_count;
+                            check(|types|::append_type_arg(@mutable typed.pool, zero_const));
+                            let actual_gate: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, gate_sym, actual_arg_start, 1);
+                            let actual_ref: u32 = |types|::intern_type(
+                                @mutable typed.pool,
+                                |types|::TY_KIND_REFERENCE,
+                                actual_gate,
+                                |types|::REF_ACCESS_SHARED,
+                                0
+                            );
+                            |types|::expr_types_set(@mutable typed, 0, actual_ref);
 
-    let params: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
-        start: |rel|::PageHandle { generation: 1, arena_index: 1 },
-        count: 1
-    };
-    let args: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
-        start: |rel|::PageHandle { generation: 1, arena_index: 1 },
-        count: 1
-    };
-    let inferred: u32 = |inference|::complete_arguments(
-        @tables,
-        @resolved,
-        owner,
-        params,
-        signature,
-        |types|::TYPE_NONE,
-        |types|::TYPE_NONE,
-        args,
-        @mutable typed
-    );
-    check(inferred != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, inferred) == |types|::TY_KIND_GENERIC_INSTANCE);
-    let inf_base: u64 = |types|::type_data_b(@typed.pool, inferred) as u64;
-    check(inf_base < typed.pool.args.length);
-    match inf_base < typed.pool.args.length {
-        true -> check(|types|::pool_args_get(@typed.pool, inf_base) == zero_const),
-        false -> check(false)
-    };
+                            let params: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+                                start: |rel|::PageHandle { generation: 1, arena_index: 1 },
+                                count: 1
+                            };
+                            let args: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+                                start: |rel|::PageHandle { generation: 1, arena_index: 1 },
+                                count: 1
+                            };
+                            let inferred: u32 = |inference|::complete_arguments(
+                                @tables,
+                                @resolved,
+                                owner,
+                                params,
+                                signature,
+                                |types|::TYPE_NONE,
+                                |types|::TYPE_NONE,
+                                args,
+                                @mutable typed
+                            );
+                            check(inferred != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, inferred) == |types|::TY_KIND_GENERIC_INSTANCE);
+                            let inf_base: u64 = |types|::type_data_b(@typed.pool, inferred) as u64;
+                            check(inf_base < typed.pool.args.length);
+                            match inf_base < typed.pool.args.length {
+                                true -> check(|types|::pool_args_get(@typed.pool, inf_base) == zero_const),
+                                false -> check(false)
+                            };
 
-    // Negative twin: mismatched argument type must fail closed (return TYPE_NONE).
-    |types|::expr_types_set(@mutable typed, 0, |types|::TYPE_U64);
-    let refused: u32 = |inference|::complete_arguments(
-        @tables,
-        @resolved,
-        owner,
-        params,
-        signature,
-        |types|::TYPE_NONE,
-        |types|::TYPE_NONE,
-        args,
-        @mutable typed
-    );
-    check(refused == |types|::TYPE_NONE);
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
-            |trees|::syntax_tree_tables_release(move tables);
-        }
-    };
+                            // Negative twin: mismatched argument type must fail closed (return TYPE_NONE).
+                            |types|::expr_types_set(@mutable typed, 0, |types|::TYPE_U64);
+                            let refused: u32 = |inference|::complete_arguments(
+                                @tables,
+                                @resolved,
+                                owner,
+                                params,
+                                signature,
+                                |types|::TYPE_NONE,
+                                |types|::TYPE_NONE,
+                                args,
+                                @mutable typed
+                            );
+                            check(refused == |types|::TYPE_NONE);
+                            |types|::typed_syntax_side_table_release(move typed);
+                        }
+                    };
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
             |symbols|::resolved_syntax_side_table_release(move resolved);
         }
     };
@@ -303,29 +339,31 @@ public machine test_binding_walks_nested_applications_in_argument_order()
     satisfies InferredArgumentTests::run
     crashes? Trap {
     match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    |types|::init_typed_side_table(@mutable typed);
-    let binder: u32 = 90;
-    let pair_owner: u32 = 91;
-    let other_owner: u32 = 92;
-    let parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
-    let formal: u32 = pair_of(pair_owner, view_of(parameter, @mutable typed), parameter, @mutable typed);
-    let bytes: u32 = view_of(|types|::TYPE_U8, @mutable typed);
-    let actual: u32 = pair_of(pair_owner, bytes, |types|::TYPE_BOOL, @mutable typed);
-    check(|inference|::binding(@typed.pool, binder, formal, actual) == |types|::TYPE_U8);
+            |types|::init_typed_side_table(@mutable typed);
+            let binder: u32 = 90;
+            let pair_owner: u32 = 91;
+            let other_owner: u32 = 92;
+            let parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+            let formal: u32 = pair_of(pair_owner, view_of(parameter, @mutable typed), parameter, @mutable typed);
+            let bytes: u32 = view_of(|types|::TYPE_U8, @mutable typed);
+            let actual: u32 = pair_of(pair_owner, bytes, |types|::TYPE_BOOL, @mutable typed);
+            check(|inference|::binding(@typed.pool, binder, formal, actual) == |types|::TYPE_U8);
 
-    // The first argument has another shape, so the second one decides.
-    let late: u32 = pair_of(pair_owner, |types|::TYPE_U64, |types|::TYPE_BOOL, @mutable typed);
-    check(|inference|::binding(@typed.pool, binder, formal, late) == |types|::TYPE_BOOL);
+            // The first argument has another shape, so the second one decides.
+            let late: u32 = pair_of(pair_owner, |types|::TYPE_U64, |types|::TYPE_BOOL, @mutable typed);
+            check(|inference|::binding(@typed.pool, binder, formal, late) == |types|::TYPE_BOOL);
 
-    // Negative twins: another owner, an unrelated binder, and a bad span.
-    let foreign: u32 = pair_of(other_owner, bytes, |types|::TYPE_BOOL, @mutable typed);
-    check(|inference|::binding(@typed.pool, binder, formal, foreign) == |results|::RESULT_ABSENT);
-    check(|inference|::binding(@typed.pool, other_owner, formal, actual) == |results|::RESULT_ABSENT);
-    let outside: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, pair_owner, typed.pool.args_count, 2);
-    check(outside != 0 && |inference|::binding(@typed.pool, binder, formal, outside) == |types|::TYPE_NONE);
+            // Negative twins: another owner, an unrelated binder, and a bad span.
+            let foreign: u32 = pair_of(other_owner, bytes, |types|::TYPE_BOOL, @mutable typed);
+            check(|inference|::binding(@typed.pool, binder, formal, foreign) == |results|::RESULT_ABSENT);
+            check(|inference|::binding(@typed.pool, other_owner, formal, actual) == |results|::RESULT_ABSENT);
+            let outside: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, pair_owner, typed.pool.args_count, 2);
+            check(outside != 0 && |inference|::binding(@typed.pool, binder, formal, outside) == |types|::TYPE_NONE);
             |types|::typed_syntax_side_table_release(move typed);
         }
     };
@@ -358,11 +396,13 @@ public machine test_wide_applications_compare_every_argument()
     satisfies InferredArgumentTests::run
     crashes? Trap {
     match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    check_width(70, @mutable typed);
-    check_width(5000, @mutable typed);
+            check_width(70, @mutable typed);
+            check_width(5000, @mutable typed);
             |types|::typed_syntax_side_table_release(move typed);
         }
     };
@@ -382,6 +422,23 @@ machine check_width(
     check(|compatibility|::compatible_application(@typed.pool, true, expected, open));
     check(!|compatibility|::compatible_application(@typed.pool, false, expected, open));
     check(!|compatibility|::compatible_application(@typed.pool, true, expected, different));
+
+    // Symbolic value-index arguments match by exact underlying scalar carrier,
+    // while distinct concrete literals and mismatched scalar types fail closed.
+    let idx_local: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INPUT_INDEX, 1u32, 0u32, |types|::TYPE_U64);
+    let idx_field: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INPUT_INDEX, 2u32, 1u32, |types|::TYPE_U64);
+    let idx_bool: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INPUT_INDEX, 3u32, 1u32, |types|::TYPE_BOOL);
+    let lit_zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0u64);
+    let lit_one: u32 = |types|::intern_u64_argument(@mutable typed.pool, 1u64);
+    let app_local: u32 = wide(owner, 1u32, idx_local, typed);
+    let app_field: u32 = wide(owner, 1u32, idx_field, typed);
+    let app_bool: u32 = wide(owner, 1u32, idx_bool, typed);
+    let app_zero: u32 = wide(owner, 1u32, lit_zero, typed);
+    let app_one: u32 = wide(owner, 1u32, lit_one, typed);
+    check(|compatibility|::compatible_application(@typed.pool, false, app_local, app_field));
+    check(|compatibility|::compatible_application(@typed.pool, false, app_local, app_zero));
+    check(!|compatibility|::compatible_application(@typed.pool, false, app_local, app_bool));
+    check(!|compatibility|::compatible_application(@typed.pool, false, app_zero, app_one));
 }
 
 // Every argument is u64 except the first, which the walk reaches last.
@@ -418,27 +475,29 @@ public machine test_payload_fields_must_have_one_declaring_case()
     satisfies InferredArgumentTests::run
     crashes? Trap {
     match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-    |symbols|::init_side_table(@mutable resolved);
-    let only: u32 = |symbols|::intern_name(@mutable resolved.names, "only");
-    let shared: u32 = |symbols|::intern_name(@mutable resolved.names, "shared");
-    let direct: u32 = |symbols|::intern_name(@mutable resolved.names, "direct");
-    let owner: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0);
-    let other: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0);
-    let left: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, owner, 0);
-    let foreign: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, other, 0);
-    let right: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, owner, 0);
-    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, left, shared);
-    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, foreign, only);
-    let selected: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, right, only);
-    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, right, shared);
-    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, owner, direct);
-    check(selected != 0 && |saved_subjects|::unique_payload_field(@resolved, owner, only) == selected);
-    check(|saved_subjects|::unique_payload_field(@resolved, owner, shared) == 0);
-    check(|saved_subjects|::unique_payload_field(@resolved, owner, direct) == 0);
-    check(|saved_subjects|::unique_payload_field(@resolved, other, shared) == 0);
+            |symbols|::init_side_table(@mutable resolved);
+            let only: u32 = |symbols|::intern_name(@mutable resolved.names, "only");
+            let shared: u32 = |symbols|::intern_name(@mutable resolved.names, "shared");
+            let direct: u32 = |symbols|::intern_name(@mutable resolved.names, "direct");
+            let owner: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0);
+            let other: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0);
+            let left: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, owner, 0);
+            let foreign: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, other, 0);
+            let right: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, owner, 0);
+            _ = declare(@mutable resolved, |symbols|::KIND_FIELD, left, shared);
+            _ = declare(@mutable resolved, |symbols|::KIND_FIELD, foreign, only);
+            let selected: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, right, only);
+            _ = declare(@mutable resolved, |symbols|::KIND_FIELD, right, shared);
+            _ = declare(@mutable resolved, |symbols|::KIND_FIELD, owner, direct);
+            check(selected != 0 && |saved_subjects|::unique_payload_field(@resolved, owner, only) == selected);
+            check(|saved_subjects|::unique_payload_field(@resolved, owner, shared) == 0);
+            check(|saved_subjects|::unique_payload_field(@resolved, owner, direct) == 0);
+            check(|saved_subjects|::unique_payload_field(@resolved, other, shared) == 0);
             |symbols|::resolved_syntax_side_table_release(move resolved);
         }
     };

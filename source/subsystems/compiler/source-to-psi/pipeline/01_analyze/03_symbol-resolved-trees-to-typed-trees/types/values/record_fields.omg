@@ -48,7 +48,10 @@ machine unspecialized_generic_data(
     receiver: u32
 ) -> bool8 {
     let data_symbol: u64 = |tside|::type_data_a(@typed.pool, receiver) as u64;
-    |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_DATA && data_symbol > 0 && data_symbol <= resolved.type_parameters.length && |rside|::type_parameters_get(resolved, data_symbol - 1).count > 0
+    |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_DATA && data_symbol > 0 && data_symbol <= resolved.type_parameters.length && |rside|::type_parameters_get(
+        resolved,
+        data_symbol - 1
+    ).count > 0
 }
 
 // A dotted static argument can name a field of a runtime value.
@@ -209,17 +212,7 @@ machine needs_constructor_inference(
     typed: @|tside|::TypedSyntaxSideTable,
     receiver: u32
 ) -> bool8 {
-    let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
-    let index: u64 = owner as u64;
-    transition (index == 0 || index > resolved.type_parameters.length || |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_DATA) {
-        true -> false,
-        false -> {
-            transition (|rside|::generic_binders_get(resolved, index - 1).plain_types) {
-                true -> false,
-                false -> true
-            }
-        }
-    }
+    unspecialized_generic_data(resolved, typed, receiver)
 }
 
 machine check_struct_literal_fields(
@@ -457,7 +450,14 @@ machine check_fields(
             // The receiver has already been instantiated. Its arguments
             // name caller binders, even when those binders are generic.
             let accepts: bool8 = match {
-                declared != expected_ty && expected_ty != actual_ty -> false,
+                declared != expected_ty && expected_ty != actual_ty ->
+                    |tside|::type_kind(@typed.pool, resolved_expected_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_kind(@typed.pool, actual_ty) == |tside|::TY_KIND_GENERIC_INSTANCE
+                        && |tside|::type_data_a(@typed.pool, resolved_expected_ty) == |tside|::type_data_a(@typed.pool, actual_ty) && |compatibility|::compatible_application(
+                        @typed.pool,
+                        false,
+                        resolved_expected_ty,
+                        actual_ty
+                    ),
                 |tside|::is_never_type(typed, actual_ty) -> true,
                 |tside|::type_kind(@typed.pool, resolved_expected_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_kind(@typed.pool, actual_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, resolved_expected_ty) == |tside|::type_data_a(@typed.pool, actual_ty) ->
                     |compatibility|::compatible_application(@typed.pool, unspecialized_generic_data(resolved, typed, receiver), resolved_expected_ty, actual_ty),

@@ -435,13 +435,7 @@ machine finish_generic(
                         true -> |spans|::PageHandleSpan { .. },
                         false ->
                             match preceding_start <= preceding_end && preceding_end <= args_view.length {
-                                true ->
-                                    |args|::publish_arguments(
-                                        @args_view[preceding_start..preceding_end],
-                                        last,
-                                        table,
-                                        name.path.start.generation
-                                    ),
+                                true -> |args|::publish_arguments(@args_view[preceding_start..preceding_end], last, table, name.path.start.generation),
                                 false -> |spans|::PageHandleSpan { .. }
                             }
                     };
@@ -710,7 +704,8 @@ machine finish_argument(
             }
         },
         code != GREATER -> expected(cursor, GREATER),
-        call.start > end || end > |args|::arguments_slice(@stack.pending_arguments).length || end > |types|::TYPE_NODE_CAPACITY -> Step::Stop { result: TypeResult::Incomplete },
+        call.start > end || end > |args|::arguments_slice(@stack.pending_arguments).length || end > |types|::TYPE_NODE_CAPACITY ->
+            Step::Stop { result: TypeResult::Incomplete },
         _ -> {
             stack.pending_arguments.argument_count = call.start;
             transition call.target {
@@ -721,12 +716,7 @@ machine finish_argument(
                     transition call.start <= end && end <= args_view.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
-                            let range: |spans|::PageHandleSpan = |args|::publish_arguments(
-                                @args_view[call.start..end],
-                                current,
-                                table,
-                                current.generation
-                            );
+                            let range: |spans|::PageHandleSpan = |args|::publish_arguments(@args_view[call.start..end], current, table, current.generation);
                             transition range.count == 0 {
                                 true -> Step::Stop { result: TypeResult::Incomplete },
                                 false -> finish_domain_arguments(stack, stream, |input|::cursor_advance(stream, cursor), call, range, table)
@@ -970,7 +960,10 @@ machine unwind(
                     transition cold_frame {
                         ColdFrame::SelectedReceiver { post_check } -> {
                             let index: u64 = current.arena_index as u64;
-                            transition cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && |types|::tref_nodes_get(@tables.type_references, index - 1) in |types|::TypeReferenceNode::Generic {
+                            transition cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && |types|::tref_nodes_get(
+                                    @tables.type_references,
+                                    index - 1
+                                ) in |types|::TypeReferenceNode::Generic {
                                 false -> Step::Stop { result: TypeResult::Incomplete },
                                 true -> {
                                     stack.pending_selection_post_check = post_check;
@@ -1009,8 +1002,10 @@ machine unwind(
                         |expr_state|::TypeFallback::Required -> true,
                         _ -> {
                             let index: u64 = current.arena_index as u64;
-                            index > 0 && index <= tables.type_references.nodes.length && applied_type(@tables.type_references, |types|::tref_nodes_get(@tables.type_references, index - 1))
-                                && |expr_primary|::accepts_type_operand(source, stream, @stack.expressions, level, cursor)
+                            index > 0 && index <= tables.type_references.nodes.length && applied_type(
+                                @tables.type_references,
+                                |types|::tref_nodes_get(@tables.type_references, index - 1)
+                            ) && |expr_primary|::accepts_type_operand(source, stream, @stack.expressions, level, cursor)
                         }
                     };
                     transition accepted {
@@ -1040,8 +1035,11 @@ machine unwind(
                         ColdFrame::AppliedRequirement { applied } -> {
                             stack.expressions.base = applied.base;
                             let index: u64 = current.arena_index as u64;
-                            transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && (|types|::tref_nodes_get(@tables.type_references, index - 1) in |types|::TypeReferenceNode::Generic
-                                    || |types|::tref_nodes_get(@tables.type_references, index - 1) in |types|::TypeReferenceNode::StaticSelection) {
+                            transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length
+                                    && (|types|::tref_nodes_get(@tables.type_references, index - 1) in |types|::TypeReferenceNode::Generic || |types|::tref_nodes_get(
+                                    @tables.type_references,
+                                    index - 1
+                                ) in |types|::TypeReferenceNode::StaticSelection) {
                                 false -> Step::Stop { result: TypeResult::Incomplete },
                                 true ->
                                     set_expr(
@@ -1106,7 +1104,15 @@ machine unwind(
                     let cold_frame: ColdFrame = cold_view[frame_slot];
                     transition cold_frame {
                         ColdFrame::Borrow { borrow } ->
-                            set_emit(stack, |types|::TypeReferenceNode::Reference { referee: current, access: borrow.access, lifetime: borrow.lifetime }, cursor),
+                            set_emit(
+                                stack,
+                                |types|::TypeReferenceNode::Reference {
+                                    referee: current,
+                                    access: borrow.access,
+                                    lifetime: borrow.lifetime
+                                },
+                                cursor
+                            ),
                         _ -> Step::Stop { result: TypeResult::Incomplete }
                     }
                 }
@@ -1243,8 +1249,7 @@ public machine stack_create(
     reaches |vm|::OsPageMemory {
     transition |expr_state|::expression_stack_create() {
         |expr_state|::ExpressionStackCreateOutcome::Failed -> StackCreateOutcome::Failed,
-        |expr_state|::ExpressionStackCreateOutcome::Ok { stack as expressions } ->
-            create_buffers(move expressions)
+        |expr_state|::ExpressionStackCreateOutcome::Ok { stack as expressions } -> create_buffers(move expressions)
     }
 
     machine create_buffers(
@@ -1271,8 +1276,7 @@ public machine stack_create(
                                 |expr_state|::expression_stack_release(move expressions);
                                 StackCreateOutcome::Failed
                             },
-                            |dyn|::CreateOutcome::Ok { buffer as probes } ->
-                                create_tail(move expressions, move frames, move frame_cold, move probes)
+                            |dyn|::CreateOutcome::Ok { buffer as probes } -> create_tail(move expressions, move frames, move frame_cold, move probes)
                         }
                     }
                 }
@@ -1328,7 +1332,11 @@ public machine stack_create(
                                         type_fallbacks: move type_fallbacks,
                                         depth: 0u64,
                                         pending_static: StaticTarget::Symbol {
-                                            head: SymbolHead { position: |generic|::SelectionPosition::Expression, site: |input|::ParserCursor { .. }, .. },
+                                            head: SymbolHead {
+                                                position: |generic|::SelectionPosition::Expression,
+                                                site: |input|::ParserCursor { .. },
+                                                ..
+                                            },
                                             operand: |generic|::TypeOperand { .. }
                                         },
                                         pending_frame: SmallFrame::CastTarget,
@@ -1336,7 +1344,10 @@ public machine stack_create(
                                         pending_frame_rest: |input|::ParserCursor { .. },
                                         pending_selection_post_check: |args|::NamedPostCheck { .. },
                                         pending_selection_position: |generic|::SelectionPosition::Expression,
-                                        pending_cast: |casts|::Action::Target { site: |casts|::Site { .. }, cursor: |input|::ParserCursor { .. } },
+                                        pending_cast: |casts|::Action::Target {
+                                            site: |casts|::Site { .. },
+                                            cursor: |input|::ParserCursor { .. }
+                                        },
                                         pending_emit: |types|::TypeReferenceNode::Unit,
                                         pending_expr_step: |expr_state|::Step::TypePrimary,
                                         expressions: move expressions
@@ -1392,11 +1403,13 @@ machine ensure_frame_slot(
         true -> false,
         false -> {
             let needed: u64 = slot + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<TypeFrame>(@mutable stack.frames, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<ColdFrame>(@mutable stack.frame_cold, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<Probe>(@mutable stack.probes, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<StaticTarget>(@mutable stack.static_targets, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<|expr_state|::TypeFallback>(@mutable stack.type_fallbacks, needed)
+            |dyn|::ensure_len_zeroed_in_place::<TypeFrame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<ColdFrame>(
+                @mutable stack.frame_cold,
+                needed
+            ) && |dyn|::ensure_len_zeroed_in_place::<Probe>(@mutable stack.probes, needed) && |dyn|::ensure_len_zeroed_in_place::<StaticTarget>(
+                @mutable stack.static_targets,
+                needed
+            ) && |dyn|::ensure_len_zeroed_in_place::<|expr_state|::TypeFallback>(@mutable stack.type_fallbacks, needed)
         }
     }
 }
@@ -1752,8 +1765,9 @@ machine try_parse_contiguous_qualified_type(
     table: @mutable |types|::TypeReferenceTable
 ) -> SimpleTypeResult {
     let start_pos: u64 = (cursor.pos as u64);
-    transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && |tokens|::stream_kind(stream, start_pos + 1u64) == |tokens|::KIND_IDENTIFIER
-            && |tokens|::stream_kind(stream, start_pos + 2u64) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_pos + 3u64) == |input|::PUNCT_COLON_COLON && |tokens|::stream_kind(stream, start_pos + 4u64) == |tokens|::KIND_IDENTIFIER {
+    transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream)
+            && |tokens|::stream_kind(stream, start_pos + 1u64) == |tokens|::KIND_IDENTIFIER && |tokens|::stream_kind(stream, start_pos + 2u64) == |input|::PUNCT_PIPE
+            && |tokens|::stream_kind(stream, start_pos + 3u64) == |input|::PUNCT_COLON_COLON && |tokens|::stream_kind(stream, start_pos + 4u64) == |tokens|::KIND_IDENTIFIER {
         false -> simple_type_miss(),
         true -> {
             mutable name_cursor: |input|::ParserCursor = cursor;
@@ -1792,13 +1806,17 @@ machine try_parse_contiguous_qualified_type(
                         },
                         count: 1u32
                     };
-                    |types|::tref_nodes_set(table, node_slot, |types|::TypeReferenceNode::Named {
-                        name: |types|::StaticName {
-                            qualifier: |ids|::ident_source_backed(generation, qual_loc),
-                            qualifier_offset: |tokens|::stream_start(stream, start_pos) as u64,
-                            path: path
+                    |types|::tref_nodes_set(
+                        table,
+                        node_slot,
+                        |types|::TypeReferenceNode::Named {
+                            name: |types|::StaticName {
+                                qualifier: |ids|::ident_source_backed(generation, qual_loc),
+                                qualifier_offset: |tokens|::stream_start(stream, start_pos) as u64,
+                                path: path
+                            }
                         }
-                    });
+                    );
                     table.count = node_slot + 1u64;
                     table.qualified_count = table.qualified_count +| 1u64;
                     simple_type_ok(|spans|::PageHandle { arena_index: (node_slot + 1u64) as u32, generation: generation }, after)
@@ -1846,13 +1864,17 @@ machine try_parse_simple_plain_type(
                                 },
                                 count: 1u32
                             };
-                            |types|::tref_nodes_set(table, node_slot, |types|::TypeReferenceNode::Named {
-                                name: |types|::StaticName {
-                                    qualifier: |ids|::ident_missing(),
-                                    qualifier_offset: 0u64,
-                                    path: path
+                            |types|::tref_nodes_set(
+                                table,
+                                node_slot,
+                                |types|::TypeReferenceNode::Named {
+                                    name: |types|::StaticName {
+                                        qualifier: |ids|::ident_missing(),
+                                        qualifier_offset: 0u64,
+                                        path: path
+                                    }
                                 }
-                            });
+                            );
                             table.count = node_slot + 1u64;
                             simple_type_ok(|spans|::PageHandle { arena_index: (node_slot + 1u64) as u32, generation: generation }, after)
                         }
@@ -1923,9 +1945,13 @@ machine try_parse_simple_named_type_general(
                                 },
                                 count: 1u32
                             };
-                            |types|::tref_nodes_set(table, node_slot, |types|::TypeReferenceNode::Named {
-                                name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path }
-                            });
+                            |types|::tref_nodes_set(
+                                table,
+                                node_slot,
+                                |types|::TypeReferenceNode::Named {
+                                    name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path }
+                                }
+                            );
                             table.count = node_slot + 1u64;
                             match qualified {
                                 true -> {
@@ -2046,13 +2072,17 @@ public machine try_parse_simple_type_compact(
                                 },
                                 count: 1u32
                             };
-                            |types|::tref_nodes_set(table, node_slot, |types|::TypeReferenceNode::Named {
-                                name: |types|::StaticName {
-                                    qualifier: |ids|::ident_missing(),
-                                    qualifier_offset: 0u64,
-                                    path: path
+                            |types|::tref_nodes_set(
+                                table,
+                                node_slot,
+                                |types|::TypeReferenceNode::Named {
+                                    name: |types|::StaticName {
+                                        qualifier: |ids|::ident_missing(),
+                                        qualifier_offset: 0u64,
+                                        path: path
+                                    }
                                 }
-                            });
+                            );
                             table.count = node_slot + 1u64;
                             simple_type_ok(|spans|::PageHandle { arena_index: (node_slot + 1u64) as u32, generation: generation }, after)
                         }
@@ -2902,7 +2932,7 @@ machine advance_type(
                     let level: u64 = stack.expressions.pending_type_depth;
                     let fallback: |expr_state|::TypeFallback = stack.expressions.pending_type_fallback;
                     let probe: Probe = begin_probe(stack, tables, cursor);
-                    transition level < 18446744073709551615u64 && level <= stack.expressions.frames.length {
+                    transition level < 18446744073709551615u64 && |expr_state|::ensure_frame_slot(@mutable stack.expressions, level) {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
@@ -2929,7 +2959,7 @@ machine advance_type(
                 },
                 |expr_state|::Step::ZeroValue { cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
-                    transition level < stack.expressions.frames.length {
+                    transition level < 18446744073709551615u64 && |expr_state|::ensure_frame_slot(@mutable stack.expressions, level) {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
@@ -2947,7 +2977,7 @@ machine advance_type(
                     let rest: |input|::ParserCursor = stack.expressions.pending_applied_rest;
                     let level: u64 = stack.expressions.pending_applied_depth;
                     let base: u64 = stack.expressions.base;
-                    transition level < 18446744073709551615u64 && level <= stack.expressions.frames.length {
+                    transition level < 18446744073709551615u64 && |expr_state|::ensure_frame_slot(@mutable stack.expressions, level) {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
@@ -2969,7 +2999,7 @@ machine advance_type(
                 },
                 |expr_state|::Step::Cast { value, cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
-                    transition level < 18446744073709551615u64 && level <= stack.expressions.frames.length {
+                    transition level < 18446744073709551615u64 && |expr_state|::ensure_frame_slot(@mutable stack.expressions, level) {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
@@ -3001,7 +3031,7 @@ machine advance_type(
                 StaticTarget::Symbol { .. } -> base
             };
             let operand: |generic|::TypeOperand = static_operand(target);
-            transition level < |dyn|::len::<|expr_state|::Frame>(@stack.expressions.frames) && ensure_frame_slot(stack, depth) {
+            transition level < 18446744073709551615u64 && |expr_state|::ensure_frame_slot(@mutable stack.expressions, level) && ensure_frame_slot(stack, depth) {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
                     stack.expressions.base = level + 1;
@@ -3258,7 +3288,8 @@ machine run(
                                             stack.depth = depth - 1;
                                             stack.expressions.base = base;
                                             match target {
-                                                StaticTarget::Call { call } -> invalid_arguments(|generic|::rejected_operand_site(stream, call.operand, call.separator)),
+                                                StaticTarget::Call { call } ->
+                                                    invalid_arguments(|generic|::rejected_operand_site(stream, call.operand, call.separator)),
                                                 StaticTarget::Symbol { head, operand } ->
                                                     match operand.as_value {
                                                         true -> invalid_selection(head.position, head.site),
