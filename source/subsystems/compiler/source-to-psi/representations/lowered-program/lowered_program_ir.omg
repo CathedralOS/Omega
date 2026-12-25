@@ -15,13 +15,12 @@ public const MAX_LOWERED_MACHINES: u64 = MACHINE_PAGE_ROWS * MAX_MACHINE_PAGES;
 // Open-addressed 2x bucket table keeps load factor <= 50% for O(1) spec lookup.
 const MACHINE_SPEC_BUCKETS: u64 = MAX_LOWERED_MACHINES * 2u64;
 const MACHINE_SPEC_MASK: u64 = MACHINE_SPEC_BUCKETS - 1u64;
-public const MAX_LOWERED_LOCALS: u64 = 262144u64;
-public const MAX_LOWERED_BLOCKS: u64 = 393216u64;
-// IDs span the whole product, including all instantiated bodies. The
-// instruction stream exhausted 1,048,576 rows before the last machine.
+public const MAX_LOWERED_LOCALS: u64 = 524288u64;
+public const MAX_LOWERED_BLOCKS: u64 = 786432u64;
+// IDs span the whole product, including all instantiated bodies.
 // Only instructions need corresponding CheckedProgramVerdict rows.
-public const MAX_LOWERED_INSTS: u64 = 1572864u64;
-public const MAX_LOWERED_ARGS: u64 = 1048576u64;
+public const MAX_LOWERED_INSTS: u64 = 3145728u64;
+public const MAX_LOWERED_ARGS: u64 = 2097152u64;
 public const MAX_LITERAL_BYTES: u64 = 4194304u64;
 
 public const MAX_CONST_STRING_LITERALS: u64 = 4096u64;
@@ -254,7 +253,7 @@ public data ParameterRelation [copy] {
 
 // The owner is the zero-based machine slot. Both subjects are
 // one-based parameter local IDs in that machine.
-public const MAX_PARAMETER_COMPARISONS: u64 = 16384u64;
+public const MAX_PARAMETER_COMPARISONS: u64 = 32768u64;
 public const MAX_ENSURES_COMPARISONS: u64 = 4096u64;
 public const MAX_ENSURES_GUARDS: u64 = 1024u64;
 
@@ -350,7 +349,7 @@ public data EntryGuard [copy] {
     predicate: ScalarGuard;
 }
 
-public const MAX_ENTRY_GUARDS: u64 = 16384u64;
+public const MAX_ENTRY_GUARDS: u64 = 32768u64;
 
 // Conditional Boolean postcondition (`ensures !result || <predicate>`):
 // proved on non-false returns and assumed at call sites where the call
@@ -672,7 +671,7 @@ public data ResultLowerBound [copy] {
     zero_or_const_min: u64;
 }
 
-public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 16384u64;
+public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 32768u64;
 public const MAX_BOUNDARY_REQUIRES: u64 = 4096u64;
 public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
 public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;

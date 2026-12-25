@@ -132,18 +132,7 @@ machine retain_split_region_no_wrap(
                                                 target.param_count,
                                                 resolved.expr_syms[b_id - 1]
                                             );
-                                            let limit: u64 = match program.embed_equation_count <= |ir|::MAX_EMBED_EQUATIONS {
-                                                true -> program.embed_equation_count,
-                                                false -> |ir|::MAX_EMBED_EQUATIONS
-                                            };
-                                            base_local != 0u32 && len_local != 0u32 && matches_split_pair(
-                                                program,
-                                                machine_id,
-                                                base_local,
-                                                len_local,
-                                                0u64,
-                                                limit
-                                            ) && emit_split_no_wrap(program, machine_id, base_local, len_local)
+                                            base_local != 0u32 && len_local != 0u32 && emit_split_no_wrap(program, machine_id, base_local, len_local)
                                         }
                                     }
                                 }
@@ -174,31 +163,6 @@ machine retain_split_region_no_wrap(
             },
             machine_id
         )
-    }
-
-    machine matches_split_pair(
-        program: @|ir|::LoweredProgram,
-        machine_id: u32,
-        base_local: u32,
-        len_local: u32,
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
-        terminates by limit - index {
-        transition index >= limit {
-            true -> false,
-            false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
-                let hit: bool8 = row.machine_id == machine_id && !row.is_ensures && row.relation == |ir|::EMBED_REL_SPLIT_ADJ && row.term_count == 4u8
-                    && ((row.terms[0].second.local == base_local && row.terms[1].second.local == len_local) || (row.terms[2].second.local == base_local
-                    && row.terms[3].second.local == len_local));
-                match hit {
-                    true -> true,
-                    false -> matches_split_pair(program, machine_id, base_local, len_local, index + 1u64, limit)
-                }
-            }
-        }
     }
 }
 

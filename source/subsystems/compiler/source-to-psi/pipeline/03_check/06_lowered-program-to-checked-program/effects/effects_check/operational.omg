@@ -448,7 +448,7 @@ public machine compute_machine_must(
     requires block_count <= in_must.length
     requires block_count <= in_worklist.length
     requires block_count <= worklist.length
-    requires block_count <= 393216u64 {
+    requires block_count <= 786432u64 {
     match entry_idx < block_count && entry_idx < reachable.length && entry_idx < in_must.length && entry_idx < in_worklist.length && worklist.length > 0u64
             && entry_idx <= 4294967295u64 {
         false -> 0u8,
