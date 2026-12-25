@@ -567,6 +567,95 @@ machine compare_invalid_mechanism_headers(
     }
 }
 
+machine bool8_flag_u8(
+    flag: bool8
+) -> u8 {
+    match flag {
+        true -> 1u8,
+        false -> 0u8
+    }
+}
+
+machine compare_mechanism_kind1(
+    left: TerminalMechanismHeader,
+    right: TerminalMechanismHeader
+) -> i8 {
+    let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
+    transition c0 != 0i8 {
+        true -> c0,
+        false -> {
+            let c1: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
+            transition c1 != 0i8 {
+                true -> c1,
+                false -> {
+                    let c2: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
+                    transition c2 != 0i8 {
+                        true -> c2,
+                        false -> {
+                            let c3: i8 = cmp_u8_local(left.sub_kind, right.sub_kind);
+                            transition c3 != 0i8 {
+                                true -> c3,
+                                false -> {
+                                    transition left.sub_kind == FOREIGN_ARG_CHECKED {
+                                        true -> digest32_cmp(@left.contract_digest, @right.contract_digest),
+                                        false -> 0i8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_mechanism_kind4_tail(
+    left: TerminalMechanismHeader,
+    right: TerminalMechanismHeader
+) -> i8 {
+    let c3: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
+    transition c3 != 0i8 {
+        true -> c3,
+        false -> {
+            let c4: i8 = cmp_u32_local(left.number_or_offset, right.number_or_offset);
+            transition c4 != 0i8 {
+                true -> c4,
+                false -> {
+                    let c5: i8 = cmp_u32_local(left.table_operand, right.table_operand);
+                    transition c5 != 0i8 {
+                        true -> c5,
+                        false -> cmp_u8_local(bool8_flag_u8(left.dispatch_only), bool8_flag_u8(right.dispatch_only))
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_mechanism_kind4(
+    left: TerminalMechanismHeader,
+    right: TerminalMechanismHeader
+) -> i8 {
+    let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
+    transition c0 != 0i8 {
+        true -> c0,
+        false -> {
+            let c1: i8 = cmp_u8_local(bool8_flag_u8(left.sub_kind == TABLE_AUTH_BUILD), bool8_flag_u8(right.sub_kind == TABLE_AUTH_BUILD));
+            transition c1 != 0i8 {
+                true -> c1,
+                false -> {
+                    let c2: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
+                    transition c2 != 0i8 {
+                        true -> c2,
+                        false -> compare_mechanism_kind4_tail(left, right)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Compares two mechanism headers + intrinsic payloads directly in canonical
 // wire-byte lexicographic order with zero scratch buffer and no length ceiling.
 public machine compare_mechanism_headers(
@@ -596,36 +685,7 @@ public machine compare_mechanism_headers(
                 false -> {
                     transition left.kind {
                         0u8 -> bytes_cmp(left_intrinsic, right_intrinsic),
-                        1u8 -> {
-                            let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
-                            transition c0 != 0i8 {
-                                true -> c0,
-                                false -> {
-                                    let c1: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
-                                    transition c1 != 0i8 {
-                                        true -> c1,
-                                        false -> {
-                                            let c2: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
-                                            transition c2 != 0i8 {
-                                                true -> c2,
-                                                false -> {
-                                                    let c3: i8 = cmp_u8_local(left.sub_kind, right.sub_kind);
-                                                    transition c3 != 0i8 {
-                                                        true -> c3,
-                                                        false -> {
-                                                            transition left.sub_kind == FOREIGN_ARG_CHECKED {
-                                                                true -> digest32_cmp(@left.contract_digest, @right.contract_digest),
-                                                                false -> 0i8
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                        1u8 -> compare_mechanism_kind1(left, right),
                         2u8 -> {
                             let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
                             transition c0 != 0i8 {
@@ -646,61 +706,7 @@ public machine compare_mechanism_headers(
                                 }
                             }
                         },
-                        4u8 -> {
-                            let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
-                            transition c0 != 0i8 {
-                                true -> c0,
-                                false -> {
-                                    let l_auth: u8 = match left.sub_kind == TABLE_AUTH_BUILD {
-                                        true -> 1u8,
-                                        false -> 0u8
-                                    };
-                                    let r_auth: u8 = match right.sub_kind == TABLE_AUTH_BUILD {
-                                        true -> 1u8,
-                                        false -> 0u8
-                                    };
-                                    let c1: i8 = cmp_u8_local(l_auth, r_auth);
-                                    transition c1 != 0i8 {
-                                        true -> c1,
-                                        false -> {
-                                            let c2: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
-                                            transition c2 != 0i8 {
-                                                true -> c2,
-                                                false -> {
-                                                    let c3: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
-                                                    transition c3 != 0i8 {
-                                                        true -> c3,
-                                                        false -> {
-                                                            let c4: i8 = cmp_u32_local(left.number_or_offset, right.number_or_offset);
-                                                            transition c4 != 0i8 {
-                                                                true -> c4,
-                                                                false -> {
-                                                                    let c5: i8 = cmp_u32_local(left.table_operand, right.table_operand);
-                                                                    transition c5 != 0i8 {
-                                                                        true -> c5,
-                                                                        false -> {
-                                                                            let l_disp: u8 = match left.dispatch_only {
-                                                                                true -> 1u8,
-                                                                                false -> 0u8
-                                                                            };
-                                                                            let r_disp: u8 = match right.dispatch_only {
-                                                                                true -> 1u8,
-                                                                                false -> 0u8
-                                                                            };
-                                                                            cmp_u8_local(l_disp, r_disp)
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                        4u8 -> compare_mechanism_kind4(left, right),
                         _ -> 0i8
                     }
                 }

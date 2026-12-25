@@ -225,6 +225,47 @@ machine seen_hash_before(
     }
 }
 
+machine validate_export_row_bounds(
+    row: WasmExportRow,
+    total_funcs: u32,
+    total_tables: u32,
+    total_memories: u32,
+    total_globals: u32
+) -> u8 {
+    match row.kind == EXPORT_FUNC {
+        true ->
+            match row.index < total_funcs {
+                true -> EXP_OK,
+                false -> EXP_OUT_OF_BOUNDS
+            },
+        false ->
+            match row.kind == EXPORT_TABLE {
+                true ->
+                    match row.index < total_tables {
+                        true -> EXP_OK,
+                        false -> EXP_OUT_OF_BOUNDS
+                    },
+                false ->
+                    match row.kind == EXPORT_MEMORY {
+                        true ->
+                            match row.index < total_memories {
+                                true -> EXP_OK,
+                                false -> EXP_OUT_OF_BOUNDS
+                            },
+                        false ->
+                            match row.kind == EXPORT_GLOBAL {
+                                true ->
+                                    match row.index < total_globals {
+                                        true -> EXP_OK,
+                                        false -> EXP_OUT_OF_BOUNDS
+                                    },
+                                false -> EXP_INVALID_KIND
+                            }
+                    }
+            }
+    }
+}
+
 machine validate_exports_loop(
     exports: @[WasmExportRow],
     total_funcs: u32,
@@ -237,52 +278,17 @@ machine validate_exports_loop(
     terminates by exports.length - entry_index {
     transition entry_index < exports.length {
         false -> EXP_OK,
-        _ -> {
+        true -> {
             let row: WasmExportRow = exports[entry_index];
             match seen_hash_before(exports, row.name_hash, entry_index, 0u64) {
                 true -> EXP_DUPLICATE_NAME,
-                false ->
-                    match row.kind == EXPORT_FUNC {
-                        true ->
-                            match row.index < total_funcs {
-                                true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
-                                false -> EXP_OUT_OF_BOUNDS
-                            },
-                        false ->
-                            match row.kind == EXPORT_TABLE {
-                                true ->
-                                    match row.index < total_tables {
-                                        true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
-                                        false -> EXP_OUT_OF_BOUNDS
-                                    },
-                                false ->
-                                    match row.kind == EXPORT_MEMORY {
-                                        true ->
-                                            match row.index < total_memories {
-                                                true ->
-                                                    validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
-                                                false -> EXP_OUT_OF_BOUNDS
-                                            },
-                                        false ->
-                                            match row.kind == EXPORT_GLOBAL {
-                                                true ->
-                                                    match row.index < total_globals {
-                                                        true ->
-                                                            validate_exports_loop(
-                                                                exports,
-                                                                total_funcs,
-                                                                total_tables,
-                                                                total_memories,
-                                                                total_globals,
-                                                                entry_index + 1u64
-                                                            ),
-                                                        false -> EXP_OUT_OF_BOUNDS
-                                                    },
-                                                false -> EXP_INVALID_KIND
-                                            }
-                                    }
-                            }
+                false -> {
+                    let row_status: u8 = validate_export_row_bounds(row, total_funcs, total_tables, total_memories, total_globals);
+                    match row_status == EXP_OK {
+                        true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
+                        false -> row_status
                     }
+                }
             }
         }
     }

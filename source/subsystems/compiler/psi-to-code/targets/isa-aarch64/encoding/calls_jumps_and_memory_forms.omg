@@ -416,6 +416,70 @@ public machine encode_indexed_memory_form(
     }
 }
 
+machine append_packed_scalar_load_step(
+    byte_idx: u32,
+    base: u8,
+    value: u8,
+    scratch: u8,
+    offset: u32,
+    position: u64,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    requires byte_idx < 7u32 && base <= 30u8 && value <= 30u8 && scratch <= 30u8 && offset <= 4095u32 && position <= out.length
+    ensures result.next_len <= out.length {
+    let destination: u8 = match byte_idx == 0u32 {
+        true -> value,
+        false -> scratch
+    };
+    let first_value: |io|::AppendBytesResult = push_w(out, position, |sfe|::word_ldst_imm(960495616u32, destination, base, offset));
+    transition first_value.ok && first_value.next_len <= out.length {
+        false -> fail_at(position),
+        true -> {
+            transition byte_idx != 0u32 {
+                false -> first_value,
+                true -> {
+                    let shift_bits: u32 = byte_idx * 8u32;
+                    let orr_word: u32 = 2852126720u32 | ((scratch as u32) << 16u32) | (shift_bits << 10u32) | ((value as u32) << 5u32) | (value as u32);
+                    let second_value: |io|::AppendBytesResult = push_w(out, first_value.next_len, orr_word);
+                    transition second_value.ok && second_value.next_len <= out.length {
+                        true -> second_value,
+                        false -> fail_at(position)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_packed_scalar_store_step(
+    width: u32,
+    byte_idx: u32,
+    base: u8,
+    scratch: u8,
+    offset: u32,
+    position: u64,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    requires width <= 7u32 && byte_idx < width && base <= 30u8 && scratch <= 30u8 && offset <= 4095u32 && position <= out.length
+    ensures result.next_len <= out.length {
+    let low_word: |io|::AppendBytesResult = push_w(out, position, |sfe|::word_ldst_imm(956301312u32, scratch, base, offset));
+    transition low_word.ok && low_word.next_len <= out.length {
+        false -> fail_at(position),
+        true -> {
+            transition byte_idx + 1u32 != width {
+                false -> low_word,
+                true -> {
+                    let high_word: |io|::AppendBytesResult = push_w(out, low_word.next_len, |sfs|::word_ubfm(true, scratch, scratch, 8u8, 63u8));
+                    transition high_word.ok && high_word.next_len <= out.length {
+                        true -> high_word,
+                        false -> fail_at(position)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine append_packed_scalar_loop(
     is_load: bool8,
     width: u32,
@@ -439,85 +503,23 @@ machine append_packed_scalar_loop(
     ensures result.next_len <= out.length
     terminates by width - byte_idx {
     transition byte_idx < width {
+        false -> |io|::AppendBytesResult { ok: true, next_len: position },
         true -> {
             transition disp <= 4095u32 - byte_idx {
+                false -> fail_at(position),
                 true -> {
                     let offset: u32 = disp + byte_idx;
-                    transition is_load {
-                        true -> {
-                            let destination: u8 = match byte_idx == 0u32 {
-                                true -> value,
-                                _ -> scratch
-                            };
-                            let first_value: |io|::AppendBytesResult = push_w(out, position, |sfe|::word_ldst_imm(960495616u32, destination, base, offset));
-                            transition first_value.ok && first_value.next_len <= out.length {
-                                true -> {
-                                    transition byte_idx != 0u32 {
-                                        true -> {
-                                            let sh: u32 = byte_idx * 8u32;
-                                            let orr: u32 = 2852126720u32 | ((scratch as u32) << 16u32) | (sh << 10u32) | ((value as u32) << 5u32) | (value as u32);
-                                            let second_value: |io|::AppendBytesResult = push_w(out, first_value.next_len, orr);
-                                            transition second_value.ok && second_value.next_len <= out.length {
-                                                true ->
-                                                    append_packed_scalar_loop(
-                                                        is_load,
-                                                        width,
-                                                        byte_idx + 1u32,
-                                                        base,
-                                                        value,
-                                                        scratch,
-                                                        disp,
-                                                        second_value.next_len,
-                                                        out
-                                                    ),
-                                                _ -> fail_at(position)
-                                            }
-                                        },
-                                        _ -> append_packed_scalar_loop(is_load, width, byte_idx + 1u32, base, value, scratch, disp, first_value.next_len, out)
-                                    }
-                                },
-                                _ -> fail_at(position)
-                            }
-                        },
-                        _ -> {
-                            let low_word: |io|::AppendBytesResult = push_w(out, position, |sfe|::word_ldst_imm(956301312u32, scratch, base, offset));
-                            transition low_word.ok && low_word.next_len <= out.length {
-                                true -> {
-                                    transition byte_idx + 1u32 != width {
-                                        true -> {
-                                            let high_word: |io|::AppendBytesResult = push_w(
-                                                out,
-                                                low_word.next_len,
-                                                |sfs|::word_ubfm(true, scratch, scratch, 8u8, 63u8)
-                                            );
-                                            transition high_word.ok && high_word.next_len <= out.length {
-                                                true ->
-                                                    append_packed_scalar_loop(
-                                                        is_load,
-                                                        width,
-                                                        byte_idx + 1u32,
-                                                        base,
-                                                        value,
-                                                        scratch,
-                                                        disp,
-                                                        high_word.next_len,
-                                                        out
-                                                    ),
-                                                _ -> fail_at(position)
-                                            }
-                                        },
-                                        _ -> append_packed_scalar_loop(is_load, width, byte_idx + 1u32, base, value, scratch, disp, low_word.next_len, out)
-                                    }
-                                },
-                                _ -> fail_at(position)
-                            }
-                        }
+                    let step: |io|::AppendBytesResult = match is_load {
+                        true -> append_packed_scalar_load_step(byte_idx, base, value, scratch, offset, position, out),
+                        false -> append_packed_scalar_store_step(width, byte_idx, base, scratch, offset, position, out)
+                    };
+                    transition step.ok && step.next_len <= out.length {
+                        false -> fail_at(position),
+                        true -> append_packed_scalar_loop(is_load, width, byte_idx + 1u32, base, value, scratch, disp, step.next_len, out)
                     }
-                },
-                _ -> fail_at(position)
+                }
             }
-        },
-        _ -> |io|::AppendBytesResult { ok: true, next_len: position }
+        }
     }
 }
 
