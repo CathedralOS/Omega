@@ -328,7 +328,7 @@ machine bind_struct_param_rows_loop(
             let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals {
                 false -> |st|::PlaceQualificationSpans { .. },
                 true -> {
-                    let tmp_q: @[|st|::PlaceQualificationSpans] = |dyn|::as_slice::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals);
+                    let tmp_q: @[|st|::PlaceQualificationSpans] = |st|::opt_as_slice::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals);
                     match index < tmp_q.length {
                         true -> tmp_q[index],
                         false -> |st|::PlaceQualificationSpans { .. }
@@ -1707,7 +1707,7 @@ machine exec_boundary_call_op(
                 false -> yield_op(RunEvent::Unavailable),
                 true -> {
                     let row: |access_calling|::BoundaryMachineRow = bm_rows[bl.index];
-                    let providers_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.provider_machines);
+                    let providers_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
                     let has_installed_provider: bool8 = vm.provider_count == bcount && bl.index < providers_ro.length && providers_ro[bl.index] != 0u64;
                     transition has_installed_provider {
                         true -> {
@@ -1732,9 +1732,9 @@ machine exec_boundary_call_op(
                         },
                         false -> {
                             let slot: |st|::IndexLookupResult = |st|::find_host_boundary_slot(vm, bid.value);
-                            let adapters_ro: @[|st|::HostAdapterSlot] = |dyn|::as_slice::<|st|::HostAdapterSlot>(@vm.host_adapters);
+                            let adapters_ro: @[|st|::HostAdapterSlot] = |st|::opt_as_slice::<|st|::HostAdapterSlot>(@vm.host_adapters);
                             let tmp_pl_ro: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-                            let tmp_id_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_ids);
+                            let tmp_id_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.tmp_ids);
                             let tmp_sc_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
                             transition {
                                 !slot.found || slot.index >= adapters_ro.length -> yield_op(RunEvent::Unavailable),
@@ -1777,20 +1777,17 @@ machine exec_boundary_call_op(
                                             transition counts.scalars >= 1u64 {
                                                 false -> yield_op(RunEvent::Malformed { code: 98u8 }),
                                                 true -> {
-                                                    transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 1u64) {
+                                                    transition |st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 1u64) && |st|::opt_set_at::<u8>(
+                                                            @mutable vm.out_buf,
+                                                            0u64,
+                                                            (arg0_scalar_lo & 255u64) as u8
+                                                        ) {
                                                         false -> yield_op(RunEvent::Malformed { code: 98u8 }),
                                                         true -> {
-                                                            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-                                                            transition out_mut.length > 0u64 {
-                                                                false -> yield_op(RunEvent::Malformed { code: 98u8 }),
-                                                                true -> {
-                                                                    out_mut[0u64] = (arg0_scalar_lo & 255u64) as u8;
-                                                                    vm.out_len = 1u64;
-                                                                    match |st|::record_stream_output(vm, 1i64, 1u64) {
-                                                                        true -> yield_op(RunEvent::WriteStdout { length: 1u64 }),
-                                                                        false -> yield_op(RunEvent::Malformed { code: 98u8 })
-                                                                    }
-                                                                }
+                                                            vm.out_len = 1u64;
+                                                            match |st|::record_stream_output(vm, 1i64, 1u64) {
+                                                                true -> yield_op(RunEvent::WriteStdout { length: 1u64 }),
+                                                                false -> yield_op(RunEvent::Malformed { code: 98u8 })
                                                             }
                                                         }
                                                     }
@@ -1817,20 +1814,17 @@ machine exec_boundary_call_op(
                                             transition counts.scalars >= 1u64 {
                                                 false -> yield_op(RunEvent::Malformed { code: 101u8 }),
                                                 true -> {
-                                                    transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 1u64) {
+                                                    transition |st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 1u64) && |st|::opt_set_at::<u8>(
+                                                            @mutable vm.out_buf,
+                                                            0u64,
+                                                            (arg0_scalar_lo & 255u64) as u8
+                                                        ) {
                                                         false -> yield_op(RunEvent::Malformed { code: 101u8 }),
                                                         true -> {
-                                                            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-                                                            transition out_mut.length > 0u64 {
-                                                                false -> yield_op(RunEvent::Malformed { code: 101u8 }),
-                                                                true -> {
-                                                                    out_mut[0u64] = (arg0_scalar_lo & 255u64) as u8;
-                                                                    vm.out_len = 1u64;
-                                                                    match |st|::record_stream_output(vm, 2i64, 1u64) {
-                                                                        true -> yield_op(RunEvent::WriteStderr { length: 1u64 }),
-                                                                        false -> yield_op(RunEvent::Malformed { code: 101u8 })
-                                                                    }
-                                                                }
+                                                            vm.out_len = 1u64;
+                                                            match |st|::record_stream_output(vm, 2i64, 1u64) {
+                                                                true -> yield_op(RunEvent::WriteStderr { length: 1u64 }),
+                                                                false -> yield_op(RunEvent::Malformed { code: 101u8 })
                                                             }
                                                         }
                                                     }
@@ -2045,6 +2039,202 @@ machine restore_cleanup_places_loop(
     }
 }
 
+machine spill_opt_scalars(
+    vm: @mutable |st|::InterpreterState,
+    sc_base: u64,
+    in_scalars: u64
+) -> bool8 {
+    transition in_scalars == 0u64 {
+        true -> true,
+        false -> {
+            let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+            transition @mutable vm.cleanup_scalars.inner {
+                |st|::OptionalBufferInner::Empty -> false,
+                |st|::OptionalBufferInner::Live { buffer } -> {
+                    let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable buffer);
+                    transition sc_base <= dst_sc.length && in_scalars <= dst_sc.length - sc_base && in_scalars <= src_sc.length {
+                        false -> false,
+                        true -> {
+                            spill_cleanup_scalars_loop(dst_sc, src_sc, sc_base, 0u64, in_scalars);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine spill_opt_places_with_q(
+    dst_pl: @mutable [|st|::PlaceBinding],
+    dst_q_opt: @mutable |st|::OptionalBuffer<|st|::PlaceQualificationSpans>,
+    src_pl: @[|st|::PlaceBinding],
+    src_q: @[|st|::PlaceQualificationSpans],
+    has_quals: bool8,
+    pl_base: u64,
+    in_structs: u64
+) -> bool8 {
+    transition pl_base <= dst_pl.length && in_structs <= dst_pl.length - pl_base && in_structs <= src_pl.length {
+        false -> false,
+        true -> {
+            transition @mutable dst_q_opt.inner {
+                |st|::OptionalBufferInner::Empty -> {
+                    mutable empty_q: [|st|::PlaceQualificationSpans; 0] = [];
+                    spill_cleanup_places_loop(dst_pl, @mutable empty_q[..], src_pl, src_q, has_quals, pl_base, 0u64, in_structs);
+                    true
+                },
+                |st|::OptionalBufferInner::Live { buffer as q_buf } -> {
+                    spill_cleanup_places_loop(
+                        dst_pl,
+                        |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable q_buf),
+                        src_pl,
+                        src_q,
+                        has_quals,
+                        pl_base,
+                        0u64,
+                        in_structs
+                    );
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine spill_opt_places(
+    vm: @mutable |st|::InterpreterState,
+    pl_base: u64,
+    in_structs: u64,
+    has_quals: bool8
+) -> bool8 {
+    transition in_structs == 0u64 {
+        true -> true,
+        false -> {
+            let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+            transition @mutable vm.cleanup_places.inner {
+                |st|::OptionalBufferInner::Empty -> false,
+                |st|::OptionalBufferInner::Live { buffer as pl_buf } -> {
+                    let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable pl_buf);
+                    transition @vm.tmp_place_quals.inner {
+                        |st|::OptionalBufferInner::Empty -> {
+                            let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
+                            spill_opt_places_with_q(dst_pl, @mutable vm.cleanup_place_quals, src_pl, @empty_sq[..], has_quals, pl_base, in_structs)
+                        },
+                        |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
+                            spill_opt_places_with_q(
+                                dst_pl,
+                                @mutable vm.cleanup_place_quals,
+                                src_pl,
+                                |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
+                                has_quals,
+                                pl_base,
+                                in_structs
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine restore_opt_places_with_q(
+    src_pl: @[|st|::PlaceBinding],
+    src_q: @[|st|::PlaceQualificationSpans],
+    dst_pl: @mutable [|st|::PlaceBinding],
+    dst_q_opt: @mutable |st|::OptionalBuffer<|st|::PlaceQualificationSpans>,
+    has_quals: bool8,
+    pl_base: u64,
+    pl_cnt: u64
+) -> bool8 {
+    transition pl_base > src_pl.length || pl_cnt > src_pl.length - pl_base || pl_cnt > dst_pl.length {
+        true -> false,
+        false -> {
+            transition @mutable dst_q_opt.inner {
+                |st|::OptionalBufferInner::Empty -> {
+                    mutable empty_q: [|st|::PlaceQualificationSpans; 0] = [];
+                    restore_cleanup_places_loop(src_pl, src_q, dst_pl, @mutable empty_q[..], has_quals, pl_base, 0u64, pl_cnt);
+                    true
+                },
+                |st|::OptionalBufferInner::Live { buffer as q_buf } -> {
+                    restore_cleanup_places_loop(
+                        src_pl,
+                        src_q,
+                        dst_pl,
+                        |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable q_buf),
+                        has_quals,
+                        pl_base,
+                        0u64,
+                        pl_cnt
+                    );
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine restore_opt_places(
+    vm: @mutable |st|::InterpreterState,
+    pl_base: u64,
+    pl_cnt: u64,
+    has_quals: bool8
+) -> bool8 {
+    transition pl_cnt == 0u64 {
+        true -> true,
+        false -> {
+            let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
+            transition @vm.cleanup_places.inner {
+                |st|::OptionalBufferInner::Empty -> false,
+                |st|::OptionalBufferInner::Live { buffer as spl_buf } -> {
+                    let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(spl_buf);
+                    transition @vm.cleanup_place_quals.inner {
+                        |st|::OptionalBufferInner::Empty -> {
+                            let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
+                            restore_opt_places_with_q(src_pl, @empty_sq[..], dst_pl, @mutable vm.tmp_place_quals, has_quals, pl_base, pl_cnt)
+                        },
+                        |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
+                            restore_opt_places_with_q(
+                                src_pl,
+                                |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
+                                dst_pl,
+                                @mutable vm.tmp_place_quals,
+                                has_quals,
+                                pl_base,
+                                pl_cnt
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine restore_opt_scalars(
+    vm: @mutable |st|::InterpreterState,
+    sc_base: u64,
+    sc_cnt: u64
+) -> bool8 {
+    transition sc_cnt == 0u64 {
+        true -> true,
+        false -> {
+            let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
+            transition @vm.cleanup_scalars.inner {
+                |st|::OptionalBufferInner::Empty -> false,
+                |st|::OptionalBufferInner::Live { buffer as sc_buf } -> {
+                    let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(sc_buf);
+                    transition sc_base > src_sc.length || sc_cnt > src_sc.length - sc_base || sc_cnt > dst_sc.length {
+                        true -> false,
+                        false -> {
+                            restore_cleanup_scalars_loop(src_sc, dst_sc, sc_base, 0u64, sc_cnt);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine begin_successor_cleanup(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
@@ -2067,25 +2257,17 @@ machine begin_successor_cleanup(
             let sc_end: u64 = sc_base + in_scalars;
             let pl_end: u64 = pl_base + in_structs;
             let has_quals: bool8 = vm.has_place_quals;
-            transition !|dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars, sc_end) || !|dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(
+            transition !|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars, sc_end) || !|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceBinding>(
                     @mutable vm.cleanup_places,
                     pl_end
-                ) || (has_quals && !|dyn|::ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.cleanup_place_quals, pl_end)) {
+                ) || (has_quals && !|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.cleanup_place_quals, pl_end)) {
                 true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                 false -> {
-                    let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars);
-                    let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
-                    let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.cleanup_places);
-                    let dst_q: @mutable [|st|::PlaceQualificationSpans] = |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable vm.cleanup_place_quals);
-                    let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-                    let src_q: @[|st|::PlaceQualificationSpans] = |dyn|::as_slice::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals);
-                    let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                    transition sc_base <= dst_sc.length && in_scalars <= dst_sc.length - sc_base && in_scalars <= src_sc.length && pl_base <= dst_pl.length
-                            && in_structs <= dst_pl.length - pl_base && in_structs <= src_pl.length && fidx < frames_mut.length {
+                    let spilled_ok: bool8 = spill_opt_scalars(vm, sc_base, in_scalars) && spill_opt_places(vm, pl_base, in_structs, has_quals);
+                    transition spilled_ok && fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
                         false -> yield_op(RunEvent::Malformed { code: 111u8 }),
                         true -> {
-                            spill_cleanup_scalars_loop(dst_sc, src_sc, sc_base, 0u64, in_scalars);
-                            spill_cleanup_places_loop(dst_pl, dst_q, src_pl, src_q, has_quals, pl_base, 0u64, in_structs);
+                            let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
                             vm.cleanup_scalar_top = sc_end;
                             vm.cleanup_place_top = pl_end;
                             frames_mut[fidx].cleanup_mode = |st|::CLEANUP_SUCCESSOR;
@@ -2318,24 +2500,20 @@ machine finish_cleanup_continuation(
                     let pl_base: u64 = frame.cleanup_place_base;
                     let pl_cnt: u64 = frame.cleanup_place_count;
                     let has_quals: bool8 = vm.has_place_quals;
-                    let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.cleanup_scalars);
-                    let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
-                    let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.cleanup_places);
-                    let src_q: @[|st|::PlaceQualificationSpans] = |dyn|::as_slice::<|st|::PlaceQualificationSpans>(@vm.cleanup_place_quals);
-                    let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                    let dst_q: @mutable [|st|::PlaceQualificationSpans] = |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals);
-                    transition stcount > |st|::catalog_structural_types(catalog_bufs).length || sc_base > src_sc.length || sc_cnt > src_sc.length - sc_base
-                            || sc_cnt > dst_sc.length || pl_base > src_pl.length || pl_cnt > src_pl.length - pl_base || pl_cnt > dst_pl.length {
+                    transition stcount > |st|::catalog_structural_types(catalog_bufs).length {
                         true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                         false -> {
-                            restore_cleanup_scalars_loop(src_sc, dst_sc, sc_base, 0u64, sc_cnt);
-                            restore_cleanup_places_loop(src_pl, src_q, dst_pl, dst_q, has_quals, pl_base, 0u64, pl_cnt);
-                            vm.cleanup_scalar_top = sc_base;
-                            vm.cleanup_place_top = pl_base;
-                            let stypes: @[|structural|::StructuralRow] = |st|::catalog_structural_types_prefix(catalog_bufs, stcount);
-                            match enter_block(semantic, stypes, vm, frame.cleanup_target_block, false, sc_cnt, pl_cnt) {
-                                true -> cont_op(),
-                                false -> yield_op(RunEvent::Malformed { code: 111u8 })
+                            transition restore_opt_scalars(vm, sc_base, sc_cnt) && restore_opt_places(vm, pl_base, pl_cnt, has_quals) {
+                                false -> yield_op(RunEvent::Malformed { code: 111u8 }),
+                                true -> {
+                                    vm.cleanup_scalar_top = sc_base;
+                                    vm.cleanup_place_top = pl_base;
+                                    let stypes: @[|structural|::StructuralRow] = |st|::catalog_structural_types_prefix(catalog_bufs, stcount);
+                                    match enter_block(semantic, stypes, vm, frame.cleanup_target_block, false, sc_cnt, pl_cnt) {
+                                        true -> cont_op(),
+                                        false -> yield_op(RunEvent::Malformed { code: 111u8 })
+                                    }
+                                }
                             }
                         }
                     }
@@ -2991,8 +3169,9 @@ machine capture_stream_loop(
     terminates? {
     mutable next: CapturedExecution = current;
     match current.event {
-        RunEvent::WriteStdout { length } ->
-            match length > |dyn|::len::<u8>(@vm.out_buf) {
+        RunEvent::WriteStdout { length } -> {
+            let out_ro: @[u8] = |st|::opt_as_slice::<u8>(@vm.out_buf);
+            match length > out_ro.length {
                 true -> {
                     next.event = RunEvent::Malformed { code: 96u8 };
                     next
@@ -3004,15 +3183,17 @@ machine capture_stream_loop(
                             next
                         },
                         false -> {
-                            copy_captured_bytes(stdout_buffer, current.stdout_length, |dyn|::as_slice::<u8>(@vm.out_buf), length, 0);
+                            copy_captured_bytes(stdout_buffer, current.stdout_length, out_ro, length, 0);
                             next.stdout_length = current.stdout_length + length;
                             next.event = step_until_event(semantic, summary, tables, catalog_bufs, vm, calls, pending);
                             capture_stream_loop(semantic, summary, tables, catalog_bufs, vm, calls, pending, stdout_buffer, stderr_buffer, next)
                         }
                     }
-            },
-        RunEvent::WriteStderr { length } ->
-            match length > |dyn|::len::<u8>(@vm.out_buf) {
+            }
+        },
+        RunEvent::WriteStderr { length } -> {
+            let out_ro: @[u8] = |st|::opt_as_slice::<u8>(@vm.out_buf);
+            match length > out_ro.length {
                 true -> {
                     next.event = RunEvent::Malformed { code: 99u8 };
                     next
@@ -3024,13 +3205,14 @@ machine capture_stream_loop(
                             next
                         },
                         false -> {
-                            copy_captured_bytes(stderr_buffer, current.stderr_length, |dyn|::as_slice::<u8>(@vm.out_buf), length, 0);
+                            copy_captured_bytes(stderr_buffer, current.stderr_length, out_ro, length, 0);
                             next.stderr_length = current.stderr_length + length;
                             next.event = step_until_event(semantic, summary, tables, catalog_bufs, vm, calls, pending);
                             capture_stream_loop(semantic, summary, tables, catalog_bufs, vm, calls, pending, stdout_buffer, stderr_buffer, next)
                         }
                     }
-            },
+            }
+        },
         _ -> next
     }
 }
@@ -3376,6 +3558,102 @@ public data RecordStart [copy] {
 
 // Reopen the source host's exact artifact. A request is an observation,
 // never a successful return, a supplied result or authority to perform I/O.
+// Verify and decode a bound artifact once so the embedding can inspect the
+// receiver schema and construct initial contents before launching without
+// re-decoding or re-hashing the artifact. Consumed on first start attempt.
+public machine prepare_bound_record(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |mi|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
+    vm: @mutable |st|::InterpreterState
+) -> RecordPreparation {
+    begin_launch(vm);
+    vm.contained = false;
+    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
+        BoundEntry::Refused { event } -> RecordPreparation::Stopped { event: event },
+        BoundEntry::Selected { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            transition start > artifact.length || length > artifact.length - start || summary.identity_count > identities.length {
+                true -> RecordPreparation::Stopped { event: RunEvent::InvalidArtifact },
+                false -> {
+                    vm.waiting.summary = summary;
+                    vm.prepared_record = |st|::PreparedRecord {
+                        machine_id: bound_entry,
+                        record_type: artifact.length,
+                        context_type: 0u64
+                    };
+                    RecordPreparation::Ready { summary: summary }
+                }
+            }
+        }
+    }
+}
+
+// Launch a record activation previously verified by `prepare_bound_record`.
+// Consumes the preparation immediately so stale or duplicate starts refuse
+// fail-closed, and writes the verified request binding into `out_binding`
+// when pausing on a selected request so callers do not re-hash the artifact.
+public machine start_prepared_record_with_requests(
+    artifact: @[u8],
+    bound_entry: u64,
+    receiver_type_id: u64,
+    fields: RecordInputs,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    calls: @[|requests|::Site],
+    work_budget: u64,
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
+    vm: @mutable |st|::InterpreterState,
+    out_binding: @mutable [u8; 32]
+) -> RecordStart
+    terminates? {
+    let prepared: |st|::PreparedRecord = vm.prepared_record;
+    vm.prepared_record.machine_id = 0u64;
+    mutable zero_binding: [u8; 32];
+    $out_binding = zero_binding;
+    let summary: |mi|::ModuleSummary = vm.waiting.summary;
+    let start: u64 = summary.sections.semantic_start;
+    let length: u64 = summary.sections.semantic_len;
+    transition {
+        prepared.machine_id == 0u64 || prepared.machine_id != bound_entry || prepared.record_type != artifact.length || receiver_type_id == 0u64 || vm.frame_depth != 0u64 ->
+            finished(RunEvent::NoTargetEntry, 0u64),
+        start > artifact.length || length > artifact.length - start -> finished(RunEvent::InvalidArtifact, 0u64),
+        summary.counts.boundary_machine_count != 0u64 && calls.length == 0u64 -> finished(RunEvent::NoTargetEntry, 0u64),
+        calls.length != 0u64 && summary.counts.boundary_machine_count == 0u64 -> finished(RunEvent::NoTargetEntry, 0u64),
+        _ -> {
+            mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
+            let event: RunEvent = first_event(execute_selected(
+                @artifact[start..start + length],
+                @summary,
+                tables,
+                catalog_bufs,
+                "",
+                work_budget,
+                @mutable input,
+                spans,
+                bytes,
+                calls,
+                vm
+            ));
+            let result: RecordStart = finish_record(artifact, calls, input.root_id, input.pending, event, vm);
+            match result {
+                RecordStart::Requested { .. } -> {
+                    $out_binding = vm.waiting.binding;
+                },
+                RecordStart::Finished { .. } -> {}
+            };
+            result
+        }
+    }
+}
+
 public machine start_record_with_requests(
     artifact: @[u8],
     fingerprint: [u8; 32],
@@ -3791,6 +4069,40 @@ machine same_fingerprint(
     }
 }
 
+machine install_provider_machines_into_opt(
+    semantic: @[u8],
+    target: @[u8],
+    selected: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
+    slot: @mutable |st|::OptionalBuffer<u64>
+) -> bool8 {
+    transition @mutable slot.inner {
+        |st|::OptionalBufferInner::Empty -> {
+            mutable empty_u64: [u64; 0] = [];
+            |providers|::install(
+                semantic,
+                target,
+                @selected.counts,
+                tables,
+                |st|::catalog_boundary_machines(catalog_bufs),
+                |st|::catalog_machines(catalog_bufs),
+                @mutable empty_u64[..]
+            )
+        },
+        |st|::OptionalBufferInner::Live { buffer } ->
+            |providers|::install(
+                semantic,
+                target,
+                @selected.counts,
+                tables,
+                |st|::catalog_boundary_machines(catalog_bufs),
+                |st|::catalog_machines(catalog_bufs),
+                |dyn|::as_mut_slice::<u64>(@mutable buffer)
+            )
+    }
+}
+
 machine execute_selected(
     semantic: @[u8],
     selected: @|mi|::ModuleSummary,
@@ -3821,7 +4133,7 @@ machine execute_selected(
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_status == INIT_ERR_UNAVAILABLE -> RunEvent::Unavailable,
         init_status != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        dispatch in |report|::ExecutionCalls::NeedsProviders && (!|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !|providers|::install(semantic, target, @selected.counts, tables, |st|::catalog_boundary_machines(catalog_bufs), |st|::catalog_machines(catalog_bufs), |dyn|::as_mut_slice::<u64>(@mutable vm.provider_machines))) ->
+        dispatch in |report|::ExecutionCalls::NeedsProviders && (!|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !install_provider_machines_into_opt(semantic, target, selected, tables, catalog_bufs, @mutable vm.provider_machines)) ->
             RunEvent::SynchronizationRefused,
         _ -> {
             match dispatch {

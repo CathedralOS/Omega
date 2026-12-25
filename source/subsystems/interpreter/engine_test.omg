@@ -63,7 +63,7 @@ public machine with_engine_bufs<const Test: EngineTestFn>()
             crash Trap;
         },
         |st|::CreateStateOutcome::Ok { vm } ->
-            match |st|::create_catalog_buffers() {
+            match |st|::create_catalog_buffers_with_capacity(64u64, 64u64, 64u64) {
                 |st|::CatalogBuffersOutcome::Failed -> {
                     |st|::release_interpreter_state(move vm);
                     crash Trap;
@@ -190,7 +190,7 @@ public machine vm_out_byte(
     index: u64
 ) -> u8
     crashes? Trap {
-    let slice: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
+    let slice: @[u8] = |st|::opt_as_slice::<u8>(@vm.out_buf);
     transition index < slice.length {
         true -> slice[index],
         false -> {
@@ -293,11 +293,13 @@ public machine set_vm_field_width(
             crash Trap;
         },
         false -> {
-            require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_widths, index + 1u64));
-            let slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_widths);
-            transition index < slice.length {
+            require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::FieldMeta>(@mutable vm.field_meta, index + 1u64));
+            let slice_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+            transition index < slice_ro.length {
                 true -> {
-                    slice[index] = value;
+                    mutable entry: |st|::FieldMeta = slice_ro[index];
+                    entry.width = value;
+                    require_ok(|st|::opt_set_at::<|st|::FieldMeta>(@mutable vm.field_meta, index, entry));
                 },
                 false -> {
                     crash Trap;
@@ -319,11 +321,13 @@ public machine set_vm_field_zero(
             crash Trap;
         },
         false -> {
-            require_ok(|dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.field_zeros, index + 1u64));
-            let slice: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.field_zeros);
-            transition index < slice.length {
+            require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::FieldMeta>(@mutable vm.field_meta, index + 1u64));
+            let slice_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+            transition index < slice_ro.length {
                 true -> {
-                    slice[index] = value;
+                    mutable entry: |st|::FieldMeta = slice_ro[index];
+                    entry.zero = value;
+                    require_ok(|st|::opt_set_at::<|st|::FieldMeta>(@mutable vm.field_meta, index, entry));
                 },
                 false -> {
                     crash Trap;
@@ -1069,6 +1073,7 @@ public machine test_launch_indexes_every_published_structural_type(
     input.blocks.count = 1;
     require_ok(|publish|::push_name_bytes(@mutable input, "root::main") == 0);
     let field: u64 = |publish|::push_name_bytes(@mutable input, "x");
+    require_ok(|st|::ensure_catalog_structural_capacity(@mutable bufs.catalog_bufs, |catalog|::MAX_STRUCTURAL_TYPES));
     records(@mutable input, field, 0);
     launch(bufs, @mutable input, @mutable scratch, 257);
     launch(bufs, @mutable input, @mutable scratch, |catalog|::MAX_STRUCTURAL_TYPES);
@@ -1185,7 +1190,8 @@ public machine test_launch_indexes_every_published_structural_type(
         );
         require_ok(captured.event in |eng|::RunEvent::CompleteUnit);
         require_ok(captured.stdout_length == 0 && captured.stderr_length == 0 && !captured.stdout_overflow && !captured.stderr_overflow);
-        require_ok(test_structural_types(@bufs.catalog_bufs)[count - 1].header.type_id == count);
+        let st_check: @[|st|::CatalogStructuralRow] = |st|::catalog_structural_types(@bufs.catalog_bufs);
+        require_ok(count - 1 < st_check.length && st_check[count - 1].header.type_id == count);
         require_ok(bufs.vm.field_map_count == count && vm_zero_shape(@bufs.vm, count - 1).fields_end == count);
     }
 }
@@ -4502,16 +4508,14 @@ public machine test_owned_argument_keeps_all_schema_cases(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            !|dyn|::ensure_len_zeroed_in_place::<|st|::CaseCell>(@mutable vm.cases, remaining) || !|dyn|::ensure_len_zeroed_in_place::<|st|::LeafCell>(@mutable vm.cells, remaining) ->
+            !|st|::opt_ensure_len_zeroed_in_place::<|st|::CaseCell>(@mutable vm.cases, remaining) || !|dyn|::ensure_len_zeroed_in_place::<|st|::LeafCell>(@mutable vm.cells, remaining) ->
                 false,
             _ -> {
                 let index: u64 = remaining - 1;
                 let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, index);
-                let case_slice: @mutable [|st|::CaseCell] = |dyn|::as_mut_slice::<|st|::CaseCell>(@mutable vm.cases);
-                transition index < case_slice.length {
+                transition |st|::opt_set_at::<|st|::CaseCell>(@mutable vm.cases, index, |st|::CaseCell { root_id: root, path: path, case_id: remaining }) {
                     false -> false,
                     true -> {
-                        case_slice[index] = |st|::CaseCell { root_id: root, path: path, case_id: remaining };
                         let cell_slice: @mutable [|st|::LeafCell] = |dyn|::as_mut_slice::<|st|::LeafCell>(@mutable vm.cells);
                         transition index < cell_slice.length {
                             false -> false,
@@ -6531,9 +6535,9 @@ public machine test_structural_types(
 ) -> @[|st|::CatalogStructuralRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+    ensures result.length >= 64u64 {
     let rows: @[|st|::CatalogStructuralRow] = |st|::catalog_structural_types(buffers);
-    transition rows.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6546,9 +6550,9 @@ public machine test_structural_types_mut(
 ) -> @mutable [|st|::CatalogStructuralRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+    ensures result.length >= 64u64 {
     let rows: @mutable [|st|::CatalogStructuralRow] = |st|::catalog_structural_types_mut(buffers);
-    transition rows.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6561,9 +6565,9 @@ public machine test_boundary_machines(
 ) -> @[|st|::CatalogBoundaryRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @[|st|::CatalogBoundaryRow] = |st|::catalog_boundary_machines(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6576,9 +6580,9 @@ public machine test_boundary_machines_mut(
 ) -> @mutable [|st|::CatalogBoundaryRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @mutable [|st|::CatalogBoundaryRow] = |st|::catalog_boundary_machines_mut(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6591,9 +6595,9 @@ public machine test_callable_contracts(
 ) -> @[|st|::CatalogContractRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @[|st|::CatalogContractRow] = |st|::catalog_callable_contracts(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6606,9 +6610,9 @@ public machine test_callable_contracts_mut(
 ) -> @mutable [|st|::CatalogContractRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @mutable [|st|::CatalogContractRow] = |st|::catalog_callable_contracts_mut(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6621,9 +6625,9 @@ public machine test_callable_descriptors(
 ) -> @[|st|::CatalogDescriptorRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @[|st|::CatalogDescriptorRow] = |st|::catalog_callable_descriptors(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6636,9 +6640,9 @@ public machine test_callable_descriptors_mut(
 ) -> @mutable [|st|::CatalogDescriptorRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @mutable [|st|::CatalogDescriptorRow] = |st|::catalog_callable_descriptors_mut(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6651,9 +6655,9 @@ public machine test_machines(
 ) -> @[|st|::CatalogMachineRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @[|st|::CatalogMachineRow] = |st|::catalog_machines(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;
@@ -6666,9 +6670,9 @@ public machine test_machines_mut(
 ) -> @mutable [|st|::CatalogMachineRow]
     reaches none
     crashes? Trap
-    ensures result.length >= |catalog|::MAX_MACHINES {
+    ensures result.length >= 64u64 {
     let rows: @mutable [|st|::CatalogMachineRow] = |st|::catalog_machines_mut(buffers);
-    transition rows.length >= |catalog|::MAX_MACHINES {
+    transition rows.length >= 64u64 {
         true -> rows,
         false -> {
             crash Trap;

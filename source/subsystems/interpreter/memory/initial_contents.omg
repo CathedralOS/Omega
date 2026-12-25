@@ -136,13 +136,13 @@ public machine stage_byte_sequence_field(
     let index: u64 = |st|::staged_field_index(vm, zeroed, position, |st|::empty_path(), field_id);
     let tmp_places: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
     let identities: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
-    let targets: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
+    let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     transition {
-        index >= vm.field_map_count || index >= identities.length || index >= targets.length || position >= tmp_places.length -> false,
+        index >= vm.field_map_count || index >= identities.length || index >= meta.length || position >= tmp_places.length -> false,
         _ -> {
             let root: u64 = tmp_places[position].root_id;
             let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, identities[index] as u64);
-            let element: u64 = shared_element(rows, targets[index]);
+            let element: u64 = shared_element(rows, meta[index].target_type);
             transition {
                 root == 0 || |st|::byte_field_get(vm, root, field).found || !readable_bytes(semantic, rows, element) -> false,
                 _ -> stage_byte_sequence(vm, element, root, field, spans, backing)
