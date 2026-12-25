@@ -493,6 +493,22 @@ machine lower_one_scalar_op(
             );
             ScalarOpEmitOutcome { ok: step.ok, next_dest: step.next_dest }
         },
+        op_kind == |structural|::OP_BYTE_SEQUENCE_EQUAL && mapped_result_type == |abstract_ir|::SCALAR_TYPE_BOOL -> {
+            let step: |record_fields|::FieldStep = |record_fields|::byte_sequence_equal(
+                locals,
+                @zext[..],
+                @fields_buf[..],
+                @homes_buf[..],
+                @arrays_buf[..],
+                op,
+                |scalar_body|::get_runtime_index(runtime_indices, op.runtime_index_slot),
+                dest_cursor,
+                out_input,
+                ad_args,
+                ad_ops
+            );
+            ScalarOpEmitOutcome { ok: step.ok, next_dest: step.next_dest }
+        },
         |scalar_body|::local_record_operation(op_kind) -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower(
                 records,

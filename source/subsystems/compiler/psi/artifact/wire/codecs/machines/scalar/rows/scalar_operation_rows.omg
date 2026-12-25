@@ -343,12 +343,19 @@ public machine read_operands(
                 op.left,
                 false
             )),
-        |local_records|::has_open_views(locals) && locals.open_reference == 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) ->
-            match op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE {
-                true -> |element_views|::read_byte_predicate(bytes, pos, op, locals, runtime_indices),
-                false -> |element_views|::read_collection(bytes, pos, op, locals, runtime_indices)
+        |local_records|::has_open_views(locals) && locals.open_reference == 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || op.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) ->
+            match {
+                op.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL -> |element_views|::read_byte_equal(bytes, pos, op, locals, runtime_indices),
+                op.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL -> |element_views|::read_byte_equal(bytes, pos, op, locals, runtime_indices),
+                op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE -> |element_views|::read_byte_predicate(bytes, pos, op, locals, runtime_indices),
+                _ -> |element_views|::read_collection(bytes, pos, op, locals, runtime_indices)
             } && (op.left == 0 || (|local_records|::is_open_view(locals, op.left) && !|local_records|::has_child_view(locals, op.left, true))
-                || !|local_records|::open_view_aliases(locals, op.left, true)),
+                || !|local_records|::open_view_aliases(locals, op.left, true)) && (op.kind != |structural|::OP_BYTE_SEQUENCE_EQUAL || op.right == 0
+                || (|local_records|::is_open_view(locals, op.right) && !|local_records|::has_child_view(locals, op.right, true)) || !|local_records|::open_view_aliases(
+                locals,
+                op.right,
+                true
+            )),
         (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(op.kind) && !|call_operands|::returns_record(op.kind) && !(locals.open_reference == 0 && (op.kind == |structural|::OP_ESTABLISH_RECORD || |scalar|::local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY))) || (unit_operation(op.kind) && op.kind != |scalar|::UNIT_CALL)) ->
             false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (|scalar|::local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
@@ -412,6 +419,7 @@ public machine read_operands(
         },
         |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR ->
             |call_operands|::call_operands(bytes, pos, routes, op, site, records, arguments, locals, entry),
+        op.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL -> |element_views|::read_byte_equal(bytes, pos, op, locals, runtime_indices),
         op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE -> |element_views|::read_byte_predicate(bytes, pos, op, locals, runtime_indices),
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
             |element_views|::read_collection(bytes, pos, op, locals, runtime_indices),

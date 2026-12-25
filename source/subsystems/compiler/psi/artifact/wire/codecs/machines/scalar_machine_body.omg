@@ -114,11 +114,11 @@ public machine reference_operation(
 public machine local_record_operation(
     kind: u8
 ) -> bool8 {
-    kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || kind == |structural|::OP_ELEMENT_VIEW_WRITE
-        || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
-        || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || local_constructor(kind) || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind)
-        || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
+    kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || kind == |structural|::OP_BYTE_SEQUENCE_EQUAL
+        || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+        || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || local_constructor(kind)
+        || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
 }
 
 public machine direct_call(

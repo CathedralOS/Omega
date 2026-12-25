@@ -3355,6 +3355,55 @@ machine address_math(
     }
 }
 
+public machine byte_sequence_equal(
+    locals: @LocalFields,
+    zext: @[u8],
+    fields_buf: @[FieldBytes],
+    homes_buf: @[RecordHome],
+    arrays_buf: @[ArrayHome],
+    op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
+    dest: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram,
+    ad_args: @mutable [u32],
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY {
+    let rejected: FieldStep = FieldStep { next_dest: dest, .. };
+    let left_base: u64 = byte_pointer(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], op.left);
+    let right_base: u64 = byte_pointer(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], op.right);
+    let left_count: u64 = index.measurement;
+    let right_count: u64 = index.end;
+    let arg_start: u64 = out_input.arguments.count;
+    transition {
+        dest >= operations.length || left_base == 0u64 || right_base == 0u64 -> rejected,
+        left_count == 0u64 || right_count == 0u64 -> rejected,
+        left_count >= |ir|::MAX_ABSTRACT_VREGS || right_count >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+        op.result.id == 0u64 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+        arg_start > 4294967293u64 || arg_start > ad_args.length || 2u64 > ad_args.length - arg_start || arg_start + 1u64 >= ad_args.length -> rejected,
+        _ -> {
+            ad_args[arg_start] = left_count as u32;
+            ad_args[arg_start + 1u64] = right_count as u32;
+            out_input.arguments.count = arg_start + 2u64;
+            operations[dest] = |ir|::AdmittedOpInput {
+                psi_operation: op.id,
+                operation_kind: |ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
+                result_value_id: op.result.id,
+                left_value_id: left_base,
+                right_value_id: right_base,
+                arguments: |ir|::CallArgumentSpan { start: arg_start as u32, count: 2u32 },
+                result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+                register_class: |ir|::REG_CLASS_GPR64,
+                ..
+            };
+            FieldStep { ok: true, next_dest: dest +| 1u64 }
+        }
+    }
+}
+
 machine scan_byte_sequence(
     locals: @LocalFields,
     zext: @[u8],

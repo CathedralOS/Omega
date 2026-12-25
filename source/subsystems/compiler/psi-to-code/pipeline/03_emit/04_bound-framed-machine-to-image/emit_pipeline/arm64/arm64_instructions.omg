@@ -1463,3 +1463,162 @@ machine emit_external_call(
         }
     }
 }
+
+// Alias-proof AArch64 `OP_BYTE_SEQUENCE_EQUAL` emitter reusing
+// `encode_compare_byte_sequences_a64`. Spilled `left_count`/`right_count`
+// are loaded into non-allocatable `x16`/`x17` before shifting `sp` by 64,
+// and live `x10..x13` are saved at `[sp, #32..63]` while inputs stage at
+// `[sp, #0..31]`.
+machine append_a64_stage_input(
+    text_store: @mutable [u8],
+    reg: u8,
+    sp_offset_qwords: u32,
+    start: u64
+) -> u64 {
+    transition reg > 30u8 || sp_offset_qwords > 3u32 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false ->
+            match reg >= 10u8 && reg <= 13u8 {
+                true -> {
+                    let save_idx: u32 = 4u32 + ((reg - 10u8) as u32);
+                    let ldr_word: u32 = 0xf94003e0u32 | (save_idx << 10u32) | 14u32;
+                    let str_word: u32 = 0xf90003e0u32 | (sp_offset_qwords << 10u32) | 14u32;
+                    let after_ldr: u64 = |text|::append_u32_le_text(ldr_word, start, text_store);
+                    match after_ldr > |text|::REL32_SPAN {
+                        true -> after_ldr,
+                        false -> |text|::append_u32_le_text(str_word, after_ldr, text_store)
+                    }
+                },
+                false -> {
+                    let str_word: u32 = 0xf90003e0u32 | (sp_offset_qwords << 10u32) | (reg as u32);
+                    |text|::append_u32_le_text(str_word, start, text_store)
+                }
+            }
+    }
+}
+
+machine encode_aarch64_byte_sequence_equal(
+    text_store: @mutable [u8],
+    lhs: u8,
+    rhs: u8,
+    dst: u8,
+    left_count_arg: |bound_ir|::CallArgument,
+    right_count_arg: |bound_ir|::CallArgument,
+    spill_slot_count: u64,
+    site: u64,
+    cursor: |text|::EncodeCursor,
+    ws: @mutable |pipeline|::EmitScratch
+) -> |text|::EncodeCursor {
+    let lc_spilled: bool8 = left_count_arg.preg == |bound_ir|::PHYS_REG_NONE && left_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (left_count_arg.spill_slot as u64) <= spill_slot_count;
+    let rc_spilled: bool8 = right_count_arg.preg == |bound_ir|::PHYS_REG_NONE && right_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (right_count_arg.spill_slot as u64) <= spill_slot_count;
+    let lc_reg: u8 = match lc_spilled {
+        true -> 16u8,
+        false -> left_count_arg.preg
+    };
+    let rc_reg: u8 = match rc_spilled {
+        true -> 17u8,
+        false -> right_count_arg.preg
+    };
+    transition {
+        lhs > 30u8 || rhs > 30u8 || dst > 30u8 || lc_reg > 30u8 || rc_reg > 30u8 ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            let p0: u64 = match lc_spilled {
+                true -> |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, 16u8, left_count_arg.spill_slot, cursor.text_len, ws),
+                false -> cursor.text_len
+            };
+            let p1: u64 = match p0 > |text|::REL32_SPAN {
+                true -> p0,
+                false ->
+                    match rc_spilled {
+                        true -> |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, 17u8, right_count_arg.spill_slot, p0, ws),
+                        false -> p0
+                    }
+            };
+            // sub sp, sp, #64; stp x10, x11, [sp, #32]; stp x12, x13, [sp, #48]
+            let pro0: u64 = match p1 > |text|::REL32_SPAN {
+                true -> p1,
+                false -> |text|::append_u32_le_text(0xd10103ffu32, p1, text_store)
+            };
+            let pro1: u64 = match pro0 > |text|::REL32_SPAN {
+                true -> pro0,
+                false -> |text|::append_u32_le_text(0xa9022feau32, pro0, text_store)
+            };
+            let pro2: u64 = match pro1 > |text|::REL32_SPAN {
+                true -> pro1,
+                false -> |text|::append_u32_le_text(0xa90337ecu32, pro1, text_store)
+            };
+            let s0: u64 = append_a64_stage_input(text_store, lhs, 0u32, pro2);
+            let s1: u64 = append_a64_stage_input(text_store, lc_reg, 1u32, s0);
+            let s2: u64 = append_a64_stage_input(text_store, rhs, 2u32, s1);
+            let s3: u64 = append_a64_stage_input(text_store, rc_reg, 3u32, s2);
+            // ldp x10, x11, [sp, #0]; ldp x12, x13, [sp, #16]
+            let ld0: u64 = match s3 > |text|::REL32_SPAN {
+                true -> s3,
+                false -> |text|::append_u32_le_text(0xa9402feau32, s3, text_store)
+            };
+            let ld1: u64 = match ld0 > |text|::REL32_SPAN {
+                true -> ld0,
+                false -> |text|::append_u32_le_text(0xa94137ecu32, ld0, text_store)
+            };
+            mutable cmp_buf: [u8; 128];
+            let cmp_res: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_compare_byte_sequences_a64(
+                10u8,
+                11u8,
+                12u8,
+                13u8,
+                14u8,
+                15u8,
+                16u8,
+                17u8,
+                @mutable cmp_buf[..]
+            );
+            let after_cmp: u64 = match cmp_res.ok && ld1 <= |text|::REL32_SPAN && cmp_res.next_len <= cmp_buf.length {
+                true -> |text|::append_text_slice(@cmp_buf[..], cmp_res.next_len, ld1, text_store),
+                false -> |text|::INVALID_OFFSET
+            };
+            let after_dst: u64 = match after_cmp > |text|::REL32_SPAN {
+                true -> after_cmp,
+                false ->
+                    match dst >= 10u8 && dst <= 13u8 {
+                        true -> {
+                            let save_idx: u32 = 4u32 + ((dst - 10u8) as u32);
+                            let str_dst: u32 = 0xf90003e0u32 | (save_idx << 10u32) | 17u32;
+                            |text|::append_u32_le_text(str_dst, after_cmp, text_store)
+                        },
+                        false -> {
+                            let mov_dst: u32 = |opcodes|::ARM64_OPC_ORR_X | (17u32 << 16u32) | (31u32 << 5u32) | (dst as u32);
+                            |text|::append_u32_le_text(mov_dst, after_cmp, text_store)
+                        }
+                    }
+            };
+            // ldp x10, x11, [sp, #32]; ldp x12, x13, [sp, #48]; add sp, sp, #64
+            let ep0: u64 = match after_dst > |text|::REL32_SPAN {
+                true -> after_dst,
+                false -> |text|::append_u32_le_text(0xa9422feau32, after_dst, text_store)
+            };
+            let ep1: u64 = match ep0 > |text|::REL32_SPAN {
+                true -> ep0,
+                false -> |text|::append_u32_le_text(0xa94337ecu32, ep0, text_store)
+            };
+            let end: u64 = match ep1 > |text|::REL32_SPAN {
+                true -> ep1,
+                false -> |text|::append_u32_le_text(0x910103ffu32, ep1, text_store)
+            };
+            match end > |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> |text|::finish_instruction(end, cursor, site)
+            }
+        }
+    }
+}

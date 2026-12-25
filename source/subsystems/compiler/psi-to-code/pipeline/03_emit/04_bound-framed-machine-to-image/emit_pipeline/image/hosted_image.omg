@@ -1077,7 +1077,8 @@ machine emit_hosted_image_impl(
                 let fast_rhs: u8 = bf_instructions[islot].source_right_preg;
                 let fast_width_raw: u8 = bf_instructions[islot].memory_width_bytes;
                 let fast_a64: bool8 = !is_x64 && spill_slot_count == 0u64 && !bf_instructions[islot].high_result.present && fast_op != |machine_forms|::OP_CALL_DIRECT
-                    && fast_op != |machine_forms|::OP_CALL_EXTERNAL && fast_op != |machine_forms|::OP_FRAME_ADDRESS && bf_instructions[islot].result_storage_bytes == 0u16;
+                    && fast_op != |machine_forms|::OP_CALL_EXTERNAL && fast_op != |machine_forms|::OP_FRAME_ADDRESS && fast_op != |machine_forms|::OP_BYTE_SEQUENCE_EQUAL
+                    && bf_instructions[islot].result_storage_bytes == 0u16;
                 let fast_store: bool8 = is_x64 && fast_op == |machine_forms|::OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|machine_forms|::packed_memory(
                     fast_op,
                     fast_width_raw
@@ -1383,6 +1384,7 @@ machine emit_hosted_image_impl(
                                                     bf_terminators,
                                                     bf_trapping,
                                                     bf_arg_rows,
+                                                    spill_slot_count,
                                                     bank,
                                                     live.dead,
                                                     @resolved,
@@ -1405,6 +1407,7 @@ machine emit_hosted_image_impl(
                                                     bf_terminators,
                                                     bf_trapping,
                                                     bf_arg_rows,
+                                                    spill_slot_count,
                                                     bank,
                                                     live.dead,
                                                     inst,
@@ -1498,6 +1501,7 @@ machine emit_hosted_image_impl(
         bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
         bf_trapping: @[|bound_ir|::TrappingInteger],
         bf_arg_rows: @[|bound_ir|::CallArgument],
+        spill_slot_count: u64,
         bank: |bound_ir|::ScalarCallLayout,
         flags_dead: bool8,
         inst: @|bound_ir|::BoundInstructionEntry,
@@ -1515,8 +1519,49 @@ machine emit_hosted_image_impl(
         requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
         requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-        match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-            true ->
+        match {
+            inst.opcode == |machine_forms|::OP_BYTE_SEQUENCE_EQUAL -> {
+                let first: u64 = inst.call_arg_start as u64;
+                transition inst.call_arg_count == 2u16 && |bound_ir|::contains_arguments(@prog.arguments, bf_arg_rows, first, 2u64) && first + 1u64 < bf_arg_rows.length {
+                    false ->
+                        |text|::EncodeCursor {
+                            status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                            site: islot,
+                            text_len: 0u64,
+                            encoded_count: cursor.encoded_count
+                        },
+                    true ->
+                        match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true ->
+                                |x86|::encode_x86_64_byte_sequence_equal(
+                                    text_store,
+                                    inst.source_left_preg,
+                                    inst.source_right_preg,
+                                    inst.destination_preg,
+                                    bf_arg_rows[first],
+                                    bf_arg_rows[first + 1u64],
+                                    spill_slot_count,
+                                    islot,
+                                    cursor,
+                                    ws
+                                ),
+                            false ->
+                                |arm64|::encode_aarch64_byte_sequence_equal(
+                                    text_store,
+                                    inst.source_left_preg,
+                                    inst.source_right_preg,
+                                    inst.destination_preg,
+                                    bf_arg_rows[first],
+                                    bf_arg_rows[first + 1u64],
+                                    spill_slot_count,
+                                    islot,
+                                    cursor,
+                                    ws
+                                )
+                        }
+                }
+            },
+            prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 ->
                 |x86|::encode_x86_64_instruction(
                     @prog.external_imports,
                     @prog.trapping,
@@ -1532,7 +1577,7 @@ machine emit_hosted_image_impl(
                     call_patch_offsets,
                     calls
                 ),
-            false ->
+            _ ->
                 |arm64|::encode_aarch64_instruction(
                     @prog.external_imports,
                     @prog.trapping,
