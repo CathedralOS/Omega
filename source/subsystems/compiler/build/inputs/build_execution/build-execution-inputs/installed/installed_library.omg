@@ -110,7 +110,7 @@ public machine source(
         9 ->
             "// Each operation also reaches Network through its declared boundary parent.\npublic boundary trait Network {}\npublic boundary trait NetworkResolveName: Network {}\npublic boundary trait NetworkInitiateContact: Network {}\npublic boundary trait NetworkServe: Network {}\npublic boundary trait NetworkSend: Network {}\npublic boundary trait NetworkReceive: Network {}\n",
         10 ->
-            "use authority/network_authority.omg as authority;\n\n// A true result means the local transport accepted the entire datagram to\n// `peer` (numeric socket address with nonzero port). It does not acknowledge\n// receipt by the peer.\npublic boundary trait Datagram {\n    machine send(\n        peer: @[u8],\n        bytes: @[u8]\n    ) -> bool8\n        reaches |authority|::NetworkSend\n        blocks?;\n}\n\npublic data ReceiveResult [copy] {\n    case Received(count: u64);\n    case Unavailable;\n    case TooLarge;\n}\n\n// Receive a reply from the installed peer into the caller's existing window.\n// TooLarge discards one datagram. Only Received changes the window.\npublic boundary trait DatagramReplies {\n    machine receive(\n        bytes: @mutable [u8]\n    ) -> ReceiveResult\n        reaches |authority|::NetworkReceive\n        blocks?;\n}\n",
+            "use authority/network_authority.omg as authority;\n\n// A true result means the local transport accepted the entire datagram to\n// `peer` (numeric socket address with nonzero port). It does not acknowledge\n// receipt by the peer.\npublic boundary trait Datagram {\n    machine send(\n        peer: @[u8],\n        bytes: @[u8]\n    ) -> bool8\n        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend\n        blocks?;\n}\n\npublic data ReceiveResult [copy] {\n    case Received(count: u64);\n    case Unavailable;\n    case TooLarge;\n}\n\n// Receive a reply from the installed peer into the caller's existing window.\n// TooLarge discards one datagram. Only Received changes the window.\npublic boundary trait DatagramReplies {\n    machine receive(\n        bytes: @mutable [u8]\n    ) -> ReceiveResult\n        reaches |authority|::NetworkReceive\n        blocks?;\n}\n",
         11 -> "// Execute one program bound by the caller of this activation.\npublic boundary trait ProgramLaunch {}\n",
         12 -> "// Loading an image can occur without entering any code in the image.\npublic boundary trait NativeImageLoad {}\n",
         13 ->
@@ -119,13 +119,13 @@ public machine source(
             "// Read from the designated standard input stream.\npublic boundary trait StandardInput {}\n\n// Write to the designated standard output stream.\npublic boundary trait StandardOutput {}\n\n// Write to the designated standard error stream.\npublic boundary trait StandardError {}\n\n// Read process command-line arguments supplied by the host environment.\npublic boundary trait ProcessArguments {}\n",
         15 -> "public boundary trait ClockObservation {}\npublic boundary trait ExecutionDelay {}\n",
         16 ->
-            "// Bounded activation-local stack storage and owned cooperative activations\n// (resources/activation_storage.md).\n//\n// `Activation::try_claim` reserves stack-local bytes directly from the\n// calling activation rather than from an allocator provider. The compile-time\n// `Bound` counts against the activation's stack budget even if the runtime\n// request is rejected. `ActivationClaim` is opaque and linear, so user code\n// cannot forge one from raw addresses or lengths.\nuse concurrency/task.omg;\nuse concurrency/reply.omg;\n\npublic data Activation {}\n\n// Suspends the current activation on an issued reply request and returns\n// the `Reply` supplied when resumed.\npublic boundary machine park<'slot, Reply>(\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, Reply>\n) -> Reply\n    reaches none\n    suspends?;\n\npublic boundary data ActivationClaim [linear];\n\npublic data ActivationClaimAttempt {\n    case Established(claim: ActivationClaim);\n    case Rejected;\n}\n\n// Claims `committed` zero-initialized bytes from the current activation's\n// stack budget (up to `Bound`). Requests above `Bound` return `Rejected`\n// without clamping.\npublic boundary machine Activation::try_claim<const Bound: u64>(\n    committed: u64\n) -> ActivationClaimAttempt;\n\n// Borrows the claimed bytes as a mutable slice of the committed length.\n// The borrow must end before `claim` is released.\npublic boundary machine ActivationClaim::bytes(\n    claim: @mutable ActivationClaim\n) -> @mutable [u8];\n\n// Releases the most recently acquired live `ActivationClaim` in this\n// activation (LIFO order) once all borrows of its bytes have ended.\npublic boundary machine ActivationClaim::release(\n    claim: ActivationClaim\n);\n\n// Result of splitting an `ActivationClaim` into two non-overlapping child\n// claims in place (`Covered`), or returning the original claim (`Rejected`).\npublic data ActivationClaimSplit {\n    case Covered(lower: ActivationClaim, upper: ActivationClaim);\n    case Rejected(claim: ActivationClaim);\n}\n\npublic boundary machine ActivationClaim::split<const BoundAt: u64>(\n    claim: ActivationClaim,\n    committed_at: u64\n) -> ActivationClaimSplit;\n\n// Result of merging the two children of a previous split back into their\n// parent claim (`Covered`), or returning both unchanged (`Rejected`).\npublic data ActivationClaimMerge {\n    case Covered(claim: ActivationClaim);\n    case Rejected(lower: ActivationClaim, upper: ActivationClaim);\n}\n\npublic boundary machine ActivationClaim::merge(\n    lower: ActivationClaim,\n    upper: ActivationClaim\n) -> ActivationClaimMerge;\n\n// Linear handle for a prepared, runnable activation. Moving it transfers\n// control of the activation without moving its backing slice, and its type\n// ties it to `'storage` and `Arguments` so it cannot outlive borrowed inputs.\npublic boundary data ReadyActivation<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage> [linear];\n\npublic data ActivationPreparation<'storage, Arguments, ReadyOwner> {\n    case Ready(owner: ReadyOwner);\n    case Rejected(arguments: Arguments, retained: @'storage mutable [u8]);\n}\n\n// Prepares an activation for `Entry` on `retained` without running any\n// worker code. Returns `Ready` on success, or returns `arguments` and\n// `retained` unchanged on `Rejected`.\npublic boundary machine prepare<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    arguments: Arguments,\n    retained: @'storage mutable [u8]\n) -> ActivationPreparation<'storage, Arguments, ReadyActivation<'storage, Arguments, R, Entry, Plan>>\n    reaches none;\n\n// Linear handle for an activation currently paused at a `park` point.\npublic boundary data SuspendedActivation<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage> [linear];\n\npublic data ActivationStep<'storage, R, ParkedOwner> {\n    case Returned(value: R, retained: @'storage mutable [u8]);\n    case Parked(owner: ParkedOwner);\n}\n\npublic data SplitActivationStep<'storage, R, ReadyOwner, ParkedOwner> {\n    case Returned(value: R, retained: @'storage mutable [u8]);\n    case Parked(owner: ParkedOwner);\n    case Rejected(owner: ReadyOwner);\n}\n\n// Runs a `Fixed`-stack activation on its retained slice until it returns or\n// parks. Parking the child returns `Parked` without suspending the caller.\npublic boundary machine step_fixed<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>\n) -> ActivationStep<'storage, R, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>\n    blocks?\n    crashes? Trap\n    crashes? Abort\n    terminates?;\n\n// Runs a `Fixed`-stack activation whose worker is proved to reach return, a\n// crash, or a park in finitely many steps, so each step terminates.\npublic boundary machine step_fixed_progress<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>\n) -> ActivationStep<'storage, R, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>\n    blocks?\n    crashes? Trap\n    crashes? Abort;\n\n// Runs a `Split`-stack activation using caller-provided `execution` scratch\n// memory for non-parking calls. If `execution` is too small, returns\n// `Rejected` with `owner` untouched; otherwise releases `execution` on return\n// or park.\npublic boundary machine step_split<'storage, 'execution, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>,\n    execution: @'execution mutable [u8]\n) -> SplitActivationStep<'storage, R, ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>>\n    blocks?\n    crashes? Trap\n    crashes? Abort\n    terminates?;\n\n// Terminating counterpart of `step_split` for workers with proved per-step\n// progress.\npublic boundary machine step_split_progress<'storage, 'execution, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>,\n    execution: @'execution mutable [u8]\n) -> SplitActivationStep<'storage, R, ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>>\n    blocks?\n    crashes? Trap\n    crashes? Abort;\n\npublic data ResumeAttempt<'slot, Reply, ReadyOwner, ParkedOwner> {\n    case Ready(owner: ReadyOwner);\n    case Mismatch(owner: ParkedOwner, permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, Reply>, value: Reply);\n}\n\n// Supplies `value` to resume a parked activation without running worker code.\n// Returns `Ready` if `permit` matches the park site, or `Mismatch` returning\n// `owner`, `permit`, and `value` unchanged.\npublic boundary machine resume<'storage, 'slot, Arguments, R, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    owner: SuspendedActivation<'storage, Arguments, R, Entry, Plan>,\n    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, Reply>,\n    value: Reply\n) -> ResumeAttempt<'slot, Reply, ReadyActivation<'storage, Arguments, R, Entry, Plan>, SuspendedActivation<'storage, Arguments, R, Entry, Plan>>\n    reaches none;\n\n// Suspends the current activation while lending a shared reference `@Payload`\n// into its paused frame until the caller resumes it via `resume_lease`.\npublic boundary machine park_shared<'slot, 'payload, Payload, Reply>(\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Payload>, Reply>,\n    payload: @'payload Payload\n) -> Reply\n    reaches none\n    suspends?;\n\n// Suspends the current activation while lending a mutable reference\n// `@mutable Payload` into its paused frame until the caller resumes it via\n// `resume_lease`.\npublic boundary machine park_mutable<'slot, 'payload, Payload, Reply>(\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::MutableLease, Payload>, Reply>,\n    payload: @'payload mutable Payload\n) -> Reply\n    reaches none\n    suspends?;\n\n// Linear handle owning a paused activation together with its matched payload\n// lease. All borrows from `lease_get` or `lease_get_mutable` must end before\n// calling `resume_lease`.\npublic boundary data SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage> [linear];\n\npublic data LeaseAttempt<'slot, Mode, Payload, Reply, LeaseOwner, ParkedOwner> {\n    case Leased(lease: LeaseOwner);\n    case Mismatch(owner: ParkedOwner, permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<Mode, Payload>, Reply>);\n}\n\n// Matches a parked lease request against its answer permit. Returns `Leased`\n// on success, or `Mismatch` with both `owner` and `permit` unchanged.\npublic boundary machine open_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    owner: SuspendedActivation<'storage, Arguments, R, Entry, Plan>,\n    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<Mode, Payload>, Reply>\n) -> LeaseAttempt<'slot, Mode, Payload, Reply, SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>, SuspendedActivation<'storage, Arguments, R, Entry, Plan>>\n    reaches none;\n\n// Borrows the shared payload from an active `SuspensionLease`. The borrow\n// must end before calling `resume_lease`.\npublic boundary machine lease_get<'lease, 'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    lease: @'lease SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>\n) -> @'lease Payload\n    reaches none;\n\n// Borrows the mutable payload from an active mutable `SuspensionLease`.\npublic boundary machine lease_get_mutable<'lease, 'storage, 'slot, Arguments, R, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    lease: @'lease mutable SuspensionLease<'storage, 'slot, Arguments, R, |reply|::MutableLease, Payload, Reply, Entry, Plan>\n) -> @'lease mutable Payload\n    reaches none;\n\n// Ends a `SuspensionLease`, delivers `value` as the park's reply, and\n// returns the `ReadyActivation`.\npublic boundary machine resume_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    lease: SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>,\n    value: Reply\n) -> ReadyActivation<'storage, Arguments, R, Entry, Plan>\n    reaches none;\n",
+            "// Bounded activation-local stack storage and owned cooperative activations\n// (resources/activation_storage.md).\n//\n// `Activation::try_claim` reserves stack-local bytes directly from the\n// calling activation rather than from an allocator provider. The compile-time\n// `Bound` counts against the activation's stack budget even if the runtime\n// request is rejected. `ActivationClaim` is opaque and linear, so user code\n// cannot forge one from raw addresses or lengths.\nuse concurrency/task.omg;\nuse concurrency/reply.omg;\n\npublic data Activation {}\n\n// Suspends the current activation on an issued reply request and returns\n// the `Reply` supplied when resumed.\npublic boundary machine park<'slot, Reply>(\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, Reply>\n) -> Reply\n    reaches none\n    suspends?;\n\npublic boundary data ActivationClaim [linear];\n\npublic data ActivationClaimAttempt {\n    case Established(claim: ActivationClaim);\n    case Rejected;\n}\n\n// Claims `committed` zero-initialized bytes from the current activation's\n// stack budget (up to `Bound`). Requests above `Bound` return `Rejected`\n// without clamping.\npublic boundary machine Activation::try_claim<const Bound: u64>(\n    committed: u64\n) -> ActivationClaimAttempt;\n\n// Borrows the claimed bytes as a mutable slice of the committed length.\n// The borrow must end before `claim` is released.\npublic boundary machine ActivationClaim::bytes(\n    claim: @mutable ActivationClaim\n) -> @mutable [u8];\n\n// Releases the most recently acquired live `ActivationClaim` in this\n// activation (LIFO order) once all borrows of its bytes have ended.\npublic boundary machine ActivationClaim::release(\n    claim: ActivationClaim\n);\n\n// Result of splitting an `ActivationClaim` into two non-overlapping child\n// claims in place (`Covered`), or returning the original claim (`Rejected`).\npublic data ActivationClaimSplit {\n    case Covered(lower: ActivationClaim, upper: ActivationClaim);\n    case Rejected(claim: ActivationClaim);\n}\n\npublic boundary machine ActivationClaim::split<const BoundAt: u64>(\n    claim: ActivationClaim,\n    committed_at: u64\n) -> ActivationClaimSplit;\n\n// Result of merging the two children of a previous split back into their\n// parent claim (`Covered`), or returning both unchanged (`Rejected`).\npublic data ActivationClaimMerge {\n    case Covered(claim: ActivationClaim);\n    case Rejected(lower: ActivationClaim, upper: ActivationClaim);\n}\n\npublic boundary machine ActivationClaim::merge(\n    lower: ActivationClaim,\n    upper: ActivationClaim\n) -> ActivationClaimMerge;\n\n// Linear handle for a prepared, runnable activation. Moving it transfers\n// control of the activation without moving its backing slice, and its type\n// ties it to `'storage` and `Arguments` so it cannot outlive borrowed inputs.\npublic boundary data ReadyActivation<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage> [linear];\n\npublic data ActivationPreparation<'storage, Arguments, ReadyOwner> {\n    case Ready(owner: ReadyOwner);\n    case Rejected(arguments: Arguments, retained: @'storage mutable [u8]);\n}\n\n// Prepares an activation for `Entry` on `retained` without running any\n// worker code. Returns `Ready` on success, or returns `arguments` and\n// `retained` unchanged on `Rejected`.\npublic boundary machine prepare<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    arguments: Arguments,\n    retained: @'storage mutable [u8]\n) -> ActivationPreparation<'storage, Arguments, ReadyActivation<'storage, Arguments, R, Entry, Plan>>\n    reaches none;\n\n// Linear handle for an activation currently paused at a `park` point.\npublic boundary data SuspendedActivation<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage> [linear];\n\npublic data ActivationStep<'storage, R, ParkedOwner> {\n    case Returned(value: R, retained: @'storage mutable [u8]);\n    case Parked(owner: ParkedOwner);\n}\n\npublic data SplitActivationStep<'storage, R, ReadyOwner, ParkedOwner> {\n    case Returned(value: R, retained: @'storage mutable [u8]);\n    case Parked(owner: ParkedOwner);\n    case Rejected(owner: ReadyOwner);\n}\n\n// Runs a `Fixed`-stack activation on its retained slice until it returns or\n// parks. Parking the child returns `Parked` without suspending the caller.\npublic boundary machine step_fixed<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>\n) -> ActivationStep<'storage, R, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>\n    blocks? from Entry\n    crashes? Trap from Entry\n    crashes? Abort from Entry\n    terminates? from Entry;\n\n// Runs a `Fixed`-stack activation whose worker is proved to reach return, a\n// crash, or a park in finitely many steps, so each step terminates.\npublic boundary machine step_fixed_progress<'storage, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>\n) -> ActivationStep<'storage, R, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>\n    blocks? from Entry\n    crashes? Trap from Entry\n    crashes? Abort from Entry;\n\n// Runs a `Split`-stack activation using caller-provided `execution` scratch\n// memory for non-parking calls. If `execution` is too small, returns\n// `Rejected` with `owner` untouched; otherwise releases `execution` on return\n// or park.\npublic boundary machine step_split<'storage, 'execution, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>,\n    execution: @'execution mutable [u8]\n) -> SplitActivationStep<'storage, R, ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>>\n    blocks? from Entry\n    crashes? Trap from Entry\n    crashes? Abort from Entry\n    terminates? from Entry;\n\n// Terminating counterpart of `step_split` for workers with proved per-step\n// progress.\npublic boundary machine step_split_progress<'storage, 'execution, Arguments, R, const Entry: |task|::TaskWorker<Arguments, R>>(\n    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>,\n    execution: @'execution mutable [u8]\n) -> SplitActivationStep<'storage, R, ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>, SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Split>>\n    blocks? from Entry\n    crashes? Trap from Entry\n    crashes? Abort from Entry;\n\npublic data ResumeAttempt<'slot, Reply, ReadyOwner, ParkedOwner> {\n    case Ready(owner: ReadyOwner);\n    case Mismatch(owner: ParkedOwner, permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, Reply>, value: Reply);\n}\n\n// Supplies `value` to resume a parked activation without running worker code.\n// Returns `Ready` if `permit` matches the park site, or `Mismatch` returning\n// `owner`, `permit`, and `value` unchanged.\npublic boundary machine resume<'storage, 'slot, Arguments, R, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    owner: SuspendedActivation<'storage, Arguments, R, Entry, Plan>,\n    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, Reply>,\n    value: Reply\n) -> ResumeAttempt<'slot, Reply, ReadyActivation<'storage, Arguments, R, Entry, Plan>, SuspendedActivation<'storage, Arguments, R, Entry, Plan>>\n    reaches none;\n\n// Suspends the current activation while lending a shared reference `@Payload`\n// into its paused frame until the caller resumes it via `resume_lease`.\npublic boundary machine park_shared<'slot, 'payload, Payload, Reply>(\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Payload>, Reply>,\n    payload: @'payload Payload\n) -> Reply\n    reaches none\n    suspends?;\n\n// Suspends the current activation while lending a mutable reference\n// `@mutable Payload` into its paused frame until the caller resumes it via\n// `resume_lease`.\npublic boundary machine park_mutable<'slot, 'payload, Payload, Reply>(\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::MutableLease, Payload>, Reply>,\n    payload: @'payload mutable Payload\n) -> Reply\n    reaches none\n    suspends?;\n\n// Linear handle owning a paused activation together with its matched payload\n// lease. All borrows from `lease_get` or `lease_get_mutable` must end before\n// calling `resume_lease`.\npublic boundary data SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage> [linear];\n\npublic data LeaseAttempt<'slot, Mode, Payload, Reply, LeaseOwner, ParkedOwner> {\n    case Leased(lease: LeaseOwner);\n    case Mismatch(owner: ParkedOwner, permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<Mode, Payload>, Reply>);\n}\n\n// Matches a parked lease request against its answer permit. Returns `Leased`\n// on success, or `Mismatch` with both `owner` and `permit` unchanged.\npublic boundary machine open_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    owner: SuspendedActivation<'storage, Arguments, R, Entry, Plan>,\n    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<Mode, Payload>, Reply>\n) -> LeaseAttempt<'slot, Mode, Payload, Reply, SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>, SuspendedActivation<'storage, Arguments, R, Entry, Plan>>\n    reaches none;\n\n// Borrows the shared payload from an active `SuspensionLease`. The borrow\n// must end before calling `resume_lease`.\npublic boundary machine lease_get<'lease, 'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    lease: @'lease SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>\n) -> @'lease Payload\n    reaches none;\n\n// Borrows the mutable payload from an active mutable `SuspensionLease`.\npublic boundary machine lease_get_mutable<'lease, 'storage, 'slot, Arguments, R, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    lease: @'lease mutable SuspensionLease<'storage, 'slot, Arguments, R, |reply|::MutableLease, Payload, Reply, Entry, Plan>\n) -> @'lease mutable Payload\n    reaches none;\n\n// Ends a `SuspensionLease`, delivers `value` as the park's reply, and\n// returns the `ReadyActivation`.\npublic boundary machine resume_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, const Entry: |task|::TaskWorker<Arguments, R>, const Plan: |task|::ActivationStorage>(\n    lease: SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>,\n    value: Reply\n) -> ReadyActivation<'storage, Arguments, R, Entry, Plan>\n    reaches none;\n",
         17 ->
             "use memory/access.omg;\nuse memory/layout.omg;\nuse types/reflect.omg;\n\n// The slot's byte gives a live publication a stable, nonempty address. Its\n// contents are not a ticket or a readiness flag.\npublic data ReplySlot {\n    anchor: u8;\n}\n\npublic data Publication<'slot> [linear] {\n    anchor: @'slot u8;\n}\n\npublic data RequestRole {}\npublic data AnswerRole {}\npublic data SharedLease {}\npublic data MutableLease {}\npublic data LeaseRequestRole<Mode, Payload> {}\npublic data LeaseAnswerRole<Mode, Payload> {}\npublic domain<Role, Reply> Publication::Issued<Role, Reply> access ReplyIssuance;\n\npublic ReplyIssuance satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        mutable plan: |layout|::AccessPlan = |access|::new_plan(\n            @schema,\n            |layout|::Issuance::Only {\n                routes: [\n                    |reflect|::callable(new_reply_pair),\n                    |reflect|::callable(new_lease_pair)\n                ]\n            }\n        );\n        |access|::allow_writers(@mutable plan, schema, []);\n        plan\n    }\n}\n\npublic data ReplyPair<'slot, Reply> {\n    request: Publication<'slot> in Issued<RequestRole, Reply>;\n    permit: Publication<'slot> in Issued<AnswerRole, Reply>;\n}\n\npublic data LeasePair<'slot, Mode, Payload, Reply> {\n    request: Publication<'slot> in Issued<LeaseRequestRole<Mode, Payload>, Reply>;\n    permit: Publication<'slot> in Issued<LeaseAnswerRole<Mode, Payload>, Reply>;\n}\n\n// Neither retained reference can survive the slot. The second exclusive\n// borrow needed to issue another pair must wait until both halves settle.\npublic machine new_reply_pair<'slot, Reply>(\n    slot: @'slot mutable ReplySlot\n) -> ReplyPair<'slot, Reply>\n    reaches none {\n    let request: Publication<'slot> = Publication { anchor: @slot.anchor };\n    let permit: Publication<'slot> = Publication { anchor: @slot.anchor };\n    ReplyPair {\n        request: request as + Issued<RequestRole, Reply>,\n        permit: permit as + Issued<AnswerRole, Reply>\n    }\n}\n\npublic machine new_lease_pair<'slot, Mode, Payload, Reply>(\n    slot: @'slot mutable ReplySlot\n) -> LeasePair<'slot, Mode, Payload, Reply>\n    reaches none {\n    let request: Publication<'slot> = Publication { anchor: @slot.anchor };\n    let permit: Publication<'slot> = Publication { anchor: @slot.anchor };\n    LeasePair {\n        request: request as + Issued<LeaseRequestRole<Mode, Payload>, Reply>,\n        permit: permit as + Issued<LeaseAnswerRole<Mode, Payload>, Reply>\n    }\n}\n",
         18 ->
-            "use memory/access.omg;\nuse memory/layout.omg;\nuse types/option.omg;\nuse types/reflect.omg;\n\n// Failure code returned when a running task fails at the runtime boundary.\n// Providers can attach richer diagnostics separately while keeping this core\n// payload stable.\npublic data TaskFailureReceipt {\n    provider: u64;\n    code: i32;\n}\n\npublic data StartRejection {\n    code: i32;\n}\n\n// Result of finishing a task. If `T` is linear, the `Returned` case tracks\n// that linear payload through the same conditional ownership checks as any\n// non-generic sum holding a linear value.\npublic data TaskOutcome<T> {\n    case Cancelled;\n    case Returned(value: T);\n    case Failed(receipt: TaskFailureReceipt);\n}\n\n// Core task handle and runtime contracts.\n//\n// `Task<T>` is the linear handle representing ownership of a running task\n// managed by a runtime provider (not a stack, frame, or scheduler object).\n// `provider` and `activation` identify the task, and `outcome` lets an inline\n// runtime store an already-finished result until the caller calls `finish`.\n// Constructing `Task<T>` directly yields an unqualified value; only\n// `TaskRuntime::start` and `TaskRuntime::try_start` can produce `Live<T>`.\npublic data Task<T> [linear] {\n    provider: u64;\n    activation: u64;\n    outcome: |option|::Optional<TaskOutcome<T>>;\n}\n\n// Marks a `Task<T>` handle as live. Only `TaskRuntime::start` and\n// `TaskRuntime::try_start` may issue `Live<T>`.\npublic domain<T> Task<T>::Live<T> access TaskClaimAccess;\n\npublic TaskClaimAccess satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)] })\n    }\n}\n\npublic data StartOutcome<T, Arguments> {\n    case Started(task: Task<T> in Live<T>);\n    case Rejected(arguments: Arguments, reason: StartRejection);\n}\n\n// Handle authorizing a caller to start tasks on a specific runtime instance\n// and execution context. Only `TaskRuntimeAuthorityIssuer::authorize` can\n// issue `Authorized`.\npublic data TaskRuntimeAuthority [copy] {\n    runtime: u64;\n    context: u64;\n}\n\npublic domain TaskRuntimeAuthority::Authorized access TaskRuntimeAuthorityAccess;\n\npublic TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntimeAuthorityIssuer::authorize)] })\n    }\n}\n\n// Provider trait that issues an `Authorized` `TaskRuntimeAuthority` handle\n// during startup, keeping task creation explicit rather than ambient.\npublic boundary trait TaskRuntimeAuthorityIssuer {\n    machine authorize(\n        runtime: u64,\n        context: u64\n    ) -> TaskRuntimeAuthority in Authorized\n        reaches none\n        crashes? Trap runtime == 0u64 || context == 0u64;\n}\n\n// Task cancellation and completion operations. `request_cancel` borrows the\n// live task handle; `finish` consumes it once and may suspend or block until\n// the task produces a `TaskOutcome<T>`.\npublic boundary trait TaskLifecycle {\n    machine request_cancel<T>(\n        task: @Task<T> in Live<T>\n    )\n        reaches none;\n\n    machine finish<T>(\n        task: Task<T> in Live<T>\n    ) -> TaskOutcome<T>\n        reaches none\n        suspends?\n        blocks?;\n}\n\n// Stack storage strategy chosen at compile time when starting a task.\npublic data ActivationStorage [copy] {\n    case Fixed;\n    case Split;\n}\n\n// Signature for a task worker machine. Callers starting a worker accept that\n// it may suspend, block, trap, abort, or not terminate.\npublic data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks? crashes? Trap crashes? Abort terminates?;\n\n// Provider trait for starting tasks. Every call requires an explicit\n// `TaskRuntimeAuthority in Authorized` handle.\npublic boundary trait TaskRuntime {\n    machine start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(\n        authority: TaskRuntimeAuthority in Authorized,\n        arguments: Arguments\n    ) -> Task<T> in Live<T>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort;\n\n    machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(\n        authority: TaskRuntimeAuthority in Authorized,\n        arguments: Arguments\n    ) -> StartOutcome<T, Arguments>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort;\n}\n",
+            "use memory/access.omg;\nuse memory/layout.omg;\nuse types/option.omg;\nuse types/reflect.omg;\n\n// Failure code returned when a running task fails at the runtime boundary.\n// Providers can attach richer diagnostics separately while keeping this core\n// payload stable.\npublic data TaskFailureReceipt {\n    provider: u64;\n    code: i32;\n}\n\npublic data StartRejection {\n    code: i32;\n}\n\n// Result of finishing a task. If `T` is linear, the `Returned` case tracks\n// that linear payload through the same conditional ownership checks as any\n// non-generic sum holding a linear value.\npublic data TaskOutcome<T> {\n    case Cancelled;\n    case Returned(value: T);\n    case Failed(receipt: TaskFailureReceipt);\n}\n\n// Core task handle and runtime contracts.\n//\n// `Task<T>` is the linear handle representing ownership of a running task\n// managed by a runtime provider (not a stack, frame, or scheduler object).\n// `provider` and `activation` identify the task, and `outcome` lets an inline\n// runtime store an already-finished result until the caller calls `finish`.\n// Constructing `Task<T>` directly yields an unqualified value; only\n// `TaskRuntime::start` and `TaskRuntime::try_start` can produce `Live<T>`.\npublic data Task<T> [linear] {\n    provider: u64;\n    activation: u64;\n    outcome: |option|::Optional<TaskOutcome<T>>;\n}\n\n// Marks a `Task<T>` handle as live. Only `TaskRuntime::start` and\n// `TaskRuntime::try_start` may issue `Live<T>`.\npublic domain<T> Task<T>::Live<T> access TaskClaimAccess;\n\npublic TaskClaimAccess satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)] })\n    }\n}\n\npublic data StartOutcome<T, Arguments> {\n    case Started(task: Task<T> in Live<T>);\n    case Rejected(arguments: Arguments, reason: StartRejection);\n}\n\n// Handle authorizing a caller to start tasks on a specific runtime instance\n// and execution context. Only `TaskRuntimeAuthorityIssuer::authorize` can\n// issue `Authorized`.\npublic data TaskRuntimeAuthority [copy] {\n    runtime: u64;\n    context: u64;\n}\n\npublic domain TaskRuntimeAuthority::Authorized access TaskRuntimeAuthorityAccess;\n\npublic TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {\n    machine plan(\n        schema: |reflect|::TypeSchema\n    ) -> |layout|::AccessPlan\n        reaches none {\n        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntimeAuthorityIssuer::authorize)] })\n    }\n}\n\n// Provider trait that issues an `Authorized` `TaskRuntimeAuthority` handle\n// during startup, keeping task creation explicit rather than ambient.\npublic boundary trait TaskRuntimeAuthorityIssuer {\n    machine authorize(\n        runtime: u64,\n        context: u64\n    ) -> TaskRuntimeAuthority in Authorized\n        reaches none\n        crashes? Trap runtime == 0u64 || context == 0u64;\n}\n\n// Task cancellation and completion operations. `request_cancel` borrows the\n// live task handle; `finish` consumes it once and may suspend or block until\n// the task produces a `TaskOutcome<T>`.\npublic boundary trait TaskLifecycle {\n    machine request_cancel<T>(\n        task: @Task<T> in Live<T>\n    )\n        reaches none;\n\n    machine finish<T>(\n        task: Task<T> in Live<T>\n    ) -> TaskOutcome<T>\n        reaches none\n        suspends?\n        blocks?;\n}\n\n// Stack storage strategy chosen at compile time when starting a task.\npublic data ActivationStorage [copy] {\n    case Fixed;\n    case Split;\n}\n\n// Signature for a task worker machine. Callers starting a worker accept that\n// it may suspend, block, trap, abort, or not terminate.\npublic data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks? crashes? Trap crashes? Abort terminates?;\n\n// Provider trait for starting tasks. Every call requires an explicit\n// `TaskRuntimeAuthority in Authorized` handle.\npublic boundary trait TaskRuntime {\n    machine start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(\n        authority: TaskRuntimeAuthority in Authorized,\n        arguments: Arguments\n    ) -> Task<T> in Live<T>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort from Target;\n\n    machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(\n        authority: TaskRuntimeAuthority in Authorized,\n        arguments: Arguments\n    ) -> StartOutcome<T, Arguments>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort from Target;\n}\n",
         19 ->
-            "use concurrency/activation.omg;\nuse types/never.omg;\nuse types/option.omg;\nuse concurrency/reply.omg;\nuse concurrency/task.omg;\n\n// Cooperative task scheduling built on owned activations and typed reply\n// slots. The scheduler keeps execution control; workers check cancellation at\n// explicit yield points and run normal cleanup before exiting.\npublic data TaskControl [copy] {\n    case Continue;\n    case Cancel;\n}\n\npublic data CancelFlag {\n    requested: AtomicU32;\n}\n\npublic data TaskSlot {\n    reply: |reply|::ReplySlot;\n    cancel: CancelFlag;\n}\n\npublic machine empty_slot(\n) -> TaskSlot\n    reaches none {\n    mutable flag: CancelFlag;\n    flag.requested.store(0u32, Publish);\n    TaskSlot { reply: |reply|::ReplySlot { anchor: 0u8 }, cancel: move flag }\n}\n\npublic data YieldPoint<'slot> {\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, TaskControl>;\n    cancel: @'slot CancelFlag;\n}\n\npublic data ResumePermit<'slot> {\n    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, TaskControl>;\n    cancel: @'slot CancelFlag;\n}\n\npublic data TaskChannel<'slot> {\n    yield_point: YieldPoint<'slot>;\n    permit: ResumePermit<'slot>;\n}\n\npublic machine open_channel<'slot>(\n    slot: @'slot mutable TaskSlot\n) -> TaskChannel<'slot>\n    reaches none {\n    let halves: |reply|::ReplyPair<'slot, TaskControl> = |reply|::new_reply_pair::<TaskControl>(@mutable slot.reply);\n    TaskChannel {\n        yield_point: YieldPoint { request: move halves.request, cancel: @slot.cancel },\n        permit: ResumePermit { permit: move halves.permit, cancel: @slot.cancel }\n    }\n}\n\n// Cooperatively park the current worker and return the scheduler's control\n// decision (`Continue` or `Cancel`).\npublic machine yield_now<'slot>(\n    point: YieldPoint<'slot>\n) -> TaskControl\n    reaches none\n    suspends? {\n    suspends? |activation|::park::<TaskControl>(move point.request)\n}\n\npublic machine is_cancelled<'slot>(\n    point: @YieldPoint<'slot>\n) -> bool8\n    reaches none {\n    point.cancel.requested.load(Receive) != 0u32\n}\n\n// Sets the cooperative cancel flag without unwinding frames or taking control\n// away from the scheduler. The worker sees the request at its next yield point.\npublic machine request_cancel<'slot>(\n    permit: @ResumePermit<'slot>\n)\n    reaches none {\n    permit.cancel.requested.store(1u32, Publish);\n}\n\npublic machine pending_control<'slot>(\n    permit: @ResumePermit<'slot>\n) -> TaskControl\n    reaches none {\n    match permit.cancel.requested.load(Receive) == 0u32 {\n        true -> TaskControl::Continue,\n        false -> TaskControl::Cancel\n    }\n}\n\npublic data TaskStart<'storage, Arguments, ReadyOwner> {\n    case Started(owner: ReadyOwner);\n    case Rejected(arguments: Arguments, retained: @'storage mutable [u8], reason: |task|::StartRejection);\n}\n\nmachine trap_task_runtime(\n) -> |never|::Never\n    reaches none\n    crashes? Trap {\n    crash Trap;\n}\n\ndata FixedRunAttempt<T, Arguments> {\n    case Completed(value: T);\n    case Rejected(unconsumed: Arguments);\n}\n\nmachine run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments,\n    stack: @'back mutable [u8]\n) -> T\n    blocks?\n    crashes? Trap\n    crashes? Abort {\n    let ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed> = match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(\n            move job,\n            stack\n        ) {\n        |activation|::ActivationPreparation::Ready { owner } -> move owner,\n        |activation|::ActivationPreparation::Rejected { arguments, retained } -> trap_task_runtime()\n    };\n    match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {\n        |activation|::ActivationStep::Returned { value, retained } -> move value,\n        |activation|::ActivationStep::Parked { owner } -> trap_task_runtime()\n    }\n}\n\nmachine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments,\n    stack: @'back mutable [u8]\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort {\n    match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(move job, stack) {\n        |activation|::ActivationPreparation::Ready { owner } -> {\n            match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {\n                |activation|::ActivationStep::Returned { value, retained } -> FixedRunAttempt::<T,\n                Arguments>::Completed { value: move value }, |activation|::ActivationStep::Parked { .. } -> trap_task_runtime()\n            }\n        },\n        |activation|::ActivationPreparation::Rejected { arguments, retained } -> FixedRunAttempt::<T,\n        Arguments>::Rejected { unconsumed: move arguments }\n    }\n}\n\n// Default `TaskRuntimeAuthorityIssuer` that requires non-zero `runtime` and\n// `context` IDs before issuing `Authorized`.\npublic CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityIssuer {\n    machine authorize(\n        runtime: u64,\n        context: u64\n    ) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized\n        reaches none\n        crashes? Trap runtime == 0u64 || context == 0u64 {\n        let authority: |task|::TaskRuntimeAuthority = match runtime != 0u64 && context != 0u64 {\n            true -> |task|::TaskRuntimeAuthority { runtime: runtime, context: context },\n            false -> trap_task_runtime()\n        };\n        authority as + Authorized\n    }\n}\n\n// `TaskRuntime` provider backed by fixed-stack activations. Requires an\n// `Authorized` handle on every launch and rejects `ActivationStorage::Split`\n// instead of silently falling back to `Fixed`.\npublic FixedTaskRuntime satisfies |task|::TaskRuntime {\n    machine start<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(\n        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,\n        job: Arguments\n    ) -> |task|::Task<T> in |task|::Task::Live<T>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort {\n        let provider: u64 = authority.runtime;\n        let activation_id: u64 = authority.context;\n        let task: |task|::Task<T> = match Plan {\n            |task|::ActivationStorage::Fixed -> {\n                mutable stack: [u8; 65536];\n                let result: T = blocks? run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]);\n                |task|::Task::<T> {\n                    provider: provider,\n                    activation: activation_id,\n                    outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {\n                        value: |task|::TaskOutcome::<T>::Returned { value: move result }\n                    }\n                }\n            },\n            |task|::ActivationStorage::Split -> trap_task_runtime()\n        };\n        task as + Live<T>\n    }\n\n    machine try_start<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(\n        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,\n        job: Arguments\n    ) -> |task|::StartOutcome<T, Arguments>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort {\n        let provider: u64 = authority.runtime;\n        let activation_id: u64 = authority.context;\n        match Plan {\n            |task|::ActivationStorage::Fixed -> {\n                mutable stack: [u8; 65536];\n                let attempt: FixedRunAttempt<T, Arguments> = blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]);\n                match move attempt {\n                    FixedRunAttempt::Completed { value } -> |task|::StartOutcome::<T,\n                    Arguments>::Started { task: (|task|::Task::<T> { provider: provider, activation: activation_id, outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some { value: |task|::TaskOutcome::<T>::Returned { value: move value } } }) as + Live<T> }, FixedRunAttempt::Rejected { unconsumed } ->\n                        |task|::StartOutcome::<T,\n                    Arguments>::Rejected {\n                        arguments: move unconsumed,\n                        reason: |task|::StartRejection { code: -3i32 }\n                    }\n                }\n            },\n            |task|::ActivationStorage::Split -> |task|::StartOutcome::<T,\n            Arguments>::Rejected {\n                arguments: move job,\n                reason: |task|::StartRejection { code: -2i32 }\n            }\n        }\n    }\n}\n\n// `TaskLifecycle` provider paired with `FixedTaskRuntime`.\npublic FixedTaskLifecycle satisfies |task|::TaskLifecycle {\n    machine request_cancel<T>(\n        task: @|task|::Task<T> in |task|::Task::Live<T>\n    )\n        reaches none {\n        let _activation: u64 = task.activation;\n    }\n\n    machine finish<T>(\n        task: |task|::Task<T> in |task|::Task::Live<T>\n    ) -> |task|::TaskOutcome<T>\n        reaches none\n        suspends?\n        blocks? {\n        let raw: |task|::Task<T> = move task as - Live<T>;\n        let |task|::Task { provider, activation, outcome } = move raw;\n        match move outcome {\n            |option|::Optional::Some { value } -> move value,\n            |option|::Optional::None -> |task|::TaskOutcome::Failed {\n                    receipt: |task|::TaskFailureReceipt { provider: provider, code: -1i32 }\n                }\n        }\n    }\n}\n",
+            "use concurrency/activation.omg;\nuse types/never.omg;\nuse types/option.omg;\nuse concurrency/reply.omg;\nuse concurrency/task.omg;\n\n// Cooperative task scheduling built on owned activations and typed reply\n// slots. The scheduler keeps execution control; workers check cancellation at\n// explicit yield points and run normal cleanup before exiting.\npublic data TaskControl [copy] {\n    case Continue;\n    case Cancel;\n}\n\npublic data CancelFlag {\n    requested: AtomicU32;\n}\n\npublic data TaskSlot {\n    reply: |reply|::ReplySlot;\n    cancel: CancelFlag;\n}\n\npublic machine empty_slot(\n) -> TaskSlot\n    reaches none {\n    mutable flag: CancelFlag;\n    flag.requested.store(0u32, Publish);\n    TaskSlot { reply: |reply|::ReplySlot { anchor: 0u8 }, cancel: move flag }\n}\n\npublic data YieldPoint<'slot> {\n    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, TaskControl>;\n    cancel: @'slot CancelFlag;\n}\n\npublic data ResumePermit<'slot> {\n    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, TaskControl>;\n    cancel: @'slot CancelFlag;\n}\n\npublic data TaskChannel<'slot> {\n    yield_point: YieldPoint<'slot>;\n    permit: ResumePermit<'slot>;\n}\n\npublic machine open_channel<'slot>(\n    slot: @'slot mutable TaskSlot\n) -> TaskChannel<'slot>\n    reaches none {\n    let halves: |reply|::ReplyPair<'slot, TaskControl> = |reply|::new_reply_pair::<TaskControl>(@mutable slot.reply);\n    TaskChannel {\n        yield_point: YieldPoint { request: move halves.request, cancel: @slot.cancel },\n        permit: ResumePermit { permit: move halves.permit, cancel: @slot.cancel }\n    }\n}\n\n// Cooperatively park the current worker and return the scheduler's control\n// decision (`Continue` or `Cancel`).\npublic machine yield_now<'slot>(\n    point: YieldPoint<'slot>\n) -> TaskControl\n    reaches none\n    suspends? {\n    suspends? |activation|::park::<TaskControl>(move point.request)\n}\n\npublic machine is_cancelled<'slot>(\n    point: @YieldPoint<'slot>\n) -> bool8\n    reaches none {\n    point.cancel.requested.load(Receive) != 0u32\n}\n\n// Sets the cooperative cancel flag without unwinding frames or taking control\n// away from the scheduler. The worker sees the request at its next yield point.\npublic machine request_cancel<'slot>(\n    permit: @ResumePermit<'slot>\n)\n    reaches none {\n    permit.cancel.requested.store(1u32, Publish);\n}\n\npublic machine pending_control<'slot>(\n    permit: @ResumePermit<'slot>\n) -> TaskControl\n    reaches none {\n    match permit.cancel.requested.load(Receive) == 0u32 {\n        true -> TaskControl::Continue,\n        false -> TaskControl::Cancel\n    }\n}\n\npublic data TaskStart<'storage, Arguments, ReadyOwner> {\n    case Started(owner: ReadyOwner);\n    case Rejected(arguments: Arguments, retained: @'storage mutable [u8], reason: |task|::StartRejection);\n}\n\nmachine trap_task_runtime(\n) -> |never|::Never\n    reaches none\n    crashes? Trap {\n    crash Trap;\n}\n\ndata FixedRunAttempt<T, Arguments> {\n    case Completed(value: T);\n    case Rejected(unconsumed: Arguments);\n}\n\nmachine run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments,\n    stack: @'back mutable [u8]\n) -> T\n    blocks?\n    crashes? Trap\n    crashes? Abort {\n    let ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed> = match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(\n            move job,\n            stack\n        ) {\n        |activation|::ActivationPreparation::Ready { owner } -> move owner,\n        |activation|::ActivationPreparation::Rejected { arguments, retained } -> trap_task_runtime()\n    };\n    match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {\n        |activation|::ActivationStep::Returned { value, retained } -> move value,\n        |activation|::ActivationStep::Parked { owner } -> trap_task_runtime()\n    }\n}\n\nmachine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments,\n    stack: @'back mutable [u8]\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort {\n    match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(move job, stack) {\n        |activation|::ActivationPreparation::Ready { owner } -> {\n            match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {\n                |activation|::ActivationStep::Returned { value, retained } -> FixedRunAttempt::<T,\n                Arguments>::Completed { value: move value }, |activation|::ActivationStep::Parked { .. } -> trap_task_runtime()\n            }\n        },\n        |activation|::ActivationPreparation::Rejected { arguments, retained } -> FixedRunAttempt::<T,\n        Arguments>::Rejected { unconsumed: move arguments }\n    }\n}\n\n// Default `TaskRuntimeAuthorityIssuer` that requires non-zero `runtime` and\n// `context` IDs before issuing `Authorized`.\npublic CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityIssuer {\n    machine authorize(\n        runtime: u64,\n        context: u64\n    ) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized\n        reaches none\n        crashes? Trap runtime == 0u64 || context == 0u64 {\n        let authority: |task|::TaskRuntimeAuthority = match runtime != 0u64 && context != 0u64 {\n            true -> |task|::TaskRuntimeAuthority { runtime: runtime, context: context },\n            false -> trap_task_runtime()\n        };\n        authority as + Authorized\n    }\n}\n\nmachine try_run_fixed_tiered<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort {\n    mutable stack: [u8; 4096];\n    match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {\n        FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,\n        Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_medium::<T,\n        Arguments, Target>(move unconsumed)\n    }\n}\n\nmachine try_run_fixed_medium<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort {\n    mutable stack: [u8; 16384];\n    match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {\n        FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,\n        Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_large::<T,\n        Arguments, Target>(move unconsumed)\n    }\n}\n\nmachine try_run_fixed_large<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(\n    job: Arguments\n) -> FixedRunAttempt<T, Arguments>\n    blocks?\n    crashes? Trap\n    crashes? Abort {\n    mutable stack: [u8; 65536];\n    blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..])\n}\n\n// `TaskRuntime` provider backed by fixed-stack activations. Requires an\n// `Authorized` handle on every launch and rejects `ActivationStorage::Split`\n// instead of silently falling back to `Fixed`.\n//\n// Starts with a 4 KiB activation buffer and escalates to 16 KiB / 64 KiB only\n// when `prepare` rejects without running worker code, keeping typical calls\n// well within mobile/secondary-thread stack ceilings.\npublic FixedTaskRuntime satisfies |task|::TaskRuntime {\n    machine start<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(\n        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,\n        job: Arguments\n    ) -> |task|::Task<T> in |task|::Task::Live<T>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort {\n        let provider: u64 = authority.runtime;\n        let activation_id: u64 = authority.context;\n        let task: |task|::Task<T> = match Plan {\n            |task|::ActivationStorage::Fixed -> {\n                match blocks? try_run_fixed_tiered::<T, Arguments, Target>(move job) {\n                    FixedRunAttempt::Completed { value } ->\n                        |task|::Task::<T> {\n                            provider: provider,\n                            activation: activation_id,\n                            outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {\n                                value: |task|::TaskOutcome::<T>::Returned { value: move value }\n                            }\n                        },\n                    FixedRunAttempt::Rejected { unconsumed } -> trap_task_runtime()\n                }\n            },\n            |task|::ActivationStorage::Split -> trap_task_runtime()\n        };\n        task as + Live<T>\n    }\n\n    machine try_start<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(\n        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,\n        job: Arguments\n    ) -> |task|::StartOutcome<T, Arguments>\n        ensures true\n        reaches none\n        blocks?\n        crashes? Trap\n        crashes? Abort {\n        let provider: u64 = authority.runtime;\n        let activation_id: u64 = authority.context;\n        match Plan {\n            |task|::ActivationStorage::Fixed -> {\n                let attempt: FixedRunAttempt<T, Arguments> = blocks? try_run_fixed_tiered::<T, Arguments, Target>(move job);\n                match move attempt {\n                    FixedRunAttempt::Completed { value } -> |task|::StartOutcome::<T,\n                    Arguments>::Started { task: (|task|::Task::<T> { provider: provider, activation: activation_id, outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some { value: |task|::TaskOutcome::<T>::Returned { value: move value } } }) as + Live<T> }, FixedRunAttempt::Rejected { unconsumed } ->\n                        |task|::StartOutcome::<T,\n                    Arguments>::Rejected {\n                        arguments: move unconsumed,\n                        reason: |task|::StartRejection { code: -3i32 }\n                    }\n                }\n            },\n            |task|::ActivationStorage::Split -> |task|::StartOutcome::<T,\n            Arguments>::Rejected {\n                arguments: move job,\n                reason: |task|::StartRejection { code: -2i32 }\n            }\n        }\n    }\n}\n\n// `TaskLifecycle` provider paired with `FixedTaskRuntime`.\npublic FixedTaskLifecycle satisfies |task|::TaskLifecycle {\n    machine request_cancel<T>(\n        task: @|task|::Task<T> in |task|::Task::Live<T>\n    )\n        reaches none {\n        let _activation: u64 = task.activation;\n    }\n\n    machine finish<T>(\n        task: |task|::Task<T> in |task|::Task::Live<T>\n    ) -> |task|::TaskOutcome<T>\n        reaches none\n        suspends?\n        blocks? {\n        let raw: |task|::Task<T> = move task as - Live<T>;\n        let |task|::Task { provider, activation, outcome } = move raw;\n        match move outcome {\n            |option|::Optional::Some { value } -> move value,\n            |option|::Optional::None -> |task|::TaskOutcome::Failed {\n                    receipt: |task|::TaskFailureReceipt { provider: provider, code: -1i32 }\n                }\n        }\n    }\n}\n",
         20 -> |installed_math|::exponential_bytes(),
         21 ->
             "// These services describe obligations at native trust boundaries. Product policy\n// enables each specific child, and ordinary reach closure reports Unsafe.\npublic boundary trait Unsafe {}\npublic boundary trait RawMemoryRead: Unsafe {}\npublic boundary trait RawMemoryWrite: Unsafe {}\npublic boundary trait BorrowMutabilityUpgrade: Unsafe {}\npublic boundary trait ForeignCodeExecution: Unsafe {}\n\n// The caller vouches for the address throughout the lifetime chosen for the result.\npublic machine borrow_at<T>(\n    address: address\n) -> @T\n    reaches RawMemoryRead;\n\npublic machine borrow_mutable_at<T>(\n    address: address\n) -> @mutable T\n    reaches RawMemoryRead + RawMemoryWrite;\n\n// The caller vouches for the entire initialized element range.\npublic machine borrow_slice_at<Element>(\n    base_address: u64,\n    element_count: u64\n) -> @[Element]\n    reaches RawMemoryRead;\n\npublic machine borrow_slice_mut_at<Element>(\n    base_address: u64,\n    element_count: u64\n) -> @mutable [Element]\n    reaches RawMemoryRead + RawMemoryWrite;\n\n// The exclusive reborrow ends no later than the shared borrow supplied by the caller.\npublic machine upgrade_mutability<T>(\n    value: @T\n) -> @mutable T\n    reaches BorrowMutabilityUpgrade;\n",
@@ -147,7 +147,7 @@ public machine source(
         30 ->
             "use authority/process_authority.omg as process;\n\n// Target-sealed AlphaBootstrapV5 scalar console stream primitives.\n// Admitted only on the `alpha_bootstrap` deployment profile (`0x11 READ`, `0x12 WRITE`).\npublic boundary machine AlphaConsoleReadBytePrimitive(\n) -> i32\n    reaches |process|::StandardInput\n    blocks?;\n\npublic boundary machine AlphaConsoleWriteBytePrimitive(\n    byte: u8\n)\n    reaches |process|::StandardOutput;\n",
         31 ->
-            "// Portable memory-fence primitive provided by the compiler at this exact\n// core path.\nuse concurrency/fence_ordering.omg;\n\n// `ordering` must be a statically known `FenceOrdering` case. A fence alone\n// does not create a synchronization edge without matching atomic operations.\npublic machine fence(\n    ordering: |fence_ordering|::FenceOrdering\n);\n",
+            "// Portable memory-fence primitive provided by the compiler at this exact\n// core path.\nuse concurrency/fence_ordering.omg;\n\n// `ordering` must be a statically known `FenceOrdering` case. A fence alone\n// does not create a synchronization edge without matching atomic operations.\npublic machine fence(\n    ordering: |fence_ordering|::FenceOrdering\n);\n\n// Compiler-visible coherent-memory ordering barrier for same-context\n// interruption handlers (`external_roots.md#interruption-ordering`).\npublic machine interruption_fence(\n    ordering: |fence_ordering|::FenceOrdering\n);\n",
         32 -> "public data FenceOrdering [copy] {\n    case Receive;\n    case Publish;\n    case ReceivePublish;\n}\n",
         33 ->
             "// IEEE floating-point bit-level and classification operations. Reading raw\n// bits preserves the exact bit pattern, and classification never runs float\n// arithmetic. Explicit NaN quieting or canonicalization does not alter normal\n// arithmetic NaN rules. Type parameters accept only unqualified `f32` or `f64`.\n\npublic data Sign [copy] {\n    case Positive;\n    case Negative;\n}\npublic data NaNKind [copy] {\n    case Quiet;\n    case Signaling;\n}\npublic data Classification<Payload [copy]> [copy] {\n    case Zero(sign: Sign);\n    case Subnormal(sign: Sign);\n    case Normal(sign: Sign);\n    case Infinity(sign: Sign);\n    case NaN(sign: Sign, kind: NaNKind, payload: Payload);\n}\n\npublic machine from_bits(\n    bits: u32\n) -> f32\n    ensures to_bits(result) == bits {\n    let view: @f32 = @bits as @f32;\n    let value: f32 = $view;\n    value\n}\n\npublic machine from_bits(\n    bits: u64\n) -> f64\n    ensures to_bits(result) == bits {\n    let view: @f64 = @bits as @f64;\n    let value: f64 = $view;\n    value\n}\n\npublic machine to_bits(\n    value: f32\n) -> u32\n    ensures result == $(@value as @u32) {\n    $(@value as @u32)\n}\n\npublic machine to_bits(\n    value: f64\n) -> u64\n    ensures result == $(@value as @u64) {\n    $(@value as @u64)\n}\n\npublic machine min<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0xFF7FFFFFu32) || (T == f64 && to_bits(result) == 0xFFEFFFFFFFFFFFFFu64) {\n    transition T == f32 {\n        true -> from_bits(0xFF7FFFFFu32),\n        _ -> from_bits(0xFFEFFFFFFFFFFFFFu64)\n    }\n}\n\npublic machine max<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0x7F7FFFFFu32) || (T == f64 && to_bits(result) == 0x7FEFFFFFFFFFFFFFu64) {\n    transition T == f32 {\n        true -> from_bits(0x7F7FFFFFu32),\n        _ -> from_bits(0x7FEFFFFFFFFFFFFFu64)\n    }\n}\n\npublic machine min_positive_normal<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0x00800000u32) || (T == f64 && to_bits(result) == 0x0010000000000000u64) {\n    transition T == f32 {\n        true -> from_bits(0x00800000u32),\n        _ -> from_bits(0x0010000000000000u64)\n    }\n}\n\npublic machine min_positive_subnormal<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0x00000001u32) || (T == f64 && to_bits(result) == 0x0000000000000001u64) {\n    transition T == f32 {\n        true -> from_bits(0x00000001u32),\n        _ -> from_bits(0x0000000000000001u64)\n    }\n}\n\npublic machine max_subnormal<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0x007FFFFFu32) || (T == f64 && to_bits(result) == 0x000FFFFFFFFFFFFFu64) {\n    transition T == f32 {\n        true -> from_bits(0x007FFFFFu32),\n        _ -> from_bits(0x000FFFFFFFFFFFFFu64)\n    }\n}\n\npublic machine epsilon<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0x34000000u32) || (T == f64 && to_bits(result) == 0x3CB0000000000000u64) {\n    transition T == f32 {\n        true -> from_bits(0x34000000u32),\n        _ -> from_bits(0x3CB0000000000000u64)\n    }\n}\n\npublic machine infinity<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0x7F800000u32) || (T == f64 && to_bits(result) == 0x7FF0000000000000u64) {\n    transition T == f32 {\n        true -> from_bits(0x7F800000u32),\n        _ -> from_bits(0x7FF0000000000000u64)\n    }\n}\n\npublic machine negative_infinity<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0xFF800000u32) || (T == f64 && to_bits(result) == 0xFFF0000000000000u64) {\n    transition T == f32 {\n        true -> from_bits(0xFF800000u32),\n        _ -> from_bits(0xFFF0000000000000u64)\n    }\n}\n\npublic machine quiet_nan<T>(\n) -> T\n    requires T == f32 || T == f64\n    ensures (T == f32 && to_bits(result) == 0x7FC00000u32) || (T == f64 && to_bits(result) == 0x7FF8000000000000u64) {\n    transition T == f32 {\n        true -> from_bits(0x7FC00000u32),\n        _ -> from_bits(0x7FF8000000000000u64)\n    }\n}\n\npublic machine radix<T>(\n) -> u64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == 2u64) || (T == f64 && result == 2u64) {\n    transition T == f32 {\n        true -> (2u64),\n        _ -> (2u64)\n    }\n}\n\npublic machine precision_bits<T>(\n) -> u64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == 24u64) || (T == f64 && result == 53u64) {\n    transition T == f32 {\n        true -> (24u64),\n        _ -> (53u64)\n    }\n}\n\npublic machine fraction_bits<T>(\n) -> u64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == 23u64) || (T == f64 && result == 52u64) {\n    transition T == f32 {\n        true -> (23u64),\n        _ -> (52u64)\n    }\n}\n\npublic machine exponent_bits<T>(\n) -> u64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == 8u64) || (T == f64 && result == 11u64) {\n    transition T == f32 {\n        true -> (8u64),\n        _ -> (11u64)\n    }\n}\n\npublic machine min_normal_exponent<T>(\n) -> i64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == -126i64) || (T == f64 && result == -1022i64) {\n    transition T == f32 {\n        true -> (-126i64),\n        _ -> (-1022i64)\n    }\n}\n\npublic machine max_normal_exponent<T>(\n) -> i64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == 127i64) || (T == f64 && result == 1023i64) {\n    transition T == f32 {\n        true -> (127i64),\n        _ -> (1023i64)\n    }\n}\n\npublic machine min_subnormal_exponent<T>(\n) -> i64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == -149i64) || (T == f64 && result == -1074i64) {\n    transition T == f32 {\n        true -> (-149i64),\n        _ -> (-1074i64)\n    }\n}\n\npublic machine decimal_digits<T>(\n) -> u64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == 6u64) || (T == f64 && result == 15u64) {\n    transition T == f32 {\n        true -> (6u64),\n        _ -> (15u64)\n    }\n}\n\npublic machine roundtrip_decimal_digits<T>(\n) -> u64\n    requires T == f32 || T == f64\n    ensures (T == f32 && result == 9u64) || (T == f64 && result == 17u64) {\n    transition T == f32 {\n        true -> (9u64),\n        _ -> (17u64)\n    }\n}\n\npublic machine sign<T>(\n    value: f32\n) -> Sign\n    requires T == f32 {\n    match (to_bits(value) & 0x8000_0000u32) != 0u32 {\n        true -> Sign::Negative {},\n        false -> Sign::Positive {}\n    }\n}\n\npublic machine is_nan<T>(\n    value: f32\n) -> bool8\n    requires T == f32\n    ensures (result && value != value) || (!result && value == value) {\n    value != value\n}\n\npublic machine is_finite<T>(\n    value: f32\n) -> bool8\n    requires T == f32\n    ensures result == (value > negative_infinity::<T>() && value < infinity::<T>()) {\n    value > negative_infinity::<T>() && value < infinity::<T>()\n}\n\npublic machine is_signaling_nan<T>(\n    value: f32\n) -> bool8\n    requires T == f32\n    ensures (result && value != value && (to_bits(value) & 0x0040_0000u32) == 0u32)\n        || (!result && (value == value || (to_bits(value) & 0x0040_0000u32) != 0u32)) {\n    is_nan::<T>(value) && (to_bits(value) & 0x0040_0000u32) == 0u32\n}\n\npublic machine classify<T>(\n    value: f32\n) -> Classification<u32>\n    requires T == f32 {\n    let bits: u32 = to_bits(value);\n    let value_sign: Sign = sign::<T>(value);\n    let exponent: u32 = bits & 0x7F80_0000u32;\n    let fraction: u32 = bits & 0x007F_FFFFu32;\n    let kind: NaNKind = match (fraction & 0x0040_0000u32) == 0u32 {\n        true -> NaNKind::Signaling {},\n        false -> NaNKind::Quiet {}\n    };\n    transition {\n        exponent == 0u32 && fraction == 0u32 -> (Classification::Zero { sign: value_sign }),\n        exponent == 0u32 -> (Classification::Subnormal { sign: value_sign }),\n        exponent != 0x7F80_0000u32 -> (Classification::Normal { sign: value_sign }),\n        fraction == 0u32 -> (Classification::Infinity { sign: value_sign }),\n        _ -> (Classification::NaN { sign: value_sign, kind: kind, payload: fraction & 0x003F_FFFFu32 })\n    }\n}\n\npublic machine quiet_nan<T>(\n    value_sign: Sign,\n    payload: u32\n) -> f32\n    requires T == f32\n    requires payload <= 0x003F_FFFFu32\n    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u32, Sign::Negative -> 0x8000_0000u32 }) | 0x7F80_0000u32 | 0x0040_0000u32 | payload) {\n    let sign_bits: u32 = match value_sign {\n        Sign::Positive -> 0u32,\n        Sign::Negative -> 0x8000_0000u32\n    };\n    from_bits(sign_bits | 0x7F80_0000u32 | 0x0040_0000u32 | payload)\n}\n\npublic machine signaling_nan<T>(\n    value_sign: Sign,\n    payload: u32\n) -> f32\n    requires T == f32\n    requires payload <= 0x003F_FFFFu32 && payload != 0u32\n    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u32, Sign::Negative -> 0x8000_0000u32 }) | 0x7F80_0000u32 | 0u32 | payload) {\n    let sign_bits: u32 = match value_sign {\n        Sign::Positive -> 0u32,\n        Sign::Negative -> 0x8000_0000u32\n    };\n    from_bits(sign_bits | 0x7F80_0000u32 | 0u32 | payload)\n}\n\npublic machine quiet<T>(\n    value: f32\n) -> f32\n    requires T == f32 {\n    transition is_nan::<T>(value) {\n        true -> from_bits(to_bits(value) | 0x0040_0000u32),\n        _ -> (value)\n    }\n}\n\npublic machine canonicalize_nan<T>(\n    value: f32\n) -> f32\n    requires T == f32 {\n    transition value != value {\n        true -> quiet_nan::<T>(),\n        _ -> (value)\n    }\n}\n\npublic machine sign<T>(\n    value: f64\n) -> Sign\n    requires T == f64 {\n    match (to_bits(value) & 0x8000_0000_0000_0000u64) != 0u64 {\n        true -> Sign::Negative {},\n        false -> Sign::Positive {}\n    }\n}\n\npublic machine is_nan<T>(\n    value: f64\n) -> bool8\n    requires T == f64\n    ensures (result && value != value) || (!result && value == value) {\n    value != value\n}\n\npublic machine is_finite<T>(\n    value: f64\n) -> bool8\n    requires T == f64\n    ensures result == (value > negative_infinity::<T>() && value < infinity::<T>()) {\n    value > negative_infinity::<T>() && value < infinity::<T>()\n}\n\npublic machine is_signaling_nan<T>(\n    value: f64\n) -> bool8\n    requires T == f64\n    ensures (result && value != value && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64)\n        || (!result && (value == value || (to_bits(value) & 0x0008_0000_0000_0000u64) != 0u64)) {\n    is_nan::<T>(value) && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64\n}\n\npublic machine classify<T>(\n    value: f64\n) -> Classification<u64>\n    requires T == f64 {\n    let bits: u64 = to_bits(value);\n    let value_sign: Sign = sign::<T>(value);\n    let exponent: u64 = bits & 0x7FF0_0000_0000_0000u64;\n    let fraction: u64 = bits & 0x000F_FFFF_FFFF_FFFFu64;\n    let kind: NaNKind = match (fraction & 0x0008_0000_0000_0000u64) == 0u64 {\n        true -> NaNKind::Signaling {},\n        false -> NaNKind::Quiet {}\n    };\n    transition {\n        exponent == 0u64 && fraction == 0u64 -> (Classification::Zero { sign: value_sign }),\n        exponent == 0u64 -> (Classification::Subnormal { sign: value_sign }),\n        exponent != 0x7FF0_0000_0000_0000u64 -> (Classification::Normal { sign: value_sign }),\n        fraction == 0u64 -> (Classification::Infinity { sign: value_sign }),\n        _ -> (Classification::NaN { sign: value_sign, kind: kind, payload: fraction & 0x0007_FFFF_FFFF_FFFFu64 })\n    }\n}\n\npublic machine quiet_nan<T>(\n    value_sign: Sign,\n    payload: u64\n) -> f64\n    requires T == f64\n    requires payload <= 0x0007_FFFF_FFFF_FFFFu64\n    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u64, Sign::Negative -> 0x8000_0000_0000_0000u64 }) | 0x7FF0_0000_0000_0000u64 | 0x0008_0000_0000_0000u64 | payload) {\n    let sign_bits: u64 = match value_sign {\n        Sign::Positive -> 0u64,\n        Sign::Negative -> 0x8000_0000_0000_0000u64\n    };\n    from_bits(sign_bits | 0x7FF0_0000_0000_0000u64 | 0x0008_0000_0000_0000u64 | payload)\n}\n\npublic machine signaling_nan<T>(\n    value_sign: Sign,\n    payload: u64\n) -> f64\n    requires T == f64\n    requires payload <= 0x0007_FFFF_FFFF_FFFFu64 && payload != 0u64\n    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u64, Sign::Negative -> 0x8000_0000_0000_0000u64 }) | 0x7FF0_0000_0000_0000u64 | 0u64 | payload) {\n    let sign_bits: u64 = match value_sign {\n        Sign::Positive -> 0u64,\n        Sign::Negative -> 0x8000_0000_0000_0000u64\n    };\n    from_bits(sign_bits | 0x7FF0_0000_0000_0000u64 | 0u64 | payload)\n}\n\npublic machine quiet<T>(\n    value: f64\n) -> f64\n    requires T == f64 {\n    transition is_nan::<T>(value) {\n        true -> from_bits(to_bits(value) | 0x0008_0000_0000_0000u64),\n        _ -> (value)\n    }\n}\n\npublic machine canonicalize_nan<T>(\n    value: f64\n) -> f64\n    requires T == f64 {\n    transition value != value {\n        true -> quiet_nan::<T>(),\n        _ -> (value)\n    }\n}\n",
@@ -200,7 +200,7 @@ public machine source(
         66 ->
             "public machine store_stream_u8x16<'into, 'from>(\n    destination: @'into mutable [u8; 16],\n    value: @'from [u8; 16]\n)\n    reaches none;\n\npublic machine store_stream_f32x8<'into, 'from>(\n    destination: @'into mutable [f32; 8],\n    value: @'from [f32; 8]\n)\n    reaches none;\n\npublic machine prefetch_read_t0<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine prefetch_read_nta<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine cpu_pause()\n    reaches none;\n",
         67 ->
-            "use collections/byte_observation.omg as byte_obs;\n\npublic machine slice_index<Element [copy]>(\n    items: @[Element],\n    index: u64\n) -> Element\n    requires index < items.length {\n    items[index]\n}\n\npublic machine slice_range<'backing, Element>(\n    items: @'backing [Element],\n    start: u64,\n    end: u64\n) -> @'backing [Element]\n    requires start <= end && end <= items.length\n    ensures result.length == end - start {\n    @items[start..end]\n}\n\n// Copy between disjoint slices. Validate both extents once before the first\n// write so a refused copy leaves the destination unchanged and the inner loop\n// runs over equal-length sub-slices with a single index.\npublic machine copy_range<Element [copy]>(\n    input: @[Element],\n    output: @mutable [Element],\n    first: u64,\n    destination: u64,\n    count: u64\n) -> bool8 {\n    transition {\n        first > input.length || count > input.length - first -> false,\n        destination > output.length || count > output.length - destination -> false,\n        _ -> {\n            copy_elements::<Element>(@input[first..first + count], @mutable output[destination..destination + count], 0u64);\n            true\n        }\n    }\n\n    machine copy_elements<Item [copy]>(\n        source: @[Item],\n        target: @mutable [Item],\n        index: u64\n    )\n        requires index <= source.length && source.length == target.length\n        terminates by source.length - index {\n        transition index < source.length {\n            true -> {\n                target [index] = source[index];\n                copy_elements::<Item>(source, target, index + 1u64)\n            },\n            false -> {}\n        }\n    }\n}\n\n// Copy bytes between disjoint slices using unaligned 64-bit word moves (16 B\n// and 8 B steps) with a single upfront extent check and a byte tail.\npublic machine copy_bytes_range(\n    input: @[u8],\n    output: @mutable [u8],\n    first: u64,\n    destination: u64,\n    count: u64\n) -> bool8 {\n    transition {\n        first > input.length || count > input.length - first -> false,\n        destination > output.length || count > output.length - destination -> false,\n        _ -> {\n            copy_words(@input[first..first + count], @mutable output[destination..destination + count], 0u64);\n            true\n        }\n    }\n\n    machine copy_words(\n        source: @[u8],\n        target: @mutable [u8],\n        index: u64\n    )\n        requires index <= source.length && source.length == target.length\n        terminates by source.length - index {\n        transition source.length >= 16u64 && index <= source.length - 16u64 {\n            true -> {\n                |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));\n                |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));\n                copy_words(source, target, index + 16u64)\n            },\n            false -> {\n                transition source.length >= 8u64 && index <= source.length - 8u64 {\n                    true -> {\n                        |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));\n                        copy_words(source, target, index + 8u64)\n                    },\n                    false -> {\n                        transition index < source.length {\n                            true -> {\n                                target [index] = source[index];\n                                copy_words(source, target, index + 1u64)\n                            },\n                            false -> {}\n                        }\n                    }\n                }\n            }\n        }\n    }\n}\n",
+            "use collections/byte_observation.omg as byte_obs;\nuse numeric/integer.omg as int_ops;\n\nconst SWAR_LO_BITS: u64 = 0x0101010101010101u64;\nconst SWAR_LO7_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;\nconst SWAR_HI_BITS: u64 = 0x8080808080808080u64;\n\npublic machine slice_index<Element [copy]>(\n    items: @[Element],\n    index: u64\n) -> Element\n    requires index < items.length {\n    items[index]\n}\n\npublic machine slice_range<'backing, Element>(\n    items: @'backing [Element],\n    start: u64,\n    end: u64\n) -> @'backing [Element]\n    requires start <= end && end <= items.length\n    ensures result.length == end - start {\n    @items[start..end]\n}\n\n// Copy between disjoint slices. Validate both extents once before the first\n// write so a refused copy leaves the destination unchanged and the inner loop\n// runs over equal-length sub-slices with a single index.\npublic machine copy_range<Element [copy]>(\n    input: @[Element],\n    output: @mutable [Element],\n    first: u64,\n    destination: u64,\n    count: u64\n) -> bool8 {\n    transition {\n        first > input.length || count > input.length - first -> false,\n        destination > output.length || count > output.length - destination -> false,\n        _ -> {\n            copy_elements::<Element>(@input[first..first + count], @mutable output[destination..destination + count], 0u64);\n            true\n        }\n    }\n\n    machine copy_elements<Item [copy]>(\n        source: @[Item],\n        target: @mutable [Item],\n        index: u64\n    )\n        requires index <= source.length && source.length == target.length\n        terminates by source.length - index {\n        transition index < source.length {\n            true -> {\n                target [index] = source[index];\n                copy_elements::<Item>(source, target, index + 1u64)\n            },\n            false -> {}\n        }\n    }\n}\n\n// Copy bytes between disjoint slices using unaligned 64-bit word moves (32 B,\n// 8 B, and 4 B steps) with a single upfront extent check and a byte tail.\npublic machine copy_bytes_range(\n    input: @[u8],\n    output: @mutable [u8],\n    first: u64,\n    destination: u64,\n    count: u64\n) -> bool8\n    reaches none {\n    transition {\n        first > input.length || count > input.length - first -> false,\n        destination > output.length || count > output.length - destination -> false,\n        count == 0u64 -> true,\n        _ -> {\n            copy_words(@input[first..first + count], @mutable output[destination..destination + count], 0u64);\n            true\n        }\n    }\n\n    machine copy_words(\n        source: @[u8],\n        target: @mutable [u8],\n        index: u64\n    )\n        requires index <= source.length && source.length == target.length\n        reaches none\n        terminates by source.length - index {\n        transition {\n            source.length >= 32u64 && index <= source.length - 32u64 -> {\n                |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));\n                |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));\n                |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));\n                |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));\n                copy_words(source, target, index + 32u64)\n            },\n            source.length >= 8u64 && index <= source.length - 8u64 -> {\n                |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));\n                copy_words(source, target, index + 8u64)\n            },\n            source.length >= 4u64 && index <= source.length - 4u64 -> {\n                |byte_obs|::store_u32_le(target, index, |byte_obs|::load_u32_le(source, index));\n                copy_words(source, target, index + 4u64)\n            },\n            index < source.length -> {\n                target [index] = source[index];\n                copy_words(source, target, index + 1u64)\n            },\n            _ -> {}\n        }\n    }\n}\n\n// Compare two byte slices for equality using unaligned 64-bit and 32-bit word\n// loads with a byte tail.\npublic machine bytes_equal(\n    left: @[u8],\n    right: @[u8]\n) -> bool8\n    reaches none {\n    transition left.length != right.length {\n        true -> false,\n        false -> equal_step(left, right, 0u64)\n    }\n\n    machine equal_step(\n        left: @[u8],\n        right: @[u8],\n        offset: u64\n    ) -> bool8\n        requires left.length == right.length && offset <= left.length\n        reaches none\n        terminates by left.length - offset {\n        transition {\n            left.length - offset >= 8u64 ->\n                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {\n                    true -> equal_step(left, right, offset + 8u64),\n                    false -> false\n                },\n            left.length - offset >= 4u64 ->\n                match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {\n                    true -> equal_step(left, right, offset + 4u64),\n                    false -> false\n                },\n            offset < left.length ->\n                match left[offset] == right[offset] {\n                    true -> equal_step(left, right, offset + 1u64),\n                    false -> false\n                },\n            _ -> true\n        }\n    }\n}\n\n// Lexicographic unsigned byte-slice comparison returning -1, 0, or 1. Skips\n// matching 64-bit and 32-bit word prefixes before resolving the first differing\n// byte in at most 8 iterations.\npublic machine bytes_compare(\n    left: @[u8],\n    right: @[u8]\n) -> i8\n    reaches none {\n    let shared_len: u64 = match left.length <= right.length {\n        true -> left.length,\n        false -> right.length\n    };\n    compare_prefix(@left[0..shared_len], @right[0..shared_len], 0u64, left.length, right.length)\n\n    machine compare_tail_bytes(\n        left: @[u8],\n        right: @[u8],\n        offset: u64,\n        left_total: u64,\n        right_total: u64\n    ) -> i8\n        requires left.length == right.length && offset <= left.length\n        reaches none\n        terminates by left.length - offset {\n        transition offset < left.length {\n            true -> {\n                let left_byte: u8 = left[offset];\n                let right_byte: u8 = right[offset];\n                match left_byte < right_byte {\n                    true -> -1i8,\n                    false ->\n                        match left_byte > right_byte {\n                            true -> 1i8,\n                            false -> compare_tail_bytes(left, right, offset + 1u64, left_total, right_total)\n                        }\n                }\n            },\n            false ->\n                match {\n                    left_total < right_total -> -1i8,\n                    left_total > right_total -> 1i8,\n                    _ -> 0i8\n                }\n        }\n    }\n\n    machine compare_prefix(\n        left: @[u8],\n        right: @[u8],\n        offset: u64,\n        left_total: u64,\n        right_total: u64\n    ) -> i8\n        requires left.length == right.length && offset <= left.length\n        reaches none\n        terminates by left.length - offset {\n        transition {\n            left.length - offset >= 8u64 && |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) ->\n                compare_prefix(left, right, offset + 8u64, left_total, right_total),\n            left.length - offset >= 4u64 && |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) ->\n                compare_prefix(left, right, offset + 4u64, left_total, right_total),\n            _ -> compare_tail_bytes(left, right, offset, left_total, right_total)\n        }\n    }\n}\n\n// Fill a byte slice with `value` using 32 B unrolled 64-bit word stores,\n// followed by 8 B, 4 B, and byte tails.\npublic machine fill_bytes(\n    output: @mutable [u8],\n    value: u8\n)\n    reaches none {\n    let word64: u64 = (value as u64) *% SWAR_LO_BITS;\n    let word32: u32 = (word64 & 0xffffffffu64) as u32;\n    fill_step(output, value, word32, word64, 0u64)\n\n    machine fill_step(\n        target: @mutable [u8],\n        byte_value: u8,\n        word32: u32,\n        word64: u64,\n        offset: u64\n    )\n        requires offset <= target.length\n        reaches none\n        terminates by target.length - offset {\n        transition {\n            target.length >= 32u64 && offset <= target.length - 32u64 -> {\n                |byte_obs|::store_u64_le(target, offset, word64);\n                |byte_obs|::store_u64_le(target, offset + 8u64, word64);\n                |byte_obs|::store_u64_le(target, offset + 16u64, word64);\n                |byte_obs|::store_u64_le(target, offset + 24u64, word64);\n                fill_step(target, byte_value, word32, word64, offset + 32u64)\n            },\n            target.length >= 8u64 && offset <= target.length - 8u64 -> {\n                |byte_obs|::store_u64_le(target, offset, word64);\n                fill_step(target, byte_value, word32, word64, offset + 8u64)\n            },\n            target.length >= 4u64 && offset <= target.length - 4u64 -> {\n                |byte_obs|::store_u32_le(target, offset, word32);\n                fill_step(target, byte_value, word32, word64, offset + 4u64)\n            },\n            offset < target.length -> {\n                target [offset] = byte_value;\n                fill_step(target, byte_value, word32, word64, offset + 1u64)\n            },\n            _ -> {}\n        }\n    }\n}\n\n// Find the first index `>= start` where `bytes[index] == target`, or\n// `bytes.length` if absent. Scans 8 bytes per iteration using zero-borrow SWAR.\npublic machine find_byte(\n    bytes: @[u8],\n    target: u8,\n    start: u64\n) -> u64\n    requires start <= bytes.length\n    ensures result >= start && result <= bytes.length\n    reaches none {\n    let splat: u64 = (target as u64) *% SWAR_LO_BITS;\n    let found: u64 = scan_step(bytes, target, splat, start);\n    transition found >= start && found <= bytes.length {\n        true -> found,\n        false -> bytes.length\n    }\n\n    machine scan_step(\n        haystack: @[u8],\n        needle: u8,\n        splat: u64,\n        offset: u64\n    ) -> u64\n        requires offset <= haystack.length\n        ensures result <= haystack.length\n        reaches none\n        terminates by haystack.length - offset {\n        transition {\n            haystack.length - offset >= 8u64 -> {\n                let word: u64 = |byte_obs|::load_u64_le(haystack, offset);\n                let diff: u64 = word ^ splat;\n                let non_zero: u64 = (((diff & SWAR_LO7_BITS) +% SWAR_LO7_BITS) | diff) & SWAR_HI_BITS;\n                let matched: u64 = non_zero ^ SWAR_HI_BITS;\n                transition matched != 0u64 {\n                    true -> {\n                        let lane: u64 = (|int_ops|::trailing_zeros_u64(matched) as u64) >> 3u64;\n                        let position: u64 = offset +| lane;\n                        transition lane < 8u64 && position >= offset && position < haystack.length {\n                            true -> position,\n                            false -> offset\n                        }\n                    },\n                    false -> scan_step(haystack, needle, splat, offset + 8u64)\n                }\n            },\n            offset < haystack.length ->\n                match haystack[offset] == needle {\n                    true -> offset,\n                    false -> scan_step(haystack, needle, splat, offset + 1u64)\n                },\n            _ -> haystack.length\n        }\n    }\n}\n",
         68 ->
             "use memory/layout.omg;\nuse types/option.omg;\n\ndata RecordFields {\n    count: u64;\n    fields: [|layout|::SchemaField; 64];\n    order: [u64; 64];\n    c_abi: bool8;\n}\n\n// Both policies align each field and round the extent up to the largest\n// alignment. C additionally restricts which field layouts may participate.\npublic machine plan(\n    schema: |layout|::Schema,\n    c_abi: bool8\n) -> |layout|::LayoutPlan\n    reaches none {\n    mutable entries: [|layout|::FieldEntry; 64];\n    let initial: |layout|::LayoutPlan = |layout|::LayoutPlan {\n        entries: entries,\n        entry_count: 0,\n        size_fixed: 0,\n        size_is_dynamic: false,\n        align: 1\n    };\n    match schema.case_count == 0 && (schema.field_count > 0 || !c_abi) && schema.field_count <= 64 {\n        true ->\n            place_fields(\n                RecordFields {\n                    count: schema.field_count,\n                    fields: schema.fields,\n                    order: schema.field_declaration_order,\n                    c_abi: c_abi\n                },\n                initial,\n                0,\n                0,\n                1,\n                65\n            ),\n        _ -> unsupported(initial)\n    }\n}\n\n// Signals an unsupported schema by returning an out-of-range `entry_count`\n// that the compiler's layout-plan validator rejects.\nmachine unsupported(\n    plan: |layout|::LayoutPlan\n) -> |layout|::LayoutPlan\n    reaches none {\n    mutable updated: |layout|::LayoutPlan = move plan;\n    updated.entry_count = 65;\n    updated\n}\n\nmachine alignment_padding(\n    offset: u64,\n    alignment: u64\n) -> u64\n    reaches none\n    requires alignment >= 1 && alignment <= 16\n    ensures result < alignment {\n    let remainder: u64 = offset % alignment;\n    match remainder == 0 {\n        true -> 0u64,\n        _ -> alignment - remainder\n    }\n}\n\n// C needs an unnumbered schema and an independently represented child.\nmachine c_field(\n    field: @|layout|::SchemaField\n) -> bool8\n    reaches none {\n    match field.identity in |option|::Optional::None {\n        true ->\n            match field.layout_source {\n                |layout|::FieldLayoutSource::Scalar -> true,\n                |layout|::FieldLayoutSource::Explicit -> true,\n                |layout|::FieldLayoutSource::Default -> false\n            },\n        _ -> false\n    }\n}\n\n// Places each record field in declaration order and adds trailing padding to\n// a multiple of the record's alignment, rejecting size overflow rather than\n// wrapping.\nmachine place_fields(\n    record: RecordFields,\n    plan: |layout|::LayoutPlan,\n    index: u64,\n    offset: u64,\n    alignment: u64,\n    remaining_steps: u64\n) -> |layout|::LayoutPlan\n    reaches none\n    terminates by remaining_steps\n    requires index <= 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 65 {\n    transition index < record.count && index < 64 && remaining_steps > 1 {\n        true ->\n            match record.order[index] < record.count && record.order[index] < 64 {\n                true -> place(record.order[index], record, plan, index, offset, alignment, remaining_steps - 1),\n                _ -> unsupported(plan)\n            },\n        _ -> finish(plan, offset, alignment)\n    }\n\n    machine place(\n        field_index: u64,\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {\n        let field_align: u64 = record.fields[field_index].align;\n        let field_size: u64 = record.fields[field_index].size;\n        transition field_align >= 1 && field_align <= 16 && (field_align == 1 || field_align == 2 || field_align == 4 || field_align == 8 || field_align == 16) {\n            true -> {\n                let padding: u64 = alignment_padding(offset, field_align);\n                let next_align: u64 = match field_align > alignment {\n                    true -> field_align,\n                    _ -> alignment\n                };\n                match !record.c_abi || c_field(@record.fields[field_index]) {\n                    true -> checked(record, plan, index, field_index, offset, next_align, remaining_steps, padding, field_size),\n                    _ -> unsupported(plan)\n                }\n            },\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine checked(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        padding: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {\n        transition padding <= 18446744073709551615u64 - offset {\n            true -> extent(record, plan, index, field_index, offset + padding, alignment, remaining_steps, size),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine extent(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64 && field_index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {\n        transition size <= 18446744073709551615u64 - offset {\n            true -> append(record, plan, index, field_index, offset, alignment, remaining_steps, size),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine append(\n        record: RecordFields,\n        plan: |layout|::LayoutPlan,\n        index: u64,\n        field_index: u64,\n        offset: u64,\n        alignment: u64,\n        remaining_steps: u64,\n        size: u64\n    ) -> |layout|::LayoutPlan\n        terminates by remaining_steps\n        requires index < 64\n            && field_index < 64\n            && alignment >= 1\n            && alignment <= 16\n            && remaining_steps >= 1\n            && remaining_steps <= 64\n            && size <= 18446744073709551615u64 - offset {\n        mutable updated: |layout|::LayoutPlan = move plan;\n        updated.entries[index] = |layout|::FieldEntry {\n            key: record.fields[field_index].key,\n            representation: |layout|::FieldPlan::At { offset: offset }\n        };\n        updated.entry_count = index + 1;\n        place_fields(record, updated, index + 1, offset + size, alignment, remaining_steps)\n    }\n\n    machine finish(\n        plan: |layout|::LayoutPlan,\n        offset: u64,\n        alignment: u64\n    ) -> |layout|::LayoutPlan\n        requires alignment >= 1 && alignment <= 16 {\n        let padding: u64 = alignment_padding(offset, alignment);\n        transition padding <= 18446744073709551615u64 - offset {\n            true -> complete(plan, offset + padding, alignment),\n            _ -> unsupported(plan)\n        }\n    }\n\n    machine complete(\n        plan: |layout|::LayoutPlan,\n        size: u64,\n        alignment: u64\n    ) -> |layout|::LayoutPlan {\n        mutable updated: |layout|::LayoutPlan = move plan;\n        updated.size_fixed = size;\n        updated.align = alignment;\n        updated\n    }\n}\n",
         69 -> |installed_wire_and_crypto|::siphash_bytes(),
@@ -210,7 +210,7 @@ public machine source(
 
 const CORE: u64 = |installed|::UNIT_COUNT;
 const OPTIONAL: u64 = CORE + |core|::FILE_COUNT;
-public const IMPORT_COUNT: u64 = 97;
+public const IMPORT_COUNT: u64 = 103;
 
 public machine library_import(
     index: u64
@@ -338,367 +338,397 @@ public machine library_import(
                 target_slot: OPTIONAL + 28
             },
         24 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 31,
-                ordinal: 0,
-                target_slot: OPTIONAL + 32
-            },
-        25 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 34,
-                ordinal: 0,
-                target_slot: OPTIONAL + 37
-            },
-        26 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 34,
-                ordinal: 1,
-                target_slot: OPTIONAL + 38
-            },
-        27 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 36,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        28 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 36,
-                ordinal: 1,
-                target_slot: OPTIONAL + 44
-            },
-        29 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 36,
-                ordinal: 2,
-                target_slot: CORE + 11
-            },
-        30 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 36,
-                ordinal: 3,
-                target_slot: OPTIONAL + 49
-            },
-        31 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 37,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        32 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 37,
-                ordinal: 1,
-                target_slot: OPTIONAL + 35
-            },
-        33 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 37,
-                ordinal: 2,
-                target_slot: OPTIONAL + 36
-            },
-        34 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 37,
-                ordinal: 3,
-                target_slot: CORE + 7
-            },
-        35 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 38,
-                ordinal: 0,
-                target_slot: CORE + 7
-            },
-        36 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 40,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        37 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 40,
-                ordinal: 1,
-                target_slot: CORE + 11
-            },
-        38 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 40,
-                ordinal: 2,
-                target_slot: OPTIONAL + 47
-            },
-        39 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 40,
-                ordinal: 3,
-                target_slot: OPTIONAL + 49
-            },
-        40 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 41,
-                ordinal: 0,
-                target_slot: OPTIONAL + 34
-            },
-        41 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 41,
-                ordinal: 1,
-                target_slot: OPTIONAL + 37
-            },
-        42 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 42,
-                ordinal: 0,
-                target_slot: CORE + 13
-            },
-        43 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 43,
-                ordinal: 0,
-                target_slot: OPTIONAL + 50
-            },
-        44 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 43,
-                ordinal: 1,
-                target_slot: OPTIONAL + 52
-            },
-        45 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 43,
-                ordinal: 2,
-                target_slot: OPTIONAL + 53
-            },
-        46 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 43,
-                ordinal: 3,
-                target_slot: CORE + 11
-            },
-        47 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 43,
-                ordinal: 4,
-                target_slot: CORE + 10
-            },
-        48 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 44,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        49 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 44,
-                ordinal: 1,
-                target_slot: CORE + 14
-            },
-        50 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 44,
-                ordinal: 2,
-                target_slot: CORE + 11
-            },
-        51 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 45,
-                ordinal: 0,
-                target_slot: OPTIONAL + 37
-            },
-        52 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 45,
-                ordinal: 1,
-                target_slot: CORE + 7
-            },
-        53 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 46,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        54 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 46,
-                ordinal: 1,
-                target_slot: OPTIONAL + 35
-            },
-        55 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 46,
-                ordinal: 2,
-                target_slot: OPTIONAL + 36
-            },
-        56 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 46,
-                ordinal: 3,
-                target_slot: OPTIONAL + 37
-            },
-        57 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 47,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        58 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 47,
-                ordinal: 1,
-                target_slot: CORE + 11
-            },
-        59 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 48,
-                ordinal: 0,
-                target_slot: CORE + 11
-            },
-        60 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 49,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        61 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 49,
-                ordinal: 1,
-                target_slot: OPTIONAL + 44
-            },
-        62 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 49,
-                ordinal: 2,
-                target_slot: CORE + 11
-            },
-        63 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 49,
-                ordinal: 3,
-                target_slot: OPTIONAL + 47
-            },
-        64 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 50,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        65 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 50,
-                ordinal: 1,
-                target_slot: CORE + 11
-            },
-        66 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 50,
-                ordinal: 2,
-                target_slot: OPTIONAL + 47
-            },
-        67 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 50,
-                ordinal: 3,
-                target_slot: OPTIONAL + 49
-            },
-        68 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 51,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        69 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 51,
-                ordinal: 1,
-                target_slot: CORE + 11
-            },
-        70 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 52,
-                ordinal: 0,
-                target_slot: OPTIONAL + 53
-            },
-        71 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 52,
-                ordinal: 1,
-                target_slot: CORE + 10
-            },
-        72 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 52,
-                ordinal: 2,
-                target_slot: CORE + 11
-            },
-        73 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 52,
-                ordinal: 3,
-                target_slot: OPTIONAL + 49
-            },
-        74 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 52,
-                ordinal: 4,
-                target_slot: OPTIONAL + 44
-            },
-        75 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 52,
-                ordinal: 5,
-                target_slot: OPTIONAL + 40
-            },
-        76 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 52,
-                ordinal: 6,
-                target_slot: OPTIONAL + 50
-            },
-        77 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 53,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        78 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 53,
-                ordinal: 1,
-                target_slot: CORE + 11
-            },
-        79 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 54,
-                ordinal: 0,
-                target_slot: CORE + 1
-            },
-        80 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 54,
-                ordinal: 1,
-                target_slot: OPTIONAL + 68
-            },
-        81 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 55,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        82 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 55,
-                ordinal: 1,
-                target_slot: OPTIONAL + 58
-            },
-        83 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 57,
-                ordinal: 0,
-                target_slot: CORE + 10
-            },
-        84 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 60,
-                ordinal: 0,
-                target_slot: OPTIONAL + 56
-            },
-        85 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 60,
-                ordinal: 1,
-                target_slot: CORE + 2
-            },
-        86 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 60,
-                ordinal: 2,
-                target_slot: OPTIONAL + 61
-            },
-        87 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 60,
-                ordinal: 3,
-                target_slot: CORE + 7
-            },
-        88 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 63,
-                ordinal: 0,
-                target_slot: OPTIONAL + 62
-            },
-        89 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 64,
-                ordinal: 0,
-                target_slot: CORE + 11
-            },
-        90 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 65,
-                ordinal: 0,
-                target_slot: OPTIONAL + 56
-            },
-        91 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 65,
-                ordinal: 1,
-                target_slot: CORE + 7
-            },
-        92 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 39,
-                ordinal: 0,
-                target_slot: OPTIONAL + 14
-            },
-        93 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 30,
                 ordinal: 0,
                 target_slot: OPTIONAL + 14
             },
+        25 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 31,
+                ordinal: 0,
+                target_slot: OPTIONAL + 32
+            },
+        26 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 34,
+                ordinal: 0,
+                target_slot: OPTIONAL + 37
+            },
+        27 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 34,
+                ordinal: 1,
+                target_slot: OPTIONAL + 38
+            },
+        28 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 36,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        29 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 36,
+                ordinal: 1,
+                target_slot: OPTIONAL + 44
+            },
+        30 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 36,
+                ordinal: 2,
+                target_slot: CORE + 11
+            },
+        31 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 36,
+                ordinal: 3,
+                target_slot: OPTIONAL + 49
+            },
+        32 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 37,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        33 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 37,
+                ordinal: 1,
+                target_slot: OPTIONAL + 35
+            },
+        34 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 37,
+                ordinal: 2,
+                target_slot: OPTIONAL + 36
+            },
+        35 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 37,
+                ordinal: 3,
+                target_slot: CORE + 7
+            },
+        36 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 38,
+                ordinal: 0,
+                target_slot: CORE + 7
+            },
+        37 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 39,
+                ordinal: 0,
+                target_slot: OPTIONAL + 14
+            },
+        38 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 40,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        39 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 40,
+                ordinal: 1,
+                target_slot: CORE + 11
+            },
+        40 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 40,
+                ordinal: 2,
+                target_slot: OPTIONAL + 47
+            },
+        41 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 40,
+                ordinal: 3,
+                target_slot: OPTIONAL + 49
+            },
+        42 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 41,
+                ordinal: 0,
+                target_slot: OPTIONAL + 34
+            },
+        43 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 41,
+                ordinal: 1,
+                target_slot: OPTIONAL + 37
+            },
+        44 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 42,
+                ordinal: 0,
+                target_slot: CORE + 13
+            },
+        45 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 43,
+                ordinal: 0,
+                target_slot: OPTIONAL + 50
+            },
+        46 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 43,
+                ordinal: 1,
+                target_slot: OPTIONAL + 52
+            },
+        47 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 43,
+                ordinal: 2,
+                target_slot: OPTIONAL + 53
+            },
+        48 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 43,
+                ordinal: 3,
+                target_slot: CORE + 11
+            },
+        49 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 43,
+                ordinal: 4,
+                target_slot: CORE + 10
+            },
+        50 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 44,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        51 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 44,
+                ordinal: 1,
+                target_slot: CORE + 14
+            },
+        52 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 44,
+                ordinal: 2,
+                target_slot: CORE + 11
+            },
+        53 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 45,
+                ordinal: 0,
+                target_slot: OPTIONAL + 37
+            },
+        54 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 45,
+                ordinal: 1,
+                target_slot: CORE + 7
+            },
+        55 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 46,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        56 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 46,
+                ordinal: 1,
+                target_slot: OPTIONAL + 35
+            },
+        57 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 46,
+                ordinal: 2,
+                target_slot: OPTIONAL + 36
+            },
+        58 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 46,
+                ordinal: 3,
+                target_slot: OPTIONAL + 37
+            },
+        59 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 47,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        60 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 47,
+                ordinal: 1,
+                target_slot: CORE + 11
+            },
+        61 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 48,
+                ordinal: 0,
+                target_slot: CORE + 11
+            },
+        62 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 49,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        63 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 49,
+                ordinal: 1,
+                target_slot: OPTIONAL + 44
+            },
+        64 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 49,
+                ordinal: 2,
+                target_slot: CORE + 11
+            },
+        65 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 49,
+                ordinal: 3,
+                target_slot: OPTIONAL + 47
+            },
+        66 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 50,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        67 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 50,
+                ordinal: 1,
+                target_slot: CORE + 11
+            },
+        68 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 50,
+                ordinal: 2,
+                target_slot: OPTIONAL + 47
+            },
+        69 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 50,
+                ordinal: 3,
+                target_slot: OPTIONAL + 49
+            },
+        70 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 51,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        71 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 51,
+                ordinal: 1,
+                target_slot: CORE + 11
+            },
+        72 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 52,
+                ordinal: 0,
+                target_slot: OPTIONAL + 53
+            },
+        73 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 52,
+                ordinal: 1,
+                target_slot: CORE + 10
+            },
+        74 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 52,
+                ordinal: 2,
+                target_slot: CORE + 11
+            },
+        75 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 52,
+                ordinal: 3,
+                target_slot: OPTIONAL + 49
+            },
+        76 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 52,
+                ordinal: 4,
+                target_slot: OPTIONAL + 44
+            },
+        77 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 52,
+                ordinal: 5,
+                target_slot: OPTIONAL + 40
+            },
+        78 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 52,
+                ordinal: 6,
+                target_slot: OPTIONAL + 50
+            },
+        79 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 53,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        80 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 53,
+                ordinal: 1,
+                target_slot: CORE + 11
+            },
+        81 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 54,
+                ordinal: 0,
+                target_slot: CORE + 1
+            },
+        82 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 54,
+                ordinal: 1,
+                target_slot: OPTIONAL + 68
+            },
+        83 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 55,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        84 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 55,
+                ordinal: 1,
+                target_slot: OPTIONAL + 58
+            },
+        85 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 57,
+                ordinal: 0,
+                target_slot: CORE + 10
+            },
+        86 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 60,
+                ordinal: 0,
+                target_slot: OPTIONAL + 29
+            },
+        87 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 60,
+                ordinal: 1,
+                target_slot: OPTIONAL + 56
+            },
+        88 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 60,
+                ordinal: 2,
+                target_slot: CORE + 2
+            },
+        89 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 60,
+                ordinal: 3,
+                target_slot: OPTIONAL + 61
+            },
+        90 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 60,
+                ordinal: 4,
+                target_slot: CORE + 7
+            },
+        91 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 63,
+                ordinal: 0,
+                target_slot: OPTIONAL + 62
+            },
+        92 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 64,
+                ordinal: 0,
+                target_slot: OPTIONAL + 29
+            },
+        93 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 64,
+                ordinal: 1,
+                target_slot: CORE + 11
+            },
         94 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 65,
+                ordinal: 0,
+                target_slot: OPTIONAL + 29
+            },
+        95 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 65,
+                ordinal: 1,
+                target_slot: OPTIONAL + 67
+            },
+        96 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 65,
+                ordinal: 2,
+                target_slot: OPTIONAL + 56
+            },
+        97 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 65,
+                ordinal: 3,
+                target_slot: CORE + 7
+            },
+        98 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 67,
+                ordinal: 0,
+                target_slot: OPTIONAL + 29
+            },
+        99 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 67,
+                ordinal: 1,
+                target_slot: CORE + 13
+            },
+        100 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 68,
                 ordinal: 0,
                 target_slot: CORE + 1
             },
-        95 -> |core|::InstalledImport {
+        101 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 68,
                 ordinal: 1,
                 target_slot: CORE + 6
             },
         _ -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 67,
+                importer_slot: OPTIONAL + 69,
                 ordinal: 0,
                 target_slot: OPTIONAL + 29
             }

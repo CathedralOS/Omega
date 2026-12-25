@@ -179,9 +179,8 @@ public machine report_resolution(
     reaches |process|::StandardError {
     let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
     transition {
-        refusal.kind != |symbols|::REFUSAL_UNDECLARED_TYPE || owner >= |symbols|::MAX_SYMBOLS -> false,
         location.length == 0 || location.length > location.bytes.length -> false,
-        _ -> {
+        refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE && owner < |symbols|::MAX_SYMBOLS -> {
             let context: @[u8] = match table.symbol_kind[owner] {
                 |symbols|::KIND_TRAIT -> "trait",
                 |symbols|::KIND_DATA -> "data declaration",
@@ -190,6 +189,40 @@ public machine report_resolution(
                 _ -> "signature"
             };
             render(@table.names, refusal.missing_name, table.symbol_name[owner], context, path, package_name, @location.bytes[..location.length])
+        },
+        refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> {
+            let owner_name: u32 = match owner < |symbols|::MAX_SYMBOLS {
+                true -> table.symbol_name[owner],
+                false -> 0u32
+            };
+            render_identifier(@table.names, refusal.missing_name, owner_name, path, package_name, @location.bytes[..location.length])
+        },
+        _ -> false
+    }
+}
+
+machine render_identifier(
+    pool: @|symbols|::NamePool,
+    unknown: u32,
+    owner: u32,
+    path: @[u8],
+    package_name: @[u8],
+    location: @[u8]
+) -> bool8
+    reaches |process|::StandardError {
+    let missing: @[u8] = name_text(pool, unknown);
+    let label: @[u8] = name_text(pool, owner);
+    let prefix: @[u8] = "this identifier has no visible declaration in its source scope: `";
+    mutable message: [u8; 10240];
+    transition {
+        missing.length == 0 -> false,
+        label.length == 0 -> {
+            let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
+            report_named(@mutable message[..], count, missing, "`", path, package_name, location)
+        },
+        _ -> {
+            let count: u64 = join_message(@mutable message[..], prefix, missing, "` while reading `", "", "");
+            report_named(@mutable message[..], count, label, "`", path, package_name, location)
         }
     }
 }

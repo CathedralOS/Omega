@@ -933,8 +933,23 @@ machine retry_check_product_with_prior<'stage, 'library>(
                                 @mutable scaled,
                                 workspace
                             );
+                            let reported_outcome: |plan_core|::SourceCheck = match outcome {
+                                |plan_core|::SourceCheck::ImportedResolution { source_id, refusal } -> {
+                                    _ = report_imported_resolution(
+                                        SourceCommand::Build { verbose: false },
+                                        prefix,
+                                        inputs,
+                                        @scaled.product_pool[..],
+                                        workspace,
+                                        source_id,
+                                        refusal
+                                    );
+                                    |plan_core|::SourceCheck::Reported
+                                },
+                                _ -> outcome
+                            };
                             |page_slabs|::release(move owned_pages);
-                            outcome
+                            reported_outcome
                         }
                     }
                 }
@@ -1002,8 +1017,23 @@ machine retry_check_product<'stage, 'library>(
                         },
                         false -> {
                             let outcome: |plan_core|::SourceCheck = check_lowered_product(loaded, source, logical_path, inputs, @mutable scaled, workspace);
+                            let reported_outcome: |plan_core|::SourceCheck = match outcome {
+                                |plan_core|::SourceCheck::ImportedResolution { source_id, refusal } -> {
+                                    _ = report_imported_resolution(
+                                        SourceCommand::Build { verbose: false },
+                                        prefix,
+                                        inputs,
+                                        @scaled.product_pool[..],
+                                        workspace,
+                                        source_id,
+                                        refusal
+                                    );
+                                    |plan_core|::SourceCheck::Reported
+                                },
+                                _ -> outcome
+                            };
                             |page_slabs|::release(move owned_pages);
-                            outcome
+                            reported_outcome
                         }
                     }
                 }
@@ -1784,6 +1814,7 @@ machine report_standalone_failure(
         |plan_core|::SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(SourceCommand::Build { verbose: verbose }, path, pages),
         |plan_core|::SourceCheck::ImportedResolution { source_id, refusal } ->
             report_imported_resolution(SourceCommand::Build { verbose: verbose }, prefix, @project.build_inputs, inputs_pool, workspace, source_id, refusal),
+        |plan_core|::SourceCheck::Reported -> false,
         _ -> report_check_failure(project.source_check, path, "", workspace, reason)
     }
 }
@@ -4852,6 +4883,7 @@ machine check_named_product_pending(
                                 source_id,
                                 refusal
                             ),
+                        |plan_core|::SourceCheck::Reported -> false,
                         |plan_core|::SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
                         |plan_core|::SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(command, path, pages),
                         |plan_core|::SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
@@ -4963,6 +4995,7 @@ machine check_named_product(
                     );
                     false
                 },
+                |plan_core|::SourceCheck::Reported -> false,
                 |plan_core|::SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
                 |plan_core|::SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(command, path, pages),
                 |plan_core|::SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
@@ -5636,6 +5669,7 @@ machine frozen_entries(
 }
 
 machine prepare_bound_member<'stage, 'library>(
+    command: SourceCommand,
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
@@ -5699,6 +5733,7 @@ machine prepare_bound_member<'stage, 'library>(
                 |plan_core|::MemberParse::Failed { reason } -> reason,
                 |plan_core|::MemberParse::Parsed ->
                     blocks? prepare_bound_member_with_slabs(
+                        command,
                         inputs,
                         roots,
                         inventory,
@@ -5879,6 +5914,7 @@ machine check_bound_member_in_scratch(
 }
 
 machine prepare_bound_member_with_slabs<'stage, 'library>(
+    command: SourceCommand,
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
@@ -5922,6 +5958,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     transition loaded in |plan_core|::SourceCheck::PageCapacity {
         true ->
             blocks? retry_bound_member_with_capacity(
+                command,
                 |page_slabs|::next_product_capacity(page_slabs.additional_bindings.length),
                 inputs,
                 roots,
@@ -5975,6 +6012,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
 }
 
 machine retry_bound_member_with_capacity<'stage, 'library>(
+    command: SourceCommand,
     capacity: u64,
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
@@ -6034,6 +6072,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                         true -> {
                             |page_slabs|::release(move owned_pages);
                             blocks? retry_bound_member_with_capacity(
+                                command,
                                 |page_slabs|::next_product_capacity(capacity),
                                 inputs,
                                 roots,
@@ -6083,8 +6122,15 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                                         @buffers.product_plan
                                     )
                             };
+                            let reported_outcome: |bound|::Preparation = match outcome {
+                                |bound|::Preparation::ImportedResolution { source_id, refusal } -> {
+                                    _ = report_imported_resolution(command, prefix, pages, @scaled.product_pool[..], @product.checked, source_id, refusal);
+                                    |bound|::Preparation::Reported
+                                },
+                                _ -> outcome
+                            };
                             |page_slabs|::release(move owned_pages);
-                            outcome
+                            reported_outcome
                         }
                     }
                 }
@@ -6138,6 +6184,7 @@ machine finish_application<'stage, 'library>(
                 false -> false,
                 true -> {
                     let prepared: |bound|::Preparation = blocks? prepare_bound_member(
+                        command,
                         inputs,
                         @parsed.roots,
                         inventory,
@@ -6152,7 +6199,7 @@ machine finish_application<'stage, 'library>(
                         bound_pool,
                         buffers
                     );
-                    !(prepared in |bound|::Preparation::Ready) && report_binding_failure(
+                    !(prepared in |bound|::Preparation::Ready) && !(prepared in |bound|::Preparation::Reported) && report_binding_failure(
                         command,
                         display_path,
                         inputs,
@@ -6185,6 +6232,7 @@ machine finish_application<'stage, 'library>(
         // Planned and NeedsProviders share binding, checking and entry selection.
         _ -> {
             let prepared: |bound|::Preparation = blocks? prepare_bound_member(
+                command,
                 inputs,
                 @parsed.roots,
                 inventory,
@@ -6245,6 +6293,7 @@ machine finish_application<'stage, 'library>(
                         |bound|::Preparation::PageAllocationFailed { pages as requested } -> report_page_allocation(command, display_path, requested),
                         |bound|::Preparation::ImportedResolution { source_id, refusal } ->
                             report_imported_resolution(command, prefix, pages, @page_slabs.product_pool[..], @product.checked, source_id, refusal),
+                        |bound|::Preparation::Reported -> false,
                         |bound|::Preparation::CheckFailed { outcome as refusal } ->
                             report_member_check(command, prefix, product, @bound_pool[..], refusal, buffers),
                         _ -> {
@@ -6602,6 +6651,7 @@ machine prepare_registered_test_product<'library>(
                                 },
                                 |plan_core|::SourceCheck::ImportedResolution { source_id, refusal } ->
                                     report_imported_resolution(command, prefix, pages, @page_slabs.product_pool[..], @product.checked, source_id, refusal),
+                                |plan_core|::SourceCheck::Reported -> false,
                                 |plan_core|::SourceCheck::Finished { outcome,.. } ->
                                     match outcome {
                                         |frontend|::ParseThroughCheckResult::Complete -> true,
@@ -7166,6 +7216,7 @@ public machine plan_target(
         |plan_core|::SourceCheck::PageAllocationFailed { .. } -> "omega: cannot allocate Product source pages",
         |plan_core|::SourceCheck::InvalidImports -> "omega: cannot resolve the selected local Product sources",
         |plan_core|::SourceCheck::ImportedResolution { refusal,.. } -> resolve_refusal_label(refusal.kind),
+        |plan_core|::SourceCheck::Reported -> "omega: source name resolution failed",
         |plan_core|::SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
     };
     transition {
@@ -7816,6 +7867,7 @@ machine check_package_with_dependencies(
                             source_id,
                             refusal
                         ),
+                    |plan_core|::SourceCheck::Reported -> false,
                     |plan_core|::SourceCheck::PageCapacity -> fail_child(command, display_path, "Product sources exceed hosted storage"),
                     |plan_core|::SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(command, path, pages),
                     |plan_core|::SourceCheck::InvalidImports -> fail_child(command, display_path, "cannot resolve the selected local Product sources"),

@@ -792,9 +792,9 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     require_true(request("use {omega}/language/core/cryptography/siphash.omg;", 38, 7, @mutable requests));
     require_true(requests.count == 7 && requests.local_count == 0);
 
-    // The seven direct imports pull in numeric_conversion and process_authority.
-    // Their other dependencies already belong to the installed core.
-    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT + 9];
+    // The seven direct imports pull in slice, numeric_conversion, and process_authority.
+    // Their other dependencies already belong to the installed core or direct imports.
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT + 10];
     mutable pool: [u8; 524288];
     files[0].origin = |custody|::SOURCE_ORIGIN_USER;
     files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
@@ -818,11 +818,15 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     _ = edge(@prepared, @files[..], @pool[..], 0, 4, "language/core/collections/byte_observation.omg");
     let record_layout: u64 = edge(@prepared, @files[..], @pool[..], 0, 5, "language/core/memory/record_layout.omg");
     let streams: u64 = edge(@prepared, @files[..], @pool[..], 0, 6, "language/core/sandbox/streams.omg");
-    _ = edge(@prepared, @files[..], @pool[..], 0, 7, "language/core/cryptography/siphash.omg");
+    let siphash: u64 = edge(@prepared, @files[..], @pool[..], 0, 7, "language/core/cryptography/siphash.omg");
 
-    _ = edge(@prepared, @files[..], @pool[..], blake, 0, "language/core/math/nat.omg");
-    _ = edge(@prepared, @files[..], @pool[..], sha, 0, "language/core/numeric/numeric_conversion.omg");
-    _ = edge(@prepared, @files[..], @pool[..], sha, 1, "language/core/numeric/numeric_policy.omg");
+    _ = edge(@prepared, @files[..], @pool[..], blake, 0, "language/core/collections/byte_observation.omg");
+    _ = edge(@prepared, @files[..], @pool[..], blake, 1, "language/core/math/nat.omg");
+    _ = edge(@prepared, @files[..], @pool[..], sha, 0, "language/core/collections/byte_observation.omg");
+    _ = edge(@prepared, @files[..], @pool[..], sha, 1, "language/core/collections/slice.omg");
+    _ = edge(@prepared, @files[..], @pool[..], sha, 2, "language/core/numeric/numeric_conversion.omg");
+    _ = edge(@prepared, @files[..], @pool[..], sha, 3, "language/core/numeric/numeric_policy.omg");
+    _ = edge(@prepared, @files[..], @pool[..], siphash, 0, "language/core/collections/byte_observation.omg");
     _ = edge(@prepared, @files[..], @pool[..], record_layout, 0, "language/core/memory/layout.omg");
     _ = edge(@prepared, @files[..], @pool[..], streams, 0, "language/core/authority/process_authority.omg");
 
@@ -846,7 +850,7 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
 public machine test_supplied_pages_share_the_installed_core_closure()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap {
-    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 6];
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 7];
     mutable pool: [u8; 524288];
     mutable selection: |sources|::SourceSelection;
     mutable requests: |authored|::EntryImports;
@@ -882,20 +886,21 @@ public machine test_supplied_pages_share_the_installed_core_closure()
     |sources|::resize(@mutable selection, first + 2);
     |sources|::set(@mutable selection, first, true);
     |sources|::set(@mutable selection, first + 1, true);
-    // compact_binary pulls in numeric_conversion and wire (3 optional files).
+    // compact_binary pulls in byte_observation, numeric_conversion, and wire (4 optional files).
     // One missing slot must leave both the published selection and bindings unchanged.
     let bytes: u64 = prepared.byte_count;
-    require_true(|prelude|::extend_supplied(@requests, first, @mutable files[..first + 4], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_CAPACITY);
+    require_true(|prelude|::extend_supplied(@requests, first, @mutable files[..first + 5], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_CAPACITY);
     require_true(prepared.file_count == first + 2 && prepared.byte_count == bytes && prepared.import_count == before && |sources|::length(@selection) == first + 2);
     require_true(|prelude|::extend_supplied(@requests, first, @mutable files[..], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_OK);
-    require_true(prepared.file_count == first + 5 && prepared.import_count == before +| 7 && |sources|::length(@selection) == prepared.file_count);
+    require_true(prepared.file_count == first + 6 && prepared.import_count == before +| 8 && |sources|::length(@selection) == prepared.file_count);
     let id: u64 = edge(@prepared, @files[..], @pool[..], first, 1, "language/core/wire/compact_binary.omg");
     require_true(edge(@prepared, @files[..], @pool[..], first + 1, 0, "language/core/wire/compact_binary.omg") == id);
     require_true(edge(@prepared, @files[..], @pool[..], first, 0, "language/core/memory/backing.omg") < first);
-    _ = edge(@prepared, @files[..], @pool[..], id, 0, "language/core/numeric/numeric_conversion.omg");
-    _ = edge(@prepared, @files[..], @pool[..], id, 2, "language/core/wire/wire.omg");
+    _ = edge(@prepared, @files[..], @pool[..], id, 0, "language/core/collections/byte_observation.omg");
+    _ = edge(@prepared, @files[..], @pool[..], id, 1, "language/core/numeric/numeric_conversion.omg");
+    _ = edge(@prepared, @files[..], @pool[..], id, 3, "language/core/wire/wire.omg");
     // Another package can use the same closure without replaying its imports.
-    let last: u64 = first + 5;
+    let last: u64 = first + 6;
     files[last] = files[first];
     files[last].source_id.index = last;
     prepared.file_count = last + 1;
@@ -904,7 +909,7 @@ public machine test_supplied_pages_share_the_installed_core_closure()
     requests.count = 0;
     require_true(request(compact_binary, 30, last, 2, @mutable requests));
     require_true(|prelude|::extend_supplied(@requests, last, @mutable files[..], @mutable pool[..], @mutable selection, @mutable prepared) == |prelude|::PRELUDE_OK);
-    require_true(prepared.file_count == last + 1 && prepared.import_count == before +| 8);
+    require_true(prepared.file_count == last + 1 && prepared.import_count == before +| 9);
     require_true(edge(@prepared, @files[..], @pool[..], last, 2, "language/core/wire/compact_binary.omg") == id);
 
     machine request(
