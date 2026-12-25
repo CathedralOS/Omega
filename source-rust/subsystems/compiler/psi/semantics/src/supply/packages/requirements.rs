@@ -3,9 +3,9 @@
 // storage types unchanged.
 use crate::substitution::clauses::{CaseAnswer, ClauseBindings, substitute_clause};
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment as Segment, ContentPlaceVersion, IntegerSign, IntegerType,
-    IntegerValue, PlaceId, Proposition, ScalarApplicationId, ScalarTerm, ScalarType,
-    StructuralCaseId, StructuralCaseSubject, StructuralTypeId, ValueId,
+    ByteSequencePredicate, CanonicalStructuralPathSegment as Segment, ContentPlaceVersion,
+    IntegerSign, IntegerType, IntegerValue, PlaceId, Proposition, ScalarApplicationId, ScalarTerm,
+    ScalarType, StructuralCaseId, StructuralCaseSubject, StructuralTypeId, ValueId,
 };
 use terminal_psi::{
     LayoutMeasurement, ScalarApplication, StructuralFieldDeclaration, StructuralFieldType,
@@ -367,6 +367,18 @@ impl PlaceFields<'_> {
 impl ClauseBindings for PlaceFields<'_> {
     type Error = &'static str;
 
+    fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
+        Ok(root)
+    }
+
+    fn identity_input(
+        &mut self,
+        subject: &StructuralCaseSubject,
+    ) -> Result<StructuralCaseSubject, Self::Error> {
+        let (path, _) = self.resolve_path(subject.root(), subject.path())?;
+        Ok(StructuralCaseSubject::new(subject.root(), path))
+    }
+
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
         Ok(ScalarTerm::Value { id, scalar_type })
     }
@@ -394,7 +406,7 @@ impl ClauseBindings for PlaceFields<'_> {
     ) -> Result<ScalarTerm, Self::Error> {
         let (path, _) = self.resolve_path(root, path)?;
         Ok(match ty {
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
@@ -411,7 +423,37 @@ impl ClauseBindings for PlaceFields<'_> {
                 path,
                 format,
             },
-            _ => return Err("callable contract has a nonnumeric structural read"),
+            ScalarType::Callable(_) => {
+                return Err("callable contract has a nonnumeric structural read");
+            }
+        })
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[Segment],
+        scalar_type: IntegerType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        let (path, _) = self.resolve_path(root, path)?;
+        Ok(ScalarTerm::ViewExtent {
+            root,
+            path,
+            scalar_type,
+        })
+    }
+
+    fn byte_predicate(
+        &mut self,
+        predicate: ByteSequencePredicate,
+        root: PlaceId,
+        path: &[Segment],
+    ) -> Result<ScalarTerm, Self::Error> {
+        let (path, _) = self.resolve_path(root, path)?;
+        Ok(ScalarTerm::ByteSequencePredicate {
+            predicate,
+            root,
+            path,
         })
     }
 
@@ -436,6 +478,10 @@ impl ClauseBindings for PlaceFields<'_> {
             subject: StructuralCaseSubject::new(root, mapped_path),
             case: mapped_case,
         })
+    }
+
+    fn validate_float_meaning_source(&mut self, _source: &ScalarTerm) -> Result<(), Self::Error> {
+        Ok(())
     }
 }
 
@@ -473,6 +519,18 @@ impl MemberFields<'_> {
 impl ClauseBindings for MemberFields<'_> {
     type Error = &'static str;
 
+    fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
+        Ok(root)
+    }
+
+    fn identity_input(
+        &mut self,
+        subject: &StructuralCaseSubject,
+    ) -> Result<StructuralCaseSubject, Self::Error> {
+        let path = self.path(subject.root(), subject.path())?;
+        Ok(StructuralCaseSubject::new(subject.root(), path))
+    }
+
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
         Ok(ScalarTerm::Value { id, scalar_type })
     }
@@ -500,7 +558,7 @@ impl ClauseBindings for MemberFields<'_> {
     ) -> Result<ScalarTerm, Self::Error> {
         let path = self.path(root, path)?;
         Ok(match ty {
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
@@ -517,7 +575,37 @@ impl ClauseBindings for MemberFields<'_> {
                 path,
                 format,
             },
-            _ => return Err("record requirement has a nonnumeric structural read"),
+            ScalarType::Callable(_) => {
+                return Err("record requirement has a nonnumeric structural read");
+            }
+        })
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[Segment],
+        scalar_type: IntegerType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        let path = self.path(root, path)?;
+        Ok(ScalarTerm::ViewExtent {
+            root,
+            path,
+            scalar_type,
+        })
+    }
+
+    fn byte_predicate(
+        &mut self,
+        predicate: ByteSequencePredicate,
+        root: PlaceId,
+        path: &[Segment],
+    ) -> Result<ScalarTerm, Self::Error> {
+        let path = self.path(root, path)?;
+        Ok(ScalarTerm::ByteSequencePredicate {
+            predicate,
+            root,
+            path,
         })
     }
 
@@ -542,6 +630,10 @@ impl ClauseBindings for MemberFields<'_> {
             subject: StructuralCaseSubject::new(root, mapped_path),
             case: mapped_case,
         })
+    }
+
+    fn validate_float_meaning_source(&mut self, _source: &ScalarTerm) -> Result<(), Self::Error> {
+        Ok(())
     }
 }
 
