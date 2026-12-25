@@ -1775,7 +1775,6 @@ pub(super) fn close_call_site(
             matches!(
                 template.body_source,
                 MachineBodySource::ConformanceMember { .. }
-                    | MachineBodySource::TraitDefault { .. }
             )
         }) {
         match syntax.expressions.expression(call.receiver) {
