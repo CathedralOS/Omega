@@ -1265,7 +1265,11 @@ public machine prepare_sources_slices(
     }
 }
 
-public machine prepare_sources(
+const SMALL_PREPARE_FILES: u64 = 256u64;
+const SMALL_PREPARE_EDGES: u64 = 512u64;
+
+machine prepare_sources_with_scratch(
+    imp_hdr: |imports|::EntryImportsHeader,
     imports_in: @|imports|::EntryImports,
     decision: |vocabulary|::BuildPreludeDecision,
     entry_source_id: u64,
@@ -1273,26 +1277,18 @@ public machine prepare_sources(
     file_count: u64,
     bytes: @mutable [u8],
     byte_count: u64,
-    selection: @mutable |sources|::SourceSelection
-) -> PreparedSources {
-    let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
-        capture_only: imports_in.capture_only,
-        count: imports_in.count,
-        used: imports_in.used,
-        entry_length: imports_in.entry_length,
-        local_count: imports_in.local_count,
-        package_count: imports_in.package_count
-    };
+    selection: @mutable |sources|::SourceSelection,
+    pending_flags: @mutable [bool8],
+    scratch_flags: @mutable [bool8],
+    selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+    selection_edges: @mutable [|imports|::Occurrence],
+    requests_buf: @mutable [|bindings|::ResolvedImportRow],
+    retained_buf: @mutable [|bindings|::RetainedImportBinding],
+    out: @mutable PreparedSources
+) -> PreparedSourcesHeader {
     mutable flag_len: u64 = |sources|::length(selection);
-    mutable pending_flags: [bool8; |sources|::SRC_MAX_FILES];
-    mutable scratch_flags: [bool8; |sources|::SRC_MAX_FILES];
     mutable selection_active: [bool8; |imports|::CATALOG_FILE_COUNT];
-    mutable selection_edges: [|imports|::Occurrence; |imports|::IMPORT_CAPACITY];
     mutable expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
-    mutable selected_buf: [|bindings|::SelectedSourceEntry; FILE_CAPACITY];
-    mutable requests_buf: [|bindings|::ResolvedImportRow; |imports|::IMPORT_CAPACITY];
-    mutable retained_buf: [|bindings|::RetainedImportBinding; |imports|::IMPORT_CAPACITY];
-    mutable out: PreparedSources;
     let hdr: PreparedSourcesHeader = prepare_sources_slices(
         imp_hdr,
         @imports_in.edges[..],
@@ -1306,23 +1302,229 @@ public machine prepare_sources(
         |sources|::kind(selection),
         |sources|::flags_mut(selection),
         @mutable flag_len,
-        @mutable pending_flags[..],
-        @mutable scratch_flags[..],
+        pending_flags,
+        scratch_flags,
         @mutable selection_active[..],
-        @mutable selection_edges[..],
+        selection_edges,
         @mutable expanded[..],
-        @mutable selected_buf[..],
-        @mutable requests_buf[..],
-        @mutable retained_buf[..],
+        selected_buf,
+        requests_buf,
+        retained_buf,
         @mutable out.imports[..]
     );
-    |sources|::resize(selection, flag_len);
-    out.units = hdr.units;
-    out.roots = hdr.roots;
-    out.file_count = hdr.file_count;
-    out.byte_count = hdr.byte_count;
-    out.import_count = hdr.import_count;
-    out
+    transition hdr.units.status == PRELUDE_OK {
+        true -> {
+            |sources|::resize(selection, flag_len);
+            hdr
+        },
+        false -> hdr
+    }
+}
+
+machine prepare_sources_large_edges(
+    imp_hdr: |imports|::EntryImportsHeader,
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    pending_flags: @mutable [bool8],
+    scratch_flags: @mutable [bool8],
+    selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+    out: @mutable PreparedSources
+) -> PreparedSourcesHeader {
+    mutable selection_edges: [|imports|::Occurrence; |imports|::IMPORT_CAPACITY];
+    mutable requests_buf: [|bindings|::ResolvedImportRow; |imports|::IMPORT_CAPACITY];
+    mutable retained_buf: [|bindings|::RetainedImportBinding; |imports|::IMPORT_CAPACITY];
+    prepare_sources_with_scratch(
+        imp_hdr,
+        imports_in,
+        decision,
+        entry_source_id,
+        files,
+        file_count,
+        bytes,
+        byte_count,
+        selection,
+        pending_flags,
+        scratch_flags,
+        selected_buf,
+        @mutable selection_edges[..],
+        @mutable requests_buf[..],
+        @mutable retained_buf[..],
+        out
+    )
+}
+
+machine prepare_sources_tier_edges(
+    imp_hdr: |imports|::EntryImportsHeader,
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    pending_flags: @mutable [bool8],
+    scratch_flags: @mutable [bool8],
+    selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+    out: @mutable PreparedSources
+) -> PreparedSourcesHeader {
+    transition imp_hdr.count <= SMALL_PREPARE_EDGES {
+        true -> {
+            mutable small_edges: [|imports|::Occurrence; SMALL_PREPARE_EDGES];
+            mutable small_requests: [|bindings|::ResolvedImportRow; SMALL_PREPARE_EDGES];
+            mutable small_retained: [|bindings|::RetainedImportBinding; SMALL_PREPARE_EDGES];
+            let hdr: PreparedSourcesHeader = prepare_sources_with_scratch(
+                imp_hdr,
+                imports_in,
+                decision,
+                entry_source_id,
+                files,
+                file_count,
+                bytes,
+                byte_count,
+                selection,
+                pending_flags,
+                scratch_flags,
+                selected_buf,
+                @mutable small_edges[..],
+                @mutable small_requests[..],
+                @mutable small_retained[..],
+                out
+            );
+            transition hdr.units.status == PRELUDE_OK {
+                true -> hdr,
+                false ->
+                    prepare_sources_large_edges(
+                        imp_hdr,
+                        imports_in,
+                        decision,
+                        entry_source_id,
+                        files,
+                        file_count,
+                        bytes,
+                        byte_count,
+                        selection,
+                        pending_flags,
+                        scratch_flags,
+                        selected_buf,
+                        out
+                    )
+            }
+        },
+        false ->
+            prepare_sources_large_edges(
+                imp_hdr,
+                imports_in,
+                decision,
+                entry_source_id,
+                files,
+                file_count,
+                bytes,
+                byte_count,
+                selection,
+                pending_flags,
+                scratch_flags,
+                selected_buf,
+                out
+            )
+    }
+}
+
+public machine prepare_sources(
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection
+) -> PreparedSources {
+    mutable out: PreparedSources;
+    let cur_flag_len: u64 = |sources|::length(selection);
+    transition {
+        file_count > files.length || byte_count > bytes.length -> {
+            out.units.status = PRELUDE_INVALID_SOURCE;
+            out
+        },
+        !decision.inject && (decision.has_alias_for || imports_in.count != 0u64) -> {
+            out.units.status = PRELUDE_INVALID_SOURCE;
+            out
+        },
+        !decision.inject -> {
+            out.file_count = file_count;
+            out.byte_count = byte_count;
+            out
+        },
+        entry_source_id >= file_count || (|sources|::kind(selection) == |sources|::SEL_EXPLICIT && cur_flag_len != file_count) -> {
+            out.units.status = PRELUDE_INVALID_SOURCE;
+            out
+        },
+        _ -> {
+            let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
+                capture_only: imports_in.capture_only,
+                count: imports_in.count,
+                used: imports_in.used,
+                entry_length: imports_in.entry_length,
+                local_count: imports_in.local_count,
+                package_count: imports_in.package_count
+            };
+            let hdr: PreparedSourcesHeader = match file_count +| CATALOG_COUNT <= SMALL_PREPARE_FILES {
+                true -> {
+                    mutable pending_flags: [bool8; SMALL_PREPARE_FILES];
+                    mutable scratch_flags: [bool8; SMALL_PREPARE_FILES];
+                    mutable selected_buf: [|bindings|::SelectedSourceEntry; SMALL_PREPARE_FILES];
+                    prepare_sources_tier_edges(
+                        imp_hdr,
+                        imports_in,
+                        decision,
+                        entry_source_id,
+                        files,
+                        file_count,
+                        bytes,
+                        byte_count,
+                        selection,
+                        @mutable pending_flags[..],
+                        @mutable scratch_flags[..],
+                        @mutable selected_buf[..],
+                        @mutable out
+                    )
+                },
+                false -> {
+                    mutable pending_flags: [bool8; |sources|::SRC_MAX_FILES];
+                    mutable scratch_flags: [bool8; |sources|::SRC_MAX_FILES];
+                    mutable selected_buf: [|bindings|::SelectedSourceEntry; FILE_CAPACITY];
+                    prepare_sources_tier_edges(
+                        imp_hdr,
+                        imports_in,
+                        decision,
+                        entry_source_id,
+                        files,
+                        file_count,
+                        bytes,
+                        byte_count,
+                        selection,
+                        @mutable pending_flags[..],
+                        @mutable scratch_flags[..],
+                        @mutable selected_buf[..],
+                        @mutable out
+                    )
+                }
+            };
+            out.units = hdr.units;
+            out.roots = hdr.roots;
+            out.file_count = hdr.file_count;
+            out.byte_count = hdr.byte_count;
+            out.import_count = hdr.import_count;
+            out
+        }
+    }
 }
 
 // Local pages need final source IDs before their own imports are known.
