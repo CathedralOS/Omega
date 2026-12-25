@@ -937,6 +937,29 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     // Negative twin: undersized out_premises (64 < 70) fails closed with THM_FOREIGN.
     let peel_short: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[0u64..64u64]);
     assert_true(peel_short.status == |thm|::THM_FOREIGN);
+
+    // Negative twin: out-of-bounds root and cyclic arrow chain fail closed with THM_FOREIGN.
+    let peel_oob: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 72u64, @mutable out_premises[..]);
+    assert_true(peel_oob.status == |thm|::THM_FOREIGN);
+    mutable cycle_nodes: [|thm|::MathTypeNode; 2];
+    cycle_nodes[0u64] = |thm|::MathTypeNode {
+        kind: |thm|::MATH_ARROW,
+        binder_valid: false,
+        domain_node: 1u64,
+        codomain_node: 0u64,
+        ordinary_shape: 0u64,
+        ordinary_type_id: 0u64
+    };
+    cycle_nodes[1u64] = |thm|::MathTypeNode {
+        kind: |thm|::MATH_ORDINARY,
+        binder_valid: false,
+        domain_node: 0u64,
+        codomain_node: 0u64,
+        ordinary_shape: |thm|::SHAPE_SCALAR,
+        ordinary_type_id: 1u64
+    };
+    let peel_cycle: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@cycle_nodes[..], 0u64, @mutable out_premises[..]);
+    assert_true(peel_cycle.status == |thm|::THM_FOREIGN);
 }
 
 machine init_300_deep_rank_expr_tree(
