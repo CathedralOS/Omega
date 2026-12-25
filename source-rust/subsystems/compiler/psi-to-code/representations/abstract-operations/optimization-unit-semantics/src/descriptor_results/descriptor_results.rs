@@ -213,7 +213,8 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation_tracked<
     })
 }
 
-pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'boundary>(
+#[allow(clippy::too_many_arguments)]
+fn adapt_catalog_cohort<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
@@ -223,9 +224,13 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
         &'node OptimizationNode,
     ) -> Option<Cow<'node, O>>
     + Sync,
+    slot_kind: kernel::DescriptorSlotKind,
+    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
+    known_native_address_effects: Option<bool>,
     reusable: Option<ReusableReferenceGraph>,
     invalidated_machines: &[MachineId],
-) -> Option<(Vec<DescriptorMachine>, Vec<bool>)> {
+    minimal_for_callable_free: bool,
+) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
     let functions = functions.into_iter().collect::<Vec<_>>();
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
     let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
@@ -258,14 +263,17 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
         }
         entries
     };
-    let track_native_address_effects = functions.iter().any(|function| {
-        function
-            .block_nodes()
-            .any(|node| matches!(node.operation, O::BorrowAt { .. }))
-    });
+    let track_native_address_effects = match known_native_address_effects {
+        Some(known) => known,
+        None => functions.iter().any(|function| {
+            function
+                .block_nodes()
+                .any(|node| matches!(node.operation, O::BorrowAt { .. }))
+        }),
+    };
     let mut reused_slots: Vec<Option<DescriptorMachine>> =
         (0..functions.len()).map(|_| None).collect();
-    let mut minimal_flags: Vec<bool> = vec![false; functions.len()];
+    let mut flags: Vec<bool> = vec![false; functions.len()];
     let mut pending_indices: Vec<usize> = Vec::new();
     match reusable {
         Some(reusable)
@@ -289,7 +297,7 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
                     .iter()
                     .copied()
                     .enumerate()
-                    .map(|(pos, id)| (id, pos))
+                    .map(|(position, id)| (id, position))
                     .collect();
                 entries.sort_unstable_by_key(|&(id, _)| id);
                 entries
@@ -301,16 +309,16 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
                     reusable_index
                         .binary_search_by_key(&id, |&(machine, _)| machine)
                         .ok()
-                        .map(|pos| reusable_index[pos].1)
+                        .map(|position| reusable_index[position].1)
                 }
             };
             for (index, function) in functions.iter().enumerate() {
                 if invalidated_machines
                     .binary_search(&function.machine)
                     .is_err()
-                    && let Some(pos) = lookup_reusable(function.machine)
-                    && !reusable.boundary_adjusted[pos]
-                    && let Some(machine) = reusable_machines[pos].take()
+                    && let Some(position) = lookup_reusable(function.machine)
+                    && !reusable.boundary_adjusted[position]
+                    && let Some(machine) = reusable_machines[position].take()
                 {
                     reused_slots[index] = Some(machine);
                 } else {
@@ -331,19 +339,21 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
     }
     if pending_indices.is_empty() {
         let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
-        return Some((machines, minimal_flags));
+        return Some((machines, flags, track_native_address_effects));
     }
     let type_index = StructuralTypeIndex::new(types);
-    let callable_bearing = compute_callable_bearing_types(types);
+    let callable_bearing = minimal_for_callable_free.then(|| compute_callable_bearing_types(types));
     for index in pending_indices {
         let function = functions[index];
-        if is_callable_free_function(function, types, &callable_bearing) {
+        if let Some(callable_bearing) = &callable_bearing
+            && is_callable_free_function(function, types, callable_bearing)
+        {
             let machine = adapt_minimal_callable_flow(function)?;
             reused_slots[index] = Some(machine);
-            minimal_flags[index] = true;
+            flags[index] = true;
             continue;
         }
-        let (machine, _) = adapt(
+        let (machine, adjusted) = adapt(
             types,
             &type_index,
             &boundaries,
@@ -354,13 +364,45 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
             &sorted_functions,
             function,
             &operation,
-            kernel::DescriptorSlotKind::References,
-            &|_, _| false,
+            slot_kind,
+            &preserves_boundary,
             track_native_address_effects,
         )?;
         reused_slots[index] = Some(machine);
+        if !minimal_for_callable_free {
+            flags[index] = adjusted;
+        }
     }
     let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
+    Some((machines, flags, track_native_address_effects))
+}
+
+pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'boundary>(
+    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+    types: &[StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    operation: impl for<'node> Fn(
+        &PsiOptimizationFunction,
+        &'node OptimizationNode,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    reusable: Option<ReusableReferenceGraph>,
+    invalidated_machines: &[MachineId],
+) -> Option<(Vec<DescriptorMachine>, Vec<bool>)> {
+    let (machines, minimal_flags, _) = adapt_catalog_cohort(
+        functions,
+        boundaries,
+        types,
+        callables,
+        operation,
+        kernel::DescriptorSlotKind::References,
+        |_, _| false,
+        None,
+        reusable,
+        invalidated_machines,
+        true,
+    )?;
     Some((machines, minimal_flags))
 }
 
@@ -373,13 +415,13 @@ struct CallableBearingTypes {
 impl CallableBearingTypes {
     fn slot_of(&self, id: StructuralTypeId) -> Option<usize> {
         if self.dense {
-            let idx = (id.get() as usize).checked_sub(1)?;
-            return (idx < self.marked.len()).then_some(idx);
+            let slot_index = (id.get() as usize).checked_sub(1)?;
+            return (slot_index < self.marked.len()).then_some(slot_index);
         }
         self.sorted_slots
             .binary_search_by_key(&id, |&(candidate, _)| candidate)
             .ok()
-            .map(|pos| self.sorted_slots[pos].1)
+            .map(|position| self.sorted_slots[position].1)
     }
 
     #[inline]
@@ -390,8 +432,7 @@ impl CallableBearingTypes {
 
 fn field_type_is_callable_bearing(
     field_type: &terminal_psi::StructuralFieldType,
-    marked: &[bool],
-    slot_of: &impl Fn(StructuralTypeId) -> Option<usize>,
+    callable_bearing: &CallableBearingTypes,
 ) -> bool {
     use semantic_vocabulary::ScalarType;
     use terminal_psi::StructuralFieldType;
@@ -402,7 +443,7 @@ fn field_type_is_callable_bearing(
             scalar: Some(ScalarType::Callable(_)),
             ..
         } => true,
-        StructuralFieldType::Structural(id) => slot_of(*id).is_none_or(|slot| marked[slot]),
+        StructuralFieldType::Structural(id) => callable_bearing.contains(*id),
         StructuralFieldType::Scalar(_)
         | StructuralFieldType::Atomic(_)
         | StructuralFieldType::AtomicBoundedInteger(_)
@@ -419,34 +460,28 @@ fn compute_callable_bearing_types(types: &[StructuralTypeDeclaration]) -> Callab
     let dense = types
         .iter()
         .enumerate()
-        .all(|(idx, decl)| decl.id.get() == (idx as u64) + 1);
+        .all(|(type_index, decl)| decl.id.get() == (type_index as u64) + 1);
     let sorted_slots: Vec<(StructuralTypeId, usize)> = if dense {
         Vec::new()
     } else {
         let mut entries: Vec<_> = types
             .iter()
             .enumerate()
-            .map(|(idx, decl)| (decl.id, idx))
+            .map(|(type_index, decl)| (decl.id, type_index))
             .collect();
         entries.sort_unstable_by_key(|&(id, _)| id);
         entries
     };
-    let mut marked = vec![false; types.len()];
-    let slot_of = |id: StructuralTypeId| -> Option<usize> {
-        if dense {
-            let idx = (id.get() as usize).checked_sub(1)?;
-            return (idx < types.len()).then_some(idx);
-        }
-        sorted_slots
-            .binary_search_by_key(&id, |&(candidate, _)| candidate)
-            .ok()
-            .map(|pos| sorted_slots[pos].1)
+    let mut result = CallableBearingTypes {
+        dense,
+        sorted_slots,
+        marked: vec![false; types.len()],
     };
     let mut changed = true;
     while changed {
         changed = false;
         for (slot, decl) in types.iter().enumerate() {
-            if marked[slot] {
+            if result.marked[slot] {
                 continue;
             }
             let bearing = match &decl.shape {
@@ -457,43 +492,36 @@ fn compute_callable_bearing_types(types: &[StructuralTypeDeclaration]) -> Callab
                     matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
                 }
                 StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::AtomicCell(_) => false,
-                StructuralTypeShape::Reference { referent, .. } => {
-                    slot_of(*referent).is_none_or(|s| marked[s])
-                }
+                StructuralTypeShape::Reference { referent, .. } => result.contains(*referent),
                 StructuralTypeShape::ElementView { element, .. }
-                | StructuralTypeShape::FixedArray { element, .. } => {
-                    slot_of(*element).is_none_or(|s| marked[s])
-                }
-                StructuralTypeShape::Record { fields, .. } => fields.iter().any(|field| {
-                    field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
-                }),
+                | StructuralTypeShape::FixedArray { element, .. } => result.contains(*element),
+                StructuralTypeShape::Record { fields, .. } => fields
+                    .iter()
+                    .any(|field| field_type_is_callable_bearing(&field.field_type, &result)),
                 StructuralTypeShape::Sum { cases } => cases.iter().any(|case| {
-                    case.fields.iter().any(|field| {
-                        field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
-                    })
+                    case.fields
+                        .iter()
+                        .any(|field| field_type_is_callable_bearing(&field.field_type, &result))
                 }),
                 StructuralTypeShape::Mixed { fields, cases }
                 | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                    fields.iter().any(|field| {
-                        field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
-                    }) || cases.iter().any(|case| {
-                        case.fields.iter().any(|field| {
-                            field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
+                    fields
+                        .iter()
+                        .any(|field| field_type_is_callable_bearing(&field.field_type, &result))
+                        || cases.iter().any(|case| {
+                            case.fields.iter().any(|field| {
+                                field_type_is_callable_bearing(&field.field_type, &result)
+                            })
                         })
-                    })
                 }
             };
             if bearing {
-                marked[slot] = true;
+                result.marked[slot] = true;
                 changed = true;
             }
         }
     }
-    CallableBearingTypes {
-        dense,
-        sorted_slots,
-        marked,
-    }
+    result
 }
 
 fn is_callable_free_function(
@@ -751,12 +779,16 @@ fn is_callable_free_function(
     true
 }
 
-fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<DescriptorMachine> {
-    let mut graph = DescriptorMachine {
-        id: function.machine,
-        entry: (function.entry, 0),
+fn empty_descriptor_machine(
+    id: MachineId,
+    entry: (BlockId, u32),
+    places_capacity: usize,
+) -> DescriptorMachine {
+    DescriptorMachine {
+        id,
+        entry,
         returns: None,
-        places: Vec::new(),
+        places: Vec::with_capacity(places_capacity),
         place_types: Default::default(),
         flow: Default::default(),
         case_constructors: Default::default(),
@@ -783,7 +815,11 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
         calls: Default::default(),
         indexed_call_storage: Default::default(),
         normal_exits: Vec::new(),
-    };
+    }
+}
+
+fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<DescriptorMachine> {
+    let mut graph = empty_descriptor_machine(function.machine, (function.entry, 0), 0);
     for parameter in &function.structural_parameters {
         graph
             .place_types
@@ -987,138 +1023,19 @@ fn catalog_graph_with_address_effects_and_tracking<'function, 'boundary>(
     reusable: Option<ReusableReferenceGraph>,
     invalidated_machines: &[MachineId],
 ) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
-    let functions = functions.into_iter().collect::<Vec<_>>();
-    let boundaries = boundaries.into_iter().collect::<Vec<_>>();
-    let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
-    let sorted_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> =
-        if boundaries_strictly_sorted {
-            Vec::new()
-        } else {
-            let mut entries: Vec<_> = boundaries
-                .iter()
-                .enumerate()
-                .map(|(boundary_index, declaration)| (declaration.id, boundary_index))
-                .collect();
-            entries.sort_unstable_by_key(|&(id, _)| id);
-            entries
-        };
-    let functions_sorted = functions
-        .windows(2)
-        .all(|pair| pair[0].machine < pair[1].machine);
-    let sorted_functions: Vec<(MachineId, usize)> = if functions_sorted {
-        Vec::new()
-    } else {
-        let mut entries: Vec<(MachineId, usize)> = functions
-            .iter()
-            .enumerate()
-            .map(|(function_index, function)| (function.machine, function_index))
-            .collect();
-        entries.sort_unstable_by_key(|&(machine, _)| machine);
-        if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return None;
-        }
-        entries
-    };
-    let track_native_address_effects = match known_native_address_effects {
-        Some(known) => known,
-        None => functions.iter().any(|function| {
-            function
-                .block_nodes()
-                .any(|node| matches!(node.operation, O::BorrowAt { .. }))
-        }),
-    };
-    let mut reused_slots: Vec<Option<DescriptorMachine>> =
-        (0..functions.len()).map(|_| None).collect();
-    let mut reused_flags: Vec<bool> = vec![false; functions.len()];
-    let mut pending_indices: Vec<usize> = Vec::new();
-    match reusable {
-        Some(reusable)
-            if reusable.has_native_address_effects == track_native_address_effects
-                && reusable.machines.len() == reusable.boundary_adjusted.len()
-                && invalidated_machines
-                    .windows(2)
-                    .all(|pair| pair[0] < pair[1]) =>
-        {
-            let mut reusable_machines: Vec<Option<DescriptorMachine>> =
-                reusable.machines.into_vec().into_iter().map(Some).collect();
-            let reusable_ids: Vec<MachineId> = reusable_machines
-                .iter()
-                .map(|item| item.as_ref().expect("just wrapped in Some").id)
-                .collect();
-            let reusable_sorted = reusable_ids.windows(2).all(|pair| pair[0] < pair[1]);
-            let reusable_index: Vec<(MachineId, usize)> = if reusable_sorted {
-                Vec::new()
-            } else {
-                let mut entries: Vec<(MachineId, usize)> = reusable_ids
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .map(|(pos, id)| (id, pos))
-                    .collect();
-                entries.sort_unstable_by_key(|&(id, _)| id);
-                entries
-            };
-            let lookup_reusable = |id: MachineId| -> Option<usize> {
-                if reusable_sorted {
-                    reusable_ids.binary_search(&id).ok()
-                } else {
-                    reusable_index
-                        .binary_search_by_key(&id, |&(machine, _)| machine)
-                        .ok()
-                        .map(|pos| reusable_index[pos].1)
-                }
-            };
-            for (index, function) in functions.iter().enumerate() {
-                if invalidated_machines
-                    .binary_search(&function.machine)
-                    .is_err()
-                    && let Some(pos) = lookup_reusable(function.machine)
-                    && !reusable.boundary_adjusted[pos]
-                    && let Some(machine) = reusable_machines[pos].take()
-                {
-                    reused_slots[index] = Some(machine);
-                } else {
-                    pending_indices.push(index);
-                }
-            }
-            let leftovers: Vec<DescriptorMachine> =
-                reusable_machines.into_iter().flatten().collect();
-            release_reference_graph(leftovers);
-        }
-        Some(reusable) => {
-            release_reference_graph(reusable.machines.into_vec());
-            pending_indices.extend(0..functions.len());
-        }
-        None => {
-            pending_indices.extend(0..functions.len());
-        }
-    }
-    if pending_indices.is_empty() {
-        let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
-        return Some((machines, reused_flags, track_native_address_effects));
-    }
-    let type_index = StructuralTypeIndex::new(types);
-    for index in pending_indices {
-        let (machine, adjusted) = adapt(
-            types,
-            &type_index,
-            &boundaries,
-            boundaries_strictly_sorted,
-            &sorted_boundaries,
-            callables,
-            &functions,
-            &sorted_functions,
-            functions[index],
-            &operation,
-            slot_kind,
-            &preserves_boundary,
-            track_native_address_effects,
-        )?;
-        reused_slots[index] = Some(machine);
-        reused_flags[index] = adjusted;
-    }
-    let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
-    Some((machines, reused_flags, track_native_address_effects))
+    adapt_catalog_cohort(
+        functions,
+        boundaries,
+        types,
+        callables,
+        operation,
+        slot_kind,
+        preserves_boundary,
+        known_native_address_effects,
+        reusable,
+        invalidated_machines,
+        false,
+    )
 }
 
 // :DenseIdFastPath
@@ -1137,6 +1054,56 @@ pub(super) fn find_boundary_machine_ref<'b>(
         return Some(row);
     }
     boundaries.iter().copied().find(|row| row.id == boundary)
+}
+
+#[inline]
+fn find_unique_sorted<'items, K: Copy + Ord, T>(
+    items: &'items [T],
+    strictly_sorted: bool,
+    sorted_index: &[(K, usize)],
+    key: K,
+    one_based_raw_id: u64,
+    item_key: impl Fn(&T) -> K,
+) -> Option<&'items T> {
+    if strictly_sorted {
+        if let Some(direct_index) = (one_based_raw_id as usize).checked_sub(1)
+            && let Some(item) = items.get(direct_index)
+            && item_key(item) == key
+        {
+            return Some(item);
+        }
+        return items
+            .binary_search_by_key(&key, item_key)
+            .ok()
+            .map(|position| &items[position]);
+    }
+    let position = sorted_index
+        .binary_search_by_key(&key, |&(candidate, _)| candidate)
+        .ok()?;
+    let prev_dup = position > 0 && sorted_index[position - 1].0 == key;
+    let next_dup = position + 1 < sorted_index.len() && sorted_index[position + 1].0 == key;
+    (!prev_dup && !next_dup).then_some(&items[sorted_index[position].1])
+}
+
+#[inline]
+fn find_unique_place_in_slice<T: std::borrow::Borrow<terminal_psi::StructuralPlaceDeclaration>>(
+    slice: &[T],
+    place: PlaceId,
+) -> Option<&terminal_psi::StructuralPlaceDeclaration> {
+    let direct_index = place.get() as usize;
+    let position = if slice
+        .get(direct_index)
+        .is_some_and(|row| row.borrow().id == place)
+    {
+        direct_index
+    } else {
+        slice
+            .binary_search_by_key(&place, |row| row.borrow().id)
+            .ok()?
+    };
+    let prev_dup = position > 0 && slice[position - 1].borrow().id == place;
+    let next_dup = position + 1 < slice.len() && slice[position + 1].borrow().id == place;
+    (!prev_dup && !next_dup).then_some(slice[position].borrow())
 }
 
 struct UnitFlowAdapter<'a, F, P> {
@@ -1189,27 +1156,15 @@ impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
         &self,
         boundary: semantic_vocabulary::BoundaryMachineId,
     ) -> Option<&'a BoundaryMachineDeclaration> {
-        if self.boundaries_strictly_sorted {
-            if let Some(direct_index) = (boundary.get() as usize).checked_sub(1)
-                && let Some(&row) = self.boundaries.get(direct_index)
-                && row.id == boundary
-            {
-                return Some(row);
-            }
-            return self
-                .boundaries
-                .binary_search_by_key(&boundary, |row| row.id)
-                .ok()
-                .map(|position| self.boundaries[position]);
-        }
-        let position = self
-            .sorted_boundaries
-            .binary_search_by_key(&boundary, |&(id, _)| id)
-            .ok()?;
-        let prev_dup = position > 0 && self.sorted_boundaries[position - 1].0 == boundary;
-        let next_dup = position + 1 < self.sorted_boundaries.len()
-            && self.sorted_boundaries[position + 1].0 == boundary;
-        (!prev_dup && !next_dup).then_some(self.boundaries[self.sorted_boundaries[position].1])
+        find_unique_sorted(
+            self.boundaries,
+            self.boundaries_strictly_sorted,
+            self.sorted_boundaries,
+            boundary,
+            boundary.get(),
+            |row| row.id,
+        )
+        .copied()
     }
 
     // :DenseIdFastPath
@@ -1218,34 +1173,18 @@ impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
         &self,
         block_id: BlockId,
     ) -> Option<&'a optimization_unit::OptimizationBlock> {
-        if self.blocks_strictly_sorted {
-            if let Some(direct_index) = (block_id.get() as usize).checked_sub(1)
-                && let Some(block) = self.function.blocks.get(direct_index)
-                && block.id == block_id
-            {
-                return Some(block);
-            }
-            return self
-                .function
-                .blocks
-                .binary_search_by_key(&block_id, |block| block.id)
-                .ok()
-                .map(|position| &self.function.blocks[position]);
-        }
-        let position = self
-            .sorted_blocks
-            .binary_search_by_key(&block_id, |&(id, _)| id)
-            .ok()?;
-        let prev_dup = position > 0 && self.sorted_blocks[position - 1].0 == block_id;
-        let next_dup = position + 1 < self.sorted_blocks.len()
-            && self.sorted_blocks[position + 1].0 == block_id;
-        (!prev_dup && !next_dup).then_some(&self.function.blocks[self.sorted_blocks[position].1])
+        find_unique_sorted(
+            &self.function.blocks,
+            self.blocks_strictly_sorted,
+            &self.sorted_blocks,
+            block_id,
+            block_id.get(),
+            |block| block.id,
+        )
     }
 
     fn selector(&self, value: ValueId) -> Option<semantic_vocabulary::ScalarTerm> {
-        kernel::entry_selector(self.scalar_expressions.expression(value)?, |id| {
-            self.scalar_expressions.is_formal(id)
-        })
+        self.scalar_expressions.entry_selector(value)
     }
 
     fn location(
@@ -1278,69 +1217,44 @@ fn adapt<'a>(
     track_native_address_effects: bool,
 ) -> Option<(DescriptorMachine, bool)> {
     let scalar_expressions = ScalarExpressions::new(function);
-    let mut graph = DescriptorMachine {
-        id: function.machine,
-        entry: (function.entry, 0),
-        returns: function
-            .result
-            .structural()
-            .filter(|result| {
-                slot_kind.tracks_returned_value_indexed(
-                    type_index,
-                    result.place,
-                    result.structural_type,
-                )
-            })
-            .map(|_| Vec::new()),
-        places: Vec::with_capacity(function.structural_places.len()),
-        place_types: Default::default(),
-        flow: Default::default(),
-        case_constructors: Default::default(),
-        zeroed_case_roots: Default::default(),
-        case_successors: Default::default(),
-        originations: Default::default(),
-        projections: Default::default(),
-        contents_queries: Default::default(),
-        contents_transfers: Default::default(),
-        payload_invalidations: Default::default(),
-        payload_producers: Default::default(),
-        payload_entry_predicates: function.verified_contract.as_ref().and_then(|contract| {
-            Some((
-                semantic_vocabulary::PropositionContext::from_value_types_and_places(
-                    function
-                        .parameters
-                        .iter()
-                        .map(|value| (value.value, value.scalar_type))
-                        .chain(
-                            contract
-                                .erased_scalar_formals
-                                .iter()
-                                .map(|value| (value.id, value.scalar_type)),
-                        ),
-                    function
-                        .structural_places
-                        .iter()
-                        .map(|place| (place.id, place.kind)),
-                )
-                .ok()?,
-                contract.requires.clone(),
-            ))
-        }),
-        scalar_payload_writes: Default::default(),
-        scalar_payload_reads: Default::default(),
-        unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: Default::default(),
-        payload_scalar_postconditions: Default::default(),
-        payload_scalar_parameters: Default::default(),
-        payload_edge_predicates: Default::default(),
-        payload_scalar_bindings: Default::default(),
-        private_storage: Default::default(),
-        unresolved_contents_writes: Default::default(),
-        storage_derivations: Default::default(),
-        calls: Default::default(),
-        indexed_call_storage: Default::default(),
-        normal_exits: Vec::new(),
-    };
+    let mut graph = empty_descriptor_machine(
+        function.machine,
+        (function.entry, 0),
+        function.structural_places.len(),
+    );
+    graph.returns = function
+        .result
+        .structural()
+        .filter(|result| {
+            slot_kind.tracks_returned_value_indexed(
+                type_index,
+                result.place,
+                result.structural_type,
+            )
+        })
+        .map(|_| Vec::new());
+    graph.payload_entry_predicates = function.verified_contract.as_ref().and_then(|contract| {
+        Some((
+            semantic_vocabulary::PropositionContext::from_value_types_and_places(
+                function
+                    .parameters
+                    .iter()
+                    .map(|value| (value.value, value.scalar_type))
+                    .chain(
+                        contract
+                            .erased_scalar_formals
+                            .iter()
+                            .map(|value| (value.id, value.scalar_type)),
+                    ),
+                function
+                    .structural_places
+                    .iter()
+                    .map(|place| (place.id, place.kind)),
+            )
+            .ok()?,
+            contract.requires.clone(),
+        ))
+    });
     let places_sorted = function
         .structural_places
         .windows(2)
@@ -1353,31 +1267,10 @@ fn adapt<'a>(
         refs
     };
     let declaration = |place: PlaceId| -> Option<&terminal_psi::StructuralPlaceDeclaration> {
-        let direct_index = place.get() as usize;
         if places_sorted {
-            let slice = function.structural_places.as_slice();
-            let pos = if slice.get(direct_index).is_some_and(|row| row.id == place) {
-                direct_index
-            } else {
-                slice.binary_search_by_key(&place, |row| row.id).ok()?
-            };
-            let prev_dup = pos > 0 && slice[pos - 1].id == place;
-            let next_dup = pos + 1 < slice.len() && slice[pos + 1].id == place;
-            (!prev_dup && !next_dup).then_some(&slice[pos])
+            find_unique_place_in_slice(function.structural_places.as_slice(), place)
         } else {
-            let pos = if sorted_places
-                .get(direct_index)
-                .is_some_and(|row| row.id == place)
-            {
-                direct_index
-            } else {
-                sorted_places
-                    .binary_search_by_key(&place, |row| row.id)
-                    .ok()?
-            };
-            let prev_dup = pos > 0 && sorted_places[pos - 1].id == place;
-            let next_dup = pos + 1 < sorted_places.len() && sorted_places[pos + 1].id == place;
-            (!prev_dup && !next_dup).then_some(sorted_places[pos])
+            find_unique_place_in_slice(sorted_places.as_slice(), place)
         }
     };
     for (position, parameter) in function.structural_parameters.iter().enumerate() {

@@ -119,6 +119,18 @@ fn placeholder_operation() -> AbstractOperation {
     }
 }
 
+fn map_block_parameters(
+    parameters: &[ValueDefinition],
+) -> Vec<abstract_operations::AbstractParameter> {
+    parameters
+        .iter()
+        .map(|parameter| abstract_operations::AbstractParameter {
+            value: parameter.value,
+            scalar_type: parameter.scalar_type,
+        })
+        .collect()
+}
+
 /// Moves every `OptimizationNode::operation` out of `unit` into `plan` so
 /// target-neutral abstract inlining mutates operations without cloning the
 /// whole program. The caller MUST pair this with
@@ -151,14 +163,7 @@ pub fn take_plan_blocks_for_inlining(
             .map(|block| abstract_operations::AbstractBlock {
                 block: block.id,
                 structural_parameters: block.structural_parameters.clone(),
-                parameters: block
-                    .parameters
-                    .iter()
-                    .map(|parameter| abstract_operations::AbstractParameter {
-                        value: parameter.value,
-                        scalar_type: parameter.scalar_type,
-                    })
-                    .collect(),
+                parameters: map_block_parameters(&block.parameters),
                 operations: block
                     .nodes
                     .iter_mut()
@@ -170,9 +175,9 @@ pub fn take_plan_blocks_for_inlining(
 }
 
 pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizationUnit) {
-    let restore = |(target, source): (&mut AbstractFunction, &PsiOptimizationFunction)| {
+    for (target, source) in plan.functions.iter_mut().zip(unit.functions.iter()) {
         if !target.blocks.is_empty() || source.blocks.is_empty() {
-            return;
+            continue;
         }
         target.blocks = source
             .blocks
@@ -180,14 +185,7 @@ pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizat
             .map(|block| abstract_operations::AbstractBlock {
                 block: block.id,
                 structural_parameters: block.structural_parameters.clone(),
-                parameters: block
-                    .parameters
-                    .iter()
-                    .map(|parameter| abstract_operations::AbstractParameter {
-                        value: parameter.value,
-                        scalar_type: parameter.scalar_type,
-                    })
-                    .collect(),
+                parameters: map_block_parameters(&block.parameters),
                 operations: block
                     .nodes
                     .iter()
@@ -195,11 +193,62 @@ pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizat
                     .collect(),
             })
             .collect();
-    };
-    plan.functions
-        .iter_mut()
-        .zip(unit.functions.iter())
-        .for_each(restore);
+    }
+}
+
+fn check_machine_order(functions: &[AbstractFunction]) -> Result<(), OptimizationUnitBuildError> {
+    if let Some(pair) = functions
+        .windows(2)
+        .find(|pair| pair[0].machine >= pair[1].machine)
+    {
+        return Err(OptimizationUnitBuildError::UnorderedMachine(
+            pair[1].machine,
+        ));
+    }
+    Ok(())
+}
+
+fn assemble_psi_optimization_unit(
+    plan: &AbstractOperationPlan,
+    work_schedule: WorkScheduleIdentity,
+    lowering_target: Option<&str>,
+    scalar_values: Option<&[u8]>,
+    scope_provider_closure: Option<[u8; 32]>,
+    functions: Vec<PsiOptimizationFunction>,
+    row_digests: Vec<[u8; 32]>,
+) -> PsiOptimizationUnit {
+    let row_digests = row_digests.into_boxed_slice();
+    let digest = super::identity::unit_encoding::combine_function_digests(&row_digests);
+    // Placeholder identity replaced by caller or `attach_verified_module_context`.
+    PsiOptimizationUnit {
+        identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
+        psi: plan.psi,
+        work_schedule,
+        scope_provider_closure,
+        lowering_target: lowering_target.map(Arc::from),
+        scalar_values_digest: scalar_values.map(|bytes| {
+            wire::digest_encoder::DomainDigestEncoder::content(
+                b"omega.native-scalar-application-values.v1\0",
+                bytes,
+            )
+        }),
+        entry: plan.entry,
+        structural_types: plan.structural_types.clone(),
+        structural_domains: Arc::new([]),
+        services: Arc::new([]),
+        root_service_reach: TerminalRootServiceReach::default(),
+        boundary_machines: plan.boundary_machines.clone(),
+        provider_candidates: plan.provider_candidates.clone(),
+        callables: plan.callables.clone(),
+        accepted_obligation_facts: Vec::new(),
+        identities: plan.identities.clone(),
+        runtime_evidence: None,
+        functions: super::OptimizationFunctions {
+            rows: functions,
+            row_digests,
+            digest,
+        },
+    }
 }
 
 fn build_psi_optimization_unit_unhashed_taking(
@@ -210,15 +259,7 @@ fn build_psi_optimization_unit_unhashed_taking(
     scope_provider_closure: Option<[u8; 32]>,
     include_structural_places: bool,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
-    if let Some(pair) = plan
-        .functions
-        .windows(2)
-        .find(|pair| pair[0].machine >= pair[1].machine)
-    {
-        return Err(OptimizationUnitBuildError::UnorderedMachine(
-            pair[1].machine,
-        ));
-    }
+    check_machine_order(&plan.functions)?;
     let mut functions = Vec::with_capacity(plan.functions.len());
     let mut row_digests = Vec::with_capacity(plan.functions.len());
     for function in &mut plan.functions {
@@ -230,37 +271,15 @@ fn build_psi_optimization_unit_unhashed_taking(
         functions.push(row);
         row_digests.push(digest);
     }
-    let row_digests = row_digests.into_boxed_slice();
-    let digest = super::identity::unit_encoding::combine_function_digests(&row_digests);
-    Ok(PsiOptimizationUnit {
-        identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
-        psi: plan.psi,
+    Ok(assemble_psi_optimization_unit(
+        plan,
         work_schedule,
+        lowering_target,
+        scalar_values,
         scope_provider_closure,
-        lowering_target: lowering_target.map(Arc::from),
-        scalar_values_digest: scalar_values.map(|bytes| {
-            wire::digest_encoder::DomainDigestEncoder::content(
-                b"omega.native-scalar-application-values.v1\0",
-                bytes,
-            )
-        }),
-        entry: plan.entry,
-        structural_types: plan.structural_types.clone(),
-        structural_domains: Arc::new([]),
-        services: Arc::new([]),
-        root_service_reach: TerminalRootServiceReach::default(),
-        boundary_machines: plan.boundary_machines.clone(),
-        provider_candidates: plan.provider_candidates.clone(),
-        callables: plan.callables.clone(),
-        accepted_obligation_facts: Vec::new(),
-        identities: plan.identities.clone(),
-        runtime_evidence: None,
-        functions: super::OptimizationFunctions {
-            rows: functions,
-            row_digests,
-            digest,
-        },
-    })
+        functions,
+        row_digests,
+    ))
 }
 
 fn build_psi_optimization_unit_unhashed(
@@ -271,15 +290,7 @@ fn build_psi_optimization_unit_unhashed(
     scope_provider_closure: Option<[u8; 32]>,
     include_structural_places: bool,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
-    if let Some(pair) = plan
-        .functions
-        .windows(2)
-        .find(|pair| pair[0].machine >= pair[1].machine)
-    {
-        return Err(OptimizationUnitBuildError::UnorderedMachine(
-            pair[1].machine,
-        ));
-    }
+    check_machine_order(&plan.functions)?;
     let mut functions = Vec::with_capacity(plan.functions.len());
     let mut row_digests = Vec::with_capacity(plan.functions.len());
     for function in &plan.functions {
@@ -289,38 +300,15 @@ fn build_psi_optimization_unit_unhashed(
         functions.push(row);
         row_digests.push(digest);
     }
-    let row_digests = row_digests.into_boxed_slice();
-    let digest = super::identity::unit_encoding::combine_function_digests(&row_digests);
-    // Placeholder identity replaced by caller or `attach_verified_module_context`.
-    Ok(PsiOptimizationUnit {
-        identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
-        psi: plan.psi,
+    Ok(assemble_psi_optimization_unit(
+        plan,
         work_schedule,
+        lowering_target,
+        scalar_values,
         scope_provider_closure,
-        lowering_target: lowering_target.map(Arc::from),
-        scalar_values_digest: scalar_values.map(|bytes| {
-            wire::digest_encoder::DomainDigestEncoder::content(
-                b"omega.native-scalar-application-values.v1\0",
-                bytes,
-            )
-        }),
-        entry: plan.entry,
-        structural_types: plan.structural_types.clone(),
-        structural_domains: Arc::new([]),
-        services: Arc::new([]),
-        root_service_reach: TerminalRootServiceReach::default(),
-        boundary_machines: plan.boundary_machines.clone(),
-        provider_candidates: plan.provider_candidates.clone(),
-        callables: plan.callables.clone(),
-        accepted_obligation_facts: Vec::new(),
-        identities: plan.identities.clone(),
-        runtime_evidence: None,
-        functions: super::OptimizationFunctions {
-            rows: functions,
-            row_digests,
-            digest,
-        },
-    })
+        functions,
+        row_digests,
+    ))
 }
 
 pub fn reconstruct_psi_optimization_function_seed(
@@ -329,17 +317,124 @@ pub fn reconstruct_psi_optimization_function_seed(
     reconstruct_psi_optimization_function_seed_inner(function, true)
 }
 
+pub fn reconstruct_psi_optimization_function_seed_taking(
+    function: &mut AbstractFunction,
+) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    reconstruct_psi_optimization_function_seed_taking_inner(function, true)
+}
+
+trait AbstractBlockSource {
+    type OperationsIter: ExactSizeIterator<Item = AbstractOperation>;
+    type ParametersRef: AsRef<[abstract_operations::AbstractParameter]>;
+
+    fn as_slice(&self) -> &[abstract_operations::AbstractBlock];
+
+    fn into_block_parts(
+        self,
+    ) -> impl ExactSizeIterator<
+        Item = (
+            BlockId,
+            Self::ParametersRef,
+            Vec<terminal_psi::StructuralParameterDeclaration>,
+            Self::OperationsIter,
+        ),
+    >;
+}
+
+impl<'blocks> AbstractBlockSource for &'blocks [abstract_operations::AbstractBlock] {
+    type OperationsIter = std::iter::Cloned<std::slice::Iter<'blocks, AbstractOperation>>;
+    type ParametersRef = &'blocks [abstract_operations::AbstractParameter];
+
+    fn as_slice(&self) -> &[abstract_operations::AbstractBlock] {
+        self
+    }
+
+    fn into_block_parts(
+        self,
+    ) -> impl ExactSizeIterator<
+        Item = (
+            BlockId,
+            Self::ParametersRef,
+            Vec<terminal_psi::StructuralParameterDeclaration>,
+            Self::OperationsIter,
+        ),
+    > {
+        self.iter().map(|entry| {
+            (
+                entry.block,
+                entry.parameters.as_slice(),
+                entry.structural_parameters.clone(),
+                entry.operations.iter().cloned(),
+            )
+        })
+    }
+}
+
+impl AbstractBlockSource for Vec<abstract_operations::AbstractBlock> {
+    type OperationsIter = std::vec::IntoIter<AbstractOperation>;
+    type ParametersRef = Vec<abstract_operations::AbstractParameter>;
+
+    fn as_slice(&self) -> &[abstract_operations::AbstractBlock] {
+        self.as_slice()
+    }
+
+    fn into_block_parts(
+        self,
+    ) -> impl ExactSizeIterator<
+        Item = (
+            BlockId,
+            Self::ParametersRef,
+            Vec<terminal_psi::StructuralParameterDeclaration>,
+            Self::OperationsIter,
+        ),
+    > {
+        self.into_iter().map(|entry| {
+            (
+                entry.block,
+                entry.parameters,
+                entry.structural_parameters,
+                entry.operations.into_iter(),
+            )
+        })
+    }
+}
+
 fn reconstruct_psi_optimization_function_seed_inner(
     function: &AbstractFunction,
     include_structural_places: bool,
 ) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
-    if function.blocks.is_empty() {
+    reconstruct_psi_optimization_function_seed_with(
+        function,
+        function.blocks.as_slice(),
+        include_structural_places,
+    )
+}
+
+fn reconstruct_psi_optimization_function_seed_taking_inner(
+    function: &mut AbstractFunction,
+    include_structural_places: bool,
+) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    let source_blocks = std::mem::take(&mut function.blocks);
+    reconstruct_psi_optimization_function_seed_with(
+        function,
+        source_blocks,
+        include_structural_places,
+    )
+}
+
+fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
+    function: &AbstractFunction,
+    source_blocks: S,
+    include_structural_places: bool,
+) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    let block_slice = source_blocks.as_slice();
+    if block_slice.is_empty() {
         return Err(OptimizationUnitBuildError::MissingBlocks(function.machine));
     }
     let mut previous_block = None;
     let mut block_structural_param_count = 0usize;
     let mut operation_count = 0usize;
-    for entry in &function.blocks {
+    for entry in block_slice {
         if previous_block.is_some_and(|previous| previous >= entry.block) {
             return Err(OptimizationUnitBuildError::UnorderedBlock(
                 function.machine,
@@ -410,7 +505,7 @@ fn reconstruct_psi_optimization_function_seed_inner(
     // Assign strictly sequential effect tokens across blocks and nodes in
     // linear order so each node's output token feeds the next node's input.
     let mut effect_token = 0u64;
-    for entry in &function.blocks {
+    for entry in block_slice {
         for parameter in &entry.structural_parameters {
             if include_structural_places {
                 structural_places.push(StructuralPlaceDeclaration {
@@ -425,218 +520,12 @@ fn reconstruct_psi_optimization_function_seed_inner(
         }
     }
     let mut scratch_uses = Vec::new();
-    let mut blocks = Vec::with_capacity(function.blocks.len());
-    for entry in &function.blocks {
-        let block_parameter_rows = entry
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(position, parameter)| {
-                Ok(ValueDefinition {
-                    value: parameter.value,
-                    scalar_type: parameter.scalar_type,
-                    site: ValueDefinitionSite::BlockParameter {
-                        block: entry.block,
-                        position: u32::try_from(position).map_err(|_| {
-                            OptimizationUnitBuildError::ParameterIndexOverflow(function.machine)
-                        })?,
-                    },
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut nodes = Vec::with_capacity(entry.operations.len());
-        for (local_index, operation) in entry.operations.iter().enumerate() {
-            let node = u32::try_from(local_index)
-                .map_err(|_| OptimizationUnitBuildError::NodeIndexOverflow(function.machine))?;
-            let provenance = operation_node_provenance(operation);
-            let work = provenance.map_ref(|&site| WorkSettlement { site, units: 1 });
-            let definitions = InlineList::from_option(operation_definition(operation).map(
-                |(value, scalar_type)| ValueDefinition {
-                    value,
-                    scalar_type,
-                    site: ValueDefinitionSite::Node {
-                        block: entry.block,
-                        node,
-                    },
-                },
-            ));
-            scratch_uses.clear();
-            for_each_operation_use(operation, |value| {
-                scratch_uses.push(ValueUse {
-                    value,
-                    block: entry.block,
-                    node,
-                });
-            });
-            let uses = InlineList::from_slice_cloned(&scratch_uses);
-            collect_places(operation, &mut declared_places);
-            if include_structural_places {
-                collect_operation_structural_places(operation, &mut structural_places);
-            }
-            collect_fact(operation, &mut facts);
-            let ownership = operation_ownership(operation);
-            let successors = operation_edges(operation);
-            nodes.push(OptimizationNode {
-                operation: operation.clone(),
-                provenance,
-                work,
-                effect: EffectLink {
-                    input: effect_token,
-                    output: effect_token + 1,
-                },
-                definitions,
-                uses,
-                successors,
-                ownership,
-            });
-            effect_token += 1;
-        }
-        blocks.push(OptimizationBlock {
-            structural_parameters: entry.structural_parameters.clone(),
-            id: entry.block,
-            parameters: block_parameter_rows,
-            nodes,
-        });
-    }
-
-    super::structural_places::sort_and_dedup_strict(&mut declared_places);
-    let mut entry_claims = function
-        .entry_claims
-        .iter()
-        .map(|claim| claim.claim)
-        .collect::<Vec<_>>();
-    super::structural_places::sort_and_dedup_strict(&mut entry_claims);
-
-    Ok(PsiOptimizationFunction {
-        machine: function.machine,
-        attachment: function.attachment,
-        entry: function.entry,
-        parameters,
-        structural_parameters: function.structural_parameters.clone(),
-        structural_places,
-        result: function.result.clone(),
-        declared_places,
-        entry_claim_declarations: function.entry_claims.clone(),
-        block_entry_claims: function.block_entry_claims.clone(),
-        content_entry_claims: Vec::new(),
-        verified_contract: None,
-        evidence_contract_lanes: Vec::new(),
-        entry_claims,
-        published_service_ceiling: function.published_service_ceiling.clone(),
-        declared_service_reach: Vec::new(),
-        facts,
-        blocks,
-    })
-}
-
-pub fn reconstruct_psi_optimization_function_seed_taking(
-    function: &mut AbstractFunction,
-) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
-    reconstruct_psi_optimization_function_seed_taking_inner(function, true)
-}
-
-fn reconstruct_psi_optimization_function_seed_taking_inner(
-    function: &mut AbstractFunction,
-    include_structural_places: bool,
-) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
-    if function.blocks.is_empty() {
-        return Err(OptimizationUnitBuildError::MissingBlocks(function.machine));
-    }
-    let mut previous_block = None;
-    let mut block_structural_param_count = 0usize;
-    let mut operation_count = 0usize;
-    for entry in &function.blocks {
-        if let Some(previous) = previous_block
-            && entry.block <= previous
-        {
-            return Err(OptimizationUnitBuildError::UnorderedBlock(
-                function.machine,
-                entry.block,
-            ));
-        }
-        previous_block = Some(entry.block);
-        block_structural_param_count += entry.structural_parameters.len();
-        operation_count += entry.operations.len();
-    }
-
-    let parameters = function
-        .parameters
-        .iter()
-        .enumerate()
-        .map(|(position, parameter)| {
-            Ok(ValueDefinition {
-                value: parameter.value,
-                scalar_type: parameter.scalar_type,
-                site: ValueDefinitionSite::FunctionParameter(u32::try_from(position).map_err(
-                    |_| OptimizationUnitBuildError::ParameterIndexOverflow(function.machine),
-                )?),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut facts = Vec::new();
-    let result_count = usize::from(function.result.structural().is_some());
-    let mut structural_places = if include_structural_places {
-        let mut places = Vec::with_capacity(
-            function.structural_parameters.len() + result_count + block_structural_param_count,
-        );
-        places.extend(function.structural_parameters.iter().map(|parameter| {
-            StructuralPlaceDeclaration {
-                id: parameter.place,
-                kind: StructuralPlaceKind::Parameter {
-                    position: parameter.position,
-                },
-            }
-        }));
-        if let Some(result) = function.result.structural() {
-            places.push(StructuralPlaceDeclaration {
-                id: result.place,
-                kind: StructuralPlaceKind::Result,
-            });
-        }
-        places
-    } else {
-        Vec::new()
-    };
-    let mut declared_places = Vec::with_capacity(
-        function.structural_parameters.len()
-            + function.entry_claims.len()
-            + result_count
-            + block_structural_param_count
-            + operation_count,
-    );
-    declared_places.extend(
-        function
-            .structural_parameters
-            .iter()
-            .map(|parameter| parameter.place),
-    );
-    declared_places.extend(function.entry_claims.iter().map(|claim| claim.input));
-    if let Some(result) = function.result.structural() {
-        declared_places.push(result.place);
-    }
-    let mut effect_token = 0u64;
-    let source_blocks = std::mem::take(&mut function.blocks);
-    for entry in &source_blocks {
-        for parameter in &entry.structural_parameters {
-            if include_structural_places {
-                structural_places.push(StructuralPlaceDeclaration {
-                    id: parameter.place,
-                    kind: StructuralPlaceKind::BlockParameter {
-                        block: entry.block,
-                        position: parameter.position,
-                    },
-                });
-            }
-            declared_places.push(parameter.place);
-        }
-    }
-    let mut scratch_uses = Vec::new();
-    let mut blocks = Vec::with_capacity(source_blocks.len());
-    for entry in source_blocks {
-        let block_id = entry.block;
-        let block_parameter_rows = entry
-            .parameters
+    let mut blocks = Vec::with_capacity(block_slice.len());
+    for (block_id, block_parameters, structural_parameters, operations) in
+        source_blocks.into_block_parts()
+    {
+        let block_parameter_rows = block_parameters
+            .as_ref()
             .iter()
             .enumerate()
             .map(|(position, parameter)| {
@@ -652,8 +541,8 @@ fn reconstruct_psi_optimization_function_seed_taking_inner(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut nodes = Vec::with_capacity(entry.operations.len());
-        for (local_index, operation) in entry.operations.into_iter().enumerate() {
+        let mut nodes = Vec::with_capacity(operations.len());
+        for (local_index, operation) in operations.enumerate() {
             let node = u32::try_from(local_index)
                 .map_err(|_| OptimizationUnitBuildError::NodeIndexOverflow(function.machine))?;
             let provenance = operation_node_provenance(&operation);
@@ -700,7 +589,7 @@ fn reconstruct_psi_optimization_function_seed_taking_inner(
             effect_token += 1;
         }
         blocks.push(OptimizationBlock {
-            structural_parameters: entry.structural_parameters,
+            structural_parameters,
             id: block_id,
             parameters: block_parameter_rows,
             nodes,
@@ -931,144 +820,47 @@ pub fn collect_fact(operation: &AbstractOperation, facts: &mut Vec<OptimizationF
             });
         });
     }
-    match operation {
-        abstract_operations::establish_record_or_case_pattern!(psi_operation, fields, ..) => {
-            facts.extend(fields.iter().filter_map(|initializer| {
-                let terminal_psi::RecordFieldValue::Scalar {
-                    range_obligation, ..
-                } = &initializer.value
-                else {
-                    return None;
-                };
-                range_obligation.map(
-                    |obligation| OptimizationFact::OperationObligationReference {
-                        obligation,
-                        support: *psi_operation,
-                    },
-                )
-            }));
-        }
-
-        AbstractOperation::BooleanConstant {
-            psi_operation,
-            result,
-            value,
-            ..
-        } => facts.push(OptimizationFact::BooleanConstant {
+    if let abstract_operations::establish_record_or_case_pattern!(psi_operation, fields, ..) =
+        operation
+    {
+        facts.extend(fields.iter().filter_map(|initializer| {
+            let terminal_psi::RecordFieldValue::Scalar {
+                range_obligation, ..
+            } = &initializer.value
+            else {
+                return None;
+            };
+            range_obligation.map(
+                |obligation| OptimizationFact::OperationObligationReference {
+                    obligation,
+                    support: *psi_operation,
+                },
+            )
+        }));
+    } else if let AbstractOperation::BooleanConstant {
+        psi_operation,
+        result,
+        value,
+        ..
+    } = operation
+    {
+        facts.push(OptimizationFact::BooleanConstant {
             value: *result,
             constant: *value,
             support: *psi_operation,
-        }),
-        AbstractOperation::IntegerConstant {
-            psi_operation,
-            result,
-            value,
-            ..
-        } => facts.push(OptimizationFact::IntegerConstant {
+        });
+    } else if let AbstractOperation::IntegerConstant {
+        psi_operation,
+        result,
+        value,
+        ..
+    } = operation
+    {
+        facts.push(OptimizationFact::IntegerConstant {
             value: *result,
             constant: *value,
             support: *psi_operation,
-        }),
-        abstract_operations::AbstractOperation::EstablishActivationClaim { .. }
-        | abstract_operations::AbstractOperation::ReleaseActivationClaim { .. }
-        | abstract_operations::AbstractOperation::SplitActivationClaim { .. }
-        | abstract_operations::AbstractOperation::MergeActivationClaim { .. }
-        | abstract_operations::AbstractOperation::EstablishNativeCodeLayout { .. }
-        | abstract_operations::AbstractOperation::MachineAddress { .. }
-        | abstract_operations::AbstractOperation::ActivateTaskRegister { .. }
-        | abstract_operations::AbstractOperation::ReloadSegmentDescriptors { .. }
-        | abstract_operations::AbstractOperation::ReadSegmentSelector { .. }
-        | abstract_operations::AbstractOperation::ReadTaskRegister { .. }
-        | abstract_operations::AbstractOperation::GlobalDescriptorTable { .. }
-        | abstract_operations::AbstractOperation::FxState { .. }
-        | abstract_operations::AbstractOperation::ObserveStorageLocation { .. }
-        | abstract_operations::AbstractOperation::EstablishScalarArray { .. }
-        | abstract_operations::AbstractOperation::EstablishStructuralArray { .. }
-        | abstract_operations::AbstractOperation::EstablishPrimitiveLocal { .. }
-        | abstract_operations::AbstractOperation::PrimitiveLocalStore { .. }
-        | abstract_operations::AbstractOperation::PrimitiveScalarRead { .. }
-        | abstract_operations::AbstractOperation::StructuralCaseMembership { .. }
-        | abstract_operations::AbstractOperation::ByteSequenceSubslice { .. }
-        | abstract_operations::AbstractOperation::ByteSequenceRead { .. }
-        | abstract_operations::AbstractOperation::ByteSequencePredicate { .. }
-        | abstract_operations::AbstractOperation::ByteSequenceEqual { .. }
-        | abstract_operations::AbstractOperation::ByteSequenceWrite { .. }
-        | abstract_operations::AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
-        | abstract_operations::AbstractOperation::ByteSequenceStore { .. }
-        | abstract_operations::AbstractOperation::StructuralByteSequenceFieldStore { .. }
-        | abstract_operations::AbstractOperation::StructuralByteViewFieldStore { .. }
-        | abstract_operations::AbstractOperation::StructuralByteSequenceFieldRead { .. }
-        | abstract_operations::AbstractOperation::StructuralByteSequenceFieldLength { .. }
-        | abstract_operations::AbstractOperation::ByteSequenceLength { .. }
-        | abstract_operations::AbstractOperation::EstablishElementView { .. }
-        | abstract_operations::AbstractOperation::ElementViewLength { .. }
-        | abstract_operations::AbstractOperation::ElementViewRead { .. }
-        | abstract_operations::AbstractOperation::ElementViewWrite { .. }
-        | abstract_operations::AbstractOperation::ElementViewSubslice { .. }
-        | abstract_operations::AbstractOperation::ElementViewFixedArray { .. }
-        | abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore { .. }
-        | abstract_operations::AbstractOperation::StructuralScalarFieldStore { .. }
-        | abstract_operations::AbstractOperation::MoveStructuralField { .. }
-        | abstract_operations::AbstractOperation::MoveStructuralValue { .. }
-        | abstract_operations::AbstractOperation::DecomposeStructuralValue { .. }
-        | abstract_operations::AbstractOperation::TransformContent { .. }
-        | abstract_operations::AbstractOperation::PackedIntegerUnary { .. }
-        | abstract_operations::AbstractOperation::PackedIntegerBinary { .. }
-        | abstract_operations::AbstractOperation::PackedFloatUnary { .. }
-        | abstract_operations::AbstractOperation::PackedFloatBinary { .. }
-        | abstract_operations::AbstractOperation::PackedIntegerTernary { .. }
-        | abstract_operations::AbstractOperation::PackedFloatTernary { .. }
-        | abstract_operations::AbstractOperation::StructuralLeafCopy { .. }
-        | abstract_operations::AbstractOperation::StoreStructuralField { .. }
-        | abstract_operations::AbstractOperation::AtomicEvent { .. }
-        | abstract_operations::AbstractOperation::EstablishByteSequenceConcatenation { .. }
-        | abstract_operations::AbstractOperation::EstablishByteSequenceLiteral { .. }
-        | abstract_operations::AbstractOperation::EstablishTrivialAffineLocal { .. }
-        | abstract_operations::AbstractOperation::EstablishZeroedStructural { .. }
-        | abstract_operations::AbstractOperation::EstablishStructuralLocal { .. }
-        | abstract_operations::AbstractOperation::CallStructural { .. }
-        | abstract_operations::AbstractOperation::SelectMachine { .. }
-        | abstract_operations::AbstractOperation::BoundaryCall { .. }
-        | abstract_operations::AbstractOperation::PortWrite { .. }
-        | abstract_operations::AbstractOperation::RegisterAccess { .. }
-        | abstract_operations::AbstractOperation::Call { .. }
-        | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
-        | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
-        | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | abstract_operations::AbstractOperation::IeeeFloatCompare { .. }
-        | abstract_operations::AbstractOperation::StructuralScalarFieldRead { .. }
-        | abstract_operations::AbstractOperation::BooleanNot { .. }
-        | abstract_operations::AbstractOperation::BooleanEqual { .. }
-        | abstract_operations::AbstractOperation::IntegerEqual { .. }
-        | abstract_operations::AbstractOperation::IntegerLessThan { .. }
-        | abstract_operations::AbstractOperation::IntegerLessOrEqual { .. }
-        | abstract_operations::AbstractOperation::IntegerBitwiseNot { .. }
-        | abstract_operations::AbstractOperation::IntegerBitOp { .. }
-        | abstract_operations::AbstractOperation::IntegerWiden { .. }
-        | abstract_operations::AbstractOperation::IntegerExactCast { .. }
-        | abstract_operations::AbstractOperation::ScalarRepresentationView { .. }
-        | abstract_operations::AbstractOperation::IntegerBitwiseAnd { .. }
-        | abstract_operations::AbstractOperation::IntegerBitwiseOr { .. }
-        | abstract_operations::AbstractOperation::IntegerBitwiseXor { .. }
-        | abstract_operations::AbstractOperation::IntegerShift { .. }
-        | abstract_operations::AbstractOperation::IntegerArithmetic { .. }
-        | abstract_operations::AbstractOperation::TrappingInteger { .. }
-        | abstract_operations::AbstractOperation::Jump { .. }
-        | abstract_operations::AbstractOperation::Conditional { .. }
-        | abstract_operations::AbstractOperation::StructuralCase { .. }
-        | abstract_operations::AbstractOperation::Return { .. }
-        | abstract_operations::AbstractOperation::ReturnUnit { .. }
-        | abstract_operations::AbstractOperation::ReturnStructural { .. }
-        | abstract_operations::AbstractOperation::EstablishAccessReference { .. }
-        | abstract_operations::AbstractOperation::BorrowAt { .. }
-        | abstract_operations::AbstractOperation::UpgradeMutability { .. }
-        | abstract_operations::AbstractOperation::EstablishReference { .. }
-        | abstract_operations::AbstractOperation::ReleaseReference { .. }
-        | abstract_operations::AbstractOperation::EliminateEmpty { .. }
-        | abstract_operations::AbstractOperation::InvokeNoNormal { .. }
-        | abstract_operations::AbstractOperation::ExternalCompletion { .. }
-        | abstract_operations::AbstractOperation::Crash { .. }
-        | abstract_operations::AbstractOperation::PrivilegeExit { .. } => {}
+        });
     }
 }
 
@@ -2385,8 +2177,7 @@ pub fn refresh_functions_after_abstract_inlining(
     if modified_machines.is_empty() {
         return Ok(());
     }
-    let mut work: Vec<(usize, usize, &AbstractFunction)> =
-        Vec::with_capacity(modified_machines.len());
+    let mut built = Vec::with_capacity(modified_machines.len());
     for &machine in modified_machines {
         let Some(abstract_function) = plan.function(machine) else {
             continue;
@@ -2394,30 +2185,10 @@ pub fn refresh_functions_after_abstract_inlining(
         let Some(unit_index) = unit.function_index(machine) else {
             continue;
         };
-        let ops: usize = abstract_function
-            .blocks
-            .iter()
-            .map(|block| block.operations.len())
-            .sum();
-        let weight = abstract_function
-            .blocks
-            .len()
-            .saturating_mul(16)
-            .saturating_add(ops);
-        work.push((weight, unit_index, abstract_function));
-    }
-    let build_one = |(unit_index, abstract_function): (usize, &AbstractFunction)| -> Result<
-        (usize, PsiOptimizationFunction, [u8; 32]),
-        OptimizationUnitBuildError,
-    > {
         let rebuilt = reconstruct_psi_optimization_function_seed(abstract_function)?;
         let digest = super::identity::unit_encoding::function_row_digest(abstract_function);
-        Ok((unit_index, rebuilt, digest))
-    };
-    let built: Vec<(usize, PsiOptimizationFunction, [u8; 32])> = work
-        .into_iter()
-        .map(|(_, unit_index, abstract_function)| build_one((unit_index, abstract_function)))
-        .collect::<Result<Vec<_>, _>>()?;
+        built.push((unit_index, rebuilt, digest));
+    }
     merge_refreshed_functions(unit, built);
     Ok(())
 }

@@ -558,129 +558,32 @@ pub(crate) fn scalar_call_guarantees<'function>(
     callee: &impl Fn(MachineId) -> Option<&'function PsiOptimizationFunction>,
     scalar_type: &impl Fn(ValueId) -> Option<semantic_vocabulary::ScalarType>,
 ) -> Option<Vec<semantic_vocabulary::Proposition>> {
-    let (identity, arguments, result) = match operation {
-        O::Call {
-            callee,
-            arguments,
-            result,
-            scalar_type,
-            ..
-        } => (
+    let (identity, arguments, result) = if let O::Call {
+        callee,
+        arguments,
+        result,
+        scalar_type,
+        ..
+    } = operation
+    {
+        (
             *callee,
             arguments,
             abstract_operations::AbstractResult {
                 value: *result,
                 scalar_type: *scalar_type,
             },
-        ),
-        O::CallStructural {
-            callee,
-            arguments,
-            result,
-            ..
-        } => (callee.machine()?, arguments, result.scalar()?),
-        O::EstablishActivationClaim { .. }
-        | O::ReleaseActivationClaim { .. }
-        | O::SplitActivationClaim { .. }
-        | O::MergeActivationClaim { .. }
-        | O::EstablishNativeCodeLayout { .. }
-        | O::MachineAddress { .. }
-        | O::ActivateTaskRegister { .. }
-        | O::ReloadSegmentDescriptors { .. }
-        | O::ReadSegmentSelector { .. }
-        | O::ReadTaskRegister { .. }
-        | O::GlobalDescriptorTable { .. }
-        | O::FxState { .. }
-        | O::ObserveStorageLocation { .. }
-        | O::EstablishScalarArray { .. }
-        | O::EstablishStructuralArray { .. }
-        | O::EstablishPrimitiveLocal { .. }
-        | O::PrimitiveLocalStore { .. }
-        | O::PrimitiveScalarRead { .. }
-        | O::StructuralCaseMembership { .. }
-        | O::ByteSequenceSubslice { .. }
-        | O::ByteSequenceRead { .. }
-        | O::ByteSequencePredicate { .. }
-        | O::ByteSequenceEqual { .. }
-        | O::ByteSequenceWrite { .. }
-        | O::StructuralByteSequenceFieldByteStore { .. }
-        | O::ByteSequenceStore { .. }
-        | O::StructuralByteSequenceFieldStore { .. }
-        | O::StructuralByteViewFieldStore { .. }
-        | O::StructuralByteSequenceFieldRead { .. }
-        | O::StructuralByteSequenceFieldLength { .. }
-        | O::ByteSequenceLength { .. }
-        | O::EstablishElementView { .. }
-        | O::ElementViewLength { .. }
-        | O::ElementViewRead { .. }
-        | O::ElementViewWrite { .. }
-        | O::ElementViewSubslice { .. }
-        | O::ElementViewFixedArray { .. }
-        | O::WriteOnlyPrimitiveStore { .. }
-        | O::StructuralScalarFieldStore { .. }
-        | O::MoveStructuralField { .. }
-        | O::MoveStructuralValue { .. }
-        | O::DecomposeStructuralValue { .. }
-        | O::TransformContent { .. }
-        | O::PackedIntegerUnary { .. }
-        | O::PackedIntegerBinary { .. }
-        | O::PackedFloatUnary { .. }
-        | O::PackedFloatBinary { .. }
-        | O::PackedIntegerTernary { .. }
-        | O::PackedFloatTernary { .. }
-        | O::StructuralLeafCopy { .. }
-        | O::StoreStructuralField { .. }
-        | O::AtomicEvent { .. }
-        | O::EstablishCase { .. }
-        | O::EstablishByteSequenceConcatenation { .. }
-        | O::EstablishByteSequenceLiteral { .. }
-        | O::EstablishTrivialAffineLocal { .. }
-        | O::EstablishZeroedStructural { .. }
-        | O::EstablishStructuralLocal { .. }
-        | O::EstablishRecord { .. }
-        | O::SelectMachine { .. }
-        | O::BoundaryCall { .. }
-        | O::PortWrite { .. }
-        | O::RegisterAccess { .. }
-        | O::IntegerConstant { .. }
-        | O::IeeeFloatConstant { .. }
-        | O::FloatResultPolicy { .. }
-        | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | O::IeeeFloatCompare { .. }
-        | O::BooleanConstant { .. }
-        | O::StructuralScalarFieldRead { .. }
-        | O::BooleanNot { .. }
-        | O::BooleanEqual { .. }
-        | O::IntegerEqual { .. }
-        | O::IntegerLessThan { .. }
-        | O::IntegerLessOrEqual { .. }
-        | O::IntegerBitwiseNot { .. }
-        | O::IntegerBitOp { .. }
-        | O::IntegerWiden { .. }
-        | O::IntegerExactCast { .. }
-        | O::ScalarRepresentationView { .. }
-        | O::IntegerBitwiseAnd { .. }
-        | O::IntegerBitwiseOr { .. }
-        | O::IntegerBitwiseXor { .. }
-        | O::IntegerShift { .. }
-        | O::IntegerArithmetic { .. }
-        | O::TrappingInteger { .. }
-        | O::Jump { .. }
-        | O::Conditional { .. }
-        | O::StructuralCase { .. }
-        | O::Return { .. }
-        | O::ReturnUnit { .. }
-        | O::ReturnStructural { .. }
-        | O::EstablishAccessReference { .. }
-        | O::BorrowAt { .. }
-        | O::UpgradeMutability { .. }
-        | O::EstablishReference { .. }
-        | O::ReleaseReference { .. }
-        | O::EliminateEmpty { .. }
-        | O::InvokeNoNormal { .. }
-        | O::ExternalCompletion { .. }
-        | O::Crash { .. }
-        | O::PrivilegeExit { .. } => return None,
+        )
+    } else if let O::CallStructural {
+        callee,
+        arguments,
+        result,
+        ..
+    } = operation
+    {
+        (callee.machine()?, arguments, result.scalar()?)
+    } else {
+        return None;
     };
     let callee = callee(identity)?;
     let contract = callee.verified_contract.as_ref()?;

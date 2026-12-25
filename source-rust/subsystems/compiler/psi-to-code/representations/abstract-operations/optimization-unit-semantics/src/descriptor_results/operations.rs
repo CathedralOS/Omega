@@ -3,6 +3,15 @@
 use super::*;
 use optimization_unit::OptimizationNode;
 
+#[derive(Clone, Copy)]
+enum ReferenceOrView {
+    Reference,
+    ElementView {
+        element: StructuralTypeId,
+        region: terminal_psi::ElementViewRegion,
+    },
+}
+
 impl<'a, F, P> UnitFlowAdapter<'a, F, P>
 where
     F: for<'node> Fn(&PsiOptimizationFunction, &'node OptimizationNode) -> Option<Cow<'node, O>>,
@@ -182,9 +191,32 @@ where
                     result,
                 )?;
             }
-            O::EstablishElementView { result, source, .. }
-            | O::EstablishReference { result, source, .. } => {
-                self.adapt_reference_or_view(position, operation, result, source, &mut step)?;
+            O::EstablishElementView {
+                result,
+                source,
+                element,
+                region,
+                ..
+            } => {
+                self.adapt_reference_or_view(
+                    position,
+                    ReferenceOrView::ElementView {
+                        element: *element,
+                        region: *region,
+                    },
+                    result,
+                    source,
+                    &mut step,
+                )?;
+            }
+            O::EstablishReference { result, source, .. } => {
+                self.adapt_reference_or_view(
+                    position,
+                    ReferenceOrView::Reference,
+                    result,
+                    source,
+                    &mut step,
+                )?;
             }
             abstract_operations::element_view_or_byte_subslice_pattern!(
                 result,
@@ -212,10 +244,25 @@ where
                     Projection::window(*start, *end, position),
                 );
             }
-            O::StructuralLeafCopy { .. }
-            | O::MoveStructuralValue { .. }
-            | O::TransformContent { .. } => {
-                self.adapt_structural_transport(position, node, &mut step)?;
+            O::StructuralLeafCopy {
+                result,
+                source,
+                path,
+                ..
+            } => {
+                self.adapt_structural_transport(position, result, *source, path, true, &mut step)?;
+            }
+            O::MoveStructuralValue { result, source, .. }
+            | O::TransformContent { result, source, .. } => {
+                let owned_path = StructuralCopyPath::Ordinary(source.path.clone());
+                self.adapt_structural_transport(
+                    position,
+                    result,
+                    source.place,
+                    &owned_path,
+                    false,
+                    &mut step,
+                )?;
             }
             abstract_operations::byte_len_or_field_read_pattern!(source, path, field, ..) => {
                 if let Some(source) = self.location(*source, path, Some(*field)) {
@@ -232,11 +279,6 @@ where
             } => {
                 let result = result?;
                 let scalar_expressions = &self.scalar_expressions;
-                let selector = |value| {
-                    kernel::entry_selector(scalar_expressions.expression(value)?, |id| {
-                        scalar_expressions.is_formal(id)
-                    })
-                };
                 self.graph.contents_transfers.insert(
                     position,
                     kernel::descriptor_contents_transfers_indexed(
@@ -256,7 +298,7 @@ where
                         },
                         result.structural_type,
                         true,
-                        selector,
+                        |value| scalar_expressions.entry_selector(value),
                     )?,
                 );
                 if let Some(source) = self.location(source.place(), path, *field) {
@@ -293,11 +335,6 @@ where
             } => {
                 let root_type = *self.graph.place_types.get(destination)?;
                 let scalar_expressions = &self.scalar_expressions;
-                let selector = |value| {
-                    kernel::entry_selector(scalar_expressions.expression(value)?, |id| {
-                        scalar_expressions.is_formal(id)
-                    })
-                };
                 kernel::descriptor_leaf_store_indexed(
                     kernel::DescriptorStoreFlow {
                         position,
@@ -314,7 +351,7 @@ where
                         field: *field,
                     },
                     *source,
-                    selector,
+                    |value| scalar_expressions.entry_selector(value),
                 )?;
             }
             O::EstablishPrimitiveLocal { result, value, .. } => {
@@ -382,8 +419,16 @@ where
                     }
                 }
             }
-            abstract_operations::establish_record_or_case_pattern!(result, fields, ..) => {
-                self.adapt_record_or_case(position, operation, result, fields, &mut step)?;
+            O::EstablishRecord { result, fields, .. } => {
+                self.adapt_record_or_case(position, None, result, fields, &mut step)?;
+            }
+            O::EstablishCase {
+                result,
+                result_case,
+                fields,
+                ..
+            } => {
+                self.adapt_record_or_case(position, Some(*result_case), result, fields, &mut step)?;
             }
             O::CallStructural {
                 callee: abstract_operations::AbstractCallTarget::Callable { contract, .. },
@@ -699,122 +744,25 @@ where
                     semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
                 ));
         }
-        let field_store = match operation {
-            O::StructuralScalarFieldStore {
-                destination,
-                path,
-                field,
-                value,
-                ..
-            } => Some((destination.place(), path, Some(*field), value.value)),
-            O::WriteOnlyPrimitiveStore {
-                destination,
-                path,
-                value,
-                ..
-            } => Some((destination.place(), path, None, value.value)),
-            O::EstablishActivationClaim { .. }
-            | O::ReleaseActivationClaim { .. }
-            | O::SplitActivationClaim { .. }
-            | O::MergeActivationClaim { .. }
-            | O::EstablishNativeCodeLayout { .. }
-            | O::MachineAddress { .. }
-            | O::ActivateTaskRegister { .. }
-            | O::ReloadSegmentDescriptors { .. }
-            | O::ReadSegmentSelector { .. }
-            | O::ReadTaskRegister { .. }
-            | O::GlobalDescriptorTable { .. }
-            | O::FxState { .. }
-            | O::ObserveStorageLocation { .. }
-            | O::EstablishScalarArray { .. }
-            | O::EstablishStructuralArray { .. }
-            | O::EstablishPrimitiveLocal { .. }
-            | O::PrimitiveLocalStore { .. }
-            | O::PrimitiveScalarRead { .. }
-            | O::StructuralCaseMembership { .. }
-            | O::ByteSequenceSubslice { .. }
-            | O::ByteSequenceRead { .. }
-            | O::ByteSequencePredicate { .. }
-            | O::ByteSequenceEqual { .. }
-            | O::ByteSequenceWrite { .. }
-            | O::StructuralByteSequenceFieldByteStore { .. }
-            | O::ByteSequenceStore { .. }
-            | O::StructuralByteSequenceFieldStore { .. }
-            | O::StructuralByteViewFieldStore { .. }
-            | O::StructuralByteSequenceFieldRead { .. }
-            | O::StructuralByteSequenceFieldLength { .. }
-            | O::ByteSequenceLength { .. }
-            | O::EstablishElementView { .. }
-            | O::ElementViewLength { .. }
-            | O::ElementViewRead { .. }
-            | O::ElementViewWrite { .. }
-            | O::ElementViewSubslice { .. }
-            | O::ElementViewFixedArray { .. }
-            | O::MoveStructuralField { .. }
-            | O::MoveStructuralValue { .. }
-            | O::DecomposeStructuralValue { .. }
-            | O::TransformContent { .. }
-            | O::PackedIntegerUnary { .. }
-            | O::PackedIntegerBinary { .. }
-            | O::PackedFloatUnary { .. }
-            | O::PackedFloatBinary { .. }
-            | O::PackedIntegerTernary { .. }
-            | O::PackedFloatTernary { .. }
-            | O::StructuralLeafCopy { .. }
-            | O::StoreStructuralField { .. }
-            | O::AtomicEvent { .. }
-            | O::EstablishCase { .. }
-            | O::EstablishByteSequenceConcatenation { .. }
-            | O::EstablishByteSequenceLiteral { .. }
-            | O::EstablishTrivialAffineLocal { .. }
-            | O::EstablishZeroedStructural { .. }
-            | O::EstablishStructuralLocal { .. }
-            | O::EstablishRecord { .. }
-            | O::CallStructural { .. }
-            | O::SelectMachine { .. }
-            | O::BoundaryCall { .. }
-            | O::PortWrite { .. }
-            | O::RegisterAccess { .. }
-            | O::Call { .. }
-            | O::IntegerConstant { .. }
-            | O::IeeeFloatConstant { .. }
-            | O::FloatResultPolicy { .. }
-            | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | O::IeeeFloatCompare { .. }
-            | O::BooleanConstant { .. }
-            | O::StructuralScalarFieldRead { .. }
-            | O::BooleanNot { .. }
-            | O::BooleanEqual { .. }
-            | O::IntegerEqual { .. }
-            | O::IntegerLessThan { .. }
-            | O::IntegerLessOrEqual { .. }
-            | O::IntegerBitwiseNot { .. }
-            | O::IntegerBitOp { .. }
-            | O::IntegerWiden { .. }
-            | O::IntegerExactCast { .. }
-            | O::ScalarRepresentationView { .. }
-            | O::IntegerBitwiseAnd { .. }
-            | O::IntegerBitwiseOr { .. }
-            | O::IntegerBitwiseXor { .. }
-            | O::IntegerShift { .. }
-            | O::IntegerArithmetic { .. }
-            | O::TrappingInteger { .. }
-            | O::Jump { .. }
-            | O::Conditional { .. }
-            | O::StructuralCase { .. }
-            | O::Return { .. }
-            | O::ReturnUnit { .. }
-            | O::ReturnStructural { .. }
-            | O::EstablishAccessReference { .. }
-            | O::BorrowAt { .. }
-            | O::UpgradeMutability { .. }
-            | O::EstablishReference { .. }
-            | O::ReleaseReference { .. }
-            | O::EliminateEmpty { .. }
-            | O::InvokeNoNormal { .. }
-            | O::ExternalCompletion { .. }
-            | O::Crash { .. }
-            | O::PrivilegeExit { .. } => None,
+        let field_store = if let O::StructuralScalarFieldStore {
+            destination,
+            path,
+            field,
+            value,
+            ..
+        } = operation
+        {
+            Some((destination.place(), path, Some(*field), value.value))
+        } else if let O::WriteOnlyPrimitiveStore {
+            destination,
+            path,
+            value,
+            ..
+        } = operation
+        {
+            Some((destination.place(), path, None, value.value))
+        } else {
+            None
         };
         if let Some((root, path, field, value)) = field_store
             && let Some(destination) = self.location(root, path, field)
@@ -1125,7 +1073,7 @@ where
     fn adapt_reference_or_view(
         &mut self,
         position: (BlockId, u32),
-        operation: &O,
+        kind: ReferenceOrView,
         result: &terminal_psi::StructuralOperationResult,
         source: &StructuralArgument,
         step: &mut DescriptorFlowStep,
@@ -1133,21 +1081,19 @@ where
         let destination = DescriptorLocation::whole(result.place);
         let (path, mut projection) = match source.path.split_last() {
             Some((range @ StructuralPathSegment::FixedRange { .. }, path))
-                if matches!(operation, O::EstablishElementView { .. }) =>
+                if matches!(kind, ReferenceOrView::ElementView { .. }) =>
             {
                 (path, Some(Projection::new(std::slice::from_ref(range))))
             }
             _ => (source.path.as_slice(), None),
         };
-        if let O::EstablishElementView {
-            element, region, ..
-        } = operation
+        if let ReferenceOrView::ElementView { element, region } = kind
             && !calls::element_coordinates_preserved_indexed(
                 self.function,
                 self.type_index,
                 source,
-                *element,
-                *region,
+                element,
+                region,
             )
         {
             projection
@@ -1167,9 +1113,9 @@ where
         } else if let Some(source_location) = self.location(source.place, path, None) {
             step.derivations
                 .push((source_location.clone(), destination.clone()));
-            let captures_storage = match operation {
-                O::EstablishReference { .. } => true,
-                O::EstablishElementView { element, .. } => {
+            let captures_storage = match kind {
+                ReferenceOrView::Reference => true,
+                ReferenceOrView::ElementView { element, .. } => {
                     terminal_semantics::runtime_structural_path_tip(
                         self.type_index,
                         *self.graph.place_types.get(&source.place)?,
@@ -1179,7 +1125,7 @@ where
                         terminal_semantics::collection_backing(
                             self.type_index,
                             collection.id,
-                            *element,
+                            element,
                         )
                     })
                     .is_some_and(|backing| {
@@ -1189,108 +1135,6 @@ where
                         )
                     })
                 }
-                O::EstablishActivationClaim { .. }
-                | O::ReleaseActivationClaim { .. }
-                | O::SplitActivationClaim { .. }
-                | O::MergeActivationClaim { .. }
-                | O::EstablishNativeCodeLayout { .. }
-                | O::MachineAddress { .. }
-                | O::ActivateTaskRegister { .. }
-                | O::ReloadSegmentDescriptors { .. }
-                | O::ReadSegmentSelector { .. }
-                | O::ReadTaskRegister { .. }
-                | O::GlobalDescriptorTable { .. }
-                | O::FxState { .. }
-                | O::ObserveStorageLocation { .. }
-                | O::EstablishScalarArray { .. }
-                | O::EstablishStructuralArray { .. }
-                | O::EstablishPrimitiveLocal { .. }
-                | O::PrimitiveLocalStore { .. }
-                | O::PrimitiveScalarRead { .. }
-                | O::StructuralCaseMembership { .. }
-                | O::ByteSequenceSubslice { .. }
-                | O::ByteSequenceRead { .. }
-                | O::ByteSequencePredicate { .. }
-                | O::ByteSequenceEqual { .. }
-                | O::ByteSequenceWrite { .. }
-                | O::StructuralByteSequenceFieldByteStore { .. }
-                | O::ByteSequenceStore { .. }
-                | O::StructuralByteSequenceFieldStore { .. }
-                | O::StructuralByteViewFieldStore { .. }
-                | O::StructuralByteSequenceFieldRead { .. }
-                | O::StructuralByteSequenceFieldLength { .. }
-                | O::ByteSequenceLength { .. }
-                | O::ElementViewLength { .. }
-                | O::ElementViewRead { .. }
-                | O::ElementViewWrite { .. }
-                | O::ElementViewSubslice { .. }
-                | O::ElementViewFixedArray { .. }
-                | O::WriteOnlyPrimitiveStore { .. }
-                | O::StructuralScalarFieldStore { .. }
-                | O::MoveStructuralField { .. }
-                | O::MoveStructuralValue { .. }
-                | O::DecomposeStructuralValue { .. }
-                | O::TransformContent { .. }
-                | O::PackedIntegerUnary { .. }
-                | O::PackedIntegerBinary { .. }
-                | O::PackedFloatUnary { .. }
-                | O::PackedFloatBinary { .. }
-                | O::PackedIntegerTernary { .. }
-                | O::PackedFloatTernary { .. }
-                | O::StructuralLeafCopy { .. }
-                | O::StoreStructuralField { .. }
-                | O::AtomicEvent { .. }
-                | O::EstablishCase { .. }
-                | O::EstablishByteSequenceConcatenation { .. }
-                | O::EstablishByteSequenceLiteral { .. }
-                | O::EstablishTrivialAffineLocal { .. }
-                | O::EstablishZeroedStructural { .. }
-                | O::EstablishStructuralLocal { .. }
-                | O::EstablishRecord { .. }
-                | O::CallStructural { .. }
-                | O::SelectMachine { .. }
-                | O::BoundaryCall { .. }
-                | O::PortWrite { .. }
-                | O::RegisterAccess { .. }
-                | O::Call { .. }
-                | O::IntegerConstant { .. }
-                | O::IeeeFloatConstant { .. }
-                | O::FloatResultPolicy { .. }
-                | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | O::IeeeFloatCompare { .. }
-                | O::BooleanConstant { .. }
-                | O::StructuralScalarFieldRead { .. }
-                | O::BooleanNot { .. }
-                | O::BooleanEqual { .. }
-                | O::IntegerEqual { .. }
-                | O::IntegerLessThan { .. }
-                | O::IntegerLessOrEqual { .. }
-                | O::IntegerBitwiseNot { .. }
-                | O::IntegerBitOp { .. }
-                | O::IntegerWiden { .. }
-                | O::IntegerExactCast { .. }
-                | O::ScalarRepresentationView { .. }
-                | O::IntegerBitwiseAnd { .. }
-                | O::IntegerBitwiseOr { .. }
-                | O::IntegerBitwiseXor { .. }
-                | O::IntegerShift { .. }
-                | O::IntegerArithmetic { .. }
-                | O::TrappingInteger { .. }
-                | O::Jump { .. }
-                | O::Conditional { .. }
-                | O::StructuralCase { .. }
-                | O::Return { .. }
-                | O::ReturnUnit { .. }
-                | O::ReturnStructural { .. }
-                | O::EstablishAccessReference { .. }
-                | O::BorrowAt { .. }
-                | O::UpgradeMutability { .. }
-                | O::ReleaseReference { .. }
-                | O::EliminateEmpty { .. }
-                | O::InvokeNoNormal { .. }
-                | O::ExternalCompletion { .. }
-                | O::Crash { .. }
-                | O::PrivilegeExit { .. } => false,
             };
             if self.slot_kind.tracks_references() && captures_storage {
                 self.graph.storage_derivations.insert((
@@ -1307,7 +1151,7 @@ where
         } else if let Some(prefix_length) = path
             .iter()
             .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
-            && matches!(operation, O::EstablishReference { .. })
+            && matches!(kind, ReferenceOrView::Reference)
             && let Some(source_location) = self.location(source.place, &path[..prefix_length], None)
         {
             let suffix = Projection::new(&path[prefix_length..]).at(position);
@@ -1335,155 +1179,37 @@ where
     fn adapt_structural_transport(
         &mut self,
         position: (BlockId, u32),
-        node: &OptimizationNode,
+        result: &terminal_psi::StructuralOperationResult,
+        source: PlaceId,
+        path: &StructuralCopyPath,
+        is_leaf_copy: bool,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
-        let owned_path;
-        let (result, source, path) = match &node.operation {
-            O::StructuralLeafCopy {
-                result,
-                source,
-                path,
-                ..
-            } => (result, source, path),
-            O::MoveStructuralValue { result, source, .. }
-            | O::TransformContent { result, source, .. } => {
-                owned_path = StructuralCopyPath::Ordinary(source.path.clone());
-                (result, &source.place, &owned_path)
-            }
-            O::EstablishActivationClaim { .. }
-            | O::ReleaseActivationClaim { .. }
-            | O::SplitActivationClaim { .. }
-            | O::MergeActivationClaim { .. }
-            | O::EstablishNativeCodeLayout { .. }
-            | O::MachineAddress { .. }
-            | O::ActivateTaskRegister { .. }
-            | O::ReloadSegmentDescriptors { .. }
-            | O::ReadSegmentSelector { .. }
-            | O::ReadTaskRegister { .. }
-            | O::GlobalDescriptorTable { .. }
-            | O::FxState { .. }
-            | O::ObserveStorageLocation { .. }
-            | O::EstablishScalarArray { .. }
-            | O::EstablishStructuralArray { .. }
-            | O::EstablishPrimitiveLocal { .. }
-            | O::PrimitiveLocalStore { .. }
-            | O::PrimitiveScalarRead { .. }
-            | O::StructuralCaseMembership { .. }
-            | O::ByteSequenceSubslice { .. }
-            | O::ByteSequenceRead { .. }
-            | O::ByteSequencePredicate { .. }
-            | O::ByteSequenceEqual { .. }
-            | O::ByteSequenceWrite { .. }
-            | O::StructuralByteSequenceFieldByteStore { .. }
-            | O::ByteSequenceStore { .. }
-            | O::StructuralByteSequenceFieldStore { .. }
-            | O::StructuralByteViewFieldStore { .. }
-            | O::StructuralByteSequenceFieldRead { .. }
-            | O::StructuralByteSequenceFieldLength { .. }
-            | O::ByteSequenceLength { .. }
-            | O::EstablishElementView { .. }
-            | O::ElementViewLength { .. }
-            | O::ElementViewRead { .. }
-            | O::ElementViewWrite { .. }
-            | O::ElementViewSubslice { .. }
-            | O::ElementViewFixedArray { .. }
-            | O::WriteOnlyPrimitiveStore { .. }
-            | O::StructuralScalarFieldStore { .. }
-            | O::MoveStructuralField { .. }
-            | O::DecomposeStructuralValue { .. }
-            | O::PackedIntegerUnary { .. }
-            | O::PackedIntegerBinary { .. }
-            | O::PackedFloatUnary { .. }
-            | O::PackedFloatBinary { .. }
-            | O::PackedIntegerTernary { .. }
-            | O::PackedFloatTernary { .. }
-            | O::StoreStructuralField { .. }
-            | O::AtomicEvent { .. }
-            | O::EstablishCase { .. }
-            | O::EstablishByteSequenceConcatenation { .. }
-            | O::EstablishByteSequenceLiteral { .. }
-            | O::EstablishTrivialAffineLocal { .. }
-            | O::EstablishZeroedStructural { .. }
-            | O::EstablishStructuralLocal { .. }
-            | O::EstablishRecord { .. }
-            | O::CallStructural { .. }
-            | O::SelectMachine { .. }
-            | O::BoundaryCall { .. }
-            | O::PortWrite { .. }
-            | O::RegisterAccess { .. }
-            | O::Call { .. }
-            | O::IntegerConstant { .. }
-            | O::IeeeFloatConstant { .. }
-            | O::FloatResultPolicy { .. }
-            | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | O::IeeeFloatCompare { .. }
-            | O::BooleanConstant { .. }
-            | O::StructuralScalarFieldRead { .. }
-            | O::BooleanNot { .. }
-            | O::BooleanEqual { .. }
-            | O::IntegerEqual { .. }
-            | O::IntegerLessThan { .. }
-            | O::IntegerLessOrEqual { .. }
-            | O::IntegerBitwiseNot { .. }
-            | O::IntegerBitOp { .. }
-            | O::IntegerWiden { .. }
-            | O::IntegerExactCast { .. }
-            | O::ScalarRepresentationView { .. }
-            | O::IntegerBitwiseAnd { .. }
-            | O::IntegerBitwiseOr { .. }
-            | O::IntegerBitwiseXor { .. }
-            | O::IntegerShift { .. }
-            | O::IntegerArithmetic { .. }
-            | O::TrappingInteger { .. }
-            | O::Jump { .. }
-            | O::Conditional { .. }
-            | O::StructuralCase { .. }
-            | O::Return { .. }
-            | O::ReturnUnit { .. }
-            | O::ReturnStructural { .. }
-            | O::EstablishAccessReference { .. }
-            | O::BorrowAt { .. }
-            | O::UpgradeMutability { .. }
-            | O::EstablishReference { .. }
-            | O::ReleaseReference { .. }
-            | O::EliminateEmpty { .. }
-            | O::InvokeNoNormal { .. }
-            | O::ExternalCompletion { .. }
-            | O::Crash { .. }
-            | O::PrivilegeExit { .. } => return None,
-        };
         let destination = DescriptorLocation::whole(result.place);
         let location = match path {
-            StructuralCopyPath::Ordinary(path) => self.location(*source, path, None),
+            StructuralCopyPath::Ordinary(path) => self.location(source, path, None),
             StructuralCopyPath::Case(path) => {
                 self.type_index.canonical_descriptor_location_with_field(
-                    *source,
-                    *self.graph.place_types.get(source)?,
+                    source,
+                    *self.graph.place_types.get(&source)?,
                     path,
                     None,
                 )
             }
         };
-        if let Some(source) = location {
-            step.inputs = vec![(Some(source.clone()), None)];
-            step.derivations.push((source, destination.clone()));
-        } else if let (O::StructuralLeafCopy { .. }, StructuralCopyPath::Ordinary(path)) =
-            (&node.operation, path)
-        {
+        if let Some(source_location) = location {
+            step.inputs = vec![(Some(source_location.clone()), None)];
+            step.derivations
+                .push((source_location, destination.clone()));
+        } else if let (true, StructuralCopyPath::Ordinary(path)) = (is_leaf_copy, path) {
             let scalar_expressions = &self.scalar_expressions;
-            let selector = |value| {
-                kernel::entry_selector(scalar_expressions.expression(value)?, |id| {
-                    scalar_expressions.is_formal(id)
-                })
-            };
             let query = kernel::descriptor_contents_query_with_indexed(
                 self.type_index,
-                *source,
-                *self.graph.place_types.get(source)?,
+                source,
+                *self.graph.place_types.get(&source)?,
                 path,
                 None,
-                selector,
+                |value| scalar_expressions.entry_selector(value),
             );
             let contents_queries = &mut self.graph.contents_queries;
             indexed_queries::record_selected_copy_indexed(
@@ -1491,7 +1217,7 @@ where
                 self.type_index,
                 self.slot_kind,
                 position,
-                (query, *self.graph.place_types.get(source)?),
+                (query, *self.graph.place_types.get(&source)?),
                 (result.place, result.structural_type),
                 |at, from, slot, recorded| {
                     contents_queries.insert((at, from, slot), recorded);
@@ -1528,11 +1254,6 @@ where
         )?
         .id;
         let scalar_expressions = &self.scalar_expressions;
-        let selector = |value| {
-            kernel::entry_selector(scalar_expressions.expression(value)?, |id| {
-                scalar_expressions.is_formal(id)
-            })
-        };
         self.graph.contents_transfers.insert(
             position,
             kernel::descriptor_contents_transfers_indexed(
@@ -1552,7 +1273,7 @@ where
                 },
                 value_type,
                 false,
-                selector,
+                |candidate| scalar_expressions.entry_selector(candidate),
             )?,
         );
         if let (Some(destination), Some(source)) = (
@@ -1598,7 +1319,7 @@ where
     fn adapt_record_or_case(
         &mut self,
         position: (BlockId, u32),
-        operation: &O,
+        result_case: Option<semantic_vocabulary::StructuralCaseId>,
         result: &terminal_psi::StructuralOperationResult,
         fields: &[terminal_psi::RecordFieldInitializer],
         step: &mut DescriptorFlowStep,
@@ -1616,10 +1337,10 @@ where
                 kernel::DescriptorCallOrigin::Empty,
             ));
         }
-        if let O::EstablishCase { result_case, .. } = operation {
+        let establish_case_shape = if let Some(result_case) = result_case {
             let shape = &self.type_index.find(result.structural_type)?.shape;
             let cases = shape.sum_cases()?;
-            if !cases.iter().any(|case| case.id == *result_case) {
+            if !cases.iter().any(|case| case.id == result_case) {
                 return None;
             }
             // Inactive sum variants can never hold a live descriptor after
@@ -1633,7 +1354,7 @@ where
                     slot.path.first(),
                     Some(terminal_semantics::descriptor_lifetimes::DescriptorPathSegment::Case(
                         case
-                    )) if case != result_case
+                    )) if *case != result_case
                 ) {
                     self.graph
                         .originations
@@ -1641,127 +1362,23 @@ where
                         .push((slot, kernel::DescriptorCallOrigin::Empty));
                 }
             }
-        }
-        let establish_case_shape = if matches!(operation, O::EstablishCase { .. }) {
-            Some(&self.type_index.find(result.structural_type)?.shape)
+            Some(shape)
         } else {
             None
         };
         for (field_ordinal, field) in fields.iter().enumerate() {
-            let destination = match operation {
-                O::EstablishCase { result_case, .. } => {
+            let destination = match result_case {
+                Some(result_case) => {
                     let shape = establish_case_shape?;
                     let path = terminal_psi::structural_case_initializer_path(
                         shape,
-                        *result_case,
+                        result_case,
                         field_ordinal,
                         field.field,
                     )?;
                     self.location(result.place, &path, None)?
                 }
-                O::EstablishActivationClaim { .. }
-                | O::ReleaseActivationClaim { .. }
-                | O::SplitActivationClaim { .. }
-                | O::MergeActivationClaim { .. }
-                | O::EstablishNativeCodeLayout { .. }
-                | O::MachineAddress { .. }
-                | O::ActivateTaskRegister { .. }
-                | O::ReloadSegmentDescriptors { .. }
-                | O::ReadSegmentSelector { .. }
-                | O::ReadTaskRegister { .. }
-                | O::GlobalDescriptorTable { .. }
-                | O::FxState { .. }
-                | O::ObserveStorageLocation { .. }
-                | O::EstablishScalarArray { .. }
-                | O::EstablishStructuralArray { .. }
-                | O::EstablishPrimitiveLocal { .. }
-                | O::PrimitiveLocalStore { .. }
-                | O::PrimitiveScalarRead { .. }
-                | O::StructuralCaseMembership { .. }
-                | O::ByteSequenceSubslice { .. }
-                | O::ByteSequenceRead { .. }
-                | O::ByteSequencePredicate { .. }
-                | O::ByteSequenceEqual { .. }
-                | O::ByteSequenceWrite { .. }
-                | O::StructuralByteSequenceFieldByteStore { .. }
-                | O::ByteSequenceStore { .. }
-                | O::StructuralByteSequenceFieldStore { .. }
-                | O::StructuralByteViewFieldStore { .. }
-                | O::StructuralByteSequenceFieldRead { .. }
-                | O::StructuralByteSequenceFieldLength { .. }
-                | O::ByteSequenceLength { .. }
-                | O::EstablishElementView { .. }
-                | O::ElementViewLength { .. }
-                | O::ElementViewRead { .. }
-                | O::ElementViewWrite { .. }
-                | O::ElementViewSubslice { .. }
-                | O::ElementViewFixedArray { .. }
-                | O::WriteOnlyPrimitiveStore { .. }
-                | O::StructuralScalarFieldStore { .. }
-                | O::MoveStructuralField { .. }
-                | O::MoveStructuralValue { .. }
-                | O::DecomposeStructuralValue { .. }
-                | O::TransformContent { .. }
-                | O::PackedIntegerUnary { .. }
-                | O::PackedIntegerBinary { .. }
-                | O::PackedFloatUnary { .. }
-                | O::PackedFloatBinary { .. }
-                | O::PackedIntegerTernary { .. }
-                | O::PackedFloatTernary { .. }
-                | O::StructuralLeafCopy { .. }
-                | O::StoreStructuralField { .. }
-                | O::AtomicEvent { .. }
-                | O::EstablishByteSequenceConcatenation { .. }
-                | O::EstablishByteSequenceLiteral { .. }
-                | O::EstablishTrivialAffineLocal { .. }
-                | O::EstablishZeroedStructural { .. }
-                | O::EstablishStructuralLocal { .. }
-                | O::EstablishRecord { .. }
-                | O::CallStructural { .. }
-                | O::SelectMachine { .. }
-                | O::BoundaryCall { .. }
-                | O::PortWrite { .. }
-                | O::RegisterAccess { .. }
-                | O::Call { .. }
-                | O::IntegerConstant { .. }
-                | O::IeeeFloatConstant { .. }
-                | O::FloatResultPolicy { .. }
-                | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | O::IeeeFloatCompare { .. }
-                | O::BooleanConstant { .. }
-                | O::StructuralScalarFieldRead { .. }
-                | O::BooleanNot { .. }
-                | O::BooleanEqual { .. }
-                | O::IntegerEqual { .. }
-                | O::IntegerLessThan { .. }
-                | O::IntegerLessOrEqual { .. }
-                | O::IntegerBitwiseNot { .. }
-                | O::IntegerBitOp { .. }
-                | O::IntegerWiden { .. }
-                | O::IntegerExactCast { .. }
-                | O::ScalarRepresentationView { .. }
-                | O::IntegerBitwiseAnd { .. }
-                | O::IntegerBitwiseOr { .. }
-                | O::IntegerBitwiseXor { .. }
-                | O::IntegerShift { .. }
-                | O::IntegerArithmetic { .. }
-                | O::TrappingInteger { .. }
-                | O::Jump { .. }
-                | O::Conditional { .. }
-                | O::StructuralCase { .. }
-                | O::Return { .. }
-                | O::ReturnUnit { .. }
-                | O::ReturnStructural { .. }
-                | O::EstablishAccessReference { .. }
-                | O::BorrowAt { .. }
-                | O::UpgradeMutability { .. }
-                | O::EstablishReference { .. }
-                | O::ReleaseReference { .. }
-                | O::EliminateEmpty { .. }
-                | O::InvokeNoNormal { .. }
-                | O::ExternalCompletion { .. }
-                | O::Crash { .. }
-                | O::PrivilegeExit { .. } => self.location(result.place, &[], Some(field.field))?,
+                None => self.location(result.place, &[], Some(field.field))?,
             };
             if let terminal_psi::RecordFieldValue::Scalar { value, .. }
             | terminal_psi::RecordFieldValue::PendingScalar { value } = &field.value
