@@ -890,7 +890,6 @@
 80 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/type_declarations.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/typing_queries/call_and_field_queries.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/typing_queries/projection_spine_and_fields.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/typing_queries/result_types.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/layout_queries.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/applications/call_sites/call_sites.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/applications/provider_methods/provider_methods.omg
@@ -989,7 +988,6 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/values_and_order/natural_order.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/bounds/index_bounds.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/nominal_calls.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/fx_control.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/gs_regime.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/operational.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/static_reach.omg
@@ -1021,7 +1019,6 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/reaching/lattice_and_solver.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/reads/observations.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/reads/selectors_and_extents.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/views/backing_and_writes.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/views/origin_algebra.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks/examination_and_diagnostics.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build/custody/receiver.omg
