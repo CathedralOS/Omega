@@ -1,0 +1,586 @@
+use emit.omg;
+use scalar_float_and_minmax.omg as fmm;
+use lowering/atomics_and_memory64.omg as am;
+use binary/module_codec.omg as mc;
+use binary/validator_binary.omg as vb;
+use components/component_validator.omg as cv;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data FloatMinMaxBufs {
+    module_bytes: [u8; 2048];
+    component_bytes: [u8; 2048];
+    wit_bytes: [u8; 512];
+    ab_functions: [|ir|::AbstractFunctionEntry; 4];
+    ab_blocks: [|ir|::AbstractBlockEntry; 4];
+    ab_terminators: [|ir|::AbstractTerminatorEntry; 4];
+    ab_operations: [|ir|::AbstractOperationEntry; 40];
+    ab_bindings: [|ir|::ScalarBinding; 8];
+    ab_arguments: [u32; 8];
+    ab_types: [u8; 16];
+    ops: [|am|::WasmOp; 8];
+    func_types: [|mc|::WasmFuncTypeSpan; 2];
+    val_types: [u8; 4];
+    locals: [u8; 4];
+    stack_vals: [u8; 16];
+    ctrl_frames: [|vb|::ControlFrame; 16];
+}
+
+public data FloatMinMaxTestFn = machine(bufs: @mutable FloatMinMaxBufs) reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine with_float_and_minmax_bufs<const Test: FloatMinMaxTestFn>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable bufs: FloatMinMaxBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmFloatAndMinMaxTests {
+    machine run(
+        bufs: @mutable FloatMinMaxBufs
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine contains_two_bytes(
+    bytes: @[u8],
+    length: u64,
+    first: u8,
+    second: u8,
+    index: u64
+) -> bool8
+    requires length <= bytes.length && index <= length
+    terminates by length - index {
+    transition length < 2u64 || index >= length - 1u64 {
+        true -> false,
+        false ->
+            match bytes[index] == first && bytes[index + 1u64] == second {
+                true -> true,
+                false -> contains_two_bytes(bytes, length, first, second, index + 1u64)
+            }
+    }
+}
+
+machine contains_byte(
+    bytes: @[u8],
+    length: u64,
+    needle: u8,
+    index: u64
+) -> bool8
+    requires length <= bytes.length && index <= length
+    terminates by length - index {
+    transition index >= length {
+        true -> false,
+        false ->
+            match bytes[index] == needle {
+                true -> true,
+                false -> contains_byte(bytes, length, needle, index + 1u64)
+            }
+    }
+}
+
+machine reset_program(
+    bufs: @mutable FloatMinMaxBufs,
+    param_count: u32,
+    param0_type: u8,
+    param1_type: u8,
+    result_type: u8,
+    op_count: u32,
+    ret_value_id: u32
+) -> |ir|::AbstractOperationProgram {
+    bufs.ab_functions[0] = |ir|::AbstractFunctionEntry { .. };
+    bufs.ab_blocks[0] = |ir|::AbstractBlockEntry { .. };
+    bufs.ab_terminators[0] = |ir|::AbstractTerminatorEntry { .. };
+    bufs.ab_types[0] = param0_type;
+    bufs.ab_types[1] = param1_type;
+    bufs.ab_functions[0].row.machine_id = 1u64;
+    bufs.ab_functions[0].row.entry_block_id = 1u32;
+    bufs.ab_functions[0].row.blocks_start = 0u32;
+    bufs.ab_functions[0].row.blocks_len = 1u32;
+    bufs.ab_functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, param_count);
+    bufs.ab_functions[0].signature.result_scalar_type = result_type;
+    bufs.ab_blocks[0].operations_start = 0u32;
+    bufs.ab_blocks[0].operations_len = op_count;
+    bufs.ab_terminators[0].terminator_kind = |ir|::ADMIT_TERM_RETURN_VALUE;
+    bufs.ab_terminators[0].value_id = ret_value_id;
+    |ir|::AbstractOperationProgram {
+        admitted: true,
+        target_arch: |ir|::TARGET_ARCH_WASM,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        operation_count: op_count as u64,
+        scalar_types: |ir|::ScalarTypePool { count: param_count as u64, .. },
+        ..
+    }
+}
+
+machine compile_bufs(
+    bufs: @mutable FloatMinMaxBufs,
+    program: @|ir|::AbstractOperationProgram
+) -> |emit|::CompiledWasmModule
+    reaches |vm|::OsPageMemory {
+    mutable workspace: |emit|::WasmWorkspace;
+    |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "calc",
+        program,
+        @bufs.ab_functions[..1],
+        @bufs.ab_blocks[..1],
+        @bufs.ab_terminators[..1],
+        @bufs.ab_operations[..],
+        @bufs.ab_bindings[..0],
+        @bufs.ab_arguments[..0],
+        @bufs.ab_types[..],
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    )
+}
+
+public machine test_all_scalar_float_ops_and_component_wrap(
+    bufs: @mutable FloatMinMaxBufs
+)
+    satisfies WasmFloatAndMinMaxTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // Exercise all 30 FLOAT_OP_* sub-opcodes (0..29), f32/f64 constants, and float copies.
+    let program: |ir|::AbstractOperationProgram = reset_program(bufs, 2u32, |ir|::SCALAR_TYPE_I32, |ir|::SCALAR_TYPE_I64, |ir|::SCALAR_TYPE_F64, 37u32, 39u32);
+    bufs.ab_operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        has_immediate: true,
+        immediate_magnitude: 0x3F800000u64,
+        ..
+    };
+    bufs.ab_operations[1] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F64,
+        has_immediate: true,
+        immediate_magnitude: 0x4000000000000000u64,
+        ..
+    };
+    bufs.ab_operations[2] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_COPY_VALUE,
+        result_value_id: 5u64,
+        left_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        ..
+    };
+    bufs.ab_operations[3] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 6u64,
+        left_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        immediate_magnitude: |ir|::FLOAT_OP_FROM_I32_F32 as u64,
+        ..
+    };
+    bufs.ab_operations[4] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 7u64,
+        left_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F64,
+        immediate_magnitude: |ir|::FLOAT_OP_FROM_I32_F64 as u64,
+        ..
+    };
+    bufs.ab_operations[5] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 8u64,
+        left_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        immediate_magnitude: |ir|::FLOAT_OP_FROM_I64_F32 as u64,
+        ..
+    };
+    bufs.ab_operations[6] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 9u64,
+        left_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F64,
+        immediate_magnitude: |ir|::FLOAT_OP_FROM_I64_F64 as u64,
+        ..
+    };
+    // f32 and f64 arithmetic: sub-ops 0..7
+    bufs.ab_operations[7] = float_bin(10u64, 5u64, 6u64, |ir|::SCALAR_TYPE_F32, |ir|::FLOAT_OP_ADD_F32);
+    bufs.ab_operations[8] = float_bin(11u64, 4u64, 7u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_ADD_F64);
+    bufs.ab_operations[9] = float_bin(12u64, 10u64, 8u64, |ir|::SCALAR_TYPE_F32, |ir|::FLOAT_OP_SUB_F32);
+    bufs.ab_operations[10] = float_bin(13u64, 11u64, 9u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_SUB_F64);
+    bufs.ab_operations[11] = float_bin(14u64, 12u64, 6u64, |ir|::SCALAR_TYPE_F32, |ir|::FLOAT_OP_MUL_F32);
+    bufs.ab_operations[12] = float_bin(15u64, 13u64, 7u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_MUL_F64);
+    bufs.ab_operations[13] = float_bin(16u64, 14u64, 5u64, |ir|::SCALAR_TYPE_F32, |ir|::FLOAT_OP_DIV_F32);
+    bufs.ab_operations[14] = float_bin(17u64, 15u64, 4u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_DIV_F64);
+    // f32 and f64 comparisons: sub-ops 8..19
+    bufs.ab_operations[15] = float_bin(18u64, 16u64, 5u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_EQ_F32);
+    bufs.ab_operations[16] = float_bin(19u64, 17u64, 4u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_EQ_F64);
+    bufs.ab_operations[17] = float_bin(20u64, 16u64, 5u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_NE_F32);
+    bufs.ab_operations[18] = float_bin(21u64, 17u64, 4u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_NE_F64);
+    bufs.ab_operations[19] = float_bin(22u64, 16u64, 5u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_LT_F32);
+    bufs.ab_operations[20] = float_bin(23u64, 17u64, 4u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_LT_F64);
+    bufs.ab_operations[21] = float_bin(24u64, 16u64, 5u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_LE_F32);
+    bufs.ab_operations[22] = float_bin(25u64, 17u64, 4u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_LE_F64);
+    bufs.ab_operations[23] = float_bin(26u64, 16u64, 5u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_GT_F32);
+    bufs.ab_operations[24] = float_bin(27u64, 17u64, 4u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_GT_F64);
+    bufs.ab_operations[25] = float_bin(28u64, 16u64, 5u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_GE_F32);
+    bufs.ab_operations[26] = float_bin(29u64, 17u64, 4u64, |ir|::SCALAR_TYPE_BOOL, |ir|::FLOAT_OP_CMP_GE_F64);
+    // Saturating truncations: sub-ops 24..27
+    bufs.ab_operations[27] = float_un(30u64, 16u64, |ir|::SCALAR_TYPE_I32, |ir|::FLOAT_OP_TO_I32_SAT_F32);
+    bufs.ab_operations[28] = float_un(31u64, 17u64, |ir|::SCALAR_TYPE_I32, |ir|::FLOAT_OP_TO_I32_SAT_F64);
+    bufs.ab_operations[29] = float_un(32u64, 16u64, |ir|::SCALAR_TYPE_I64, |ir|::FLOAT_OP_TO_I64_SAT_F32);
+    bufs.ab_operations[30] = float_un(33u64, 17u64, |ir|::SCALAR_TYPE_I64, |ir|::FLOAT_OP_TO_I64_SAT_F64);
+    // Promote / demote / copy f64 / consume comparison booleans cleanly.
+    bufs.ab_operations[31] = float_un(34u64, 16u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_F32_TO_F64);
+    bufs.ab_operations[32] = float_un(35u64, 34u64, |ir|::SCALAR_TYPE_F32, |ir|::FLOAT_OP_F64_TO_F32);
+    bufs.ab_operations[33] = float_un(36u64, 35u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_F32_TO_F64);
+    bufs.ab_operations[34] = float_bin(37u64, 36u64, 17u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_ADD_F64);
+    bufs.ab_operations[35] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_COPY_VALUE,
+        result_value_id: 38u64,
+        left_value_id: 37u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F64,
+        ..
+    };
+    bufs.ab_operations[36] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_COPY_VALUE,
+        result_value_id: 39u64,
+        left_value_id: 38u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F64,
+        ..
+    };
+
+    let compiled: |emit|::CompiledWasmModule = compile_bufs(bufs, @program);
+    require_ok(compiled.status == |emit|::WASM_COMPILE_OK);
+    require_ok(compiled.validator_status == |vb|::VALIDATE_OK);
+    require_ok(compiled.entry_result_val_type == |am|::VALTYPE_F64);
+    match compiled.wasm_byte_length <= bufs.module_bytes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(contains_byte(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x43u8, 0u64));
+            require_ok(contains_byte(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x44u8, 0u64));
+            require_ok(contains_two_bytes(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xFCu8, 0x00u8, 0u64));
+            require_ok(contains_two_bytes(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xFCu8, 0x02u8, 0u64));
+            require_ok(contains_two_bytes(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xFCu8, 0x04u8, 0u64));
+            require_ok(contains_two_bytes(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xFCu8, 0x06u8, 0u64));
+            require_ok(contains_byte(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xBBu8, 0u64));
+            require_ok(contains_byte(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xB6u8, 0u64));
+        }
+    };
+
+    // Also verify component wrapping and WIT rendering for f32/f64 signatures.
+    let comp_program: |ir|::AbstractOperationProgram = reset_program(
+        bufs,
+        2u32,
+        |ir|::SCALAR_TYPE_F32,
+        |ir|::SCALAR_TYPE_F64,
+        |ir|::SCALAR_TYPE_F64,
+        2u32,
+        4u32
+    );
+    bufs.ab_operations[0] = float_un(3u64, 1u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_F32_TO_F64);
+    bufs.ab_operations[1] = float_bin(4u64, 3u64, 2u64, |ir|::SCALAR_TYPE_F64, |ir|::FLOAT_OP_ADD_F64);
+    mutable workspace: |emit|::WasmWorkspace;
+    let component: |emit|::CompiledWasmComponent = |emit|::emit_component(
+        @comp_program,
+        @bufs.ab_functions[..1],
+        @bufs.ab_blocks[..1],
+        @bufs.ab_terminators[..1],
+        @bufs.ab_operations[..2],
+        @bufs.ab_bindings[..0],
+        @bufs.ab_arguments[..0],
+        @bufs.ab_types[..],
+        |emit|::ComponentExport::Function,
+        "demo:math",
+        "mix_floats",
+        @mutable workspace,
+        @mutable bufs.component_bytes[..],
+        @mutable bufs.wit_bytes[..]
+    );
+    require_ok(component.status == |emit|::WASM_COMPILE_OK && component.component_validator_status == |cv|::COMP_VAL_OK);
+
+    machine float_bin(
+        result_id: u64,
+        left_id: u64,
+        right_id: u64,
+        result_ty: u8,
+        sub_op: u8
+    ) -> |ir|::AbstractOperationEntry {
+        |ir|::AbstractOperationEntry {
+            operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+            result_value_id: result_id,
+            left_value_id: left_id,
+            right_value_id: right_id,
+            result_scalar_type: result_ty,
+            immediate_magnitude: sub_op as u64,
+            ..
+        }
+    }
+
+    machine float_un(
+        result_id: u64,
+        left_id: u64,
+        result_ty: u8,
+        sub_op: u8
+    ) -> |ir|::AbstractOperationEntry {
+        |ir|::AbstractOperationEntry {
+            operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+            result_value_id: result_id,
+            left_value_id: left_id,
+            result_scalar_type: result_ty,
+            immediate_magnitude: sub_op as u64,
+            ..
+        }
+    }
+}
+
+public machine test_min_max_signed_and_unsigned(
+    bufs: @mutable FloatMinMaxBufs
+)
+    satisfies WasmFloatAndMinMaxTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let program: |ir|::AbstractOperationProgram = reset_program(bufs, 12u32, |ir|::SCALAR_TYPE_I8, |ir|::SCALAR_TYPE_I8, |ir|::SCALAR_TYPE_U64, 6u32, 18u32);
+    bufs.ab_types[2] = |ir|::SCALAR_TYPE_U8;
+    bufs.ab_types[3] = |ir|::SCALAR_TYPE_U8;
+    bufs.ab_types[4] = |ir|::SCALAR_TYPE_I32;
+    bufs.ab_types[5] = |ir|::SCALAR_TYPE_I32;
+    bufs.ab_types[6] = |ir|::SCALAR_TYPE_U32;
+    bufs.ab_types[7] = |ir|::SCALAR_TYPE_U32;
+    bufs.ab_types[8] = |ir|::SCALAR_TYPE_I64;
+    bufs.ab_types[9] = |ir|::SCALAR_TYPE_I64;
+    bufs.ab_types[10] = |ir|::SCALAR_TYPE_U64;
+    bufs.ab_types[11] = |ir|::SCALAR_TYPE_U64;
+    bufs.ab_operations[0] = minmax_op(|ir|::ADMIT_OP_MIN, 13u64, 1u64, 2u64, |ir|::SCALAR_TYPE_I8);
+    bufs.ab_operations[1] = minmax_op(|ir|::ADMIT_OP_MAX, 14u64, 3u64, 4u64, |ir|::SCALAR_TYPE_U8);
+    bufs.ab_operations[2] = minmax_op(|ir|::ADMIT_OP_MIN, 15u64, 5u64, 6u64, |ir|::SCALAR_TYPE_I32);
+    bufs.ab_operations[3] = minmax_op(|ir|::ADMIT_OP_MAX, 16u64, 7u64, 8u64, |ir|::SCALAR_TYPE_U32);
+    bufs.ab_operations[4] = minmax_op(|ir|::ADMIT_OP_MIN, 17u64, 9u64, 10u64, |ir|::SCALAR_TYPE_I64);
+    bufs.ab_operations[5] = minmax_op(|ir|::ADMIT_OP_MAX, 18u64, 11u64, 12u64, |ir|::SCALAR_TYPE_U64);
+    let compiled: |emit|::CompiledWasmModule = compile_bufs(bufs, @program);
+    require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK);
+    match compiled.wasm_byte_length <= bufs.module_bytes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(contains_byte(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x53u8, 0u64));
+            require_ok(contains_byte(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x54u8, 0u64));
+            require_ok(contains_byte(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x1Bu8, 0u64));
+        }
+    };
+
+    machine minmax_op(
+        op_kind: u8,
+        result_id: u64,
+        left_id: u64,
+        right_id: u64,
+        scalar_type: u8
+    ) -> |ir|::AbstractOperationEntry {
+        |ir|::AbstractOperationEntry {
+            operation_kind: op_kind,
+            result_value_id: result_id,
+            left_value_id: left_id,
+            right_value_id: right_id,
+            result_scalar_type: scalar_type,
+            ..
+        }
+    }
+}
+
+public machine test_float_and_minmax_fail_closed(
+    bufs: @mutable FloatMinMaxBufs
+)
+    satisfies WasmFloatAndMinMaxTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let unsupported: u64 = bufs.ops.length + 3u64;
+    let f32_a: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 1u64,
+        local_index: 0u32,
+        val_type: |am|::VALTYPE_F32,
+        scalar: |ir|::SCALAR_TYPE_F32
+    };
+    let f32_b: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 2u64,
+        local_index: 1u32,
+        val_type: |am|::VALTYPE_F32,
+        scalar: |ir|::SCALAR_TYPE_F32
+    };
+    let f32_dst: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 3u64,
+        local_index: 2u32,
+        val_type: |am|::VALTYPE_F32,
+        scalar: |ir|::SCALAR_TYPE_F32
+    };
+    let f64_dst: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 3u64,
+        local_index: 2u32,
+        val_type: |am|::VALTYPE_F64,
+        scalar: |ir|::SCALAR_TYPE_F64
+    };
+    let u32_a: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 1u64,
+        local_index: 0u32,
+        val_type: |am|::VALTYPE_I32,
+        scalar: |ir|::SCALAR_TYPE_U32
+    };
+    let i32_a: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 1u64,
+        local_index: 0u32,
+        val_type: |am|::VALTYPE_I32,
+        scalar: |ir|::SCALAR_TYPE_I32
+    };
+    let i64_b: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 2u64,
+        local_index: 1u32,
+        val_type: |am|::VALTYPE_I64,
+        scalar: |ir|::SCALAR_TYPE_I64
+    };
+    let i64_dst: |emit|::LocalBinding = |emit|::LocalBinding {
+        value_id: 3u64,
+        local_index: 2u32,
+        val_type: |am|::VALTYPE_I64,
+        scalar: |ir|::SCALAR_TYPE_I64
+    };
+    let none: |emit|::LocalBinding = |emit|::LocalBinding { .. };
+
+    // 1. End-to-end emit_program refuses out-of-range float sub-op (30).
+    let bad_subop: |ir|::AbstractOperationProgram = reset_program(bufs, 2u32, |ir|::SCALAR_TYPE_F32, |ir|::SCALAR_TYPE_F32, |ir|::SCALAR_TYPE_F32, 1u32, 3u32);
+    bufs.ab_operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        immediate_magnitude: |ir|::FLOAT_OP_COUNT as u64,
+        ..
+    };
+    require_ok(compile_bufs(bufs, @bad_subop).status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+
+    // 2. Operand type mismatch (f32 fed to FLOAT_OP_ADD_F64).
+    let op_add_f64: |ir|::AbstractOperationEntry = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F64,
+        immediate_magnitude: |ir|::FLOAT_OP_ADD_F64 as u64,
+        ..
+    };
+    require_ok(|fmm|::emit_scalar_float_op(@mutable bufs.ops[..], 0u64, @op_add_f64, f32_a, f32_b, f64_dst) == unsupported);
+
+    // 3. Unsigned u32 fed to signed FLOAT_OP_FROM_I32_F32.
+    let op_from_i32: |ir|::AbstractOperationEntry = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        immediate_magnitude: |ir|::FLOAT_OP_FROM_I32_F32 as u64,
+        ..
+    };
+    require_ok(|fmm|::emit_scalar_float_op(@mutable bufs.ops[..], 0u64, @op_from_i32, u32_a, none, f32_dst) == unsupported);
+
+    // 4. f32 constant exceeding 32 bits fails closed.
+    let bad_f32_const: |ir|::AbstractOperationEntry = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        has_immediate: true,
+        immediate_magnitude: 0x1_0000_0000u64,
+        ..
+    };
+    require_ok(|fmm|::emit_float_constant(@mutable bufs.ops[..], 0u64, @bad_f32_const, f32_dst) == unsupported);
+
+    // 5. Negative flag on float constant fails closed.
+    let neg_f32_const: |ir|::AbstractOperationEntry = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        has_immediate: true,
+        immediate_magnitude: 0x3F800000u64,
+        immediate_negative: true,
+        ..
+    };
+    require_ok(|fmm|::emit_float_constant(@mutable bufs.ops[..], 0u64, @neg_f32_const, f32_dst) == unsupported);
+
+    // 6. ADMIT_OP_SCALAR_FLOAT with has_immediate set fails closed.
+    let bad_imm: |ir|::AbstractOperationEntry = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        has_immediate: true,
+        immediate_magnitude: |ir|::FLOAT_OP_ADD_F32 as u64,
+        ..
+    };
+    require_ok(|fmm|::emit_scalar_float_op(@mutable bufs.ops[..], 0u64, @bad_imm, f32_a, f32_b, f32_dst) == unsupported);
+
+    // 7. ADMIT_OP_MIN on float fails closed.
+    let bad_min: |ir|::AbstractOperationEntry = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_MIN,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_F32,
+        ..
+    };
+    require_ok(|fmm|::emit_min_max_op(@mutable bufs.ops[..], 0u64, @bad_min, f32_a, f32_b, f32_dst) == unsupported);
+
+    // 8. ADMIT_OP_MAX with mismatched operand types fails closed.
+    let bad_max: |ir|::AbstractOperationEntry = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_MAX,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_I64,
+        ..
+    };
+    require_ok(|fmm|::emit_min_max_op(@mutable bufs.ops[..], 0u64, @bad_max, i32_a, i64_b, i64_dst) == unsupported);
+
+    // 9. Internal stack checker rejects unknown 0xFC subopcode and f32/f64 mismatch.
+    bufs.val_types[0] = |am|::VALTYPE_F32;
+    bufs.func_types[0] = |mc|::WasmFuncTypeSpan {
+        param_start: 0u64,
+        param_count: 0u64,
+        result_start: 0u64,
+        result_count: 1u64
+    };
+    bufs.ops[0] = |am|::wasm_op_i64(|am|::OP_F64_CONST, 0u64);
+    let bad_stack_status: u8 = |emit|::validate_function_wasm_ops(
+        bufs.func_types[0],
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        0u64,
+        |emit|::LinearMemory::Absent,
+        @bufs.func_types[..],
+        @bufs.val_types[..],
+        @bufs.locals[..],
+        @bufs.ops[..],
+        @mutable bufs.stack_vals[..],
+        @mutable bufs.ctrl_frames[..]
+    );
+    require_ok(bad_stack_status == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
+    bufs.ops[0] = |am|::WasmOp {
+        kind: |am|::OP_PREFIXED,
+        prefix: |am|::PREFIX_MISC_FC,
+        subopcode: |am|::SUBOP_MEMORY_INIT,
+        ..
+    };
+    require_ok(!|fmm|::classify_float_stack_op(bufs.ops[0]).matched);
+}

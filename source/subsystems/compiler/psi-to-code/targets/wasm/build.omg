@@ -12,6 +12,7 @@ use lowering/operations/ops_boundary_and_records_test.omg as obr_test;
 use lowering/operations/ops_calls_and_claims_test.omg as occ_test;
 use lowering/operations/ops_views_and_refs_test.omg as ovr_test;
 use simd/simd_emit_test.omg as simd_test;
+use wasm_float_and_minmax_test.omg as fmm_test;
 use wasm_test.omg as wtest;
 
 machine build(
@@ -31,6 +32,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/operation-operands" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions/analyses" }));
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
+    _ = builder.tests.group::<|fmm_test|::WasmFloatAndMinMaxTests::run, |fmm_test|::with_float_and_minmax_bufs>();
     _ = builder.tests.group::<|simd_test|::WasmSimdEmitTests::run, |simd_test|::with_simd_emit_bufs>();
     _ = builder.tests.group::<|cv_test|::WasmComponentValidatorTests::run, |cv_test|::with_component_validator_bufs>();
     _ = builder.tests.group::<|wasm_env_test|::WasmEnvelopeTests::run, |wasm_env_test|::run_wasm_envelope_test>();

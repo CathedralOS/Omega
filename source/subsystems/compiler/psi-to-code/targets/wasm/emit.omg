@@ -3,6 +3,7 @@
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_machine_forms}/entry.omg as publication;
 use integer_arithmetic.omg as arithmetic;
+use scalar_float_and_minmax.omg as float_and_minmax;
 use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg/cfg_stackifier.omg as stackifier;
 use lowering/cfg/graph.omg;
@@ -267,6 +268,32 @@ machine classify_scalar_type_for_wasm32(
                 is_signed: |ir|::signed_integer(scalar_type),
                 is_unit: false,
                 wasm_value_kind: wasm_value_kind
+            }
+        },
+        scalar_type == |ir|::SCALAR_TYPE_F32 -> {
+            let size_align: |memory_layout|::SizeAlign = |memory_layout|::scalar_size_align(layout_config, |memory_layout|::SCALAR_KIND_F32, 32u32);
+            let val_type: u8 = |lower_scalar|::scalar_to_val_type(|memory_layout|::SCALAR_KIND_F32, 32u16, false);
+            ScalarValTypeMapping {
+                ok: size_align.byte_size == 4u64 && val_type == |atomics|::VALTYPE_F32,
+                val_type: val_type,
+                scalar_kind: |memory_layout|::SCALAR_KIND_F32,
+                bit_width: 32u16,
+                is_signed: false,
+                is_unit: false,
+                wasm_value_kind: |lower_ops|::WASM_VALUE_F32
+            }
+        },
+        scalar_type == |ir|::SCALAR_TYPE_F64 -> {
+            let size_align: |memory_layout|::SizeAlign = |memory_layout|::scalar_size_align(layout_config, |memory_layout|::SCALAR_KIND_F64, 64u32);
+            let val_type: u8 = |lower_scalar|::scalar_to_val_type(|memory_layout|::SCALAR_KIND_F64, 64u16, false);
+            ScalarValTypeMapping {
+                ok: size_align.byte_size == 8u64 && val_type == |atomics|::VALTYPE_F64,
+                val_type: val_type,
+                scalar_kind: |memory_layout|::SCALAR_KIND_F64,
+                bit_width: 64u16,
+                is_signed: false,
+                is_unit: false,
+                wasm_value_kind: |lower_ops|::WASM_VALUE_F64
             }
         },
         _ ->
@@ -892,9 +919,12 @@ machine lower_scalar_operation_to_wasm(
     transition {
         kind == |ir|::ADMIT_OP_CONST_INT -> {
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
-            transition destination.value_id == 0 {
-                true -> ops_pool.length + 2u64,
-                false -> {
+            transition {
+                destination.value_id == 0 -> ops_pool.length + 2u64,
+                |float_and_minmax|::is_float_val_type(destination.val_type) ->
+                    |float_and_minmax|::emit_float_constant(ops_pool, ops_cursor, @operation, destination),
+                !|float_and_minmax|::is_int_val_type(destination.val_type) -> ops_pool.length + 3u64,
+                _ -> {
                     let after_const: u64 = integer_constant(ops_pool, ops_cursor, destination.val_type == |atomics|::VALTYPE_I64, operation.immediate_magnitude);
                     transition after_const > ops_pool.length {
                         true -> ops_pool.length + 1u64,
@@ -905,9 +935,10 @@ machine lower_scalar_operation_to_wasm(
         },
         kind == |ir|::ADMIT_OP_CONST_BOOL -> {
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
-            transition destination.value_id == 0 {
-                true -> ops_pool.length + 2u64,
-                false -> {
+            transition {
+                destination.value_id == 0 -> ops_pool.length + 2u64,
+                destination.val_type != |atomics|::VALTYPE_I32 -> ops_pool.length + 3u64,
+                _ -> {
                     let bit_u32: u32 = (operation.immediate_magnitude & 1u64) as u32;
                     let after_const: u64 = push_wasm_op(ops_pool, ops_cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, bit_u32));
                     transition after_const > ops_pool.length {
@@ -920,9 +951,10 @@ machine lower_scalar_operation_to_wasm(
         kind == |ir|::ADMIT_OP_NOT && operation.result_scalar_type == |ir|::SCALAR_TYPE_BOOL -> {
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let source: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
-            transition destination.value_id == 0 || source.value_id == 0 {
-                true -> ops_pool.length + 2u64,
-                false -> {
+            transition {
+                destination.value_id == 0 || source.value_id == 0 -> ops_pool.length + 2u64,
+                destination.val_type != |atomics|::VALTYPE_I32 || source.val_type != |atomics|::VALTYPE_I32 -> ops_pool.length + 3u64,
+                _ -> {
                     let after_get: u64 = push_wasm_op(ops_pool, ops_cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
                     transition after_get > ops_pool.length {
                         true -> ops_pool.length + 1u64,
@@ -941,17 +973,20 @@ machine lower_scalar_operation_to_wasm(
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let left: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
             let right: LocalBinding = lookup_value_binding(bindings, binding_count, operation.right_value_id);
-            transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 {
-                true -> ops_pool.length + 2u64,
-                false -> emit_binary_wasm_op(ops_pool, bindings, ops_cursor, left, right, |atomics|::OP_I32_EQ, destination)
+            transition {
+                destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 -> ops_pool.length + 2u64,
+                destination.val_type != |atomics|::VALTYPE_I32 || left.val_type != |atomics|::VALTYPE_I32 || right.val_type != |atomics|::VALTYPE_I32 ->
+                    ops_pool.length + 3u64,
+                _ -> emit_binary_wasm_op(ops_pool, bindings, ops_cursor, left, right, |atomics|::OP_I32_EQ, destination)
             }
         },
         kind == |ir|::ADMIT_OP_NOT -> {
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let source: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
-            transition destination.value_id == 0 || source.value_id == 0 || destination.val_type != source.val_type {
-                true -> ops_pool.length + 2,
-                false -> {
+            transition {
+                destination.value_id == 0 || source.value_id == 0 -> ops_pool.length + 2,
+                destination.val_type != source.val_type || !|float_and_minmax|::is_int_val_type(destination.val_type) -> ops_pool.length + 3,
+                _ -> {
                     let small: bool8 = destination.val_type == |atomics|::VALTYPE_I32;
                     let mask: |atomics|::WasmOp = match small {
                         true -> |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0xFFFFFFFFu32),
@@ -968,6 +1003,18 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
+        kind == |ir|::ADMIT_OP_SCALAR_FLOAT -> {
+            let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
+            let left: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
+            let right: LocalBinding = lookup_value_binding(bindings, binding_count, operation.right_value_id);
+            |float_and_minmax|::emit_scalar_float_op(ops_pool, ops_cursor, @operation, left, right, destination)
+        },
+        kind == |ir|::ADMIT_OP_MIN || kind == |ir|::ADMIT_OP_MAX -> {
+            let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
+            let left: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
+            let right: LocalBinding = lookup_value_binding(bindings, binding_count, operation.right_value_id);
+            |float_and_minmax|::emit_min_max_op(ops_pool, ops_cursor, @operation, left, right, destination)
+        },
         |arithmetic|::accepts(kind) -> {
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let left: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
@@ -981,9 +1028,11 @@ machine lower_scalar_operation_to_wasm(
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let left: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
             let right: LocalBinding = lookup_value_binding(bindings, binding_count, operation.right_value_id);
-            transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 || destination.val_type != left.val_type || destination.val_type != right.val_type {
-                true -> ops_pool.length + 2u64,
-                false -> {
+            transition {
+                destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 -> ops_pool.length + 2u64,
+                destination.val_type != left.val_type || destination.val_type != right.val_type || !|float_and_minmax|::is_int_val_type(destination.val_type) ->
+                    ops_pool.length + 3u64,
+                _ -> {
                     let op_kind: u8 = match destination.val_type == |atomics|::VALTYPE_I32 {
                         true ->
                             match kind {
@@ -1006,17 +1055,42 @@ machine lower_scalar_operation_to_wasm(
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let left: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
             let right: LocalBinding = lookup_value_binding(bindings, binding_count, operation.right_value_id);
-            transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 || destination.val_type != |atomics|::VALTYPE_I32 {
-                true -> ops_pool.length + 2,
-                false -> compare_integers(ops_pool, ops_cursor, left, right, destination, operation.comparison.predicate)
+            transition {
+                destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 -> ops_pool.length + 2,
+                destination.val_type != |atomics|::VALTYPE_I32 || !|float_and_minmax|::is_int_val_type(left.val_type) || !|float_and_minmax|::is_int_val_type(right.val_type) ->
+                    ops_pool.length + 3,
+                _ -> compare_integers(ops_pool, ops_cursor, left, right, destination, operation.comparison.predicate)
             }
         },
-        kind == |ir|::ADMIT_OP_INTEGER_WIDEN || kind == |ir|::ADMIT_OP_COPY_VALUE -> {
+        kind == |ir|::ADMIT_OP_COPY_VALUE -> {
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let source: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
             let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
             transition {
                 destination.value_id == 0 || source.value_id == 0 -> ops_pool.length + 2,
+                |float_and_minmax|::is_float_val_type(destination.val_type) || |float_and_minmax|::is_float_val_type(source.val_type) ->
+                    match source.val_type == destination.val_type {
+                        false -> ops_pool.length + 3,
+                        true -> {
+                            let loaded: u64 = push_wasm_op(ops_pool, ops_cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
+                            push_wasm_op(ops_pool, loaded, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+                        }
+                    },
+                !|float_and_minmax|::is_int_val_type(destination.val_type) || !|float_and_minmax|::is_int_val_type(source.val_type) -> ops_pool.length + 3,
+                !wide && source.val_type != destination.val_type -> ops_pool.length + 3,
+                _ -> {
+                    let converted: u64 = push_integer_operand(ops_pool, ops_cursor, source, wide);
+                    push_wasm_op(ops_pool, converted, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+                }
+            }
+        },
+        kind == |ir|::ADMIT_OP_INTEGER_WIDEN -> {
+            let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
+            let source: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
+            let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
+            transition {
+                destination.value_id == 0 || source.value_id == 0 -> ops_pool.length + 2,
+                !|float_and_minmax|::is_int_val_type(destination.val_type) || !|float_and_minmax|::is_int_val_type(source.val_type) -> ops_pool.length + 3,
                 !wide && source.val_type != destination.val_type -> ops_pool.length + 3,
                 _ -> {
                     let converted: u64 = push_integer_operand(ops_pool, ops_cursor, source, wide);
@@ -1030,6 +1104,7 @@ machine lower_scalar_operation_to_wasm(
             let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
             transition {
                 destination.value_id == 0 || source.value_id == 0 -> ops_pool.length + 2,
+                !|float_and_minmax|::is_int_val_type(destination.val_type) || !|float_and_minmax|::is_int_val_type(source.val_type) -> ops_pool.length + 3,
                 !wide && source.val_type != destination.val_type -> ops_pool.length + 3,
                 _ -> emit_extend_op(ops_pool, ops_cursor, kind == |ir|::ADMIT_OP_SEXT, operation.immediate_magnitude, source, destination)
             }
@@ -1037,9 +1112,10 @@ machine lower_scalar_operation_to_wasm(
         |ir|::is_scalar_bit_op(kind) -> {
             let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
             let source: LocalBinding = lookup_value_binding(bindings, binding_count, operation.left_value_id);
-            transition destination.value_id == 0 || source.value_id == 0 {
-                true -> ops_pool.length + 2u64,
-                false -> emit_scalar_bit_op(ops_pool, ops_cursor, kind, source, destination)
+            transition {
+                destination.value_id == 0 || source.value_id == 0 -> ops_pool.length + 2u64,
+                !|float_and_minmax|::is_int_val_type(destination.val_type) || source.val_type != destination.val_type -> ops_pool.length + 3u64,
+                _ -> emit_scalar_bit_op(ops_pool, ops_cursor, kind, source, destination)
             }
         },
         kind == |ir|::ADMIT_OP_CALL_MACHINE -> {
@@ -1848,7 +1924,7 @@ public machine validate_function_wasm_ops(
         };
         let end: u8 = operation.block_type;
         let typed: bool8 = end != |atomics|::BLOCK_EMPTY;
-        transition typed && end != |atomics|::BLOCK_VAL_I32 && end != |atomics|::BLOCK_VAL_I64 {
+        transition typed && end != |atomics|::BLOCK_VAL_I32 && end != |atomics|::BLOCK_VAL_I64 && end != |atomics|::VALTYPE_F32 && end != |atomics|::VALTYPE_F64 {
             true -> mismatch(stack),
             false -> {
                 let operands: |validator|::StackCheckerState = match kind == |validator|::CTRL_KIND_IF {
@@ -2695,12 +2771,51 @@ public machine validate_function_wasm_ops(
                             stack_vals,
                             ctrl_frames
                         ),
-                    _ ->
-                        |validator|::StackCheckerState {
-                            status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                            val_depth: checker_state.val_depth,
-                            ctrl_depth: checker_state.ctrl_depth
+                    _ -> {
+                        let effect: |float_and_minmax|::FloatStackEffect = |float_and_minmax|::classify_float_stack_op(instruction);
+                        match effect.matched {
+                            false ->
+                                |validator|::StackCheckerState {
+                                    status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+                                    val_depth: checker_state.val_depth,
+                                    ctrl_depth: checker_state.ctrl_depth
+                                },
+                            true ->
+                                match effect.arg_count {
+                                    0u8 -> |validator|::stack_push_val(stack_vals, checker_state, effect.result_type),
+                                    1u8 ->
+                                        check_unary_op(
+                                            checker_state,
+                                            effect.arg_type,
+                                            effect.result_type,
+                                            func_types,
+                                            val_type_pool,
+                                            locals_pool,
+                                            ops_pool,
+                                            stack_vals,
+                                            ctrl_frames
+                                        ),
+                                    2u8 ->
+                                        check_binary_op(
+                                            checker_state,
+                                            effect.arg_type,
+                                            effect.result_type,
+                                            func_types,
+                                            val_type_pool,
+                                            locals_pool,
+                                            ops_pool,
+                                            stack_vals,
+                                            ctrl_frames
+                                        ),
+                                    _ ->
+                                        |validator|::StackCheckerState {
+                                            status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+                                            val_depth: checker_state.val_depth,
+                                            ctrl_depth: checker_state.ctrl_depth
+                                        }
+                                }
                         }
+                    }
                 };
                 step_ops(
                     memory,
