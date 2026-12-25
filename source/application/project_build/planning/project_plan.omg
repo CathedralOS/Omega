@@ -567,7 +567,18 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
                                     BuildInputResult::Activation {
                                         machine_id: machine_id,
                                         written: written,
-                                        result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime, vm)
+                                        result: |activation|::start(
+                                            artifact,
+                                            written,
+                                            fingerprint,
+                                            machine_id,
+                                            publication,
+                                            nested,
+                                            arguments,
+                                            runtime,
+                                            @mutable slabs.dec_scratch[..],
+                                            vm
+                                        )
                                     }
                                 }
                             }
@@ -1231,15 +1242,16 @@ public machine parse_member(
     body: |custody|::TextSpan,
     used: u64,
     retained_children: @|child_selections|::Retained,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8]
 ) -> MemberParse
     crashes? Trap {
     transition {
-        used > product.pool.length || body.start >= used || body.len > used - body.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
+        used > bound_pool.length || body.start >= used || body.len > used - body.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
         path.len == 0 || path.start > body.start || path.len != body.start - path.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
         product.file_count > product.files.files.length -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
         _ -> {
-            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             match {
                 product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
                     MemberParse::Reused,
@@ -1267,7 +1279,8 @@ public machine check_snapshot(
     slabs: @mutable |slab_views|::PageSlabs,
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8]
 ) -> |bound|::Preparation
     terminates?
     crashes? Trap {
@@ -1282,11 +1295,12 @@ public machine check_snapshot(
         slabs,
         pages,
         children,
-        product
+        product,
+        bound_pool
     );
     transition prepared in |bound|::Preparation::Ready {
         false -> prepared,
-        true -> |bound|::select_entry(inputs, inputs_pool, roots, pages, slabs, target, product)
+        true -> |bound|::select_entry(inputs, inputs_pool, roots, pages, slabs, target, product, bound_pool)
     }
 }
 
@@ -1302,7 +1316,8 @@ machine prepare_snapshot(
     slabs: @mutable |slab_views|::PageSlabs,
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8]
 ) -> |bound|::Preparation
     terminates?
     crashes? Trap {
@@ -1312,17 +1327,17 @@ machine prepare_snapshot(
     let used: u64 = product.files.used;
     product.checked.verdict.admitted = false;
     transition {
-        used > product.pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
+        used > bound_pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
         path.len == 0 || path.start > body.start || path.len != body.start - path.start -> |bound|::Preparation::InvalidSource,
         product.file_count > product.files.files.length -> |bound|::Preparation::InvalidSource,
         _ -> {
-            transition parse_member(path, body, used, children, product) {
+            transition parse_member(path, body, used, children, product, bound_pool) {
                 MemberParse::Failed { reason } -> reason,
                 MemberParse::Reused -> |bound|::Preparation::InvalidSource,
                 MemberParse::Parsed -> {
                     mutable extras: |build_sources|::ExtraMembers;
                     transition {
-                        !resolve_snapshot(inputs, inputs_pool, inputs_successor_pool, roots, bytes, entries, inventory, path, body, used, product, pages, slabs, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
+                        !resolve_snapshot(inputs, inputs_pool, inputs_successor_pool, roots, bytes, entries, inventory, path, body, used, product, bound_pool, pages, slabs, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
                             |bound|::Preparation::InvalidSources,
                         !(lower_resolved(pages, slabs, @mutable product.checked) in ProductStep::Ready) -> |bound|::Preparation::InvalidSources,
                         _ -> {
@@ -1332,7 +1347,7 @@ machine prepare_snapshot(
                                 @slabs.prepared_pages[..],
                                 @mutable product.checked
                             );
-                            check_bound_member(loaded, inputs, inputs_pool, roots, children, pages, slabs, path, body, used, product)
+                            check_bound_member(loaded, inputs, inputs_pool, roots, children, pages, slabs, path, body, used, product, bound_pool)
                         }
                     }
                 }
@@ -1353,6 +1368,7 @@ machine resolve_snapshot(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
+    bound_pool: @[u8],
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     children: @|child_selections|::Retained,
@@ -1372,6 +1388,7 @@ machine resolve_snapshot(
         body,
         used,
         product,
+        bound_pool,
         pages,
         slabs,
         extras
@@ -1413,6 +1430,7 @@ machine resolve_snapshot(
                         body,
                         used,
                         product,
+                        bound_pool,
                         pages,
                         slabs,
                         children,
@@ -1437,6 +1455,7 @@ machine retain_bound_snapshot(
     body: |custody|::TextSpan,
     used: u64,
     product: @|bound|::Workspace,
+    bound_pool: @[u8],
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     extras: @|build_sources|::ExtraMembers
@@ -1444,19 +1463,19 @@ machine retain_bound_snapshot(
     terminates?
     crashes? Trap {
     transition {
-        used > product.pool.length || body.start >= used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
+        used > bound_pool.length || body.start >= used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
         path.start > body.start || product.file_count > product.files.files.length -> |batch|::BatchResult::InvalidSource,
         _ -> {
             let registered: bool8 = |packages|::readable(@pages.packages);
-            let source: @[u8] = @product.pool[body.start..body.start + body.len];
-            let name: @[u8] = @product.pool[path.start..body.start];
+            let source: @[u8] = @bound_pool[body.start..body.start + body.len];
+            let name: @[u8] = @bound_pool[path.start..body.start];
             let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
                 inputs: inputs,
                 inputs_pool: inputs_pool,
                 inputs_successor_pool: inputs_successor_pool,
                 entries: |build_sources|::Entries::Captured {
                     files: @product.files.files[..product.file_count],
-                    bytes: @product.pool[..used],
+                    bytes: @bound_pool[..used],
                     primary: product.primary
                 },
                 frozen: true,
@@ -1489,12 +1508,13 @@ machine check_bound_member(
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8]
 ) -> |bound|::Preparation {
-    transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
+    transition used > bound_pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
         true -> |bound|::Preparation::InvalidSource,
         false -> {
-            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             let count: u64 = pages.packages.ceilings.count;
             let index: u64 = match loaded in SourceCheck::Pending {
                 true -> bind_services(pages, page_slabs, @product.checked.resolved, 0, count),

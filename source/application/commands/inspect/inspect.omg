@@ -765,7 +765,7 @@ machine inspect_build_with_library_bytes(
         plan_request,
         outcome,
         @scratch.build_inputs,
-        @slabs.root,
+        @mutable slabs.root,
         @frontend_workspace.parsed,
         @mutable scratch.runtime,
         @scratch.publication_workspace,

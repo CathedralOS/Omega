@@ -19,6 +19,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 data PsiStreams {
     stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
     stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+    dec_scratch: [u8; 1048576];
 }
 
 public machine execute<'a>(
@@ -108,7 +109,7 @@ machine execute_with_streams<'a>(
                         artifact,
                         work_budget,
                         @mutable execution.identities[..],
-                        @mutable execution.dec_scratch[..],
+                        @mutable slots[0].dec_scratch[..],
                         @mutable execution.metadata,
                         @mutable execution.tables,
                         @mutable slots[0].stdout[..],

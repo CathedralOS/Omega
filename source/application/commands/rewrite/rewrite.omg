@@ -801,7 +801,7 @@ machine prepare_product(
         plan_request,
         build_res,
         @ws.build_inputs,
-        @slabs.root,
+        @mutable slabs.root,
         @frontend_workspace.parsed,
         @mutable ws.runtime,
         @ws.publication_workspace,
@@ -828,6 +828,7 @@ machine stage_product(
     prefix: @[u8],
     request: |args|::RewriteRequest,
     ws: @mutable RewriteWorkspace,
+    bound_pool: @mutable [u8],
     original_bytes: @mutable [u8],
     updated_bytes: @mutable [u8],
     path: @mutable [u8]
@@ -838,12 +839,12 @@ machine stage_product(
     let body: |custody|::TextSpan = file.source;
     let used: u64 = ws.bound.files.used;
     transition {
-        primary >= ws.bound.files.files.length || used > ws.bound.pool.length || body.start >= used || body.len > used - body.start ->
+        primary >= ws.bound.files.files.length || used > bound_pool.length || body.start >= used || body.len > used - body.start ->
             StagedProduct::Finished {
                 exit_code: report_analysis_failure(display_path, |analysis|::Refusal::Application)
             },
         _ -> {
-            let selected: |product_source|::Target = |product_source|::select(file, @ws.bound.pool[..used], prefix, path);
+            let selected: |product_source|::Target = |product_source|::select(file, @bound_pool[..used], prefix, path);
             transition selected {
                 |product_source|::Target::Invalid ->
                     StagedProduct::Finished {
@@ -858,7 +859,7 @@ machine stage_product(
                             let product_path: @[u8] = @path[..end];
                             let plan: RewritePlan = plan_rewrite(
                                 product_path,
-                                @ws.bound.pool[body.start..body.start + body.len],
+                                @bound_pool[body.start..body.start + body.len],
                                 request,
                                 @ws.bound.checked,
                                 @mutable ws.analysis,
@@ -873,7 +874,7 @@ machine stage_product(
                                             StagedProduct::Finished {
                                                 exit_code: report_analysis_failure(product_path, |analysis|::Refusal::Application)
                                             },
-                                        !|product_source|::stage(@mutable ws.bound.files.files[primary], @mutable ws.bound.pool[..used], @updated_bytes[..written_length], original_bytes) ->
+                                        !|product_source|::stage(@mutable ws.bound.files.files[primary], @mutable bound_pool[..used], @updated_bytes[..written_length], original_bytes) ->
                                             StagedProduct::Finished {
                                                 exit_code: report_analysis_failure(product_path, |analysis|::Refusal::Application)
                                             },
@@ -1030,7 +1031,16 @@ machine build_and_rewrite_with_library_bytes(
         false -> {
             let primary: u64 = ws.bound.primary;
             mutable path: [u8; 12288];
-            let staged: StagedProduct = stage_product(display_path, prefix, request, ws, original_bytes, updated_bytes, @mutable path[..]);
+            let staged: StagedProduct = stage_product(
+                display_path,
+                prefix,
+                request,
+                ws,
+                @mutable slabs.root.bound_pool[..],
+                original_bytes,
+                updated_bytes,
+                @mutable path[..]
+            );
             transition staged {
                 StagedProduct::Finished { exit_code } -> exit_code,
                 StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
