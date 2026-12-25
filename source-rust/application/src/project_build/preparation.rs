@@ -142,7 +142,13 @@ impl<'a> PreparedProduct<'a> {
         deployments: &[TargetProfile],
     ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
-        if matches!(request.mode, ProjectBuildMode::Check { floor_only: true }) {
+        if matches!(
+            request.mode,
+            ProjectBuildMode::Check {
+                floor_only: true,
+                ..
+            }
+        ) {
             stage.set_automatic_discharge(project_build::AutomaticDischargeMode::FloorOnly);
         }
         let package_check = matches!(request.mode, ProjectBuildMode::Build)

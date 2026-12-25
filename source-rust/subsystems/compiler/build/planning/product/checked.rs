@@ -153,7 +153,7 @@ impl ProductStage<'_> {
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
-        self.check_targets_inner(requested, declaration_usage, timings, false)
+        self.check_targets_inner(requested, declaration_usage, timings, false, false)
     }
 
     /// Check source targets without cloning the root elaboration for Psi
@@ -164,8 +164,15 @@ impl ProductStage<'_> {
         requested: &[TargetProfile],
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
+        require_all_consents: bool,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
-        self.check_targets_inner(requested, declaration_usage, timings, true)
+        self.check_targets_inner(
+            requested,
+            declaration_usage,
+            timings,
+            true,
+            require_all_consents,
+        )
     }
 
     fn check_targets_inner(
@@ -174,6 +181,7 @@ impl ProductStage<'_> {
         mut declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
         skip_optimizations: bool,
+        require_all_consents: bool,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
         if requested.is_empty()
             || requested
@@ -296,7 +304,7 @@ impl ProductStage<'_> {
                                             publication,
                                             Vec::new(),
                                             None,
-                                            selected,
+                                            selected || require_all_consents,
                                         )
                                     })
                                     .and_then(|program| {

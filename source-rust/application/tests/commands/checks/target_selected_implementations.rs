@@ -164,7 +164,7 @@ fn assert_one_source_phase(output: &Output, stage: &str) {
 fn assert_source_publications(output: &Output, expected: usize) {
     for stage in [
         "Psi 06: LoweredProgram -> CheckedProgram",
-        "terminal-production/publication:",
+        "Psi 07: CheckedPublicationModule -> TerminalProgramProduct",
     ] {
         assert_source_phase_count(output, stage, expected);
     }

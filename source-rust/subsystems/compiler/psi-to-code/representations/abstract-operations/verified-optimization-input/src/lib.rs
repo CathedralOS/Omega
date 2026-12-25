@@ -580,6 +580,20 @@ impl VerifiedPsiOptimizationInput {
         &self.plan
     }
 
+    /// Total abstract operations retained either in the unsealed plan or in the
+    /// sealed `native_seed` (which moves `plan.functions` without deep cloning).
+    pub fn abstract_operation_count(&self) -> u64 {
+        match &self.native_seed {
+            Some(seed) => seed
+                .functions
+                .iter()
+                .flat_map(|function| &function.blocks)
+                .map(|block| block.nodes.len() as u64)
+                .sum(),
+            None => self.plan.operation_count(),
+        }
+    }
+
     pub const fn context(&self) -> &VerifiedPsiOptimizationContext {
         &self.context
     }

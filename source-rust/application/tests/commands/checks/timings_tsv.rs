@@ -64,17 +64,18 @@ fn parse_timing_rows(stderr: &str) -> Vec<TimingRow> {
         let Some((stage, bracket_tail)) = after_scope.split_once("  [n=") else {
             continue;
         };
-        let Some(inside) = bracket_tail.strip_suffix(']') else {
+        let Some((measurements_str, after_bracket)) = bracket_tail.split_once(']') else {
             continue;
-        };
-        let (measurements_str, units_part) = match inside.split_once(", ") {
-            Some((n, rest)) => (n, Some(rest)),
-            None => (inside, None),
         };
         let measurements = measurements_str
             .parse::<u64>()
             .unwrap_or_else(|error| panic!("invalid measurements in `{line}`: {error}"));
         assert!(measurements >= 1, "zero measurements in `{line}`");
+        let units_part = after_bracket
+            .trim()
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .map(|s| s.split_once(", ").map_or(s, |(units, _rate)| units));
         let (input_units, input_kind, output_units, output_kind) = match units_part {
             None => (None, None, None, None),
             Some(units) => {
@@ -82,6 +83,9 @@ fn parse_timing_rows(stderr: &str) -> Vec<TimingRow> {
                     let (in_u, in_k) = parse_unit_pair(lhs, line);
                     let (out_u, out_k) = parse_unit_pair(rhs, line);
                     (Some(in_u), Some(in_k), Some(out_u), Some(out_k))
+                } else if let Some(rhs) = units.strip_prefix("-> ") {
+                    let (out_u, out_k) = parse_unit_pair(rhs, line);
+                    (None, None, Some(out_u), Some(out_k))
                 } else if let Some(lhs) = units.strip_prefix("in ") {
                     let (in_u, in_k) = parse_unit_pair(lhs, line);
                     (Some(in_u), Some(in_k), None, None)
@@ -204,6 +208,8 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
         &rows,
         "Build",
         &[
+            "Psi 04: TypedSideTable -> PreparedSideTable",
+            "Psi 04: TypedTrees -> PreparedTypedTrees",
             "typed-source-preparation: TypedSideTable -> PreparedSideTable",
             "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
         ],
@@ -252,6 +258,8 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
         &rows,
         "Product (source)",
         &[
+            "Psi 04: TypedSideTable -> PreparedSideTable",
+            "Psi 04: TypedTrees -> PreparedTypedTrees",
             "typed-source-preparation: TypedSideTable -> PreparedSideTable",
             "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
         ],
@@ -272,7 +280,7 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
     let publish = find_row(
         &rows,
         "Product (source)",
-        "terminal-production/publication: CheckedPublicationModule -> TerminalProgramProduct",
+        "Psi 07: CheckedPublicationModule -> TerminalProgramProduct",
     );
 
     assert_nonzero_counts(resolve, "syntax_nodes", "symbols");
@@ -290,11 +298,65 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
 #[test]
 fn spill_trials_have_separate_timings_and_one_published_image() {
     let scratch = scratch_dir("spill-trials");
-    let fixture = support::repository_root().join(concat!(
-        "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/",
-        "03_selected-instructions-to-bound-framed-machine/tests/fixtures/",
-        "allocation_recovery/positive/masked_cut_9/build.omg"
-    ));
+    let project = scratch.join("project");
+    std::fs::create_dir_all(&project).expect("create spill project dir");
+    std::fs::write(
+        project.join("build.omg"),
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "spill_trial_probe" };
+    Optimizations::enable(@mutable builder.optimizations, Optimization::AdvancedSpillRecovery);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::RematerializationAlternatives);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SimultaneousObstructionCoverage);
+    Optimizations::emit_report(@mutable builder.optimizations);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .expect("write build.omg");
+    std::fs::write(
+        project.join("main.omg"),
+        r#"machine mix(
+    a0: u64, a1: u64, a2: u64, a3: u64,
+    a4: u64, a5: u64, a6: u64, a7: u64,
+    a8: u64, a9: u64, a10: u64, a11: u64,
+    a12: u64, a13: u64, a14: u64, a15: u64,
+    acc: u64,
+    n: u64
+) -> u64 terminates by n {
+    let b0: u64 = (a0 ^ a1) ^ (a2 >> 1u64);
+    let b1: u64 = (a1 ^ a2) ^ (a3 >> 1u64);
+    let b2: u64 = (a2 ^ a3) ^ (a4 >> 1u64);
+    let b3: u64 = (a3 ^ a4) ^ (a5 >> 1u64);
+    let b4: u64 = (a4 ^ a5) ^ (a6 >> 1u64);
+    let b5: u64 = (a5 ^ a6) ^ (a7 >> 1u64);
+    let b6: u64 = (a6 ^ a7) ^ (a8 >> 1u64);
+    let b7: u64 = (a7 ^ a8) ^ (a9 >> 1u64);
+    let b8: u64 = (a8 ^ a9) ^ (a10 >> 1u64);
+    let b9: u64 = (a9 ^ a10) ^ (a11 >> 1u64);
+    let b10: u64 = (a10 ^ a11) ^ (a12 >> 1u64);
+    let b11: u64 = (a11 ^ a12) ^ (a13 >> 1u64);
+    let b12: u64 = (a12 ^ a13) ^ (a14 >> 1u64);
+    let b13: u64 = (a13 ^ a14) ^ (a15 >> 1u64);
+    let b14: u64 = (a14 ^ a15) ^ (a0 >> 1u64);
+    let b15: u64 = (a15 ^ a0) ^ (a1 >> 1u64);
+    let next_acc: u64 = acc ^ a0 ^ a1 ^ a2 ^ a3 ^ a4 ^ a5 ^ a6 ^ a7 ^ a8 ^ a9 ^ a10 ^ a11 ^ a12 ^ a13 ^ a14 ^ a15 ^ b0 ^ b1 ^ b2 ^ b3 ^ b4 ^ b5 ^ b6 ^ b7 ^ b8 ^ b9 ^ b10 ^ b11 ^ b12 ^ b13 ^ b14 ^ b15;
+    transition n == 0u64 {
+        true -> next_acc,
+        false -> mix(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, next_acc, n - 1u64)
+    }
+}
+machine main() crashes? Trap {
+    let r: u64 = mix(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0, 4);
+    transition r == 0u64 {
+        true -> { crash Trap; },
+        false -> {}
+    }
+}
+"#,
+    )
+    .expect("write main.omg");
+    let fixture = project.join("build.omg");
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
@@ -480,7 +542,7 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         "Product/assemble:",
         "Product/declaration scope:",
         "Product/member scope:",
-        "Product (source) / Psi 04: typed-source-preparation:",
+        "Product (source) / Psi 04: TypedTrees -> PreparedTypedTrees",
         "Product/settle constants:",
         "Product/settle layouts:",
         "Product/lower declarations:",
@@ -500,11 +562,15 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
 
 #[test]
 fn product_refusal_timings_preserve_the_diagnostic_and_cover_publication() {
+    let scratch = scratch_dir("refusal");
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/analyze/source/invalid/type_mismatch/main.omg");
+    let build_dir = scratch.join("build");
     let run = |extra: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
             .arg("build")
+            .arg("--build-dir")
+            .arg(&build_dir)
             .args(extra)
             .arg(&fixture)
             .stdin(Stdio::null())
@@ -513,6 +579,7 @@ fn product_refusal_timings_preserve_the_diagnostic_and_cover_publication() {
     };
     let plain = run(&[]);
     let measured = run(&["--timings"]);
+    let _ = std::fs::remove_dir_all(&scratch);
     assert!(!plain.status.success());
     assert_eq!(measured.status, plain.status);
     assert_eq!(measured.stdout, plain.stdout);
@@ -586,6 +653,8 @@ fn standalone_check_and_run_execute_via_side_tables_and_refuse_invalid_contract(
         &rows,
         "Product (source)",
         &[
+            "Psi 04: TypedSideTable -> PreparedSideTable",
+            "Psi 04: TypedTrees -> PreparedTypedTrees",
             "typed-source-preparation: TypedSideTable -> PreparedSideTable",
             "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
         ],

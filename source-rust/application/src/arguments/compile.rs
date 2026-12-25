@@ -18,6 +18,7 @@ pub(crate) struct CompileArguments {
     pub(crate) build_inputs: Option<BuildSourceCaptureRequest>,
     pub(crate) check_only: bool,
     pub(crate) floor_only: bool, // Only valid with `check_only`; restricts proof discharge to the required automatic floor.
+    pub(crate) verify: bool, // Only valid with `check_only`; requires every bound target row to have accepted lockfile consent.
     pub(crate) compare_tests: bool,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
     pub(crate) test_selection: Option<compiler::TestSelection>, // `Some` iff `--tests` or `--compare-tests` was requested.
@@ -293,6 +294,7 @@ pub(super) fn parse_source(
         build_directories,
         check_only,
         floor_only,
+        verify,
         compare_tests,
         psi_work_budget,
         test_selection,
