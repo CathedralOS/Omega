@@ -85,7 +85,7 @@ The canonical evaluator owns its spec-derived positive and negative test suite.
 - The Rust compiler is a comparator only, never a build step in the bootstrap
   chain.
 
-Active work is tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
+Active work is tracked in GitHub issues under [bootstrap/CONTRACT.md](../../CONTRACT.md).
 
 ## Retention inventory
 
@@ -275,4 +275,4 @@ test internal-failure checks with synthetic unchecked state; the
 [source-window controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/source-views/README.md)
 compare raw vs. windowed source handling, source-relative offsets, and
 out-of-bounds failures. [LANGUAGE.md](../LANGUAGE.md) defines semantics;
-[TASKS_BOOTSTRAP.md](../../../TASKS_BOOTSTRAP.md) tracks remaining work.
+remaining work is tracked in GitHub issues.

@@ -16,8 +16,8 @@ bootstrap route. Bootstrap acceptance uses ordinary language checks and contract
 Formal verification of the complete compiler lies outside those criteria.
 
 The stable artifact names and task IDs `D` and `C` in older records identify the
-bootstrap compiler and Omega compiler respectively. Implementation and remaining
-closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
+bootstrap compiler and Omega compiler respectively. Remaining closure work is
+tracked in GitHub issues under [bootstrap/CONTRACT.md](../../CONTRACT.md).
 
 The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
 builds the production modules directly. `kernel-proof-evidence` checks a closed
@@ -1739,7 +1739,7 @@ refusals 10–12 are assigned and implemented in D; the syntax `Reject`
 inventory, the remaining checking codes, and the `Incomplete` coverage
 provisions are assigned in the contract and still need producer wiring and
 the semantic phases over the decoded fields under OMEGA-D/OMEGA-C in
-[the board](../../../TASKS_BOOTSTRAP.md).
+GitHub issues and [bootstrap/CONTRACT.md](../../CONTRACT.md).
 A raw-single-file stdin convention cannot replace the sealed request.
 [Build execution](../../../wiki/spec/build/execution.md) owns the admitted checkpoint,
 one-way generated-source continuation, and dependency-bundle no-rerun contract.
