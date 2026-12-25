@@ -58,17 +58,23 @@ fn structural_type_contains_borrowed_storage(
     }
 }
 
-pub(super) fn callee_is_sound_to_inline(
-    callee: &AbstractFunction,
-    lowering_facts: &AdmittedLoweringFacts,
-    structural_types: &[StructuralTypeDeclaration],
-) -> bool {
-    callee_is_sound_to_inline_with_optional_facts(callee, Some(lowering_facts), structural_types)
+pub(super) fn resident_slice_access(
+    execution: terminal_psi::CheckedBoundaryExecution,
+) -> Option<StructuralAccess> {
+    use terminal_psi::CheckedBoundaryExecution::CoreResident;
+    if let CoreResident(CoreResidentOperation::BorrowSlice) = execution {
+        Some(StructuralAccess::SharedBorrow)
+    } else if let CoreResident(CoreResidentOperation::BorrowSliceMut) = execution {
+        Some(StructuralAccess::MutableBorrow)
+    } else {
+        None
+    }
 }
 
-pub(super) fn callee_is_sound_to_inline_with_optional_facts(
+pub(super) fn callee_is_sound_to_inline(
     callee: &AbstractFunction,
     lowering_facts: Option<&AdmittedLoweringFacts>,
+    slice_borrows: &DenseIdMap<BoundaryMachineId, StructuralAccess>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
     if !callee
@@ -91,8 +97,35 @@ pub(super) fn callee_is_sound_to_inline_with_optional_facts(
     for block in &callee.blocks {
         for operation in &block.operations {
             match operation {
-                AbstractOperation::BoundaryCall { .. }
-                | AbstractOperation::ExternalCompletion { .. }
+                AbstractOperation::BoundaryCall {
+                    boundary,
+                    suspension_crossing,
+                    result,
+                    structural_arguments,
+                    completion_claim_sources,
+                    completion_receipts,
+                    ..
+                } => {
+                    let (Some(&access), AbstractBoundaryResult::Structural(result), [custody]) = (
+                        slice_borrows.get(boundary),
+                        result,
+                        structural_arguments.as_slice(),
+                    ) else {
+                        return false;
+                    };
+                    if suspension_crossing.is_some()
+                        || !completion_claim_sources.is_empty()
+                        || !completion_receipts.is_empty()
+                        || !result.claims.is_empty()
+                        || custody.access != access
+                        || find_structural_type(structural_types, result.structural_type)
+                            .and_then(|declaration| declaration.shape.native_slice_access())
+                            != Some(access)
+                    {
+                        return false;
+                    }
+                }
+                AbstractOperation::ExternalCompletion { .. }
                 | AbstractOperation::PrivilegeExit { .. }
                 | AbstractOperation::GlobalDescriptorTable { .. }
                 | AbstractOperation::FxState { .. }
@@ -105,8 +138,27 @@ pub(super) fn callee_is_sound_to_inline_with_optional_facts(
                 | AbstractOperation::ReleaseActivationClaim { .. }
                 | AbstractOperation::SplitActivationClaim { .. }
                 | AbstractOperation::MergeActivationClaim { .. }
-                | AbstractOperation::EstablishNativeCodeLayout { .. }
-                | AbstractOperation::BorrowAt { .. } => return false,
+                | AbstractOperation::EstablishNativeCodeLayout { .. } => return false,
+
+                // Single references require native roots keyed to the original
+                // machine and operation. Counted slices instead establish a live
+                // view from the remapped address and count in the caller.
+                AbstractOperation::BorrowAt {
+                    element_count: None,
+                    ..
+                } => return false,
+                AbstractOperation::BorrowAt {
+                    result,
+                    element_count: Some(_),
+                    ..
+                } => {
+                    if find_structural_type(structural_types, result.structural_type)
+                        .and_then(|declaration| declaration.shape.native_slice_access())
+                        .is_none()
+                    {
+                        return false;
+                    }
+                }
 
                 AbstractOperation::RegisterAccess { event, .. } => match event {
                     RegisterAccessEvent::ModelSpecificEntryWrite { .. }
@@ -401,7 +453,9 @@ pub(super) fn find_next_inline_site(
     callee_facts: &[CalleeInlineFacts],
     excluded_machines: &DenseIdMap<MachineId, ()>,
     lowering_facts: &AdmittedLoweringFacts,
+    slice_borrows: &DenseIdMap<BoundaryMachineId, StructuralAccess>,
     structural_types: &[StructuralTypeDeclaration],
+    layouts: &StructuralLayoutResolver<'_>,
     mode: InlineMode,
     caller_ops: usize,
     caller_local_bytes: u64,
@@ -478,6 +532,7 @@ pub(super) fn find_next_inline_site(
             }
             if !facts.within_budget(
                 callee,
+                layouts,
                 call_site_counts[callee_idx],
                 mode,
                 caller_ops,
@@ -485,7 +540,13 @@ pub(super) fn find_next_inline_site(
             ) {
                 continue;
             }
-            if !facts.is_sound(callee, lowering_facts, excluded_machines, structural_types) {
+            if !facts.is_sound(
+                callee,
+                lowering_facts,
+                excluded_machines,
+                slice_borrows,
+                structural_types,
+            ) {
                 continue;
             }
             let roots = caller_roots.get_or_insert_with(|| collect_caller_window_roots(caller));

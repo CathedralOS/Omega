@@ -18,11 +18,13 @@ use abstract_operations::{
     InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
     StructuralCopyPath, StructuralWindowRoot, ValueBinding, compute_function_place_facts,
 };
+use calling_conventions::terminal_layout::StructuralLayoutResolver;
+use language_core::sealed_intrinsics::CoreResidentOperation;
 use optimization_core::{Optimization, OptimizationSelections};
 use optimization_unit::PsiOptimizationUnit;
 use semantic_vocabulary::{
-    BlockId, CanonicalStructuralPathSegment, EdgeId, MachineId, ObligationId, OperationId, PlaceId,
-    ScalarType, StructuralTypeId, ValueId,
+    BlockId, BoundaryMachineId, CanonicalStructuralPathSegment, EdgeId, MachineId, ObligationId,
+    OperationId, PlaceId, ScalarType, StructuralTypeId, ValueId,
 };
 use std::cell::{Cell, RefCell};
 use terminal_psi::control_flow::ByteSequenceOperand;
@@ -76,10 +78,14 @@ impl CalleeInlineFacts {
             .get_or_insert_with(|| function_op_count(callee))
     }
 
-    fn local_frame_bytes(&mut self, callee: &AbstractFunction) -> u64 {
+    fn local_frame_bytes(
+        &mut self,
+        callee: &AbstractFunction,
+        layouts: &StructuralLayoutResolver<'_>,
+    ) -> u64 {
         *self
             .local_frame_bytes
-            .get_or_insert_with(|| callee_local_frame_bytes(callee))
+            .get_or_insert_with(|| callee_local_frame_bytes(callee, layouts))
     }
 
     fn is_simd_or_bitop(&mut self, callee: &AbstractFunction) -> bool {
@@ -94,15 +100,20 @@ impl CalleeInlineFacts {
             .get_or_insert_with(|| function_has_cfg_loop(callee))
     }
 
-    fn local_bytes(&mut self, callee: &AbstractFunction) -> u64 {
+    fn local_bytes(
+        &mut self,
+        callee: &AbstractFunction,
+        layouts: &StructuralLayoutResolver<'_>,
+    ) -> u64 {
         *self
             .local_bytes
-            .get_or_insert_with(|| callee_non_vector_local_bytes(callee))
+            .get_or_insert_with(|| callee_non_vector_local_bytes(callee, layouts))
     }
 
     fn within_budget(
         &mut self,
         callee: &AbstractFunction,
+        layouts: &StructuralLayoutResolver<'_>,
         call_sites: usize,
         mode: InlineMode,
         caller_ops: usize,
@@ -116,10 +127,10 @@ impl CalleeInlineFacts {
         if mode == InlineMode::Off {
             return false;
         }
-        if self.local_frame_bytes(callee) > MAX_INLINED_CALLEE_FRAME_BYTES {
+        if self.local_frame_bytes(callee, layouts) > MAX_INLINED_CALLEE_FRAME_BYTES {
             return false;
         }
-        let local_bytes = self.local_bytes(callee);
+        let local_bytes = self.local_bytes(callee, layouts);
         let max_local_bytes = if call_sites <= 1 {
             MAX_INLINED_CALLEE_LOCAL_BYTES
         } else {
@@ -173,11 +184,17 @@ impl CalleeInlineFacts {
         callee: &AbstractFunction,
         lowering_facts: &AdmittedLoweringFacts,
         excluded_machines: &DenseIdMap<MachineId, ()>,
+        slice_borrows: &DenseIdMap<BoundaryMachineId, StructuralAccess>,
         structural_types: &[StructuralTypeDeclaration],
     ) -> bool {
         *self.sound.get_or_insert_with(|| {
             !excluded_machines.contains_key(&callee.machine)
-                && callee_is_sound_to_inline(callee, lowering_facts, structural_types)
+                && callee_is_sound_to_inline(
+                    callee,
+                    Some(lowering_facts),
+                    slice_borrows,
+                    structural_types,
+                )
         })
     }
 }
@@ -197,13 +214,33 @@ pub(crate) fn inline_acyclic_calls(
     } else {
         InlineMode::Off
     };
-    if mode == InlineMode::Off || plan.functions.len() < 2 {
+    // Register classification can leave aggregate sizes unset. Resolve storage
+    // from the plan once, including authored layouts, padding and array strides.
+    let layouts = (mode != InlineMode::Off && plan.functions.len() >= 2).then(|| {
+        StructuralLayoutResolver::with_storage_inputs(
+            plan.structural_types.iter(),
+            plan.structural_types.storage_inputs(),
+        )
+    });
+    let Some(Ok(layouts)) = layouts else {
         if take_blocks {
             optimization_unit::refresh_functions_after_abstract_inlining_taking(unit, plan, &[])?;
         }
         return Ok(Vec::new());
-    }
+    };
 
+    // Only the two sealed resident projections are pure descriptor formation.
+    // Keep their boundary identity for settlement during target lowering.
+    let mut slice_borrows = DenseIdMap::new();
+    for boundary in &plan.boundary_machines {
+        if let Some(access) = boundary
+            .declaration
+            .as_ref()
+            .and_then(|declaration| compatibility::resident_slice_access(declaration.execution))
+        {
+            slice_borrows.insert(boundary.id, access);
+        }
+    }
     let machine_count = plan.functions.len();
     let mut machine_index: DenseIdMap<MachineId, usize> = DenseIdMap::new();
     for (index, function) in plan.functions.iter().enumerate() {
@@ -340,7 +377,7 @@ pub(crate) fn inline_acyclic_calls(
         if caller_ops > SMALL_LEAF_CALLER_MAX_OPS {
             return None;
         }
-        let mut caller_local_bytes = callee_non_vector_local_bytes(caller);
+        let mut caller_local_bytes = callee_non_vector_local_bytes(caller, &layouts);
         let mut changed = false;
         let mut guard_rounds = 0usize;
         let mut cursor_block = 0usize;
@@ -362,7 +399,9 @@ pub(crate) fn inline_acyclic_calls(
                 read_facts,
                 &excluded_machines,
                 lowering_facts,
+                &slice_borrows,
                 structural_types,
+                &layouts,
                 mode,
                 caller_ops,
                 caller_local_bytes,
@@ -378,7 +417,7 @@ pub(crate) fn inline_acyclic_calls(
             };
             let callee_local_bytes = read_facts[callee_idx]
                 .local_bytes
-                .unwrap_or_else(|| callee_non_vector_local_bytes(callee_ref));
+                .unwrap_or_else(|| callee_non_vector_local_bytes(callee_ref, &layouts));
             let alloc = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
             let roots_ref = caller_roots
                 .as_mut()
@@ -414,10 +453,15 @@ pub(crate) fn inline_acyclic_calls(
         let ops = function_op_count(caller);
         let is_simd = is_simd_or_bitop_function(caller);
         let has_loop = function_has_cfg_loop(caller);
-        let local_bytes = callee_non_vector_local_bytes(caller);
+        let local_bytes = callee_non_vector_local_bytes(caller, &layouts);
         let sound = !excluded_machines.contains_key(&caller.machine)
-            && callee_is_sound_to_inline(caller, lowering_facts, structural_types);
-        let frame_bytes = callee_local_frame_bytes(caller);
+            && callee_is_sound_to_inline(
+                caller,
+                Some(lowering_facts),
+                &slice_borrows,
+                structural_types,
+            );
+        let frame_bytes = callee_local_frame_bytes(caller, &layouts);
         Some(CalleeInlineFacts {
             op_count: Some(ops),
             local_frame_bytes: Some(frame_bytes),
@@ -458,15 +502,16 @@ pub(crate) fn inline_acyclic_calls(
                 let eligible_size =
                     ops <= SINGLE_SITE_CALLEE_MAX_OPS && blocks <= SINGLE_SITE_CALLEE_MAX_BLOCKS;
                 if eligible_size {
-                    let frame_bytes = facts.local_frame_bytes(callee);
+                    let frame_bytes = facts.local_frame_bytes(callee, &layouts);
                     if frame_bytes <= MAX_INLINED_CALLEE_FRAME_BYTES {
                         facts.is_simd_or_bitop(callee);
                         facts.has_cfg_loop(callee);
-                        facts.local_bytes(callee);
+                        facts.local_bytes(callee, &layouts);
                         facts.is_sound(
                             callee,
                             lowering_facts,
                             &excluded_machines,
+                            &slice_borrows,
                             structural_types,
                         );
                     }
@@ -720,29 +765,34 @@ fn tarjan_sccs(node_count: usize, edges: &[Vec<usize>]) -> (Vec<Vec<usize>>, Vec
     (state.sccs, is_cyclic)
 }
 
-fn callee_non_vector_local_bytes(function: &AbstractFunction) -> u64 {
+fn callee_non_vector_local_bytes(
+    function: &AbstractFunction,
+    layouts: &StructuralLayoutResolver<'_>,
+) -> u64 {
     let mut total = 0u64;
     for block in &function.blocks {
         for operation in &block.operations {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only local storage establishment ops allocate caller stack frames when inlined"
-            )]
-            let place = match operation {
-                AbstractOperation::EstablishStructuralLocal { result, .. }
-                | AbstractOperation::EstablishZeroedStructural { result, .. }
-                | AbstractOperation::EstablishScalarArray { result, .. }
-                | AbstractOperation::EstablishStructuralArray { result, .. } => result.place,
-                _ => continue,
+            let (AbstractOperation::EstablishStructuralLocal { result, .. }
+            | AbstractOperation::EstablishZeroedStructural { result, .. }
+            | AbstractOperation::EstablishScalarArray { result, .. }
+            | AbstractOperation::EstablishStructuralArray { result, .. }) = operation
+            else {
+                continue;
             };
-            if let Ok(slot_index) = function
+            let Ok(slot_index) = function
                 .place_facts
-                .binary_search_by_key(&place, |fact| fact.place)
-            {
-                let fact = function.place_facts[slot_index];
-                if !fact.reg_class.is_vector() && fact.byte_size > 32 {
-                    total = total.saturating_add(u64::from(fact.byte_size));
-                }
+                .binary_search_by_key(&result.place, |fact| fact.place)
+            else {
+                return u64::MAX;
+            };
+            if function.place_facts[slot_index].reg_class.is_vector() {
+                continue;
+            }
+            let Ok(shape) = layouts.shape(result.structural_type) else {
+                return u64::MAX;
+            };
+            if shape.byte_size > 32 {
+                total = total.saturating_add(u64::from(shape.byte_size));
             }
         }
     }
@@ -757,7 +807,10 @@ fn function_op_count(function: &AbstractFunction) -> usize {
         .sum()
 }
 
-fn callee_local_frame_bytes(function: &AbstractFunction) -> u64 {
+fn callee_local_frame_bytes(
+    function: &AbstractFunction,
+    layouts: &StructuralLayoutResolver<'_>,
+) -> u64 {
     let mut total: u64 = 0;
     for fact in &function.place_facts {
         let is_parameter = function
@@ -765,7 +818,10 @@ fn callee_local_frame_bytes(function: &AbstractFunction) -> u64 {
             .iter()
             .any(|param| param.place == fact.place);
         if !is_parameter {
-            total = total.saturating_add(u64::from(fact.byte_size));
+            let Ok(shape) = layouts.shape(fact.structural_type) else {
+                return u64::MAX;
+            };
+            total = total.saturating_add(u64::from(shape.byte_size));
         }
     }
     total
