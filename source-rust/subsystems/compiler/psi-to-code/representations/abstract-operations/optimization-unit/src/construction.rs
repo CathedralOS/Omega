@@ -17,6 +17,7 @@ pub enum OptimizationUnitBuildError {
     UnorderedMachine(MachineId),
     NodeIndexOverflow(MachineId),
     ParameterIndexOverflow(MachineId),
+    MissingCatalogMachine(MachineId),
 }
 
 impl std::fmt::Display for OptimizationUnitBuildError {
@@ -30,78 +31,71 @@ impl std::fmt::Display for OptimizationUnitBuildError {
 
 impl std::error::Error for OptimizationUnitBuildError {}
 
+/// How `reconstruct_psi_optimization_unit` obtains function blocks from an
+/// `AbstractOperationPlan`.
+pub enum OptimizationPlanSource<'a> {
+    /// Clones function blocks from `plan`, leaving `plan` untouched.
+    Borrowed(&'a AbstractOperationPlan),
+    /// Hashes each function and moves its blocks directly into the unit with
+    /// zero deep clones, leaving `plan` headers intact and `function.blocks` empty.
+    Taking(&'a mut AbstractOperationPlan),
+}
+
+/// Inputs and optional verified module context for constructing a
+/// `PsiOptimizationUnit`.
+pub struct OptimizationUnitRequest<'a> {
+    pub work_schedule: WorkScheduleIdentity,
+    pub lowering_target: Option<&'a str>,
+    pub scalar_values: Option<&'a [u8]>,
+    pub scope_provider_closure: Option<[u8; 32]>,
+    /// When `Some(module)`, attaches verified module context immediately and
+    /// computes the canonical unit identity once instead of twice.
+    pub module_context: Option<&'a terminal_psi::TerminalModule>,
+}
+
+impl<'a> OptimizationUnitRequest<'a> {
+    pub fn seed(work_schedule: WorkScheduleIdentity) -> Self {
+        Self {
+            work_schedule,
+            lowering_target: None,
+            scalar_values: None,
+            scope_provider_closure: None,
+            module_context: None,
+        }
+    }
+}
+
 pub fn reconstruct_psi_optimization_unit_seed(
     plan: &AbstractOperationPlan,
     work_schedule: WorkScheduleIdentity,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
-    reconstruct_psi_optimization_unit_with_inputs(plan, work_schedule, None, None, None)
+    reconstruct_psi_optimization_unit(
+        OptimizationPlanSource::Borrowed(plan),
+        OptimizationUnitRequest::seed(work_schedule),
+    )
 }
 
-pub fn reconstruct_psi_optimization_unit_with_inputs(
-    plan: &AbstractOperationPlan,
-    work_schedule: WorkScheduleIdentity,
-    lowering_target: Option<&str>,
-    scalar_values: Option<&[u8]>,
-    scope_provider_closure: Option<[u8; 32]>,
+/// Reconstructs a `PsiOptimizationUnit` from `source`, optionally attaching
+/// verified module context in one pass so canonical unit identity is computed once.
+pub fn reconstruct_psi_optimization_unit(
+    source: OptimizationPlanSource<'_>,
+    request: OptimizationUnitRequest<'_>,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
+    let include_structural_places = request.module_context.is_none();
     let mut unit = build_psi_optimization_unit_unhashed(
-        plan,
-        work_schedule,
-        lowering_target,
-        scalar_values,
-        scope_provider_closure,
-        true,
+        source,
+        request.work_schedule,
+        request.lowering_target,
+        request.scalar_values,
+        request.scope_provider_closure,
+        include_structural_places,
     )?;
-    unit.identity = recompute_psi_optimization_unit_identity(&unit);
-    Ok(unit)
-}
-
-/// Reconstruct a `PsiOptimizationUnit` and immediately attach verified module
-/// context, computing the canonical unit identity once instead of twice.
-pub fn reconstruct_psi_optimization_unit_with_inputs_and_context(
-    plan: &AbstractOperationPlan,
-    work_schedule: WorkScheduleIdentity,
-    lowering_target: Option<&str>,
-    scalar_values: Option<&[u8]>,
-    scope_provider_closure: Option<[u8; 32]>,
-    module: &terminal_psi::TerminalModule,
-) -> Result<PsiOptimizationUnit, Result<OptimizationUnitBuildError, MachineId>> {
-    let mut unit = build_psi_optimization_unit_unhashed(
-        plan,
-        work_schedule,
-        lowering_target,
-        scalar_values,
-        scope_provider_closure,
-        false,
-    )
-    .map_err(Ok)?;
-    super::attach_verified_module_context(&mut unit, module).map_err(Err)?;
-    Ok(unit)
-}
-
-/// Like `reconstruct_psi_optimization_unit_with_inputs_and_context`, but hashes
-/// each `AbstractFunction` first and then moves `function.blocks` (all
-/// `AbstractOperation`s and block structural parameter declarations) directly
-/// into the `PsiOptimizationUnit` with zero deep clones. Leaves `plan`
-/// headers intact and `function.blocks` empty.
-pub fn reconstruct_psi_optimization_unit_with_inputs_and_context_taking(
-    plan: &mut AbstractOperationPlan,
-    work_schedule: WorkScheduleIdentity,
-    lowering_target: Option<&str>,
-    scalar_values: Option<&[u8]>,
-    scope_provider_closure: Option<[u8; 32]>,
-    module: &terminal_psi::TerminalModule,
-) -> Result<PsiOptimizationUnit, Result<OptimizationUnitBuildError, MachineId>> {
-    let mut unit = build_psi_optimization_unit_unhashed_taking(
-        plan,
-        work_schedule,
-        lowering_target,
-        scalar_values,
-        scope_provider_closure,
-        false,
-    )
-    .map_err(Ok)?;
-    super::attach_verified_module_context(&mut unit, module).map_err(Err)?;
+    if let Some(module) = request.module_context {
+        super::attach_verified_module_context(&mut unit, module)
+            .map_err(OptimizationUnitBuildError::MissingCatalogMachine)?;
+    } else {
+        unit.identity = recompute_psi_optimization_unit_identity(&unit);
+    }
     Ok(unit)
 }
 
@@ -251,55 +245,46 @@ fn assemble_psi_optimization_unit(
     }
 }
 
-fn build_psi_optimization_unit_unhashed_taking(
-    plan: &mut AbstractOperationPlan,
-    work_schedule: WorkScheduleIdentity,
-    lowering_target: Option<&str>,
-    scalar_values: Option<&[u8]>,
-    scope_provider_closure: Option<[u8; 32]>,
-    include_structural_places: bool,
-) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
-    check_machine_order(&plan.functions)?;
-    let mut functions = Vec::with_capacity(plan.functions.len());
-    let mut row_digests = Vec::with_capacity(plan.functions.len());
-    for function in &mut plan.functions {
-        let digest = super::identity::unit_encoding::function_row_digest(function);
-        let row = reconstruct_psi_optimization_function_seed_taking_inner(
-            function,
-            include_structural_places,
-        )?;
-        functions.push(row);
-        row_digests.push(digest);
-    }
-    Ok(assemble_psi_optimization_unit(
-        plan,
-        work_schedule,
-        lowering_target,
-        scalar_values,
-        scope_provider_closure,
-        functions,
-        row_digests,
-    ))
-}
-
 fn build_psi_optimization_unit_unhashed(
-    plan: &AbstractOperationPlan,
+    source: OptimizationPlanSource<'_>,
     work_schedule: WorkScheduleIdentity,
     lowering_target: Option<&str>,
     scalar_values: Option<&[u8]>,
     scope_provider_closure: Option<[u8; 32]>,
     include_structural_places: bool,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
-    check_machine_order(&plan.functions)?;
-    let mut functions = Vec::with_capacity(plan.functions.len());
-    let mut row_digests = Vec::with_capacity(plan.functions.len());
-    for function in &plan.functions {
-        let row =
-            reconstruct_psi_optimization_function_seed_inner(function, include_structural_places)?;
-        let digest = super::identity::unit_encoding::function_row_digest(function);
-        functions.push(row);
-        row_digests.push(digest);
-    }
+    let (plan, functions, row_digests) = match source {
+        OptimizationPlanSource::Borrowed(plan) => {
+            check_machine_order(&plan.functions)?;
+            let mut functions = Vec::with_capacity(plan.functions.len());
+            let mut row_digests = Vec::with_capacity(plan.functions.len());
+            for function in &plan.functions {
+                let row = reconstruct_psi_optimization_function_seed_inner(
+                    function,
+                    include_structural_places,
+                )?;
+                let digest = super::identity::unit_encoding::function_row_digest(function);
+                functions.push(row);
+                row_digests.push(digest);
+            }
+            (plan, functions, row_digests)
+        }
+        OptimizationPlanSource::Taking(plan) => {
+            check_machine_order(&plan.functions)?;
+            let mut functions = Vec::with_capacity(plan.functions.len());
+            let mut row_digests = Vec::with_capacity(plan.functions.len());
+            for function in &mut plan.functions {
+                let digest = super::identity::unit_encoding::function_row_digest(function);
+                let row = reconstruct_psi_optimization_function_seed_taking_inner(
+                    function,
+                    include_structural_places,
+                )?;
+                functions.push(row);
+                row_digests.push(digest);
+            }
+            (&*plan, functions, row_digests)
+        }
+    };
     Ok(assemble_psi_optimization_unit(
         plan,
         work_schedule,

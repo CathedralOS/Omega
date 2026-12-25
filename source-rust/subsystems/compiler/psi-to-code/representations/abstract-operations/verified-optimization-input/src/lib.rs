@@ -306,32 +306,6 @@ impl VerifiedPsiOptimizationInput {
         Ok(input)
     }
 
-    pub fn reconstruct_unit_with_context(
-        &self,
-        work_schedule: semantic_vocabulary::WorkScheduleIdentity,
-    ) -> Result<optimization_unit::PsiOptimizationUnit, &'static str> {
-        let scalar_values = self
-            .scalar_applications
-            .as_ref()
-            .map(AdmittedScalarApplications::native_value_identity_bytes);
-        optimization_unit::reconstruct_psi_optimization_unit_with_inputs_and_context(
-            &self.plan,
-            work_schedule,
-            self.target_context
-                .as_ref()
-                .map(TerminalTargetContext::target),
-            scalar_values.as_deref(),
-            self.native_execution_scope
-                .as_deref()
-                .map(NativeExecutionScope::selected_provider_closure),
-            self.context().module(),
-        )
-        .map_err(|error| match error {
-            Ok(_) => "cannot construct admitted abstract unit",
-            Err(_) => "missing structural catalog machine",
-        })
-    }
-
     pub fn reconstruct_unit_with_context_taking(
         &mut self,
         work_schedule: semantic_vocabulary::WorkScheduleIdentity,
@@ -348,17 +322,27 @@ impl VerifiedPsiOptimizationInput {
             .native_execution_scope
             .as_deref()
             .map(NativeExecutionScope::selected_provider_closure);
-        optimization_unit::reconstruct_psi_optimization_unit_with_inputs_and_context_taking(
-            &mut self.plan,
-            work_schedule,
-            target,
-            scalar_values.as_deref(),
-            closure,
-            self.context.module(),
+        optimization_unit::reconstruct_psi_optimization_unit(
+            optimization_unit::OptimizationPlanSource::Taking(&mut self.plan),
+            optimization_unit::OptimizationUnitRequest {
+                work_schedule,
+                lowering_target: target,
+                scalar_values: scalar_values.as_deref(),
+                scope_provider_closure: closure,
+                module_context: Some(self.context.module()),
+            },
         )
         .map_err(|error| match error {
-            Ok(_) => "cannot construct admitted abstract unit",
-            Err(_) => "missing structural catalog machine",
+            optimization_unit::OptimizationUnitBuildError::MissingCatalogMachine(_) => {
+                "missing structural catalog machine"
+            }
+            optimization_unit::OptimizationUnitBuildError::MissingBlocks(_)
+            | optimization_unit::OptimizationUnitBuildError::UnorderedBlock(..)
+            | optimization_unit::OptimizationUnitBuildError::UnorderedMachine(_)
+            | optimization_unit::OptimizationUnitBuildError::NodeIndexOverflow(_)
+            | optimization_unit::OptimizationUnitBuildError::ParameterIndexOverflow(_) => {
+                "cannot construct admitted abstract unit"
+            }
         })
     }
 
@@ -371,16 +355,21 @@ impl VerifiedPsiOptimizationInput {
             .scalar_applications
             .as_ref()
             .map(AdmittedScalarApplications::native_value_identity_bytes);
-        optimization_unit::reconstruct_psi_optimization_unit_with_inputs(
-            &self.plan,
-            work_schedule,
-            self.target_context
-                .as_ref()
-                .map(TerminalTargetContext::target),
-            scalar_values.as_deref(),
-            self.native_execution_scope
-                .as_deref()
-                .map(NativeExecutionScope::selected_provider_closure),
+        optimization_unit::reconstruct_psi_optimization_unit(
+            optimization_unit::OptimizationPlanSource::Borrowed(&self.plan),
+            optimization_unit::OptimizationUnitRequest {
+                work_schedule,
+                lowering_target: self
+                    .target_context
+                    .as_ref()
+                    .map(TerminalTargetContext::target),
+                scalar_values: scalar_values.as_deref(),
+                scope_provider_closure: self
+                    .native_execution_scope
+                    .as_deref()
+                    .map(NativeExecutionScope::selected_provider_closure),
+                module_context: None,
+            },
         )
     }
 
