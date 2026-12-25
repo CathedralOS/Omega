@@ -1740,11 +1740,67 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
                 block.instructions.truncate(write);
             }
             if !transferred_provs.is_empty() {
+                let is_conditional_branch_term = matches!(
+                    block.terminator,
+                    SelectedTerminator::ConditionalBranch { .. }
+                        | SelectedTerminator::ConditionalBranchZero { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                );
+                let is_removable_local_store = |inst: &SelectedInstruction| -> bool {
+                    let frame_slot = match inst.kind.writes_frame_slot() {
+                        Some(FrameStorageSlotId::Local(local)) => Some(local),
+                        Some(
+                            FrameStorageSlotId::Incoming { .. }
+                            | FrameStorageSlotId::Outgoing(_)
+                            | FrameStorageSlotId::ActivationBase,
+                        )
+                        | None => pointer_access(&inst.kind)
+                            .filter(|&(writes, ..)| writes)
+                            .and_then(|_| inst.operands.first())
+                            .and_then(|op| frame_slot_ptr.get(op.virtual_register.0))
+                            .and_then(|&(slot, _)| match slot {
+                                FrameStorageSlotId::Local(local) => Some(local),
+                                FrameStorageSlotId::Incoming { .. }
+                                | FrameStorageSlotId::Outgoing(_)
+                                | FrameStorageSlotId::ActivationBase => None,
+                            }),
+                    };
+                    frame_slot.is_some_and(|slot| non_escaping_slots.contains(&slot))
+                };
+                let host_idx = block
+                    .instructions
+                    .iter()
+                    .rposition(|inst| {
+                        is_provenance_transfer_host(inst)
+                            && !is_removable_local_store(inst)
+                            && !inst.kind.is_pure_flag_setter()
+                    })
+                    .or_else(|| {
+                        block.instructions.iter().rposition(|inst| {
+                            is_provenance_transfer_host(inst) && !is_removable_local_store(inst)
+                        })
+                    })
+                    .or_else(|| {
+                        block
+                            .instructions
+                            .iter()
+                            .rposition(is_provenance_transfer_host)
+                    });
                 let mut to_term = Vec::new();
                 let mut to_host = Vec::new();
                 for p in transferred_provs.drain(..) {
+                    // Keep dead-instruction obligations off conditional-branch terminators
+                    // whenever a surviving host instruction exists in the block, so
+                    // downstream `if_convert` is not blocked from converting diamonds.
+                    let prefer_host =
+                        is_conditional_branch_term && p.has_any_obligations() && host_idx.is_some();
                     let term_ok = if p.edges.is_empty() {
-                        can_transfer_to_term
+                        can_transfer_to_term && !prefer_host
                     } else {
                         can_transfer_edges_to_term
                     };
@@ -1758,44 +1814,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
                     let tp = term_prov_mut(&mut block.terminator);
                     merge_transfers(tp, to_term);
                 }
-                if !to_host.is_empty() {
-                    let is_removable_local_store = |inst: &SelectedInstruction| -> bool {
-                        let frame_slot = match inst.kind.writes_frame_slot() {
-                            Some(FrameStorageSlotId::Local(local)) => Some(local),
-                            Some(
-                                FrameStorageSlotId::Incoming { .. }
-                                | FrameStorageSlotId::Outgoing(_)
-                                | FrameStorageSlotId::ActivationBase,
-                            )
-                            | None => pointer_access(&inst.kind)
-                                .filter(|&(writes, ..)| writes)
-                                .and_then(|_| inst.operands.first())
-                                .and_then(|op| frame_slot_ptr.get(op.virtual_register.0))
-                                .and_then(|&(slot, _)| match slot {
-                                    FrameStorageSlotId::Local(local) => Some(local),
-                                    FrameStorageSlotId::Incoming { .. }
-                                    | FrameStorageSlotId::Outgoing(_)
-                                    | FrameStorageSlotId::ActivationBase => None,
-                                }),
-                        };
-                        frame_slot.is_some_and(|slot| non_escaping_slots.contains(&slot))
-                    };
-                    let host_idx = block
-                        .instructions
-                        .iter()
-                        .rposition(|inst| {
-                            is_provenance_transfer_host(inst) && !is_removable_local_store(inst)
-                        })
-                        .or_else(|| {
-                            block
-                                .instructions
-                                .iter()
-                                .rposition(is_provenance_transfer_host)
-                        });
-                    if let Some(idx) = host_idx {
-                        let host = &mut block.instructions[idx];
-                        merge_transfers(&mut host.provenance, to_host);
-                    }
+                if !to_host.is_empty()
+                    && let Some(idx) = host_idx
+                {
+                    let host = &mut block.instructions[idx];
+                    merge_transfers(&mut host.provenance, to_host);
                 }
             }
             if block.instructions.len() != orig_len {
