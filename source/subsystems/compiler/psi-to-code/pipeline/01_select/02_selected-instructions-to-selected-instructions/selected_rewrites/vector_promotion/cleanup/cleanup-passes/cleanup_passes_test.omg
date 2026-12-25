@@ -1295,3 +1295,56 @@ machine run_split(
         @mutable insertions[..]
     )
 }
+
+public machine test_zero_high_packed_load64_forwarding()
+    satisfies CleanupPassesTests::run
+    crashes? Trap {
+    assert_eq_bool(|cp|::is_zero_high64_vec_producer(|cp|::VEC_ZERO_HIGH_KIND_BROADCAST_HALF, 2u8, false, true), true);
+    assert_eq_bool(|cp|::is_zero_high64_vec_producer(|cp|::VEC_ZERO_HIGH_KIND_BROADCAST_HALF, 2u8, false, false), false);
+    assert_eq_bool(|cp|::is_zero_high64_vec_producer(|cp|::VEC_ZERO_HIGH_KIND_MAT_ZERO, 1u8, false, false), true);
+    assert_eq_bool(|cp|::is_zero_high64_vec_producer(|cp|::VEC_ZERO_HIGH_KIND_LOAD64_ZEXT_IDX, 3u8, true, true), false);
+
+    let stores: [|cp|::StoredVec64Entry; 1] = [|cp|::StoredVec64Entry { slot_id: 3u32, byte_offset: 16u32, is_low: true, source_vreg: 9u32 }];
+    let zh_good: [u32; 1] = [9u32];
+    let zh_other: [u32; 1] = [10u32];
+    let ok_check: |cp|::ZeroHighForwardCheck = |cp|::ZeroHighForwardCheck {
+        has_copy128_key: true,
+        operand_count: 2u8,
+        operand0_clean: true,
+        operand1_clean: true,
+        operand1_is_vec128: true,
+        operand1_early_clobber: false,
+        has_implicits: false,
+        has_obligations: false,
+        has_edges: false,
+        is_obligation_read: false,
+        slot_escaped: false,
+        replacement_dead_after: true,
+        base_offset: 8u32,
+        byte_offset: 8u32,
+        slot_id: 3u32
+    };
+    let res_ok: |cp|::ZeroHighForwardResult = |cp|::can_forward_zero_high_packed_load64(@ok_check, @stores[..], 1u64, @zh_good[..], 1u64);
+    require_true(res_ok.can_forward && res_ok.source_vreg == 9u32);
+    let res_not_zh: |cp|::ZeroHighForwardResult = |cp|::can_forward_zero_high_packed_load64(@ok_check, @stores[..], 1u64, @zh_other[..], 1u64);
+    require_true(!res_not_zh.can_forward);
+
+    let escaped_check: |cp|::ZeroHighForwardCheck = |cp|::ZeroHighForwardCheck {
+        has_copy128_key: true,
+        operand_count: 2u8,
+        operand0_clean: true,
+        operand1_clean: true,
+        operand1_is_vec128: true,
+        operand1_early_clobber: false,
+        has_implicits: false,
+        has_obligations: false,
+        has_edges: false,
+        is_obligation_read: false,
+        slot_escaped: true,
+        replacement_dead_after: true,
+        base_offset: 8u32,
+        byte_offset: 8u32,
+        slot_id: 3u32
+    };
+    require_true(!|cp|::can_forward_zero_high_packed_load64(@escaped_check, @stores[..], 1u64, @zh_good[..], 1u64).can_forward);
+}

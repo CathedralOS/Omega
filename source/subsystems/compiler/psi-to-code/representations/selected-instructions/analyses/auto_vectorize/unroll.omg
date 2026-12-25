@@ -1,0 +1,694 @@
+// Steady-state vector unroll demand computation, layout selection, and group-loop
+// map-finish planning for selected-instruction auto-vectorization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/unroll.rs`.
+
+use simd_cost.omg as sc;
+use auto_vectorize/model.omg as avmod;
+use auto_vectorize/legality/unroll_cost.omg as avu;
+use auto_vectorize/idioms/abs_diff.omg as ava;
+use auto_vectorize/straight_line.omg as sl;
+use auto_vectorize/x86.omg;
+
+public data UnrollDagNode [copy] {
+    kind: u8;
+    vector_op: u8;
+    diff_op: u8;
+    widen_kind: u8;
+    broadcast_kind: u8;
+    lane_bytes: u8;
+    lhs: u64;
+    rhs: u64;
+    when_true: u64;
+    when_false: u64;
+    operand_count: u8;
+}
+
+public data UnrollLoopInput [copy] {
+    x86: bool8;
+    width: u8;
+    domain: |avmod|::ElementDomainSpec;
+    widening: bool8;
+    has_reduce: bool8;
+    reduce_has_multiplier: bool8;
+    reduce_is_pair_accum: bool8;
+    base_entry_count: u64;
+    limit_is_register: bool8;
+    cutoff_is_register: bool8;
+}
+
+public data UnrollDemandResult [copy] {
+    valid: bool8;
+    demand: |avu|::UnrollDemand;
+}
+
+public data MapFinishInput [copy] {
+    has_register_limit: bool8;
+    limit_vreg: u32;
+    iv_vreg: u32;
+    check_block_id: u32;
+    current_block_count: u64;
+    next_free_block_id: u32;
+    loop_width: u64;
+    owner_op: u32;
+    header_source_block: u32;
+}
+
+public data MapFinishPlan [copy] {
+    valid: bool8;
+    check_block_id: u32;
+    rewind_block_id: u32;
+    rewind_subtract_imm: u64;
+    compare_iv_vreg: u32;
+    compare_limit_vreg: u32;
+    owner_op: u32;
+    header_source_block: u32;
+}
+
+machine empty_demand(
+) -> |avu|::UnrollDemand {
+    let zero_cost: |sc|::OpCost = |sc|::OpCost { recip_throughput_q4: 0u16, latency: 0u32 };
+    |avu|::UnrollDemand {
+        x86: false,
+        wide: false,
+        loads: 0u32,
+        half_loads: 0u32,
+        quarter_loads: 0u32,
+        shared_extensions: 0u32,
+        reused_addresses: 0u32,
+        arithmetic: 0u32,
+        arithmetic_q4: 0u32,
+        has_reduction: false,
+        reduction: zero_cost,
+        invariant_vectors: 0u16,
+        peak_vectors: 0u16,
+        live_gprs: 0u16,
+        register_cutoff: false
+    }
+}
+
+machine fail_demand(
+) -> UnrollDemandResult {
+    UnrollDemandResult { valid: false, demand: empty_demand() }
+}
+
+machine is_pair_accum(
+    input: @UnrollLoopInput
+) -> bool8 {
+    input.has_reduce && input.reduce_is_pair_accum
+}
+
+machine add_node_cost(
+    demand: |avu|::UnrollDemand,
+    ops: u32,
+    cycles_q4: u32
+) -> |avu|::UnrollDemand {
+    |avu|::UnrollDemand {
+        x86: demand.x86,
+        wide: demand.wide,
+        loads: demand.loads,
+        half_loads: demand.half_loads,
+        quarter_loads: demand.quarter_loads,
+        shared_extensions: demand.shared_extensions,
+        reused_addresses: demand.reused_addresses,
+        arithmetic: demand.arithmetic +| ops,
+        arithmetic_q4: demand.arithmetic_q4 +| cycles_q4,
+        has_reduction: demand.has_reduction,
+        reduction: demand.reduction,
+        invariant_vectors: demand.invariant_vectors,
+        peak_vectors: demand.peak_vectors,
+        live_gprs: demand.live_gprs,
+        register_cutoff: demand.register_cutoff
+    }
+}
+
+machine step_load_demand(
+    input: @UnrollLoopInput,
+    node: UnrollDagNode,
+    demand: |avu|::UnrollDemand
+) -> UnrollDemandResult {
+    let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
+    match !input.x86 && input.widening {
+        false ->
+            UnrollDemandResult {
+                valid: true,
+                demand: |avu|::UnrollDemand {
+                    x86: demand.x86,
+                    wide: demand.wide,
+                    loads: demand.loads +| 1u32,
+                    half_loads: demand.half_loads,
+                    quarter_loads: demand.quarter_loads,
+                    shared_extensions: demand.shared_extensions,
+                    reused_addresses: demand.reused_addresses,
+                    arithmetic: demand.arithmetic,
+                    arithmetic_q4: demand.arithmetic_q4,
+                    has_reduction: demand.has_reduction,
+                    reduction: demand.reduction,
+                    invariant_vectors: demand.invariant_vectors,
+                    peak_vectors: demand.peak_vectors,
+                    live_gprs: demand.live_gprs,
+                    register_cutoff: demand.register_cutoff
+                }
+            },
+        true ->
+            match node.lane_bytes == 0u8 {
+                true -> fail_demand(),
+                false -> {
+                    let ratio: u8 = elem_bytes / node.lane_bytes;
+                    match ratio == 1u8 || ratio == 2u8 || ratio == 4u8 {
+                        false -> fail_demand(),
+                        true ->
+                            UnrollDemandResult {
+                                valid: true,
+                                demand: |avu|::UnrollDemand {
+                                    x86: demand.x86,
+                                    wide: demand.wide,
+                                    loads: demand.loads +| 1u32,
+                                    half_loads: demand.half_loads +| match ratio == 2u8 {
+                                        true -> 1u32,
+                                        false -> 0u32
+                                    },
+                                    quarter_loads: demand.quarter_loads +| match ratio == 4u8 {
+                                        true -> 1u32,
+                                        false -> 0u32
+                                    },
+                                    shared_extensions: demand.shared_extensions,
+                                    reused_addresses: demand.reused_addresses,
+                                    arithmetic: demand.arithmetic,
+                                    arithmetic_q4: demand.arithmetic_q4,
+                                    has_reduction: demand.has_reduction,
+                                    reduction: demand.reduction,
+                                    invariant_vectors: demand.invariant_vectors,
+                                    peak_vectors: demand.peak_vectors,
+                                    live_gprs: demand.live_gprs,
+                                    register_cutoff: demand.register_cutoff
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine step_widening_demand(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    node: UnrollDagNode,
+    demand: |avu|::UnrollDemand
+) -> UnrollDemandResult {
+    match !input.widening {
+        true -> fail_demand(),
+        false -> {
+            let is_ext: bool8 = node.widen_kind == |x86|::X86_WIDEN_EXTEND;
+            let is_prod: bool8 = node.widen_kind == |x86|::X86_WIDEN_PRODUCT;
+            let is_acc: bool8 = node.widen_kind == |x86|::X86_WIDEN_ACCUMULATE;
+            let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
+            match is_ext {
+                true -> {
+                    let shared: u32 = match !input.x86 && node.lane_bytes > 0u8 && (elem_bytes / node.lane_bytes) == 2u8 {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    let next: |avu|::UnrollDemand = |avu|::UnrollDemand {
+                        x86: demand.x86,
+                        wide: demand.wide,
+                        loads: demand.loads,
+                        half_loads: demand.half_loads,
+                        quarter_loads: demand.quarter_loads,
+                        shared_extensions: demand.shared_extensions +| shared,
+                        reused_addresses: demand.reused_addresses,
+                        arithmetic: demand.arithmetic +| 1u32,
+                        arithmetic_q4: demand.arithmetic_q4 +| (profile.widen.recip_throughput_q4 as u32),
+                        has_reduction: demand.has_reduction,
+                        reduction: demand.reduction,
+                        invariant_vectors: demand.invariant_vectors,
+                        peak_vectors: demand.peak_vectors,
+                        live_gprs: demand.live_gprs,
+                        register_cutoff: demand.register_cutoff
+                    };
+                    UnrollDemandResult { valid: true, demand: next }
+                },
+                false ->
+                    match is_prod || is_acc {
+                        false -> fail_demand(),
+                        true -> {
+                            let cost_q4: u32 = match is_prod {
+                                true ->
+                                    match node.lane_bytes == 1u8 {
+                                        true -> profile.mul_i16.recip_throughput_q4 as u32,
+                                        false -> profile.mul_i32.recip_throughput_q4 as u32
+                                    },
+                                false ->
+                                    match node.lane_bytes == 1u8 {
+                                        true -> profile.mla_i16.recip_throughput_q4 as u32,
+                                        false -> profile.mla_i32.recip_throughput_q4 as u32
+                                    }
+                            };
+                            UnrollDemandResult { valid: true, demand: add_node_cost(demand, 1u32, cost_q4) }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine step_binary_demand(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    node: UnrollDagNode,
+    demand: |avu|::UnrollDemand
+) -> UnrollDemandResult {
+    let op: u8 = node.vector_op;
+    let is_f32_mul: bool8 = op == |avmod|::VEC_BINOP_MUL_F32X4;
+    let is_f32_alu: bool8 = op == |avmod|::VEC_BINOP_ADD_F32X4 || op == |avmod|::VEC_BINOP_SUB_F32X4;
+    let is_mul16: bool8 = op == |avmod|::VEC_BINOP_MUL_I16X8;
+    let is_mul32: bool8 = op == |avmod|::VEC_BINOP_MUL_I32X4;
+    let is_diff: bool8 = op == |x86|::X86_BINOP_DIFFERENCE;
+    let wide: bool8 = input.width != |sl|::VEC_WIDTH_128;
+    match is_mul32 && input.x86 && !wide && !profile.has_sse_mul_i32 {
+        true -> fail_demand(),
+        false -> {
+            let base_q4: u32 = match is_mul16 {
+                true -> profile.mul_i16.recip_throughput_q4 as u32,
+                false ->
+                    match is_mul32 {
+                        true ->
+                            match input.x86 && !wide {
+                                true -> profile.sse_mul_i32.recip_throughput_q4 as u32,
+                                false -> profile.mul_i32.recip_throughput_q4 as u32
+                            },
+                        false ->
+                            match is_f32_mul {
+                                true -> profile.f32_mul.recip_throughput_q4 as u32,
+                                false ->
+                                    match is_f32_alu {
+                                        true -> profile.f32_alu.recip_throughput_q4 as u32,
+                                        false -> profile.int_alu.recip_throughput_q4 as u32
+                                    }
+                            }
+                    }
+            };
+            let is_wrapped: bool8 = node.diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS || node.diff_op == |ava|::ABS_OP_WRAPPED_WORDS;
+            let extra_ops: u32 = match is_diff {
+                false -> 0u32,
+                true ->
+                    match input.x86 && !|x86|::x86_is_u8_sad(input.has_reduce, op, node.diff_op) {
+                        true ->
+                            match is_wrapped {
+                                true -> 1u32,
+                                false -> 2u32
+                            },
+                        false ->
+                            match !input.x86 && is_wrapped {
+                                true -> 1u32,
+                                false -> 0u32
+                            }
+                    }
+            };
+            let alu_q4: u32 = profile.int_alu.recip_throughput_q4 as u32;
+            let total_ops: u32 = 1u32 +| extra_ops;
+            let total_q4: u32 = base_q4 +| (extra_ops *| alu_q4);
+            UnrollDemandResult {
+                valid: true,
+                demand: add_node_cost(demand, total_ops, total_q4)
+            }
+        }
+    }
+}
+
+machine step_demand_node(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    node: UnrollDagNode,
+    demand: |avu|::UnrollDemand
+) -> UnrollDemandResult {
+    match node.kind == |avmod|::DAG_NODE_LOAD {
+        true -> step_load_demand(input, node, demand),
+        false ->
+            match node.kind == |avmod|::DAG_NODE_WIDENING {
+                true -> step_widening_demand(profile, input, node, demand),
+                false ->
+                    match node.kind == |avmod|::DAG_NODE_BROADCAST {
+                        true -> {
+                            let inv_add: u16 = match node.broadcast_kind == |x86|::X86_BCAST_FLOAT32 {
+                                true -> 2u16,
+                                false -> 1u16
+                            };
+                            let gpr_add: u16 = match node.broadcast_kind == |x86|::X86_BCAST_GPR {
+                                true -> 1u16,
+                                false -> 0u16
+                            };
+                            UnrollDemandResult {
+                                valid: true,
+                                demand: |avu|::UnrollDemand {
+                                    x86: demand.x86,
+                                    wide: demand.wide,
+                                    loads: demand.loads,
+                                    half_loads: demand.half_loads,
+                                    quarter_loads: demand.quarter_loads,
+                                    shared_extensions: demand.shared_extensions,
+                                    reused_addresses: demand.reused_addresses,
+                                    arithmetic: demand.arithmetic,
+                                    arithmetic_q4: demand.arithmetic_q4,
+                                    has_reduction: demand.has_reduction,
+                                    reduction: demand.reduction,
+                                    invariant_vectors: demand.invariant_vectors +| inv_add,
+                                    peak_vectors: demand.peak_vectors,
+                                    live_gprs: demand.live_gprs +| gpr_add,
+                                    register_cutoff: demand.register_cutoff
+                                }
+                            }
+                        },
+                        false -> step_demand_compute(profile, input, node, demand)
+                    }
+            }
+    }
+}
+
+machine step_demand_compute(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    node: UnrollDagNode,
+    demand: |avu|::UnrollDemand
+) -> UnrollDemandResult {
+    match node.kind == |avmod|::DAG_NODE_SIGN_EXTEND {
+        true ->
+            match input.x86 {
+                false -> fail_demand(),
+                true -> UnrollDemandResult {
+                        valid: true,
+                        demand: add_node_cost(demand, 2u32, 2u32 *| (profile.shift.recip_throughput_q4 as u32))
+                    }
+            },
+        false ->
+            match node.kind == |avmod|::DAG_NODE_BINARY {
+                true -> step_binary_demand(profile, input, node, demand),
+                false ->
+                    match node.kind == |x86|::X86_DAG_SELECT {
+                        true -> {
+                            let ops: u32 = match input.x86 {
+                                true -> 4u32,
+                                false -> 2u32
+                            };
+                            UnrollDemandResult {
+                                valid: true,
+                                demand: add_node_cost(demand, ops, ops *| (profile.int_alu.recip_throughput_q4 as u32))
+                            }
+                        },
+                        false -> fail_demand()
+                    }
+            }
+    }
+}
+
+machine scan_demand(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    dag: @[UnrollDagNode],
+    dag_len: u64,
+    index: u64,
+    demand: |avu|::UnrollDemand
+) -> UnrollDemandResult
+    requires dag_len <= dag.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index < dag_len {
+        false -> UnrollDemandResult { valid: true, demand: demand },
+        true -> {
+            let step: UnrollDemandResult = step_demand_node(profile, input, dag[index], demand);
+            match step.valid {
+                false -> step,
+                true -> scan_demand(profile, input, dag, dag_len, index + 1u64, step.demand)
+            }
+        }
+    }
+}
+
+machine kill_if_last(
+    dag: @[UnrollDagNode],
+    last_use: @[u64],
+    dag_len: u64,
+    slot: u64,
+    position: u64,
+    live: u16
+) -> u16
+    requires dag_len <= dag.length && dag_len <= last_use.length {
+    match slot < dag_len {
+        false -> live,
+        true ->
+            match last_use[slot] == position && dag[slot].kind != |avmod|::DAG_NODE_BROADCAST && live > 0u16 {
+                true -> live - 1u16,
+                false -> live
+            }
+    }
+}
+
+machine node_killed_count(
+    dag: @[UnrollDagNode],
+    last_use: @[u64],
+    dag_len: u64,
+    node: UnrollDagNode,
+    position: u64,
+    live: u16
+) -> u16
+    requires dag_len <= dag.length && dag_len <= last_use.length {
+    match node.kind == |avmod|::DAG_NODE_BINARY {
+        true -> {
+            let l1: u16 = kill_if_last(dag, last_use, dag_len, node.lhs, position, live);
+            match node.lhs != node.rhs {
+                true -> kill_if_last(dag, last_use, dag_len, node.rhs, position, l1),
+                false -> l1
+            }
+        },
+        false ->
+            match node.kind == |avmod|::DAG_NODE_WIDENING {
+                true -> {
+                    let l1: u16 = kill_if_last(dag, last_use, dag_len, node.lhs, position, live);
+                    match node.operand_count >= 2u8 && node.lhs != node.rhs {
+                        true -> kill_if_last(dag, last_use, dag_len, node.rhs, position, l1),
+                        false -> l1
+                    }
+                },
+                false ->
+                    match node.kind == |avmod|::DAG_NODE_SIGN_EXTEND {
+                        true -> kill_if_last(dag, last_use, dag_len, node.lhs, position, live),
+                        false ->
+                            match node.kind == |x86|::X86_DAG_SELECT {
+                                true -> {
+                                    let l1: u16 = kill_if_last(dag, last_use, dag_len, node.lhs, position, live);
+                                    let l2: u16 = match node.rhs != node.lhs {
+                                        true -> kill_if_last(dag, last_use, dag_len, node.rhs, position, l1),
+                                        false -> l1
+                                    };
+                                    let l3: u16 = match node.when_true != node.lhs && node.when_true != node.rhs {
+                                        true -> kill_if_last(dag, last_use, dag_len, node.when_true, position, l2),
+                                        false -> l2
+                                    };
+                                    match node.when_false != node.lhs && node.when_false != node.rhs && node.when_false != node.when_true {
+                                        true -> kill_if_last(dag, last_use, dag_len, node.when_false, position, l3),
+                                        false -> l3
+                                    }
+                                },
+                                false -> live
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_peak_vectors(
+    dag: @[UnrollDagNode],
+    last_use: @[u64],
+    dag_len: u64,
+    index: u64,
+    live: u16,
+    peak: u16
+) -> u16
+    requires dag_len <= dag.length && dag_len <= last_use.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index < dag_len {
+        false -> peak,
+        true -> {
+            let node: UnrollDagNode = dag[index];
+            match node.kind == |avmod|::DAG_NODE_BROADCAST {
+                true -> scan_peak_vectors(dag, last_use, dag_len, index + 1u64, live, peak),
+                false -> {
+                    let after_kill: u16 = node_killed_count(dag, last_use, dag_len, node, index, live);
+                    let after_def: u16 = match last_use[index] > index {
+                        true -> after_kill +| 1u16,
+                        false -> after_kill
+                    };
+                    let next_peak: u16 = match after_def > peak {
+                        true -> after_def,
+                        false -> peak
+                    };
+                    scan_peak_vectors(dag, last_use, dag_len, index + 1u64, after_def, next_peak)
+                }
+            }
+        }
+    }
+}
+
+public machine unroll_demand_for_loop(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    dag: @[UnrollDagNode],
+    last_use: @[u64],
+    dag_len: u64
+) -> UnrollDemandResult
+    requires dag_len <= dag.length && dag_len <= last_use.length {
+    let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
+    let domain_ok: bool8 = input.domain.kind == |avmod|::DOMAIN_FLOAT32 || (input.domain.kind == |avmod|::DOMAIN_INT && (elem_bytes == 1u8 || elem_bytes == 2u8
+        || elem_bytes == 4u8));
+    match !domain_ok || input.base_entry_count > 65530u64 {
+        true -> fail_demand(),
+        false -> {
+            let extra_gprs: u16 = 2u16 + match input.limit_is_register {
+                true -> 1u16,
+                false -> 0u16
+            } + match input.cutoff_is_register {
+                true -> 1u16,
+                false -> 0u16
+            };
+            let init_gprs: u16 = (input.base_entry_count as u16) +| extra_gprs;
+            let init: |avu|::UnrollDemand = |avu|::UnrollDemand {
+                x86: input.x86,
+                wide: input.width != |sl|::VEC_WIDTH_128,
+                loads: 0u32,
+                half_loads: 0u32,
+                quarter_loads: 0u32,
+                shared_extensions: 0u32,
+                reused_addresses: 0u32,
+                arithmetic: 0u32,
+                arithmetic_q4: 0u32,
+                has_reduction: false,
+                reduction: profile.int_alu,
+                invariant_vectors: 0u16,
+                peak_vectors: 0u16,
+                live_gprs: init_gprs,
+                register_cutoff: input.cutoff_is_register
+            };
+            let scanned: UnrollDemandResult = scan_demand(profile, input, dag, dag_len, 0u64, init);
+            match !scanned.valid {
+                true -> fail_demand(),
+                false -> finalize_demand(profile, input, dag, last_use, dag_len, scanned.demand)
+            }
+        }
+    }
+}
+
+machine finalize_demand(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    dag: @[UnrollDagNode],
+    last_use: @[u64],
+    dag_len: u64,
+    demand: |avu|::UnrollDemand
+) -> UnrollDemandResult
+    requires dag_len <= dag.length && dag_len <= last_use.length {
+    let red_ok: bool8 = !is_pair_accum(input) || profile.has_recurrent_pairwise_add;
+    let red_cost: |sc|::OpCost = match is_pair_accum(input) {
+        true -> profile.recurrent_pairwise_add,
+        false ->
+            match input.reduce_has_multiplier {
+                true -> |sc|::simd_profile_recurrent_mla_i32(profile),
+                false -> profile.int_alu
+            }
+    };
+    let arith_after_red: u32 = match input.has_reduce {
+        true -> demand.arithmetic +| 1u32,
+        false -> demand.arithmetic
+    };
+    let q4_after_red: u32 = match input.has_reduce {
+        true -> demand.arithmetic_q4 +| (red_cost.recip_throughput_q4 as u32),
+        false -> demand.arithmetic_q4
+    };
+    let gprs_after_red: u16 = match input.has_reduce {
+        true -> demand.live_gprs +| 1u16,
+        false -> demand.live_gprs
+    };
+    let loads_plus_one: u64 = (demand.loads as u64) +| 1u64;
+    let reuse_ok: bool8 = input.x86 || !input.widening || loads_plus_one >= input.base_entry_count;
+    let reused: u32 = match !input.x86 && input.widening && loads_plus_one >= input.base_entry_count && (loads_plus_one - input.base_entry_count) <= 4294967295u64 {
+        true -> (loads_plus_one - input.base_entry_count) as u32,
+        false -> 0u32
+    };
+    match !red_ok || !reuse_ok || arith_after_red == 0u32 || demand.loads == 0u32 {
+        true -> fail_demand(),
+        false -> {
+            let peak: u16 = scan_peak_vectors(dag, last_use, dag_len, 0u64, 0u16, 0u16);
+            UnrollDemandResult {
+                valid: true,
+                demand: |avu|::UnrollDemand {
+                    x86: demand.x86,
+                    wide: demand.wide,
+                    loads: demand.loads,
+                    half_loads: demand.half_loads,
+                    quarter_loads: demand.quarter_loads,
+                    shared_extensions: demand.shared_extensions,
+                    reused_addresses: reused,
+                    arithmetic: arith_after_red,
+                    arithmetic_q4: q4_after_red,
+                    has_reduction: input.has_reduce,
+                    reduction: red_cost,
+                    invariant_vectors: demand.invariant_vectors,
+                    peak_vectors: peak,
+                    live_gprs: gprs_after_red,
+                    register_cutoff: demand.register_cutoff
+                }
+            }
+        }
+    }
+}
+
+public machine unroll_select_group_layout(
+    profile: @|sc|::SimdProfile,
+    input: @UnrollLoopInput,
+    dag: @[UnrollDagNode],
+    last_use: @[u64],
+    dag_len: u64,
+    max_vectors: u64,
+    pairs: bool8
+) -> |avu|::UnrollLayout
+    requires dag_len <= dag.length && dag_len <= last_use.length {
+    let dem: UnrollDemandResult = unroll_demand_for_loop(profile, input, dag, last_use, dag_len);
+    match dem.valid {
+        false -> |avu|::UnrollLayout { vectors: 1u32, paired: false },
+        true -> |avu|::unroll_select_layout(profile, @dem.demand, max_vectors, pairs)
+    }
+}
+
+// Plans the map tail check and rewind blocks emitted by `unroll::finish_map`.
+public machine unroll_finish_map_plan(
+    input: @MapFinishInput
+) -> MapFinishPlan {
+    let invalid: MapFinishPlan = MapFinishPlan {
+        valid: false,
+        check_block_id: 0u32,
+        rewind_block_id: 0u32,
+        rewind_subtract_imm: 0u64,
+        compare_iv_vreg: 0u32,
+        compare_limit_vreg: 0u32,
+        owner_op: 0u32,
+        header_source_block: 0u32
+    };
+    let check_matches_len: bool8 = (input.check_block_id as u64) == input.current_block_count;
+    match !input.has_register_limit || !check_matches_len || input.check_block_id >= 4294967295u32 {
+        true -> invalid,
+        false -> {
+            let plus_one: u32 = input.check_block_id + 1u32;
+            let rewind_id: u32 = match input.next_free_block_id >= plus_one {
+                true -> input.next_free_block_id,
+                false -> plus_one
+            };
+            MapFinishPlan {
+                valid: true,
+                check_block_id: input.check_block_id,
+                rewind_block_id: rewind_id,
+                rewind_subtract_imm: input.loop_width,
+                compare_iv_vreg: input.iv_vreg,
+                compare_limit_vreg: input.limit_vreg,
+                owner_op: input.owner_op,
+                header_source_block: input.header_source_block
+            }
+        }
+    }
+}

@@ -686,3 +686,124 @@ public machine invalidate_split_stores32_range(
         }
     }
 }
+
+// --- Zero-high 64-bit vector store-to-load forwarding (`bc280661`, `split_store_forward.rs`) ---
+
+public const VEC_ZERO_HIGH_KIND_OTHER: u8 = 0u8;
+public const VEC_ZERO_HIGH_KIND_MAT_ZERO: u8 = 1u8;
+public const VEC_ZERO_HIGH_KIND_FROM_GPR64_ZEXT: u8 = 2u8;
+public const VEC_ZERO_HIGH_KIND_LOAD32_ZEXT: u8 = 3u8;
+public const VEC_ZERO_HIGH_KIND_LOAD64_ZEXT: u8 = 4u8;
+public const VEC_ZERO_HIGH_KIND_LOAD32_ZEXT_IDX: u8 = 5u8;
+public const VEC_ZERO_HIGH_KIND_LOAD32_SCALED_IDX: u8 = 6u8;
+public const VEC_ZERO_HIGH_KIND_LOAD64_ZEXT_IDX: u8 = 7u8;
+public const VEC_ZERO_HIGH_KIND_BROADCAST_HALF: u8 = 8u8;
+
+public data StoredVec64Entry [copy] {
+    slot_id: u32;
+    byte_offset: u32;
+    is_low: bool8;
+    source_vreg: u32;
+}
+
+public data ZeroHighForwardCheck [copy] {
+    has_copy128_key: bool8;
+    operand_count: u8;
+    operand0_clean: bool8;
+    operand1_clean: bool8;
+    operand1_is_vec128: bool8;
+    operand1_early_clobber: bool8;
+    has_implicits: bool8;
+    has_obligations: bool8;
+    has_edges: bool8;
+    is_obligation_read: bool8;
+    slot_escaped: bool8;
+    replacement_dead_after: bool8;
+    base_offset: u32;
+    byte_offset: u32;
+    slot_id: u32;
+}
+
+public data ZeroHighForwardResult [copy] {
+    can_forward: bool8;
+    source_vreg: u32;
+}
+
+public machine is_zero_high64_vec_producer(
+    kind_tag: u8,
+    operand_count: u8,
+    is_multi_def: bool8,
+    is_aarch64: bool8
+) -> bool8 {
+    let one_op_zero: bool8 = kind_tag == VEC_ZERO_HIGH_KIND_MAT_ZERO && operand_count == 1u8;
+    let two_op_zext: bool8 = (kind_tag == VEC_ZERO_HIGH_KIND_FROM_GPR64_ZEXT || kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_ZEXT || kind_tag == VEC_ZERO_HIGH_KIND_LOAD64_ZEXT)
+        && operand_count == 2u8;
+    let three_op_zext: bool8 = (kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_ZEXT_IDX || kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_SCALED_IDX || kind_tag == VEC_ZERO_HIGH_KIND_LOAD64_ZEXT_IDX)
+        && operand_count == 3u8;
+    let half_dup: bool8 = kind_tag == VEC_ZERO_HIGH_KIND_BROADCAST_HALF && is_aarch64 && operand_count == 2u8;
+    !is_multi_def && (one_op_zero || two_op_zext || three_op_zext || half_dup)
+}
+
+machine vreg_is_zero_high64(
+    zero_high_vregs: @[u32],
+    zero_high_count: u64,
+    needle: u32,
+    offset: u64
+) -> bool8
+    requires zero_high_count <= zero_high_vregs.length && offset <= zero_high_count
+    terminates by zero_high_count - offset {
+    transition offset < zero_high_count {
+        false -> false,
+        true ->
+            match zero_high_vregs[offset] == needle {
+                true -> true,
+                false -> vreg_is_zero_high64(zero_high_vregs, zero_high_count, needle, offset + 1u64)
+            }
+    }
+}
+
+machine find_stored_vec64(
+    stores64: @[StoredVec64Entry],
+    store_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    offset: u64
+) -> ZeroHighForwardResult
+    requires store_count <= stores64.length && offset <= store_count
+    terminates by store_count - offset {
+    transition offset < store_count {
+        false -> ZeroHighForwardResult { can_forward: false, source_vreg: 0u32 },
+        true -> {
+            let entry: StoredVec64Entry = stores64[offset];
+            match entry.slot_id == slot_id && entry.byte_offset == byte_offset && entry.is_low {
+                true -> ZeroHighForwardResult { can_forward: true, source_vreg: entry.source_vreg },
+                false -> find_stored_vec64(stores64, store_count, slot_id, byte_offset, offset + 1u64)
+            }
+        }
+    }
+}
+
+// `bc280661`: forward non-escaping `PackedStore64` into `PackedLoad64ZeroExtend`
+// as `PackedCopy128Reg` when the stored vector is proved zero in bits 64..127.
+public machine can_forward_zero_high_packed_load64(
+    check: @ZeroHighForwardCheck,
+    stores64: @[StoredVec64Entry],
+    store_count: u64,
+    zero_high_vregs: @[u32],
+    zero_high_count: u64
+) -> ZeroHighForwardResult
+    requires store_count <= stores64.length && zero_high_count <= zero_high_vregs.length {
+    let guards_ok: bool8 = check.has_copy128_key && check.operand_count == 2u8 && check.operand0_clean && check.operand1_clean && check.operand1_is_vec128
+        && !check.operand1_early_clobber && !check.has_implicits && !check.has_obligations && !check.has_edges && !check.is_obligation_read && !check.slot_escaped
+        && check.replacement_dead_after && check.base_offset <= 4294967295u32 - check.byte_offset;
+    match !guards_ok {
+        true -> ZeroHighForwardResult { can_forward: false, source_vreg: 0u32 },
+        false -> {
+            let hit: ZeroHighForwardResult = find_stored_vec64(stores64, store_count, check.slot_id, check.base_offset + check.byte_offset, 0u64);
+            match hit.can_forward && vreg_is_zero_high64(zero_high_vregs, zero_high_count, hit.source_vreg, 0u64) {
+                true -> hit,
+                false -> ZeroHighForwardResult { can_forward: false, source_vreg: 0u32 }
+            }
+        }
+    }
+}

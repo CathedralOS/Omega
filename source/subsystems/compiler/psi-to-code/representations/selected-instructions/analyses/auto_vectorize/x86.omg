@@ -1,0 +1,1026 @@
+// x86-64 SSE/AVX2/AVX-512 width planning, instruction mapping, and destructive
+// two-address SSE operand scheduling for auto-vectorization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/x86.rs` 1:1.
+
+use auto_vectorize/model.omg as avmod;
+use auto_vectorize/idioms/abs_diff.omg as ava;
+use auto_vectorize/straight_line.omg as sl;
+
+// Extended VectorBinaryOp tags matching `x86.rs` and `analyze.rs`.
+public const X86_BINOP_SAT_ADD_U8: u8 = 18u8;
+public const X86_BINOP_SAT_SUB_U8: u8 = 19u8;
+public const X86_BINOP_SAT_ADD_I16: u8 = 20u8;
+public const X86_BINOP_SAT_SUB_I16: u8 = 21u8;
+public const X86_BINOP_MIN_U8X16: u8 = 22u8;
+public const X86_BINOP_MAX_U8X16: u8 = 23u8;
+public const X86_BINOP_MIN_I8X16: u8 = 24u8;
+public const X86_BINOP_MAX_I8X16: u8 = 25u8;
+public const X86_BINOP_MIN_I16X8: u8 = 26u8;
+public const X86_BINOP_MAX_I16X8: u8 = 27u8;
+public const X86_BINOP_MIN_U16X8: u8 = 28u8;
+public const X86_BINOP_MAX_U16X8: u8 = 29u8;
+public const X86_BINOP_MIN_I32X4: u8 = 30u8;
+public const X86_BINOP_MAX_I32X4: u8 = 31u8;
+public const X86_BINOP_MIN_U32X4: u8 = 32u8;
+public const X86_BINOP_MAX_U32X4: u8 = 33u8;
+public const X86_BINOP_DIFFERENCE: u8 = 34u8;
+
+// Extended VecDagNode tags matching `x86.rs`, `analyze.rs`, `unroll.rs`, and `transform.rs`.
+public const X86_DAG_SELECT: u8 = 5u8;
+
+// Widening operation kinds referenced by `x86.rs`.
+public const X86_WIDEN_EXTEND: u8 = 0u8;
+public const X86_WIDEN_PRODUCT: u8 = 1u8;
+public const X86_WIDEN_ACCUMULATE: u8 = 2u8;
+
+// Widening extension tags.
+public const X86_EXT_UNSIGNED_BYTE: u8 = 0u8;
+public const X86_EXT_UNSIGNED_BYTE_TO_WORD: u8 = 1u8;
+public const X86_EXT_SIGNED_HALFWORD: u8 = 2u8;
+
+// Broadcast scalar source tags.
+public const X86_BCAST_GPR: u8 = 0u8;
+public const X86_BCAST_LITERAL: u8 = 1u8;
+public const X86_BCAST_FLOAT32: u8 = 2u8;
+
+// VectorCompareOp tags.
+public const X86_CMP_NONE: u8 = 0u8;
+public const X86_CMP_EQ_U8: u8 = 1u8;
+public const X86_CMP_EQ_I16: u8 = 2u8;
+public const X86_CMP_EQ_U32: u8 = 3u8;
+public const X86_CMP_GT_I8: u8 = 4u8;
+public const X86_CMP_GT_I16: u8 = 5u8;
+public const X86_CMP_GT_I32: u8 = 6u8;
+
+// Narrow conversion tags.
+public const X86_NARROW_WRAPPING: u8 = 0u8;
+public const X86_NARROW_SAT_U8: u8 = 1u8;
+public const X86_NARROW_SAT_I16: u8 = 2u8;
+
+// Abstract opcode IDs returned by x86 mapping helpers (0 = None).
+public const X86_OP_NONE: u16 = 0u16;
+public const X86_SSE_ADD_BYTES: u16 = 1u16;
+public const X86_SSE_SUB_BYTES: u16 = 2u16;
+public const X86_SSE_ADD_WORDS: u16 = 3u16;
+public const X86_SSE_SUB_WORDS: u16 = 4u16;
+public const X86_SSE_MUL_LOW_WORDS: u16 = 5u16;
+public const X86_SSE_ADD_DWORDS: u16 = 6u16;
+public const X86_SSE_SUB_DWORDS: u16 = 7u16;
+public const X86_SSE_MUL_LOW_DWORDS: u16 = 8u16;
+public const X86_SSE_AND: u16 = 9u16;
+public const X86_SSE_OR: u16 = 10u16;
+public const X86_SSE_XOR: u16 = 11u16;
+public const X86_SSE_ADD_F32: u16 = 12u16;
+public const X86_SSE_SUB_F32: u16 = 13u16;
+public const X86_SSE_MUL_F32: u16 = 14u16;
+public const X86_SSE_SAT_ADD_U8: u16 = 15u16;
+public const X86_SSE_SAT_SUB_U8: u16 = 16u16;
+public const X86_SSE_SAT_ADD_I16: u16 = 17u16;
+public const X86_SSE_SAT_SUB_I16: u16 = 18u16;
+public const X86_SSE_MIN_U8: u16 = 19u16;
+public const X86_SSE_MAX_U8: u16 = 20u16;
+public const X86_SSE_MIN_I16: u16 = 21u16;
+public const X86_SSE_MAX_I16: u16 = 22u16;
+public const X86_SSE_MIN_U16: u16 = 23u16;
+public const X86_SSE_MAX_U16: u16 = 24u16;
+public const X86_SSE_MIN_I32: u16 = 25u16;
+public const X86_SSE_MAX_I32: u16 = 26u16;
+public const X86_SSE_MIN_U32: u16 = 27u16;
+public const X86_SSE_MAX_U32: u16 = 28u16;
+
+public const X86_SSE_UNARY_ZEXT_B_TO_W: u16 = 101u16;
+public const X86_SSE_UNARY_ZEXT_B_TO_D: u16 = 102u16;
+public const X86_SSE_UNARY_SEXT_W_TO_D: u16 = 103u16;
+public const X86_SSE_UNARY_ABS_W: u16 = 104u16;
+public const X86_SSE_UNARY_ABS_D: u16 = 105u16;
+
+public const X86_AVX2_WIDEN_U8X16_TO_I16X16: u16 = 201u16;
+public const X86_AVX2_WIDEN_U8X8_TO_I32X8: u16 = 202u16;
+public const X86_AVX2_WIDEN_I16X8_TO_I32X8: u16 = 203u16;
+public const X86_AVX2_ADD_U8X32: u16 = 204u16;
+public const X86_AVX2_SUB_U8X32: u16 = 205u16;
+public const X86_AVX2_ADD_I16X16: u16 = 206u16;
+public const X86_AVX2_SUB_I16X16: u16 = 207u16;
+public const X86_AVX2_MUL_I16X16: u16 = 208u16;
+public const X86_AVX2_ADD_I32X8: u16 = 209u16;
+public const X86_AVX2_SUB_I32X8: u16 = 210u16;
+public const X86_AVX2_MUL_I32X8: u16 = 211u16;
+public const X86_AVX2_AND_U8X32: u16 = 212u16;
+public const X86_AVX2_OR_U8X32: u16 = 213u16;
+public const X86_AVX2_XOR_U8X32: u16 = 214u16;
+public const X86_AVX2_ADD_F32X8: u16 = 215u16;
+public const X86_AVX2_SUB_F32X8: u16 = 216u16;
+public const X86_AVX2_MUL_F32X8: u16 = 217u16;
+public const X86_AVX2_SAT_ADD_U8X32: u16 = 218u16;
+public const X86_AVX2_SAT_SUB_U8X32: u16 = 219u16;
+public const X86_AVX2_SAT_ADD_I16X16: u16 = 220u16;
+public const X86_AVX2_SAT_SUB_I16X16: u16 = 221u16;
+public const X86_AVX2_MIN_U8X32: u16 = 222u16;
+public const X86_AVX2_MAX_U8X32: u16 = 223u16;
+public const X86_AVX2_MIN_I8X32: u16 = 224u16;
+public const X86_AVX2_MAX_I8X32: u16 = 225u16;
+public const X86_AVX2_MIN_I16X16: u16 = 226u16;
+public const X86_AVX2_MAX_I16X16: u16 = 227u16;
+public const X86_AVX2_MIN_U16X16: u16 = 228u16;
+public const X86_AVX2_MAX_U16X16: u16 = 229u16;
+public const X86_AVX2_MIN_I32X8: u16 = 230u16;
+public const X86_AVX2_MAX_I32X8: u16 = 231u16;
+public const X86_AVX2_MIN_U32X8: u16 = 232u16;
+public const X86_AVX2_MAX_U32X8: u16 = 233u16;
+public const X86_AVX2_ABS_I16X16: u16 = 234u16;
+public const X86_AVX2_ABS_I32X8: u16 = 235u16;
+
+public const X86_ZMM_ADD_BYTE: u16 = 301u16;
+public const X86_ZMM_SUB_BYTE: u16 = 302u16;
+public const X86_ZMM_ADD_WORD: u16 = 303u16;
+public const X86_ZMM_SUB_WORD: u16 = 304u16;
+public const X86_ZMM_MUL_LOW_WORD: u16 = 305u16;
+public const X86_ZMM_ADD_DWORD: u16 = 306u16;
+public const X86_ZMM_SUB_DWORD: u16 = 307u16;
+public const X86_ZMM_MUL_LOW_DWORD: u16 = 308u16;
+public const X86_ZMM_AND: u16 = 309u16;
+public const X86_ZMM_OR: u16 = 310u16;
+public const X86_ZMM_XOR: u16 = 311u16;
+public const X86_ZMM_SAT_ADD_U8: u16 = 312u16;
+public const X86_ZMM_SAT_SUB_U8: u16 = 313u16;
+public const X86_ZMM_SAT_ADD_I16: u16 = 314u16;
+public const X86_ZMM_SAT_SUB_I16: u16 = 315u16;
+public const X86_ZMM_MIN_U8: u16 = 316u16;
+public const X86_ZMM_MAX_U8: u16 = 317u16;
+public const X86_ZMM_MIN_I8: u16 = 318u16;
+public const X86_ZMM_MAX_I8: u16 = 319u16;
+public const X86_ZMM_MIN_I16: u16 = 320u16;
+public const X86_ZMM_MAX_I16: u16 = 321u16;
+public const X86_ZMM_MIN_U16: u16 = 322u16;
+public const X86_ZMM_MAX_U16: u16 = 323u16;
+public const X86_ZMM_MIN_I32: u16 = 324u16;
+public const X86_ZMM_MAX_I32: u16 = 325u16;
+public const X86_ZMM_ABS_WORD: u16 = 326u16;
+public const X86_ZMM_ABS_DWORD: u16 = 327u16;
+
+// Constraint-key presence flags for `X86ConstraintKeys`.
+public const XK_LOAD_64_ZEXT_IDX: u32 = 1u32;
+public const XK_FROM_GPR64_ZEXT: u32 = 2u32;
+public const XK_TIED_SSE128: u32 = 4u32;
+public const XK_COPY_128: u32 = 8u32;
+public const XK_MAT_ZERO_128: u32 = 16u32;
+public const XK_REDUCE_INT: u32 = 32u32;
+public const XK_BIT_SELECT_128: u32 = 64u32;
+public const XK_LOAD_256_IDX: u32 = 128u32;
+public const XK_STORE_256_IDX: u32 = 256u32;
+public const XK_LOAD_256: u32 = 512u32;
+public const XK_COPY_256: u32 = 1024u32;
+public const XK_ADD_F32X8: u32 = 2048u32;
+public const XK_SUB_F32X8: u32 = 4096u32;
+public const XK_MUL_F32X8: u32 = 8192u32;
+public const XK_SPLAT_F32X8: u32 = 16384u32;
+public const XK_MAT_ZERO_256: u32 = 32768u32;
+public const XK_EXTRACT_128_OF_256: u32 = 65536u32;
+public const XK_ADD_U32X4: u32 = 131072u32;
+public const XK_LOAD_512: u32 = 262144u32;
+public const XK_STORE_512: u32 = 524288u32;
+public const XK_ADD_F32X16: u32 = 1048576u32;
+public const XK_COPY_512: u32 = 2097152u32;
+
+public data X86ConstraintKeys [copy] {
+    present_mask: u32;
+    tied_sse128: u32;
+    copy_128: u32;
+    load_256_idx: u32;
+    store_256_idx: u32;
+    copy_256: u32;
+    add_f32x8: u32;
+    sub_f32x8: u32;
+    mul_f32x8: u32;
+    splat_f32x8: u32;
+    load_512: u32;
+    store_512: u32;
+    add_f32x16: u32;
+    copy_512: u32;
+    load_256_class: u32;
+    load_512_class: u32;
+}
+
+public data X86DagNode [copy] {
+    kind: u8;
+    vector_op: u8;
+    diff_op: u8;
+    widen_kind: u8;
+    broadcast_kind: u8;
+    compare_op: u8;
+    lane_bytes: u8;
+    tap_elements: u32;
+}
+
+public data X86LoopPlanInput [copy] {
+    domain: |avmod|::ElementDomainSpec;
+    has_reduce: bool8;
+    reduce_has_multiplier: bool8;
+    widening: bool8;
+    has_narrow: bool8;
+    narrow_kind: u8;
+    narrow_has_shift: bool8;
+    has_const_limit: bool8;
+    const_limit: u64;
+    features: u32;
+    initial_width: u8;
+    initial_load_key: u32;
+    initial_store_key: u32;
+    initial_indexed: bool8;
+    xmm_class: u32;
+}
+
+public data X86PlanOutcome [copy] {
+    accepted: bool8;
+    width: u8;
+    load_key: u32;
+    store_key: u32;
+    indexed: bool8;
+    vector_class: u32;
+}
+
+public data X86OpMapping [copy] {
+    valid: bool8;
+    opcode: u16;
+    constraint_key: u32;
+}
+
+public data X86OrderedDiffOps [copy] {
+    valid: bool8;
+    max_op: X86OpMapping;
+    min_op: X86OpMapping;
+    sub_op: X86OpMapping;
+}
+
+public data X86DestructiveChoice [copy] {
+    left: u64;
+    right: u64;
+    needs_copy: bool8;
+}
+
+data DagScanState [copy] {
+    valid: bool8;
+    needs_sse4_1: bool8;
+    needs_ssse3: bool8;
+    needs_avx_128: bool8;
+    needs_avx512dq: bool8;
+    has_f32_splat: bool8;
+    has_select: bool8;
+    avx2_select_legal: bool8;
+    all_zmm_legal: bool8;
+}
+
+machine xk_has(
+    mask: u32,
+    bit: u32
+) -> bool8 {
+    (mask & bit) != 0u32
+}
+
+machine x86_reject(
+) -> X86PlanOutcome {
+    X86PlanOutcome {
+        accepted: false,
+        width: |sl|::VEC_WIDTH_128,
+        load_key: 0u32,
+        store_key: 0u32,
+        indexed: false,
+        vector_class: 0u32
+    }
+}
+
+machine x86_no_op(
+) -> X86OpMapping {
+    X86OpMapping { valid: false, opcode: X86_OP_NONE, constraint_key: 0u32 }
+}
+
+public machine x86_compare_avx2_supported(
+    compare_op: u8
+) -> bool8 {
+    compare_op == X86_CMP_EQ_U8 || compare_op == X86_CMP_EQ_I16 || compare_op == X86_CMP_EQ_U32 || compare_op == X86_CMP_GT_I8 || compare_op == X86_CMP_GT_I16
+        || compare_op == X86_CMP_GT_I32
+}
+
+public machine x86_compare_requires_avx512dq(
+    compare_op: u8
+) -> bool8 {
+    compare_op == X86_CMP_EQ_U8 || compare_op == X86_CMP_EQ_I16 || compare_op == X86_CMP_EQ_U32 || compare_op == X86_CMP_GT_I8 || compare_op == X86_CMP_GT_I16
+        || compare_op == X86_CMP_GT_I32
+}
+
+public machine x86_is_u8_sad(
+    has_reduce: bool8,
+    vector_op: u8,
+    diff_op: u8
+) -> bool8 {
+    has_reduce && vector_op == X86_BINOP_DIFFERENCE && diff_op == |ava|::ABS_OP_U8X16
+}
+
+public machine x86_sse_operation(
+    vector_op: u8,
+    diff_op: u8
+) -> u16 {
+    transition {
+        vector_op == |avmod|::VEC_BINOP_ADD_U8X16 -> X86_SSE_ADD_BYTES,
+        vector_op == |avmod|::VEC_BINOP_SUB_U8X16 -> X86_SSE_SUB_BYTES,
+        vector_op == |avmod|::VEC_BINOP_ADD_I16X8 -> X86_SSE_ADD_WORDS,
+        vector_op == |avmod|::VEC_BINOP_SUB_I16X8 -> X86_SSE_SUB_WORDS,
+        vector_op == |avmod|::VEC_BINOP_MUL_I16X8 -> X86_SSE_MUL_LOW_WORDS,
+        vector_op == |avmod|::VEC_BINOP_ADD_U32X4 -> X86_SSE_ADD_DWORDS,
+        vector_op == |avmod|::VEC_BINOP_SUB_I32X4 -> X86_SSE_SUB_DWORDS,
+        vector_op == |avmod|::VEC_BINOP_MUL_I32X4 -> X86_SSE_MUL_LOW_DWORDS,
+        vector_op == |avmod|::VEC_BINOP_BITAND_U8X16 || vector_op == |avmod|::VEC_BINOP_BITAND_U32X4 -> X86_SSE_AND,
+        vector_op == |avmod|::VEC_BINOP_BITOR_U8X16 || vector_op == |avmod|::VEC_BINOP_BITOR_U32X4 -> X86_SSE_OR,
+        vector_op == |avmod|::VEC_BINOP_BITXOR_U8X16 || vector_op == |avmod|::VEC_BINOP_BITXOR_U32X4 -> X86_SSE_XOR,
+        vector_op == |avmod|::VEC_BINOP_ADD_F32X4 -> X86_SSE_ADD_F32,
+        vector_op == |avmod|::VEC_BINOP_SUB_F32X4 -> X86_SSE_SUB_F32,
+        vector_op == |avmod|::VEC_BINOP_MUL_F32X4 -> X86_SSE_MUL_F32,
+        vector_op == X86_BINOP_DIFFERENCE && diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS -> X86_SSE_SUB_WORDS,
+        vector_op == X86_BINOP_DIFFERENCE && diff_op == |ava|::ABS_OP_WRAPPED_WORDS -> X86_SSE_SUB_DWORDS,
+        vector_op == X86_BINOP_SAT_ADD_U8 -> X86_SSE_SAT_ADD_U8,
+        vector_op == X86_BINOP_SAT_SUB_U8 -> X86_SSE_SAT_SUB_U8,
+        vector_op == X86_BINOP_SAT_ADD_I16 -> X86_SSE_SAT_ADD_I16,
+        vector_op == X86_BINOP_SAT_SUB_I16 -> X86_SSE_SAT_SUB_I16,
+        vector_op == X86_BINOP_MIN_U8X16 -> X86_SSE_MIN_U8,
+        vector_op == X86_BINOP_MAX_U8X16 -> X86_SSE_MAX_U8,
+        vector_op == X86_BINOP_MIN_I16X8 -> X86_SSE_MIN_I16,
+        vector_op == X86_BINOP_MAX_I16X8 -> X86_SSE_MAX_I16,
+        vector_op == X86_BINOP_MIN_U16X8 -> X86_SSE_MIN_U16,
+        vector_op == X86_BINOP_MAX_U16X8 -> X86_SSE_MAX_U16,
+        vector_op == X86_BINOP_MIN_I32X4 -> X86_SSE_MIN_I32,
+        vector_op == X86_BINOP_MAX_I32X4 -> X86_SSE_MAX_I32,
+        vector_op == X86_BINOP_MIN_U32X4 -> X86_SSE_MIN_U32,
+        vector_op == X86_BINOP_MAX_U32X4 -> X86_SSE_MAX_U32,
+        _ -> X86_OP_NONE
+    }
+}
+
+public machine x86_zmm_operation(
+    vector_op: u8,
+    diff_op: u8
+) -> u16 {
+    transition {
+        vector_op == X86_BINOP_SAT_ADD_U8 -> X86_ZMM_SAT_ADD_U8,
+        vector_op == X86_BINOP_SAT_SUB_U8 -> X86_ZMM_SAT_SUB_U8,
+        vector_op == X86_BINOP_SAT_ADD_I16 -> X86_ZMM_SAT_ADD_I16,
+        vector_op == X86_BINOP_SAT_SUB_I16 -> X86_ZMM_SAT_SUB_I16,
+        vector_op == X86_BINOP_DIFFERENCE && diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS -> X86_ZMM_SUB_WORD,
+        vector_op == X86_BINOP_DIFFERENCE && diff_op == |ava|::ABS_OP_WRAPPED_WORDS -> X86_ZMM_SUB_DWORD,
+        vector_op == |avmod|::VEC_BINOP_ADD_U8X16 -> X86_ZMM_ADD_BYTE,
+        vector_op == |avmod|::VEC_BINOP_SUB_U8X16 -> X86_ZMM_SUB_BYTE,
+        vector_op == |avmod|::VEC_BINOP_ADD_I16X8 -> X86_ZMM_ADD_WORD,
+        vector_op == |avmod|::VEC_BINOP_SUB_I16X8 -> X86_ZMM_SUB_WORD,
+        vector_op == |avmod|::VEC_BINOP_MUL_I16X8 -> X86_ZMM_MUL_LOW_WORD,
+        vector_op == |avmod|::VEC_BINOP_ADD_U32X4 -> X86_ZMM_ADD_DWORD,
+        vector_op == |avmod|::VEC_BINOP_SUB_I32X4 -> X86_ZMM_SUB_DWORD,
+        vector_op == |avmod|::VEC_BINOP_MUL_I32X4 -> X86_ZMM_MUL_LOW_DWORD,
+        vector_op == |avmod|::VEC_BINOP_BITAND_U8X16 || vector_op == |avmod|::VEC_BINOP_BITAND_U32X4 -> X86_ZMM_AND,
+        vector_op == |avmod|::VEC_BINOP_BITOR_U8X16 || vector_op == |avmod|::VEC_BINOP_BITOR_U32X4 -> X86_ZMM_OR,
+        vector_op == |avmod|::VEC_BINOP_BITXOR_U8X16 || vector_op == |avmod|::VEC_BINOP_BITXOR_U32X4 -> X86_ZMM_XOR,
+        vector_op == X86_BINOP_MIN_U8X16 -> X86_ZMM_MIN_U8,
+        vector_op == X86_BINOP_MAX_U8X16 -> X86_ZMM_MAX_U8,
+        vector_op == X86_BINOP_MIN_I8X16 -> X86_ZMM_MIN_I8,
+        vector_op == X86_BINOP_MAX_I8X16 -> X86_ZMM_MAX_I8,
+        vector_op == X86_BINOP_MIN_I16X8 -> X86_ZMM_MIN_I16,
+        vector_op == X86_BINOP_MAX_I16X8 -> X86_ZMM_MAX_I16,
+        vector_op == X86_BINOP_MIN_U16X8 -> X86_ZMM_MIN_U16,
+        vector_op == X86_BINOP_MAX_U16X8 -> X86_ZMM_MAX_U16,
+        vector_op == X86_BINOP_MIN_I32X4 -> X86_ZMM_MIN_I32,
+        vector_op == X86_BINOP_MAX_I32X4 -> X86_ZMM_MAX_I32,
+        _ -> X86_OP_NONE
+    }
+}
+
+public machine x86_avx2_operation(
+    vector_op: u8,
+    diff_op: u8
+) -> u16 {
+    transition {
+        vector_op == |avmod|::VEC_BINOP_ADD_U8X16 -> X86_AVX2_ADD_U8X32,
+        vector_op == |avmod|::VEC_BINOP_SUB_U8X16 -> X86_AVX2_SUB_U8X32,
+        vector_op == |avmod|::VEC_BINOP_ADD_I16X8 -> X86_AVX2_ADD_I16X16,
+        vector_op == |avmod|::VEC_BINOP_SUB_I16X8 -> X86_AVX2_SUB_I16X16,
+        vector_op == |avmod|::VEC_BINOP_MUL_I16X8 -> X86_AVX2_MUL_I16X16,
+        vector_op == |avmod|::VEC_BINOP_ADD_U32X4 -> X86_AVX2_ADD_I32X8,
+        vector_op == |avmod|::VEC_BINOP_SUB_I32X4 -> X86_AVX2_SUB_I32X8,
+        vector_op == |avmod|::VEC_BINOP_MUL_I32X4 -> X86_AVX2_MUL_I32X8,
+        vector_op == |avmod|::VEC_BINOP_BITAND_U8X16 || vector_op == |avmod|::VEC_BINOP_BITAND_U32X4 -> X86_AVX2_AND_U8X32,
+        vector_op == |avmod|::VEC_BINOP_BITOR_U8X16 || vector_op == |avmod|::VEC_BINOP_BITOR_U32X4 -> X86_AVX2_OR_U8X32,
+        vector_op == |avmod|::VEC_BINOP_BITXOR_U8X16 || vector_op == |avmod|::VEC_BINOP_BITXOR_U32X4 -> X86_AVX2_XOR_U8X32,
+        vector_op == |avmod|::VEC_BINOP_ADD_F32X4 -> X86_AVX2_ADD_F32X8,
+        vector_op == |avmod|::VEC_BINOP_SUB_F32X4 -> X86_AVX2_SUB_F32X8,
+        vector_op == |avmod|::VEC_BINOP_MUL_F32X4 -> X86_AVX2_MUL_F32X8,
+        vector_op == X86_BINOP_DIFFERENCE && diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS -> X86_AVX2_SUB_I16X16,
+        vector_op == X86_BINOP_DIFFERENCE && diff_op == |ava|::ABS_OP_WRAPPED_WORDS -> X86_AVX2_SUB_I32X8,
+        vector_op == X86_BINOP_SAT_ADD_U8 -> X86_AVX2_SAT_ADD_U8X32,
+        vector_op == X86_BINOP_SAT_SUB_U8 -> X86_AVX2_SAT_SUB_U8X32,
+        vector_op == X86_BINOP_SAT_ADD_I16 -> X86_AVX2_SAT_ADD_I16X16,
+        vector_op == X86_BINOP_SAT_SUB_I16 -> X86_AVX2_SAT_SUB_I16X16,
+        vector_op == X86_BINOP_MIN_U8X16 -> X86_AVX2_MIN_U8X32,
+        vector_op == X86_BINOP_MAX_U8X16 -> X86_AVX2_MAX_U8X32,
+        vector_op == X86_BINOP_MIN_I8X16 -> X86_AVX2_MIN_I8X32,
+        vector_op == X86_BINOP_MAX_I8X16 -> X86_AVX2_MAX_I8X32,
+        vector_op == X86_BINOP_MIN_I16X8 -> X86_AVX2_MIN_I16X16,
+        vector_op == X86_BINOP_MAX_I16X8 -> X86_AVX2_MAX_I16X16,
+        vector_op == X86_BINOP_MIN_U16X8 -> X86_AVX2_MIN_U16X16,
+        vector_op == X86_BINOP_MAX_U16X8 -> X86_AVX2_MAX_U16X16,
+        vector_op == X86_BINOP_MIN_I32X4 -> X86_AVX2_MIN_I32X8,
+        vector_op == X86_BINOP_MAX_I32X4 -> X86_AVX2_MAX_I32X8,
+        vector_op == X86_BINOP_MIN_U32X4 -> X86_AVX2_MIN_U32X8,
+        vector_op == X86_BINOP_MAX_U32X4 -> X86_AVX2_MAX_U32X8,
+        _ -> X86_OP_NONE
+    }
+}
+
+public machine x86_widen_instruction(
+    extension: u8,
+    wide: bool8,
+    keys: @X86ConstraintKeys
+) -> X86OpMapping {
+    match wide {
+        true ->
+            match xk_has(keys.present_mask, XK_SPLAT_F32X8) {
+                false -> x86_no_op(),
+                true ->
+                    match extension == X86_EXT_UNSIGNED_BYTE {
+                        true -> X86OpMapping {
+                                valid: true,
+                                opcode: X86_AVX2_WIDEN_U8X16_TO_I16X16,
+                                constraint_key: keys.splat_f32x8
+                            },
+                        false ->
+                            match extension == X86_EXT_UNSIGNED_BYTE_TO_WORD {
+                                true -> X86OpMapping {
+                                        valid: true,
+                                        opcode: X86_AVX2_WIDEN_U8X8_TO_I32X8,
+                                        constraint_key: keys.splat_f32x8
+                                    },
+                                false ->
+                                    match extension == X86_EXT_SIGNED_HALFWORD {
+                                        true -> X86OpMapping {
+                                                valid: true,
+                                                opcode: X86_AVX2_WIDEN_I16X8_TO_I32X8,
+                                                constraint_key: keys.splat_f32x8
+                                            },
+                                        false -> x86_no_op()
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match xk_has(keys.present_mask, XK_COPY_128) {
+                false -> x86_no_op(),
+                true ->
+                    match extension == X86_EXT_UNSIGNED_BYTE {
+                        true -> X86OpMapping {
+                                valid: true,
+                                opcode: X86_SSE_UNARY_ZEXT_B_TO_W,
+                                constraint_key: keys.copy_128
+                            },
+                        false ->
+                            match extension == X86_EXT_UNSIGNED_BYTE_TO_WORD {
+                                true -> X86OpMapping {
+                                        valid: true,
+                                        opcode: X86_SSE_UNARY_ZEXT_B_TO_D,
+                                        constraint_key: keys.copy_128
+                                    },
+                                false ->
+                                    match extension == X86_EXT_SIGNED_HALFWORD {
+                                        true -> X86OpMapping {
+                                                valid: true,
+                                                opcode: X86_SSE_UNARY_SEXT_W_TO_D,
+                                                constraint_key: keys.copy_128
+                                            },
+                                        false -> x86_no_op()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine make_diff_triple(
+    max_code: u16,
+    min_code: u16,
+    sub_code: u16,
+    key: u32
+) -> X86OrderedDiffOps {
+    X86OrderedDiffOps {
+        valid: true,
+        max_op: X86OpMapping { valid: true, opcode: max_code, constraint_key: key },
+        min_op: X86OpMapping { valid: true, opcode: min_code, constraint_key: key },
+        sub_op: X86OpMapping { valid: true, opcode: sub_code, constraint_key: key }
+    }
+}
+
+machine invalid_diff_triple(
+) -> X86OrderedDiffOps {
+    X86OrderedDiffOps {
+        valid: false,
+        max_op: x86_no_op(),
+        min_op: x86_no_op(),
+        sub_op: x86_no_op()
+    }
+}
+
+machine ordered_diff_512(
+    diff_op: u8,
+    keys: @X86ConstraintKeys
+) -> X86OrderedDiffOps {
+    transition {
+        diff_op == |ava|::ABS_OP_U8X16 -> make_diff_triple(X86_ZMM_MAX_U8, X86_ZMM_MIN_U8, X86_ZMM_SUB_BYTE, keys.add_f32x16),
+        diff_op == |ava|::ABS_OP_SIGNED_HALFWORDS -> make_diff_triple(X86_ZMM_MAX_I16, X86_ZMM_MIN_I16, X86_ZMM_SUB_WORD, keys.add_f32x16),
+        diff_op == |ava|::ABS_OP_I32X4 -> make_diff_triple(X86_ZMM_MAX_I32, X86_ZMM_MIN_I32, X86_ZMM_SUB_DWORD, keys.add_f32x16),
+        _ -> invalid_diff_triple()
+    }
+}
+
+machine ordered_diff_256(
+    diff_op: u8,
+    keys: @X86ConstraintKeys
+) -> X86OrderedDiffOps {
+    transition {
+        diff_op == |ava|::ABS_OP_U8X16 -> make_diff_triple(X86_AVX2_MAX_U8X32, X86_AVX2_MIN_U8X32, X86_AVX2_SUB_U8X32, keys.add_f32x8),
+        diff_op == |ava|::ABS_OP_U16X8 -> make_diff_triple(X86_AVX2_MAX_U16X16, X86_AVX2_MIN_U16X16, X86_AVX2_SUB_I16X16, keys.add_f32x8),
+        diff_op == |ava|::ABS_OP_SIGNED_HALFWORDS -> make_diff_triple(X86_AVX2_MAX_I16X16, X86_AVX2_MIN_I16X16, X86_AVX2_SUB_I16X16, keys.add_f32x8),
+        diff_op == |ava|::ABS_OP_I32X4 -> make_diff_triple(X86_AVX2_MAX_I32X8, X86_AVX2_MIN_I32X8, X86_AVX2_SUB_I32X8, keys.add_f32x8),
+        diff_op == |ava|::ABS_OP_U32X4 -> make_diff_triple(X86_AVX2_MAX_U32X8, X86_AVX2_MIN_U32X8, X86_AVX2_SUB_I32X8, keys.add_f32x8),
+        _ -> invalid_diff_triple()
+    }
+}
+
+machine ordered_diff_128(
+    diff_op: u8,
+    keys: @X86ConstraintKeys
+) -> X86OrderedDiffOps {
+    transition {
+        diff_op == |ava|::ABS_OP_U8X16 -> make_diff_triple(X86_SSE_MAX_U8, X86_SSE_MIN_U8, X86_SSE_SUB_BYTES, keys.tied_sse128),
+        diff_op == |ava|::ABS_OP_U16X8 -> make_diff_triple(X86_SSE_MAX_U16, X86_SSE_MIN_U16, X86_SSE_SUB_WORDS, keys.tied_sse128),
+        diff_op == |ava|::ABS_OP_SIGNED_HALFWORDS -> make_diff_triple(X86_SSE_MAX_I16, X86_SSE_MIN_I16, X86_SSE_SUB_WORDS, keys.tied_sse128),
+        diff_op == |ava|::ABS_OP_I32X4 -> make_diff_triple(X86_SSE_MAX_I32, X86_SSE_MIN_I32, X86_SSE_SUB_DWORDS, keys.tied_sse128),
+        diff_op == |ava|::ABS_OP_U32X4 -> make_diff_triple(X86_SSE_MAX_U32, X86_SSE_MIN_U32, X86_SSE_SUB_DWORDS, keys.tied_sse128),
+        _ -> invalid_diff_triple()
+    }
+}
+
+public machine x86_ordered_difference_ops(
+    diff_op: u8,
+    width: u8,
+    keys: @X86ConstraintKeys
+) -> X86OrderedDiffOps {
+    match width == |sl|::VEC_WIDTH_512 {
+        true ->
+            match xk_has(keys.present_mask, XK_ADD_F32X16) {
+                false -> invalid_diff_triple(),
+                true -> ordered_diff_512(diff_op, keys)
+            },
+        false ->
+            match width == |sl|::VEC_WIDTH_256 {
+                true ->
+                    match xk_has(keys.present_mask, XK_ADD_F32X8) {
+                        false -> invalid_diff_triple(),
+                        true -> ordered_diff_256(diff_op, keys)
+                    },
+                false ->
+                    match xk_has(keys.present_mask, XK_TIED_SSE128) {
+                        false -> invalid_diff_triple(),
+                        true -> ordered_diff_128(diff_op, keys)
+                    }
+            }
+    }
+}
+
+public machine x86_absolute_instruction(
+    diff_op: u8,
+    width: u8,
+    keys: @X86ConstraintKeys
+) -> X86OpMapping {
+    match width == |sl|::VEC_WIDTH_512 {
+        true ->
+            match xk_has(keys.present_mask, XK_COPY_512) {
+                false -> x86_no_op(),
+                true ->
+                    match diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS {
+                        true -> X86OpMapping {
+                                valid: true,
+                                opcode: X86_ZMM_ABS_WORD,
+                                constraint_key: keys.copy_512
+                            },
+                        false ->
+                            match diff_op == |ava|::ABS_OP_WRAPPED_WORDS {
+                                true -> X86OpMapping {
+                                        valid: true,
+                                        opcode: X86_ZMM_ABS_DWORD,
+                                        constraint_key: keys.copy_512
+                                    },
+                                false -> x86_no_op()
+                            }
+                    }
+            },
+        false ->
+            match width == |sl|::VEC_WIDTH_256 {
+                true ->
+                    match xk_has(keys.present_mask, XK_COPY_256) {
+                        false -> x86_no_op(),
+                        true ->
+                            match diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS {
+                                true -> X86OpMapping {
+                                        valid: true,
+                                        opcode: X86_AVX2_ABS_I16X16,
+                                        constraint_key: keys.copy_256
+                                    },
+                                false ->
+                                    match diff_op == |ava|::ABS_OP_WRAPPED_WORDS {
+                                        true -> X86OpMapping {
+                                                valid: true,
+                                                opcode: X86_AVX2_ABS_I32X8,
+                                                constraint_key: keys.copy_256
+                                            },
+                                        false -> x86_no_op()
+                                    }
+                            }
+                    },
+                false ->
+                    match xk_has(keys.present_mask, XK_COPY_128) {
+                        false -> x86_no_op(),
+                        true ->
+                            match diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS {
+                                true -> X86OpMapping {
+                                        valid: true,
+                                        opcode: X86_SSE_UNARY_ABS_W,
+                                        constraint_key: keys.copy_128
+                                    },
+                                false ->
+                                    match diff_op == |ava|::ABS_OP_WRAPPED_WORDS {
+                                        true -> X86OpMapping {
+                                                valid: true,
+                                                opcode: X86_SSE_UNARY_ABS_D,
+                                                constraint_key: keys.copy_128
+                                            },
+                                        false -> x86_no_op()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine x86_vector_memory_binary(
+    width: u8,
+    vector_op: u8,
+    diff_op: u8,
+    keys: @X86ConstraintKeys
+) -> X86OpMapping {
+    match width == |sl|::VEC_WIDTH_512 {
+        true -> {
+            let code: u16 = x86_zmm_operation(vector_op, diff_op);
+            match code != X86_OP_NONE && xk_has(keys.present_mask, XK_ADD_F32X16) {
+                true -> X86OpMapping { valid: true, opcode: code, constraint_key: keys.add_f32x16 },
+                false -> x86_no_op()
+            }
+        },
+        false ->
+            match width == |sl|::VEC_WIDTH_256 {
+                true -> {
+                    let code: u16 = x86_avx2_operation(vector_op, diff_op);
+                    let key_ok: bool8 = match vector_op == |avmod|::VEC_BINOP_SUB_F32X4 {
+                        true -> xk_has(keys.present_mask, XK_SUB_F32X8),
+                        false ->
+                            match vector_op == |avmod|::VEC_BINOP_MUL_F32X4 {
+                                true -> xk_has(keys.present_mask, XK_MUL_F32X8),
+                                false -> xk_has(keys.present_mask, XK_ADD_F32X8)
+                            }
+                    };
+                    let key: u32 = match vector_op == |avmod|::VEC_BINOP_SUB_F32X4 {
+                        true -> keys.sub_f32x8,
+                        false ->
+                            match vector_op == |avmod|::VEC_BINOP_MUL_F32X4 {
+                                true -> keys.mul_f32x8,
+                                false -> keys.add_f32x8
+                            }
+                    };
+                    match code != X86_OP_NONE && key_ok {
+                        true -> X86OpMapping { valid: true, opcode: code, constraint_key: key },
+                        false -> x86_no_op()
+                    }
+                },
+                false -> {
+                    let code: u16 = x86_sse_operation(vector_op, diff_op);
+                    match code != X86_OP_NONE && xk_has(keys.present_mask, XK_TIED_SSE128) {
+                        true -> X86OpMapping { valid: true, opcode: code, constraint_key: keys.tied_sse128 },
+                        false -> x86_no_op()
+                    }
+                }
+            }
+    }
+}
+
+machine scan_node_step(
+    node: X86DagNode,
+    domain: |avmod|::ElementDomainSpec,
+    keys: @X86ConstraintKeys,
+    st: DagScanState
+) -> DagScanState {
+    let elem_bytes: u8 = |avmod|::element_domain_elem_size(domain);
+    match node.kind == |avmod|::DAG_NODE_BROADCAST {
+        true ->
+            DagScanState {
+                valid: st.valid,
+                needs_sse4_1: st.needs_sse4_1,
+                needs_ssse3: st.needs_ssse3,
+                needs_avx_128: st.needs_avx_128,
+                needs_avx512dq: st.needs_avx512dq,
+                has_f32_splat: st.has_f32_splat || node.broadcast_kind == X86_BCAST_FLOAT32,
+                has_select: st.has_select,
+                avx2_select_legal: st.avx2_select_legal,
+                all_zmm_legal: st.all_zmm_legal && node.broadcast_kind != X86_BCAST_FLOAT32
+            },
+        false -> scan_non_broadcast(node, elem_bytes, keys, st)
+    }
+}
+
+machine scan_non_broadcast(
+    node: X86DagNode,
+    elem_bytes: u8,
+    keys: @X86ConstraintKeys,
+    st: DagScanState
+) -> DagScanState {
+    match node.kind == |avmod|::DAG_NODE_LOAD {
+        true -> {
+            let tap_bytes: u64 = (node.tap_elements as u64) *| (node.lane_bytes as u64);
+            let load_zmm: bool8 = node.lane_bytes == elem_bytes && tap_bytes <= 2147483647u64;
+            DagScanState {
+                valid: st.valid,
+                needs_sse4_1: st.needs_sse4_1,
+                needs_ssse3: st.needs_ssse3,
+                needs_avx_128: st.needs_avx_128,
+                needs_avx512dq: st.needs_avx512dq,
+                has_f32_splat: st.has_f32_splat,
+                has_select: st.has_select,
+                avx2_select_legal: st.avx2_select_legal,
+                all_zmm_legal: st.all_zmm_legal && load_zmm
+            }
+        },
+        false -> scan_compute_node(node, keys, st)
+    }
+}
+
+machine scan_compute_node(
+    node: X86DagNode,
+    keys: @X86ConstraintKeys,
+    st: DagScanState
+) -> DagScanState {
+    match node.kind == |avmod|::DAG_NODE_WIDENING {
+        true ->
+            DagScanState {
+                valid: st.valid && node.widen_kind == X86_WIDEN_EXTEND,
+                needs_sse4_1: true,
+                needs_ssse3: st.needs_ssse3,
+                needs_avx_128: st.needs_avx_128,
+                needs_avx512dq: st.needs_avx512dq,
+                has_f32_splat: st.has_f32_splat,
+                has_select: st.has_select,
+                avx2_select_legal: st.avx2_select_legal,
+                all_zmm_legal: false
+            },
+        false ->
+            match node.kind == X86_DAG_SELECT {
+                true ->
+                    DagScanState {
+                        valid: st.valid,
+                        needs_sse4_1: st.needs_sse4_1,
+                        needs_ssse3: st.needs_ssse3,
+                        needs_avx_128: true,
+                        needs_avx512dq: st.needs_avx512dq || x86_compare_requires_avx512dq(node.compare_op),
+                        has_f32_splat: st.has_f32_splat,
+                        has_select: true,
+                        avx2_select_legal: st.avx2_select_legal && x86_compare_avx2_supported(node.compare_op),
+                        all_zmm_legal: st.all_zmm_legal
+                    },
+                false -> scan_binary_or_sext(node, keys, st)
+            }
+    }
+}
+
+machine scan_binary_or_sext(
+    node: X86DagNode,
+    keys: @X86ConstraintKeys,
+    st: DagScanState
+) -> DagScanState {
+    match node.kind == |avmod|::DAG_NODE_SIGN_EXTEND {
+        true -> st,
+        false ->
+            match node.kind == |avmod|::DAG_NODE_BINARY {
+                false ->
+                    DagScanState {
+                        valid: false,
+                        needs_sse4_1: st.needs_sse4_1,
+                        needs_ssse3: st.needs_ssse3,
+                        needs_avx_128: st.needs_avx_128,
+                        needs_avx512dq: st.needs_avx512dq,
+                        has_f32_splat: st.has_f32_splat,
+                        has_select: st.has_select,
+                        avx2_select_legal: st.avx2_select_legal,
+                        all_zmm_legal: false
+                    },
+                true -> scan_binary_op(node.vector_op, node.diff_op, keys, st)
+            }
+    }
+}
+
+machine scan_binary_op(
+    vector_op: u8,
+    diff_op: u8,
+    keys: @X86ConstraintKeys,
+    st: DagScanState
+) -> DagScanState {
+    let op_needs_sse4_1: bool8 = vector_op == |avmod|::VEC_BINOP_MUL_I32X4 || vector_op == X86_BINOP_MIN_U16X8 || vector_op == X86_BINOP_MAX_U16X8
+        || vector_op == X86_BINOP_MIN_I32X4 || vector_op == X86_BINOP_MAX_I32X4 || vector_op == X86_BINOP_MIN_U32X4 || vector_op == X86_BINOP_MAX_U32X4
+        || vector_op == X86_BINOP_MIN_I8X16 || vector_op == X86_BINOP_MAX_I8X16;
+    let op_needs_avx128: bool8 = vector_op == X86_BINOP_MIN_I8X16 || vector_op == X86_BINOP_MAX_I8X16;
+    match vector_op == X86_BINOP_DIFFERENCE {
+        true -> {
+            let diff_valid: bool8 = diff_op == |ava|::ABS_OP_U8X16 || diff_op == |ava|::ABS_OP_U16X8 || diff_op == |ava|::ABS_OP_SIGNED_HALFWORDS
+                || diff_op == |ava|::ABS_OP_U32X4 || diff_op == |ava|::ABS_OP_I32X4 || diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS || diff_op == |ava|::ABS_OP_WRAPPED_WORDS;
+            let diff_sse4_1: bool8 = diff_op == |ava|::ABS_OP_U16X8 || diff_op == |ava|::ABS_OP_I32X4 || diff_op == |ava|::ABS_OP_U32X4;
+            let diff_ssse3: bool8 = diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS || diff_op == |ava|::ABS_OP_WRAPPED_WORDS;
+            let ord_zmm: X86OrderedDiffOps = x86_ordered_difference_ops(diff_op, |sl|::VEC_WIDTH_512, keys);
+            let abs_zmm: X86OpMapping = x86_absolute_instruction(diff_op, |sl|::VEC_WIDTH_512, keys);
+            DagScanState {
+                valid: st.valid && diff_valid,
+                needs_sse4_1: st.needs_sse4_1 || diff_sse4_1,
+                needs_ssse3: st.needs_ssse3 || diff_ssse3,
+                needs_avx_128: st.needs_avx_128,
+                needs_avx512dq: st.needs_avx512dq,
+                has_f32_splat: st.has_f32_splat,
+                has_select: st.has_select,
+                avx2_select_legal: st.avx2_select_legal,
+                all_zmm_legal: st.all_zmm_legal && (ord_zmm.valid || abs_zmm.valid)
+            }
+        },
+        false ->
+            DagScanState {
+                valid: st.valid,
+                needs_sse4_1: st.needs_sse4_1 || op_needs_sse4_1,
+                needs_ssse3: st.needs_ssse3,
+                needs_avx_128: st.needs_avx_128 || op_needs_avx128,
+                needs_avx512dq: st.needs_avx512dq,
+                has_f32_splat: st.has_f32_splat,
+                has_select: st.has_select,
+                avx2_select_legal: st.avx2_select_legal,
+                all_zmm_legal: st.all_zmm_legal && x86_zmm_operation(vector_op, diff_op) != X86_OP_NONE
+            }
+    }
+}
+
+machine scan_dag(
+    dag: @[X86DagNode],
+    dag_len: u64,
+    domain: |avmod|::ElementDomainSpec,
+    keys: @X86ConstraintKeys,
+    index: u64,
+    st: DagScanState
+) -> DagScanState
+    requires dag_len <= dag.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index < dag_len {
+        false -> st,
+        true ->
+            match st.valid {
+                false -> st,
+                true -> scan_dag(dag, dag_len, domain, keys, index + 1u64, scan_node_step(dag[index], domain, keys, st))
+            }
+    }
+}
+
+public machine x86_plan_loop(
+    input: @X86LoopPlanInput,
+    dag: @[X86DagNode],
+    dag_len: u64,
+    keys: @X86ConstraintKeys
+) -> X86PlanOutcome
+    requires dag_len <= dag.length {
+    let init: DagScanState = DagScanState {
+        valid: true,
+        needs_sse4_1: (input.has_reduce && input.reduce_has_multiplier) || input.widening,
+        needs_ssse3: false,
+        needs_avx_128: false,
+        needs_avx512dq: false,
+        has_f32_splat: false,
+        has_select: false,
+        avx2_select_legal: true,
+        all_zmm_legal: true
+    };
+    let st: DagScanState = scan_dag(dag, dag_len, input.domain, keys, 0u64, init);
+    let mask: u32 = keys.present_mask;
+    let base_ok: bool8 = st.valid && (!st.needs_sse4_1 || xk_has(input.features, |sl|::X86_FEAT_SSE4_1)) && (!st.needs_ssse3 || xk_has(
+        input.features,
+        |sl|::X86_FEAT_SSSE3
+    )) && (!input.widening || xk_has(mask, XK_LOAD_64_ZEXT_IDX)) && (!input.has_narrow || (input.narrow_kind == X86_NARROW_WRAPPING && (!input.narrow_has_shift
+        || (xk_has(mask, XK_FROM_GPR64_ZEXT) && xk_has(mask, XK_TIED_SSE128)))));
+    match !base_ok {
+        true -> x86_reject(),
+        false -> pick_width(input, keys, st)
+    }
+}
+
+machine pick_width(
+    input: @X86LoopPlanInput,
+    keys: @X86ConstraintKeys,
+    st: DagScanState
+) -> X86PlanOutcome {
+    let mask: u32 = keys.present_mask;
+    let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
+    let lanes_128: u64 = |avmod|::element_domain_vector_lanes(input.domain);
+    let lanes_256: u64 = lanes_128 *| 2u64;
+    let lanes_512: u64 = lanes_128 *| 4u64;
+    let zmm_ok: bool8 = xk_has(input.features, |sl|::X86_FEAT_AVX512F) && (elem_bytes == 4u8 || xk_has(input.features, |sl|::X86_FEAT_AVX512BW))
+        && (!st.needs_avx512dq || xk_has(input.features, |sl|::X86_FEAT_AVX512DQ)) && !input.has_reduce && !input.widening && !input.has_narrow
+        && input.domain.kind == |avmod|::DOMAIN_INT && (elem_bytes == 1u8 || elem_bytes == 2u8 || elem_bytes == 4u8) && !(input.has_const_limit
+        && input.const_limit < lanes_512) && st.all_zmm_legal && xk_has(mask, XK_LOAD_512) && xk_has(mask, XK_STORE_512) && xk_has(mask, XK_ADD_F32X16)
+        && xk_has(mask, XK_COPY_512);
+    match zmm_ok {
+        true ->
+            X86PlanOutcome {
+                accepted: true,
+                width: |sl|::VEC_WIDTH_512,
+                load_key: keys.load_512,
+                store_key: keys.store_512,
+                indexed: false,
+                vector_class: keys.load_512_class
+            },
+        false -> {
+            let avx2_ok: bool8 = xk_has(input.features, |sl|::X86_FEAT_AVX2) && (!st.has_select || st.avx2_select_legal) && !(input.has_const_limit
+                && input.const_limit < lanes_256) && xk_has(mask, XK_LOAD_256_IDX) && xk_has(mask, XK_STORE_256_IDX) && xk_has(mask, XK_ADD_F32X8)
+                && xk_has(mask, XK_SUB_F32X8) && xk_has(mask, XK_MUL_F32X8) && xk_has(mask, XK_COPY_256) && xk_has(mask, XK_LOAD_256) && (!st.has_f32_splat
+                || xk_has(mask, XK_SPLAT_F32X8)) && (!input.widening || xk_has(mask, XK_SPLAT_F32X8)) && (!input.has_reduce || (xk_has(mask, XK_MAT_ZERO_256)
+                && xk_has(mask, XK_EXTRACT_128_OF_256) && xk_has(mask, XK_ADD_U32X4) && xk_has(mask, XK_REDUCE_INT))) && (!input.has_narrow || xk_has(
+                mask,
+                XK_EXTRACT_128_OF_256
+            ));
+            match avx2_ok {
+                true ->
+                    X86PlanOutcome {
+                        accepted: true,
+                        width: |sl|::VEC_WIDTH_256,
+                        load_key: keys.load_256_idx,
+                        store_key: match input.has_narrow {
+                            true -> input.initial_store_key,
+                            false -> keys.store_256_idx
+                        },
+                        indexed: input.initial_indexed,
+                        vector_class: keys.load_256_class
+                    },
+                false -> pick_sse128(input, mask, st)
+            }
+        }
+    }
+}
+
+machine pick_sse128(
+    input: @X86LoopPlanInput,
+    mask: u32,
+    st: DagScanState
+) -> X86PlanOutcome {
+    let sse_ok: bool8 = (!st.needs_avx_128 || xk_has(input.features, |sl|::X86_FEAT_AVX)) && (!st.has_select || xk_has(mask, XK_BIT_SELECT_128))
+        && xk_has(mask, XK_TIED_SSE128) && xk_has(mask, XK_COPY_128) && (!input.has_reduce || (xk_has(mask, XK_MAT_ZERO_128) && xk_has(mask, XK_REDUCE_INT)));
+    match sse_ok {
+        true ->
+            X86PlanOutcome {
+                accepted: true,
+                width: input.initial_width,
+                load_key: input.initial_load_key,
+                store_key: input.initial_store_key,
+                indexed: input.initial_indexed,
+                vector_class: input.xmm_class
+            },
+        false -> x86_reject()
+    }
+}
+
+// Schedules destructive two-address SSE operands.
+// Never commute f32 operations so NaN payload propagation stays bit-exact.
+public machine x86_destructive_inputs(
+    dag: @[X86DagNode],
+    last_use: @[u64],
+    dag_len: u64,
+    position: u64,
+    vector_op: u8,
+    left: u64,
+    right: u64
+) -> X86DestructiveChoice
+    requires dag_len <= dag.length && dag_len <= last_use.length && left < dag_len && right < dag_len {
+    let left_live: bool8 = dag[left].kind == |avmod|::DAG_NODE_BROADCAST || last_use[left] > position;
+    let right_live: bool8 = dag[right].kind == |avmod|::DAG_NODE_BROADCAST || last_use[right] > position;
+    let non_commutative: bool8 = vector_op == |avmod|::VEC_BINOP_SUB_U8X16 || vector_op == X86_BINOP_SAT_SUB_U8 || vector_op == X86_BINOP_SAT_SUB_I16
+        || vector_op == |avmod|::VEC_BINOP_SUB_I16X8 || vector_op == |avmod|::VEC_BINOP_SUB_I32X4 || vector_op == |avmod|::VEC_BINOP_ADD_F32X4
+        || vector_op == |avmod|::VEC_BINOP_SUB_F32X4 || vector_op == |avmod|::VEC_BINOP_MUL_F32X4 || vector_op == X86_BINOP_DIFFERENCE;
+    match !left_live {
+        true -> X86DestructiveChoice { left: left, right: right, needs_copy: false },
+        false ->
+            match !non_commutative && !right_live {
+                true -> X86DestructiveChoice { left: right, right: left, needs_copy: false },
+                false -> X86DestructiveChoice { left: left, right: right, needs_copy: true }
+            }
+    }
+}
