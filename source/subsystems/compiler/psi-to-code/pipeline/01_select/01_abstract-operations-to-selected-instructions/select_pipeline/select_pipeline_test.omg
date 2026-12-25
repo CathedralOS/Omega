@@ -5676,3 +5676,132 @@ public machine test_element_view_return_twins(
     ) == |selected_ir|::SELECT_OK);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 1u64);
 }
+
+public machine test_rot32_high_vreg_scratch_ring_stays_distinct(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // `(v0 >> 16u32) | (v0 << 16u32)` with wrapping u32 shift policy:
+    // SHR emits ZEXT_U32(v0) -> v_s0; SHR_U_RI(v_s0, 16) -> v2.
+    // SHL emits SHL_RI(v0, 16) -> v_s1; ZEXT_U32(v_s1) -> v3.
+    // Distinct scratch vregs (v_s0 != v_s1) prevent clobbering SHR's input def before rotate32 matching.
+    bufs.abstract_program = |abstract_ir|::AbstractOperationProgram { .. };
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.refusal_code = |abstract_ir|::ADMIT_OK;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.entry = |publication|::AdmittedEntry::Declared {
+        entry: |publication|::DeclaredEntry { declaration_hash: 901, application: 77, .. }
+    };
+    bufs.abstract_program.function_count = 1u64;
+    bufs.abstract_program.block_count = 1u64;
+    bufs.abstract_program.operation_count = 3u64;
+    bufs.abstract_program.facts.count = 0u64;
+    bufs.abstract_program.scalar_types.count = 1u64;
+    bufs.ab_types[0u64] = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.ab_functions[0u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |abstract_cf|::AbstractFunctionRow {
+            machine_id: 1u64,
+            entry_block_id: 1u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 0u32,
+            blocks_len: 1u32
+        },
+        ..
+    };
+    bufs.ab_functions[0u64].signature.scalar_params = |abstract_ir|::scalar_type_span(0u32, 1u32);
+    bufs.ab_functions[0u64].signature.result_kind = 1u8;
+    bufs.ab_functions[0u64].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.ab_blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow {
+            block_id: 1u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            op_count: 3u32
+        },
+        operations_start: 0u32,
+        operations_len: 3u32,
+        scalar_param_count: 1u64,
+        structural_param_count: 0u64
+    };
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
+        psi_operation: 1u64,
+        shift: |integer|::IntegerShiftPolicy { kind: |integer|::SHIFT_POLICY_WRAPPING, .. },
+        shift_site: |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_U32, right: true },
+        result_value_id: 2041u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        has_immediate: true,
+        immediate_magnitude: 16u64,
+        ..
+    };
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
+        psi_operation: 2u64,
+        shift: |integer|::IntegerShiftPolicy { kind: |integer|::SHIFT_POLICY_WRAPPING, .. },
+        shift_site: |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_U32, right: false },
+        result_value_id: 2042u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        has_immediate: true,
+        immediate_magnitude: 16u64,
+        ..
+    };
+    bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_BIT_OR,
+        psi_operation: 3u64,
+        result_value_id: 2043u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2041u64,
+        right_value_id: 2042u64,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2043u32,
+        return_kind: 1u8,
+        ..
+    };
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        @bufs.ab_functions[..],
+        @bufs.ab_blocks[..],
+        @bufs.ab_terminators[..],
+        @bufs.ab_operations[..],
+        @bufs.ab_bindings[..],
+        @bufs.ab_arguments[..],
+        @bufs.ab_facts[..],
+        @bufs.ab_types[..],
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        0u64,
+        1u64
+    ) == |selected_ir|::SELECT_OK);
+    // Expected: [0]=ZEXT_U32(v0)->v_s0, [1]=SHR_U_RI(v_s0,16)->v1,
+    //           [2]=SHL_RI(v0,16)->v_s1, [3]=ZEXT_U32(v_s1)->v2, [4]=OR_RR(v1,v2)->v3.
+    require_ok(bufs.selected_program.instruction_count == 5u64);
+    require_ok(bufs.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_ZEXT_U32);
+    require_ok(bufs.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_SHR_U_RI);
+    require_ok(bufs.si_instructions[2u64].opcode == |selected_ir|::SEL_OP_SHL_RI);
+    require_ok(bufs.si_instructions[3u64].opcode == |selected_ir|::SEL_OP_ZEXT_U32);
+    let shr_scratch: u16 = bufs.si_instructions[0u64].destination_vreg;
+    let shl_scratch: u16 = bufs.si_instructions[2u64].destination_vreg;
+    require_ok(shr_scratch >= 2044u16 && shl_scratch >= 2044u16);
+    require_ok(shr_scratch != shl_scratch);
+    require_ok(bufs.si_instructions[1u64].source_left_vreg == shr_scratch);
+    require_ok(bufs.si_instructions[3u64].source_left_vreg == shl_scratch);
+}

@@ -34,14 +34,7 @@ machine zero_range(
         terminates by end - index {
         match end >= 8u64 && index <= end - 8u64 {
             true -> {
-                destination[index] = 0u8;
-                destination[index + 1u64] = 0u8;
-                destination[index + 2u64] = 0u8;
-                destination[index + 3u64] = 0u8;
-                destination[index + 4u64] = 0u8;
-                destination[index + 5u64] = 0u8;
-                destination[index + 6u64] = 0u8;
-                destination[index + 7u64] = 0u8;
+                |byte_obs|::store_u64_le(destination, index, 0u64);
                 loop (destination, index + 8u64, end)
             },
             false ->

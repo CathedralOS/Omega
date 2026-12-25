@@ -19,12 +19,14 @@ public data Extent [linear]
     length: u64;
     region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
+
 public data ZeroedExtent [linear]
     requires |region|::no_wrap(self.base, self.length) {
     base: address;
     length: u64;
     region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
+
 public data ZeroedExtentParts [linear] {
     taken: ZeroedExtent;
     rest: ZeroedExtent;
@@ -120,13 +122,6 @@ public machine merge_extents(
     }
 }
 
-// Untrusted library-defined contiguous `Run<T>` and page-padded `PageRun<T>`
-// over canonical `omega::core::memory::{Region, Resident, EachAt}`.
-//
-// Carries zero `Placement` parameters, zero `ResourceProfileSupply` queries,
-// zero compiler privileges, and zero runtime bytes for erased custody
-// (`size_of::<Run<T>>() == 16`).
-
 public data Run<T> [linear]
     requires self.stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * embed(size_of::<T>()), |region|::no_wrap(self.base, self.byte_length), embed(self.base) + embed(self.count) * embed(size_of::<T>()) <= address::Bound, embed(self.base) % embed(align_of::<T>()) == 0 {
     base: address;
@@ -135,13 +130,12 @@ public data Run<T> [linear]
     byte_length [erased]: u64;
     live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
 }
+
 public data RunParts<T> [linear] {
     left: Run<T>;
     right: Run<T>;
 }
-// Page-rounded contiguous run pairing exact occupied `Run<T>` custody with its
-// explicit trailing vacant byte slack so reclamation recomposes the exact
-// original OS page mapping without losing tail bytes.
+
 public data PageRun<T> [linear]
     requires embed(self.run.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.run.count != 0u64
         || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64
@@ -428,8 +422,6 @@ public machine split<T>(
     }
 }
 
-// Adopt `count` zero-valid elements from a page-rounded `ZeroedExtent` in zero
-// runtime instructions, conserving the trailing unused bytes explicitly.
 public machine adopt_zeroed_page<T>(
     storage: ZeroedExtent,
     count: u64
@@ -454,8 +446,6 @@ public machine adopt_zeroed_page<T>(
     }
 }
 
-// Retire a `PageRun<T>` of plain non-linear `T` in zero runtime instructions
-// and recompose the exact original page-rounded `Extent` (including tail slack).
 public machine retire_plain_page<T>(
     page_run: PageRun<T>
 ) -> Extent
@@ -481,10 +471,6 @@ public machine as_page_mut_slice<'backing, T>(
     reaches none {
     as_mut_slice::<T>(@mutable page_run.run)
 }
-
-// O(1)-proof homogeneous typed page slabs built over `allocation::run::Run<T>`.
-// Packs 2, 3, 4, 8, or 16 same-type scratch buffers into one anonymous OS page
-// mapping while keeping proof search strictly O(1) at every binary split level.
 
 public data Split2<T> [linear]
     requires self.left.base == self.base, self.left.count > 0u64, self.right.count > 0u64, embed(self.right.base) == embed(self.left.base) + embed(self.left.count) * embed(size_of::<T>()), embed(self.left.count) + embed(self.right.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615 {
@@ -596,11 +582,6 @@ public machine retire_split8<T>(
     let e_hi: Extent = retire_split4::<T>(move hi);
     merge_extents(move e_lo, move e_hi)
 }
-
-// ============================================================================
-// O(1)-proof heterogeneous 16-byte-aligned binary page slabs (`PageHetero2/4/8`)
-// and homogeneous chunk sub-splits (`ChunkSplit2/3/4/8/16`).
-// ============================================================================
 
 public machine align_up_16(
     bytes: u64
@@ -902,13 +883,6 @@ public machine retire_chunk8<A, B, C, D, E, F, G, H>(
     merge_extents(move elo, move ehi)
 }
 
-public data PageHetero2<A, B> [linear]
-    requires self.tree.byte_length > 0u64, embed(self.tree.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length) {
-    ticket: |vm|::OsPageTicket;
-    tail_slack: Extent;
-    tree: Chunk2<A, B>;
-}
 public data PageHetero8<A, B, C, D, E, F, G, H> [linear]
     requires self.tree.byte_length > 0u64, embed(self.tree.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
         || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length) {
@@ -916,6 +890,7 @@ public data PageHetero8<A, B, C, D, E, F, G, H> [linear]
     tail_slack: Extent;
     tree: Chunk8<A, B, C, D, E, F, G, H>;
 }
+
 public data PageHetero8Outcome<A, B, C, D, E, F, G, H> {
     case Ok(slab: PageHetero8<A, B, C, D, E, F, G, H>);
     case Failed;
@@ -1043,10 +1018,6 @@ public machine release_hetero8<A, B, C, D, E, F, G, H>(
     });
 }
 
-// ============================================================================
-// Homogeneous sub-splits inside a `SlabChunk<T>` (preserves `base`/`byte_length`).
-// ============================================================================
-
 public data ChunkSplit2<T> [linear]
     requires self.tree.base == self.base, self.tree.count > 0u64, embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) == embed(self.byte_length), embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
         || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0 {
@@ -1139,4 +1110,76 @@ public machine deallocate_extent(
         region: move raw_r,
         ticket: move ticket
     });
+}
+
+public data ZeroedSlab [linear]
+    requires self.storage.length > 0u64, embed(self.storage.base) % 16 == 0, embed(self.storage.length) % 16 == 0, embed(self.storage.length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.storage.base) + embed(self.storage.length) {
+    ticket: |vm|::OsPageTicket;
+    tail_slack: Extent;
+    storage: ZeroedExtent;
+}
+
+public data ZeroedSlabOutcome {
+    case Ok(slab: ZeroedSlab);
+    case Failed;
+}
+
+public machine alloc_zeroed_slab(
+    total_bytes: u64
+) -> ZeroedSlabOutcome
+    requires total_bytes > 0u64, embed(total_bytes) % 16 == 0, total_bytes <= 1073741824u64
+    reaches |vm|::OsPageMemory {
+    let rounded: u64 = |vm|::page_round_up_4k(total_bytes);
+    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedSlabOutcome::Failed,
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            transition mapping.length < total_bytes || (mapping.base as u64) % 16u64 != 0u64 {
+                true -> {
+                    |vm|::deallocate_zeroed(move mapping);
+                    ZeroedSlabOutcome::Failed
+                },
+                false -> {
+                    let { base, length, region as raw_r, ticket } = move mapping;
+                    let z: ZeroedExtent = ZeroedExtent { base: base, length: length, region: move raw_r };
+                    let parts: ZeroedExtentParts = split_zeroed_extent(move z, total_bytes);
+                    let { taken, rest } = move parts;
+                    let tail_slack: Extent = forget_zeroed(move rest);
+                    ZeroedSlabOutcome::Ok {
+                        slab: ZeroedSlab {
+                            ticket: move ticket,
+                            tail_slack: move tail_slack,
+                            storage: move taken
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine release_zeroed_slab(
+    slab: ZeroedSlab
+)
+    reaches |vm|::OsPageMemory {
+    let ZeroedSlab { ticket, tail_slack, storage } = move slab;
+    let prefix: Extent = forget_zeroed(move storage);
+    let whole: Extent = merge_extents(move prefix, move tail_slack);
+    deallocate_extent(move ticket, move whole);
+}
+
+public machine split_zeroed_pair(
+    whole: ZeroedExtent,
+    left_bytes: u64,
+    right_bytes: u64
+) -> ZeroedExtentParts
+    requires left_bytes > 0u64, right_bytes > 0u64, left_bytes < whole.length, embed(left_bytes) % 16 == 0, embed(right_bytes) % 16 == 0, embed(whole.base) % 16 == 0, embed(whole.length) == embed(left_bytes) + embed(right_bytes)
+    ensures result.taken.base == whole.base, result.taken.length == left_bytes, embed(result.taken.base) % 16 == 0, embed(result.taken.length) % 16 == 0, embed(result.rest.base) == embed(whole.base) + embed(left_bytes), result.rest.length == right_bytes, embed(result.rest.base) % 16 == 0, embed(result.rest.length) % 16 == 0
+    reaches none {
+    let base: address = whole.base;
+    let total: u64 = whole.length;
+    let parts: ZeroedExtentParts = split_zeroed_extent(move whole, left_bytes);
+    lemma_align16_add(base, left_bytes, parts.rest.base);
+    lemma_align16_sub(total, left_bytes, parts.rest.length);
+    move parts
 }
