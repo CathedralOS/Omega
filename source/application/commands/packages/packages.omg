@@ -60,6 +60,9 @@ public data PackageAuditScratch {
     retain: bool8;
     retained: u64;
     executable: bool8;
+    top_filter_active: bool8;
+    top_filter_len: u64;
+    top_filter_names: [u8; 512];
     records: [|member|::Entry; 4096];
 }
 
@@ -654,10 +657,53 @@ machine verify_open_file(
     }
 }
 
-machine account_local_file_valid(
+machine top_entry_allowed(
+    entry_name: @[u8],
+    filter_bytes: @[u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= filter_bytes.length
+    terminates by filter_bytes.length - cursor {
+    transition cursor == filter_bytes.length {
+        true -> false,
+        false -> {
+            let end: u64 = find_filter_nul(filter_bytes, cursor);
+            let seg_len: u64 = end - cursor;
+            let matched: bool8 = seg_len == entry_name.length && |views|::view_bytes_equal(
+                filter_bytes,
+                |views|::FieldSpan { offset: cursor, length: seg_len },
+                entry_name
+            );
+            transition matched {
+                true -> true,
+                false -> {
+                    let next: u64 = match end < filter_bytes.length {
+                        true -> end + 1u64,
+                        false -> end
+                    };
+                    top_entry_allowed(entry_name, filter_bytes, next)
+                }
+            }
+        }
+    }
+
+    machine find_filter_nul(
+        bytes_buf: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= bytes_buf.length
+        ensures result >= pos && result <= bytes_buf.length
+        terminates by bytes_buf.length - pos {
+        transition pos == bytes_buf.length || bytes_buf[pos] == 0u8 {
+            true -> pos,
+            false -> find_filter_nul(bytes_buf, pos + 1u64)
+        }
+    }
+}
+
+machine account_opened_file_valid(
     file_path: @[u8],
     relative_path: @[u8],
-    expected: @|fs|::Metadata,
     chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
@@ -666,46 +712,42 @@ machine account_local_file_valid(
     blocks?
     terminates?
     requires |bytes|::no_nul(file_path) {
-    transition expected.length >= 0i64 {
-        false -> false,
-        true -> {
-            let length: u64 = expected.length as u64;
-            transition length <= MAX_TREE_BYTES && scratch.byte_count <= MAX_TREE_BYTES - length && scratch.file_count < MAX_TREE_ENTRIES {
-                false -> false,
-                true -> {
-                    // Any failure discards the entire scratch report.
-                    scratch.file_count = scratch.file_count + 1u64;
-                    scratch.byte_count = scratch.byte_count + length;
-                    let executable: bool8 = match expected.permissions {
-                        |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
-                        _ -> false
-                    };
-                    scratch.executable = executable;
-                    match blocks? |fs|::Filesystem::open(file_path as + |fshost|::Path) {
-                        |fs|::OpenResult::Error { kind as _ } -> false,
-                        |fs|::OpenResult::Ok { file } -> {
-                            |identity|::begin_file(@mutable scratch.identity_state, relative_path, executable, length);
-                            let complete: bool8 = blocks? verify_open_file(file, expected) && blocks? stream_local_file(
-                                file,
-                                length,
-                                chunk_buf,
-                                payload,
-                                scratch
-                            ) && blocks? verify_open_file(file, expected);
-                            _ = blocks? |fs|::Filesystem::close(file);
-                            complete
+    match blocks? |fs|::Filesystem::open(file_path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> false,
+        |fs|::OpenResult::Ok { file } -> {
+            let complete: bool8 = match blocks? |fs|::Filesystem::metadata(file) {
+                |fs|::MetadataResult::Ok { meta } ->
+                    match |fs|::metadata_is_file(@meta) && meta.length >= 0i64 {
+                        false -> false,
+                        true -> {
+                            let length: u64 = meta.length as u64;
+                            transition length <= MAX_TREE_BYTES && scratch.byte_count <= MAX_TREE_BYTES - length && scratch.file_count < MAX_TREE_ENTRIES {
+                                false -> false,
+                                true -> {
+                                    scratch.file_count = scratch.file_count + 1u64;
+                                    scratch.byte_count = scratch.byte_count + length;
+                                    let executable: bool8 = match meta.permissions {
+                                        |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
+                                        _ -> false
+                                    };
+                                    scratch.executable = executable;
+                                    |identity|::begin_file(@mutable scratch.identity_state, relative_path, executable, length);
+                                    blocks? stream_local_file(file, length, chunk_buf, payload, scratch) && blocks? verify_open_file(file, @meta)
+                                }
+                            }
                         }
-                    }
-                }
-            }
+                    },
+                _ -> false
+            };
+            _ = blocks? |fs|::Filesystem::close(file);
+            complete
         }
     }
 }
 
-machine account_local_file(
+machine account_opened_file(
     file_path: @[u8],
     relative_path: @[u8],
-    expected: @|fs|::Metadata,
     chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
@@ -715,7 +757,29 @@ machine account_local_file(
     terminates? {
     transition |bytes|::no_nul(file_path) {
         false -> false,
-        true -> blocks? account_local_file_valid(file_path, relative_path, expected, chunk_buf, payload, scratch)
+        true -> blocks? account_opened_file_valid(file_path, relative_path, chunk_buf, payload, scratch)
+    }
+}
+
+machine record_dir_entry(
+    entry: |fs|::DirEntry,
+    child_path: @[u8],
+    logical_dir_len: u64,
+    entry_name_len: u64,
+    paths_buf: @mutable [u8],
+    scratch: @mutable PackageAuditScratch
+) -> bool8
+    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    let rel_len: u64 = logical_dir_len +| entry_name_len;
+    transition logical_dir_len <= 4096u64 && entry_name_len <= 4096u64 {
+        false -> false,
+        true ->
+            match entry.is_dir != entry.is_file && rel_len > 0u64 && rel_len <= child_path.length {
+                true -> remember_entry(@child_path[child_path.length - rel_len..child_path.length], entry.is_dir, paths_buf, scratch),
+                false -> blocks? inspect_entry(child_path, rel_len, paths_buf, scratch)
+            }
     }
 }
 
@@ -741,7 +805,16 @@ machine scan_source_dir_entries(
                 true -> {
                     let entry_name: @[u8] = @entry.name[0u64..entry.name_len];
                     let skip_dot: bool8 = |tokens|::bytes_equal(entry_name, ".") || |tokens|::bytes_equal(entry_name, "..");
-                    let excluded: bool8 = skip_dot || |pm_driver|::is_local_entry_excluded(logical_dir_len, entry_name);
+                    let filter_len: u64 = match scratch.top_filter_len <= scratch.top_filter_names.length {
+                        true -> scratch.top_filter_len,
+                        false -> 0u64
+                    };
+                    let filtered_out: bool8 = logical_dir_len == 0u64 && scratch.top_filter_active && !top_entry_allowed(
+                        entry_name,
+                        @scratch.top_filter_names[0u64..filter_len],
+                        0u64
+                    );
+                    let excluded: bool8 = skip_dot || filtered_out || |pm_driver|::is_local_entry_excluded(logical_dir_len, entry_name);
                     transition excluded {
                         true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, paths_buf, scratch),
                         false -> {
@@ -761,10 +834,14 @@ machine scan_source_dir_entries(
                                         },
                                         true -> {
                                             let child_path: @[u8] = @child_buf[0u64..child_len];
-                                            let step_ok: bool8 = match logical_dir_len <= 4096u64 && entry_name.length <= 4096u64 {
-                                                true -> blocks? inspect_entry(child_path, logical_dir_len + entry_name.length, paths_buf, scratch),
-                                                false -> false
-                                            };
+                                            let step_ok: bool8 = blocks? record_dir_entry(
+                                                entry,
+                                                child_path,
+                                                logical_dir_len,
+                                                entry_name.length,
+                                                paths_buf,
+                                                scratch
+                                            );
                                             match step_ok {
                                                 false -> false,
                                                 true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, paths_buf, scratch)
@@ -840,31 +917,16 @@ machine visit_path(
         false -> false,
         true -> {
             let relative: @[u8] = @path[path.length - relative_length..path.length];
-            match blocks? source_entry_metadata(path) {
-                |fs|::MetadataResult::Error { kind as _ } -> false,
-                |fs|::MetadataResult::Ok { meta } -> {
-                    match directory {
-                        true ->
-                            match |fs|::metadata_is_dir(@meta) {
-                                false -> false,
-                                true ->
-                                    match hashing {
-                                        false -> blocks? open_and_scan_source_dir(path, relative_length + 1u64, paths_buf, scratch),
-                                        true -> {
-                                            |identity|::add_directory(@mutable scratch.identity_state, relative);
-                                            true
-                                        }
-                                    }
-                            },
-                        false ->
-                            match |fs|::metadata_is_file(@meta) {
-                                false -> false,
-                                true -> {
-                                    blocks? account_local_file(path, relative, @meta, chunk_buf, payload, scratch)
-                                }
-                            }
-                    }
-                }
+            match directory {
+                true ->
+                    match hashing {
+                        false -> blocks? open_and_scan_source_dir(path, relative_length + 1u64, paths_buf, scratch),
+                        true -> {
+                            |identity|::add_directory(@mutable scratch.identity_state, relative);
+                            true
+                        }
+                    },
+                false -> blocks? account_opened_file(path, relative, chunk_buf, payload, scratch)
             }
         }
     }
@@ -973,6 +1035,8 @@ public machine capture_library(
     reaches |vmem|::OsPageMemory + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
+    scratch.top_filter_active = false;
+    scratch.top_filter_len = 0u64;
     match blocks? source_entry_metadata(root) {
         |fs|::MetadataResult::Ok { meta } ->
             match |fs|::metadata_is_dir(@meta) && blocks? capture(root, true, payload, scratch) {
@@ -985,6 +1049,44 @@ public machine capture_library(
             },
         _ -> FrozenLibrary::Failed
     }
+}
+
+public machine capture_library_filtered(
+    root: @[u8],
+    allowed_top_names: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable PackageAuditScratch
+) -> FrozenLibrary
+    reaches |vmem|::OsPageMemory + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    let use_filter: bool8 = allowed_top_names.length > 0u64 && allowed_top_names.length <= scratch.top_filter_names.length;
+    match use_filter {
+        true -> {
+            copy_bytes_at(@mutable scratch.top_filter_names[..], 0u64, allowed_top_names, 0u64);
+            scratch.top_filter_len = allowed_top_names.length;
+            scratch.top_filter_active = true;
+        },
+        false -> {
+            scratch.top_filter_active = false;
+            scratch.top_filter_len = 0u64;
+        }
+    };
+    let result: FrozenLibrary = match blocks? source_entry_metadata(root) {
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_dir(@meta) && blocks? capture(root, true, payload, scratch) {
+                false -> FrozenLibrary::Failed,
+                true -> FrozenLibrary::Captured {
+                        count: scratch.entry_count,
+                        used: scratch.retained,
+                        identity: |identity|::finish(@scratch.identity_state)
+                    }
+            },
+        _ -> FrozenLibrary::Failed
+    };
+    scratch.top_filter_active = false;
+    scratch.top_filter_len = 0u64;
+    result
 }
 
 machine capture_with_buffers(

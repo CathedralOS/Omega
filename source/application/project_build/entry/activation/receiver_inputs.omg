@@ -379,10 +379,13 @@ machine advance(
         count > session.calls.length || receiver == 0 -> Invocation::InvalidReceiver,
         _ -> {
             let semantic: @[u8] = @artifact[start..start + length];
-            let result: |engine|::RecordStart = |selections|::drive(
+            let result: |engine|::RecordStart = |selections|::drive_session(
                 companion,
                 @mutable session.host,
                 @mutable buffers.activation,
+                session.providers_sorted,
+                @mutable session.request_binding_ready,
+                @mutable session.request_binding,
                 artifact,
                 semantic,
                 @identities[..names],

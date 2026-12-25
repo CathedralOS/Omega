@@ -141,7 +141,7 @@ public machine prepare(
             transition {
                 owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS || outer >= typed.sym_types.length || outer >= typed.data_parameters.length ->
                     false,
-                product.symbol_kind[outer] != |symbols|::KIND_DATA || product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || product.symbol_is_public[outer] != definition.is_public ->
+                product.active_module == 0 || product.symbol_kind[outer] != |symbols|::KIND_DATA || product.symbol_parent[outer] != product.active_module || product.symbol_is_public[outer] != definition.is_public ->
                     false,
                 typed.data_parameters[outer].arguments != 0 || typed.data_parameters[outer].lifetimes != 0 || product.data_lifetime_count[outer] != 0 || product.type_parameters[outer].count != 0 ->
                     false,

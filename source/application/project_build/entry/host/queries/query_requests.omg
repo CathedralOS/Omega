@@ -71,7 +71,7 @@ public machine select(
 // The caller has already admitted this local Product import. Its source
 // bytes and canonical identity pool are independent of the Build module.
 // Neither a query name nor the layout of its result authorizes an import.
-machine prepare(
+machine prepare_in_scope(
     publication: @|source|::Companions,
     entry: u64,
     sites: @[|requests|::Site],
@@ -85,6 +85,7 @@ machine prepare(
     members: @[|ids|::Identifier],
     member: @|custody|::SourceFile,
     product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32,
     declarations: @[|answers|::Declaration],
     identities: @[u8],
     source_pool: @[u8],
@@ -112,13 +113,14 @@ machine prepare(
                 semantic.length != waiting.summary.sections.semantic_len || names.length != waiting.summary.identity_count || rows.length != waiting.summary.counts.structural_type_count ->
                     0,
                 _ -> {
-                    let answer: |answers|::Answer = |answers|::describe(
+                    let answer: |answers|::Answer = |answers|::describe_in_scope(
                         @query,
                         @publication.service_names,
                         build,
                         alias,
                         member,
                         product,
+                        module_scope,
                         declarations,
                         identities,
                         source_pool,
@@ -164,6 +166,49 @@ public machine resume(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     terminates? {
+    resume_in_scope(
+        artifact,
+        entry,
+        publication,
+        sites,
+        build,
+        generation,
+        items,
+        members,
+        member,
+        product,
+        |symbols|::ROOT_SYMBOL,
+        declarations,
+        identities,
+        source_pool,
+        payload,
+        names,
+        tables,
+        vm
+    )
+}
+
+public machine resume_in_scope(
+    artifact: @[u8],
+    entry: u64,
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    build: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32,
+    declarations: @[|answers|::Declaration],
+    identities: @[u8],
+    source_pool: @[u8],
+    payload: @mutable [u8],
+    names: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RecordStart
+    terminates? {
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let byte_length: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
@@ -172,7 +217,7 @@ public machine resume(
         start > artifact.length || byte_length > artifact.length - start -> refuse(vm),
         count > tables.structural_types.length -> refuse(vm),
         _ -> {
-            let used: u64 = prepare(
+            let used: u64 = prepare_in_scope(
                 publication,
                 entry,
                 sites,
@@ -186,6 +231,7 @@ public machine resume(
                 members,
                 member,
                 product,
+                module_scope,
                 declarations,
                 identities,
                 source_pool,

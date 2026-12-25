@@ -249,7 +249,7 @@ public machine commit(
             Outcome::Refused,
         _ -> {
             let call: |requests|::Pending = vm.waiting.call;
-            let index: u64 = find(@bindings.selections[..count], call.site, 0);
+            let index: u64 = find_sorted(@bindings.selections[..count], call.site, 0, count);
             transition {
                 index == count -> Outcome::Other,
                 index >= bindings.selections.length -> Outcome::Refused,
@@ -284,17 +284,34 @@ public machine commit(
         }
     }
 
-    machine find(
+    machine find_sorted(
         rows: @[Selection],
         requested: |requests|::Site,
-        at: u64
+        first: u64,
+        end: u64
     ) -> u64
-        requires at <= rows.length
-        terminates by rows.length - at {
-        transition {
-            at == rows.length -> at,
-            rows[at].site.machine_id == requested.machine_id && rows[at].site.operation_id == requested.operation_id -> at,
-            _ -> find(rows, requested, at + 1)
+        requires first <= end && end <= rows.length
+        terminates by end - first {
+        transition first == end {
+            true -> rows.length,
+            false -> {
+                let middle: u64 = first + (end - first) / 2;
+                transition {
+                    middle < first || middle >= end -> rows.length,
+                    end - (middle + 1) >= end - first || middle - first >= end - first -> rows.length,
+                    _ -> {
+                        let mid_row: Selection = rows[middle];
+                        let mid_site: |tickets|::Site = mid_row.site;
+                        transition {
+                            mid_site.machine_id < requested.machine_id || (mid_site.machine_id == requested.machine_id && mid_site.operation_id < requested.operation_id) ->
+                                find_sorted(rows, requested, middle + 1, end),
+                            mid_site.machine_id > requested.machine_id || mid_site.operation_id > requested.operation_id ->
+                                find_sorted(rows, requested, first, middle),
+                            _ -> middle
+                        }
+                    }
+                }
+            }
         }
     }
 }

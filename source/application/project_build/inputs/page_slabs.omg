@@ -665,7 +665,7 @@ machine allocate_scratch(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed::<|views|::Scratch>(1u64) {
+    transition |pages|::allocate_zeroed::<|views|::Scratch>(2u64) {
         |pages|::ZeroedAllocation::Failed -> ScratchAllocation::Failed,
         |pages|::ZeroedAllocation::Ready { storage } -> ScratchAllocation::Ready { storage: move storage }
     }

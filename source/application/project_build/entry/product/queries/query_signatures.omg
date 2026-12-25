@@ -346,7 +346,7 @@ public machine prepare_reason(
                     transition {
                         owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> 10u8,
                         |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[index], |symbols|::KIND_STATE) != requirement -> 11u8,
-                        product.symbol_kind[outer] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[outer] || product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || product.symbol_is_public[outer] != definition.is_public ->
+                        product.active_module == 0 || product.symbol_kind[outer] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[outer] || product.symbol_parent[outer] != product.active_module || product.symbol_is_public[outer] != definition.is_public ->
                             12u8,
                         product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || !|identities|::authored(definition.name, file, source, first.generation, @product.names, product.symbol_name[outer]) ->
                             13u8,
@@ -392,44 +392,29 @@ public machine prepare_reason(
                                     transition {
                                         sp_err != 0u8 -> 30u8 +| sp_err,
                                         !names.ok || names.length > text.length -> 23u8,
-                                        _ -> {
-                                            mutable writer: |encoding|::Writer = |encoding|::start();
-                                            mutable parent: |answers|::Declaration = |answers|::Declaration {
-                                                symbol: requirement,
-                                                name: members[leaf].source_span,
-                                                ..
-                                            };
-                                            mutable child: |answers|::Declaration = |answers|::Declaration {
-                                                symbol: selected,
-                                                position: at - start,
-                                                name: parameter.name.source_span,
-                                                ..
-                                            };
-                                            child.qualified_type = parameter_type(
+                                        _ ->
+                                            finish_prepared_signature(
                                                 file,
                                                 source,
-                                                parameter,
-                                                first.generation,
-                                                true,
-                                                tables,
+                                                source_pool,
                                                 product,
                                                 typed,
-                                                typed.sym_types[slot],
-                                                output,
-                                                @mutable writer
-                                            ).span;
-                                            transition {
-                                                child.qualified_type.len == 0 -> 24u8,
-                                                !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[index]), |executed|::path(@product.names, product.symbol_name[slot]), @text[..names.length], @mutable parent, @mutable child, output, @mutable writer) ->
-                                                    25u8,
-                                                _ -> {
-                                                    rows[0] = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
-                                                    rows[1] = parent;
-                                                    rows[2] = child;
-                                                    0u8
-                                                }
-                                            }
-                                        }
+                                                tables,
+                                                definition.name.source_span,
+                                                members[leaf],
+                                                parameter,
+                                                first.generation,
+                                                owner,
+                                                outer,
+                                                requirement,
+                                                index,
+                                                selected,
+                                                slot,
+                                                at - start,
+                                                @text[..names.length],
+                                                rows,
+                                                output
+                                            )
                                     }
                                 }
                             }
@@ -437,6 +422,55 @@ public machine prepare_reason(
                     }
                 }
             }
+        }
+    }
+}
+
+machine finish_prepared_signature(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    source_pool: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    owner_name_span: |syntax|::SyntaxSourceSpan,
+    member_ident: |ids|::Identifier,
+    parameter: |machines|::StateParameterNode,
+    generation: u32,
+    owner: u32,
+    outer: u64,
+    requirement: u32,
+    index: u64,
+    selected: u32,
+    slot: u64,
+    position: u64,
+    param_names: @[u8],
+    rows: @mutable [|answers|::Declaration],
+    output: @mutable [u8]
+) -> u8
+    requires 3 <= rows.length
+        && outer < |symbols|::MAX_SYMBOLS
+        && index < |symbols|::MAX_SYMBOLS
+        && slot < |symbols|::MAX_SYMBOLS
+        && slot < typed.sym_types.length {
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    mutable parent: |answers|::Declaration = |answers|::Declaration { symbol: requirement, name: member_ident.source_span, .. };
+    mutable child: |answers|::Declaration = |answers|::Declaration {
+        symbol: selected,
+        position: position,
+        name: parameter.name.source_span,
+        ..
+    };
+    child.qualified_type = parameter_type(file, source, parameter, generation, true, tables, product, typed, typed.sym_types[slot], output, @mutable writer).span;
+    transition {
+        child.qualified_type.len == 0 -> 24u8,
+        !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[index]), |executed|::path(@product.names, product.symbol_name[slot]), param_names, @mutable parent, @mutable child, output, @mutable writer) ->
+            25u8,
+        _ -> {
+            rows[0] = |answers|::Declaration { symbol: owner, name: owner_name_span, .. };
+            rows[1] = parent;
+            rows[2] = child;
+            0u8
         }
     }
 }

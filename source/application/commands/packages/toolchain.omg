@@ -353,6 +353,7 @@ machine verify_captured(
     root: @[u8],
     windows: bool8,
     expected: @[u8],
+    allowed_top_names: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
 ) -> |snapshot|::Snapshot
@@ -367,7 +368,10 @@ machine verify_captured(
                 false -> 0
             };
             let normalized: @[u8] = @root[prefix..root.length];
-            let result: |capture|::FrozenLibrary = blocks? |capture|::capture_library(normalized, payload, scratch);
+            let result: |capture|::FrozenLibrary = match expected.length == 0 && allowed_top_names.length > 0 {
+                true -> blocks? |capture|::capture_library_filtered(normalized, allowed_top_names, payload, scratch),
+                false -> blocks? |capture|::capture_library(normalized, payload, scratch)
+            };
             transition result {
                 |capture|::FrozenLibrary::Captured { count, used, identity } -> {
                     transition {
@@ -409,7 +413,7 @@ public machine capture_linux(
                 Location::Root { length } -> {
                     transition length >= path.length {
                         true -> |snapshot|::Snapshot::Unavailable,
-                        false -> blocks? verify_captured(@path[..length], false, expected, payload, scratch)
+                        false -> blocks? verify_captured(@path[..length], false, expected, "", payload, scratch)
                     }
                 },
                 _ -> |snapshot|::Snapshot::Unavailable
@@ -421,6 +425,7 @@ public machine capture_linux(
 machine capture_environment(
     windows: bool8,
     expected: @[u8],
+    allowed_top_names: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
 ) -> |snapshot|::Snapshot
@@ -454,7 +459,7 @@ machine capture_environment(
                 Location::Root { length } -> {
                     transition length >= path.length {
                         true -> |snapshot|::Snapshot::Unavailable,
-                        false -> blocks? verify_captured(@path[..length], windows, expected, payload, scratch)
+                        false -> blocks? verify_captured(@path[..length], windows, expected, allowed_top_names, payload, scratch)
                     }
                 },
                 _ -> |snapshot|::Snapshot::Unavailable
@@ -471,7 +476,7 @@ public machine capture_windows(
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? capture_environment(true, expected, payload, scratch)
+    blocks? capture_environment(true, expected, "", payload, scratch)
 }
 
 public machine capture_darwin(
@@ -482,7 +487,41 @@ public machine capture_darwin(
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? capture_environment(false, expected, payload, scratch)
+    blocks? capture_environment(false, expected, "", payload, scratch)
+}
+
+public machine capture_host_filtered(
+    profile: u8,
+    allowed_top_names: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch
+) -> |snapshot|::Snapshot
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    transition {
+        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> {
+            mutable path: [u8; 4096];
+            let configured: Location = blocks? explicit_root("/proc/self/environ", @mutable path[..]);
+            let selected: Location = match configured {
+                Location::Missing -> blocks? installed("/proc/self/exe", true, @mutable path[..]),
+                _ -> configured
+            };
+            transition selected {
+                Location::Root { length } ->
+                    match length < path.length {
+                        true -> blocks? verify_captured(@path[..length], false, "", allowed_top_names, payload, scratch),
+                        false -> |snapshot|::Snapshot::Unavailable
+                    },
+                _ -> |snapshot|::Snapshot::Unavailable
+            }
+        },
+        profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 ->
+            blocks? capture_environment(true, "", allowed_top_names, payload, scratch),
+        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 ->
+            blocks? capture_environment(false, "", allowed_top_names, payload, scratch),
+        _ -> |snapshot|::Snapshot::Unavailable
+    }
 }
 
 public machine capture_host(

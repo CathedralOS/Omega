@@ -12,7 +12,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use host/bindings/binding_sites.omg as bindings;
 use host/bindings/group_requests.omg as adapter;
 
-machine collect(
+machine collect_small(
     rows: @|groups|::Bindings,
     calls: @mutable [|requests|::Site],
     count: u64,
@@ -33,7 +33,64 @@ machine collect(
                 |facts|::path(@rows.names, row.request.subject.name).length == 0 -> false,
                 row.request.provider.name != 0 && |facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
                 !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.registration, count +| 1) -> false,
-                _ -> collect(rows, calls, count +| 2, index + 1)
+                _ -> collect_small(rows, calls, count +| 2, index + 1)
+            }
+        }
+    }
+}
+
+machine check_and_append_groups(
+    rows: @|groups|::Bindings,
+    calls: @mutable [|requests|::Site],
+    count: u64,
+    index: u64
+) -> bool8
+    requires rows.count <= rows.rows.length
+    requires index <= rows.count
+    requires count <= calls.length
+    terminates by rows.count - index {
+    transition {
+        index == rows.count -> true,
+        calls.length < 2 || count > calls.length - 2 -> false,
+        _ -> {
+            let row: |groups|::Binding = rows.rows[index];
+            let first: |requests|::Site = |bindings|::request_site(row.prepare);
+            let second: |requests|::Site = |bindings|::request_site(row.registration);
+            transition {
+                row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
+                    false,
+                row.request.source_span.span.start >= row.request.source_span.span.end -> false,
+                |facts|::path(@rows.names, row.request.subject.name).length == 0 -> false,
+                row.request.provider.name != 0 && |facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                !|bindings|::site_valid(first) || !|bindings|::site_valid(second) -> false,
+                _ -> {
+                    calls[count] = first;
+                    calls[count + 1] = second;
+                    check_and_append_groups(rows, calls, count + 2, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    rows: @|groups|::Bindings,
+    calls: @mutable [|requests|::Site],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= rows.count {
+    transition {
+        count > calls.length || rows.count > rows.rows.length -> false,
+        index == rows.count -> true,
+        _ -> {
+            let remaining: u64 = rows.count - index;
+            transition {
+                remaining >(calls.length - count) / 2 -> false,
+                (count +| remaining) +| remaining <= 16 -> collect_small(rows, calls, count, index),
+                !|bindings|::check_existing_sites_valid(@calls[..count], 0) -> false,
+                !check_and_append_groups(rows, calls, count, index) -> false,
+                _ -> |bindings|::sort_and_verify_sites(calls, (count +| remaining) +| remaining)
             }
         }
     }

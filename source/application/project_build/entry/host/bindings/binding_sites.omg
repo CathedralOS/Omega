@@ -41,7 +41,7 @@ machine site_less(
     left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
 }
 
-machine request_site(
+public machine request_site(
     row: |roots|::Site
 ) -> |requests|::Site {
     |requests|::Site {
@@ -51,7 +51,7 @@ machine request_site(
     }
 }
 
-machine site_valid(
+public machine site_valid(
     entry: |requests|::Site
 ) -> bool8 {
     entry.machine_id != 0 && entry.operation_id != 0 && entry.boundary_id != 0
@@ -134,7 +134,7 @@ machine heapsort_sites_extract_loop(
     }
 }
 
-machine check_existing_sites_valid(
+public machine check_existing_sites_valid(
     calls: @[|requests|::Site],
     index: u64
 ) -> bool8
@@ -144,6 +144,20 @@ machine check_existing_sites_valid(
         index == calls.length -> true,
         !site_valid(calls[index]) -> false,
         _ -> check_existing_sites_valid(calls, index + 1)
+    }
+}
+
+public machine sort_and_verify_sites(
+    calls: @mutable [|requests|::Site],
+    total: u64
+) -> bool8 {
+    transition total <= calls.length {
+        false -> false,
+        true -> {
+            heapify_sites_loop(calls, total, total / 2);
+            heapsort_sites_extract_loop(calls, total);
+            check_strictly_sorted_sites(@calls[..total], 0)
+        }
     }
 }
 

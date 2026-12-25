@@ -20,6 +20,18 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
 
+machine valid_active_module(
+    product: @|symbols|::ResolvedSyntaxSideTable
+) -> bool8 {
+    let active: u32 = product.active_module;
+    let slot: u64 = (active as u64) -| 1;
+    transition {
+        active == 0 || active > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        active == |symbols|::ROOT_SYMBOL -> !product.module_in_build_scope[0],
+        _ -> product.symbol_kind[slot] == |symbols|::KIND_MODULE && !product.module_in_build_scope[slot]
+    }
+}
+
 public machine prepare(
     file: @|custody|::SourceFile,
     source_pool: @[u8],
@@ -42,8 +54,8 @@ public machine prepare(
     let first: |syntax|::PageHandle = definition.machines.start;
     let index: u64 = (first.arena_index as u64) -| 1;
     transition {
-        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || !product.has_file_selection || product.module_in_build_scope[0] -> false,
-        file.resolution_stratum != |custody|::STRATUM_BASE || product.active_module != |symbols|::ROOT_SYMBOL -> false,
+        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || !product.has_file_selection || !valid_active_module(product) -> false,
+        file.resolution_stratum != |custody|::STRATUM_BASE -> false,
         owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
         selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
         product.symbol_parent[slot] != owner || product.machine_overloads[slot].group != 0 || product.has_applied_boundary_parent[outer] -> false,
@@ -559,9 +571,25 @@ public machine capture(
     work: @mutable Storage,
     contract_bytes: @mutable [u8]
 ) -> Evidence {
+    let start_offset: u64 = file.source.start;
     let size: u64 = file.source.len;
-    let declaration: |checked|::Requirement = match file.source.start == 0 && size <= source_pool.length {
-        true -> |checked|::requirement(file, @source_pool[..size], generation, product, typed, root, owner, selected, definition, signatures, members, true),
+    let declaration: |checked|::Requirement = match start_offset <= source_pool.length && size <= source_pool.length - start_offset && valid_active_module(product) {
+        true ->
+            |checked|::requirement_in_scope(
+                file,
+                @source_pool[start_offset..start_offset + size],
+                generation,
+                product,
+                typed,
+                root,
+                owner,
+                selected,
+                definition,
+                signatures,
+                members,
+                true,
+                product.active_module
+            ),
         false -> |checked|::Requirement::Invalid
     };
     transition {

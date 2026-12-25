@@ -127,8 +127,7 @@ public machine checked_pages(
             false,
         // Only the entry can own the queried member. Imported
         // pages contribute declarations, never a substitute owner.
-        !inputs.entry_binding.headers_only || !typed_pages[0].headers_only || inputs.entry_binding.member_owner == 0 || typed_pages[0].member_owner != inputs.entry_binding.member_owner ->
-            false,
+        !inputs.entry_binding.headers_only || !typed_pages[0].headers_only || typed_pages[0].member_owner != inputs.entry_binding.member_owner -> false,
         inputs.requests.package_count != 0 || !|pages|::record_page(product) -> false,
         _ -> additional(slabs, 0, count)
     }

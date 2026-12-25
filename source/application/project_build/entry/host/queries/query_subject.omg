@@ -33,6 +33,23 @@ public machine select(
     product: @|symbols|::ResolvedSyntaxSideTable,
     pool: @[u8]
 ) -> Subject {
+    select_in_scope(publication, entry, sites, waiting, build, generation, items, members, member, product, |symbols|::ROOT_SYMBOL, pool)
+}
+
+public machine select_in_scope(
+    publication: @|source|::Companions,
+    entry: u64,
+    sites: @[|calls|::Site],
+    waiting: @|calls|::Waiting,
+    build: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|parsed|::Row],
+    members: @[|ids|::Identifier],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32,
+    pool: @[u8]
+) -> Subject {
     transition |requests|::select(publication, entry, sites, waiting) {
         |requests|::Selection::Refused -> Subject::Refused,
         |requests|::Selection::Selected { query,.. } -> {
@@ -52,7 +69,7 @@ public machine select(
                         |retained_inputs|::operands(query.operand),
                         |facts|::path(@publication.service_names, query.operand.subject.name)
                     );
-                    let symbol: u32 = |answers|::selected(@query, @publication.service_names, alias, product);
+                    let symbol: u32 = |answers|::selected_in_scope(@query, @publication.service_names, alias, product, module_scope);
                     let slot: u64 = (symbol as u64) -| 1;
                     transition {
                         alias.length == 0 || symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_parent.length -> Subject::Refused,

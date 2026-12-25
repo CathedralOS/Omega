@@ -7,7 +7,6 @@ use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/native/native_declarations.omg as declarations;
 use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
-use commands/packages/toolchain_snapshot.omg as toolchain;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/page_slabs.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
@@ -15,7 +14,11 @@ use {system}/virtual_memory/pages.omg as vm_pages;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
+use {build_entry}/host/bundled/bundled_query_identity.omg as bundled_identity;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {wire}/record_views.omg as views;
 use project_build/queries/bundled_input.omg as bundle;
 use project_build/queries/bundled_query.omg as query;
 use project_build/queries/standalone_query.omg;
@@ -78,6 +81,125 @@ public machine clear(
     queue.committed = 0;
     queue.failure_reason = 0u8;
     queue.unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
+}
+
+public machine capture_in_workspace(
+    slot: u64,
+    entry: u64,
+    library: @|bundle|::Workspace,
+    library_bytes: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @|activation|::InterpreterWorkspace,
+    vm: @|storage|::InterpreterState,
+    result: |receiver|::Invocation,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slab_views|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
+    queue: @mutable Queue,
+    session_buffers: @|installed|::SessionBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    clear(queue);
+    let count: u64 = execution.dependencies.native.formation_count;
+    let first: |bundle|::Source = library.batch.sources[0];
+    transition {
+        !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> {
+            queue.failure_reason = 1u8;
+            false
+        },
+        first.count != library.batch.used || first.count > library.batch.members.length -> {
+            queue.failure_reason = 2u8;
+            false
+        },
+        count == 0 || count > queue.by_formation.length || vm.waiting.call.available -> {
+            queue.failure_reason = 3u8;
+            false
+        },
+        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, session_buffers, result, @build.lowered.types.publication, @build.lowered.types) -> {
+            queue.failure_reason = 4u8;
+            false
+        },
+        _ -> {
+            let owner: |tickets|::Owner = execution.dependencies.native.owner;
+            let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
+            let ready: bool8 = match result {
+                |receiver|::Invocation::Completed { destination,.. } ->
+                    match destination {
+                        |returned|::Destination::Named { variant, length } ->
+                            match {
+                                length == 0 || length > execution.product_text.length -> {
+                                    queue.failure_reason = 5u8;
+                                    false
+                                },
+                                scratch_slabs.scratch.length == 0 || !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch[0].parsed, scratch, queue, 0, count) -> {
+                                    queue.failure_reason = 6u8;
+                                    false
+                                },
+                                _ -> {
+                                    let limit: u64 = queue.count;
+                                    let checked_all: bool8 = check_pages_batched(
+                                        slot,
+                                        variant,
+                                        @execution.product_text[..length],
+                                        library,
+                                        library_bytes,
+                                        execution,
+                                        build,
+                                        inputs,
+                                        input_slabs,
+                                        scratch,
+                                        scratch_slabs,
+                                        product,
+                                        queue,
+                                        session_buffers,
+                                        limit
+                                    );
+                                    match checked_all {
+                                        true -> true,
+                                        false -> {
+                                            queue.failure_reason = 8u8;
+                                            false
+                                        }
+                                    }
+                                }
+                            },
+                        _ -> {
+                            queue.failure_reason = 9u8;
+                            false
+                        }
+                    },
+                _ -> {
+                    queue.failure_reason = 10u8;
+                    false
+                }
+            };
+            transition {
+                !ready || queue.count == 0 || atoms.bits != |vocabulary|::unsafe_atom_set_from_bits(atoms.bits).bits -> {
+                    let saved_reason: u8 = match queue.failure_reason != 0u8 {
+                        true -> queue.failure_reason,
+                        false -> 11u8
+                    };
+                    clear(queue);
+                    queue.failure_reason = saved_reason;
+                    false
+                },
+                _ -> {
+                    queue.owner = owner;
+                    queue.slot = slot;
+                    queue.key = first.package_key;
+                    queue.content = first.content;
+                    queue.unsafe_atoms = atoms;
+                    queue.formations = count;
+                    true
+                }
+            }
+        }
+    }
 }
 
 public machine capture(
@@ -398,86 +520,6 @@ machine lookup(
     }
 }
 
-machine pin(
-    slot: u64,
-    variant: u8,
-    name: @[u8],
-    library: @|bundle|::Workspace,
-    library_bytes: @[u8],
-    file: |custody|::SourceFile,
-    pool: @[u8],
-    next: u64,
-    execution: @|activation|::InterpreterWorkspace,
-    scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |slab_views|::PageSlabs,
-    product: @mutable |frontend|::Stage03Workspace,
-    queue: @mutable Queue,
-    session_buffers: @|installed|::SessionBuffers
-) -> bool8
-    reaches |vm|::OsPageMemory
-    crashes? Abort
-    crashes? Trap {
-    let joined: |query_pages|::Pages = |pages|::join(
-        library,
-        library_bytes,
-        0,
-        slot,
-        variant,
-        name,
-        @scratch.selected,
-        file,
-        pool,
-        @mutable scratch_slabs.product_pool[..],
-        @mutable scratch.captured
-    );
-    let first: u64 = file.path.start;
-    let length: u64 = file.path.len;
-    let start: u64 = scratch.selected.local_paths[0].start;
-    let size: u64 = scratch.selected.local_paths[0].len;
-    let count: u64 = library.batch.used;
-    let used: u64 = match library.library {
-        |toolchain|::Snapshot::Verified { used as extent,.. } -> extent,
-        _ -> 0
-    };
-    transition {
-        !(joined in |query_pages|::Pages::Joined) || next >= queue.pages.length || count > library.batch.members.length -> false,
-        used == 0 || used > library_bytes.length || first > pool.length || length > pool.length - first -> false,
-        start > scratch.selected.paths.length || size > scratch.selected.paths.length - start -> false,
-        _ -> {
-            let snapshot: @[u8] = @library_bytes[..used];
-            let members: @[|member|::Entry] = @library.batch.members[..count];
-            transition |member|::file(snapshot, members, @pool[first..first + length]) {
-                |member|::FileLookup::Found { file as issuer } -> {
-                    transition |member|::file(snapshot, members, @scratch.selected.paths[start..start + size]) {
-                        |member|::FileLookup::Found { file as target } -> {
-                            queue.pages[next].author = issuer;
-                            queue.pages[next].target = target;
-                            transition joined {
-                                |query_pages|::Pages::Joined { member as product_file, used as extent,.. } ->
-                                    verify_with_contract_bytes(
-                                        library,
-                                        library_bytes,
-                                        next,
-                                        product_file,
-                                        extent,
-                                        execution,
-                                        scratch,
-                                        scratch_slabs,
-                                        product,
-                                        queue
-                                    ),
-                                _ -> false
-                            }
-                        },
-                        _ -> false
-                    }
-                },
-                _ -> false
-            }
-        }
-    }
-}
-
 machine check_pages_with_product(
     slot: u64,
     variant: u8,
@@ -501,7 +543,7 @@ machine check_pages_with_product(
     transition slots.length > 0 {
         false -> false,
         true ->
-            check_pages(
+            check_pages_batched(
                 slot,
                 variant,
                 name,
@@ -516,16 +558,12 @@ machine check_pages_with_product(
                 @mutable slots[0],
                 queue,
                 session_buffers,
-                0,
                 limit
             )
     }
 }
 
-// Bind the first selection for each import again against its checked
-// issuer. All of its occurrences are resolved before the next join
-// can recycle the declaration storage.
-machine check_pages(
+machine check_pages_batched(
     slot: u64,
     variant: u8,
     name: @[u8],
@@ -540,12 +578,467 @@ machine check_pages(
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     session_buffers: @|installed|::SessionBuffers,
-    index: u64,
     limit: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Abort
-    requires index <= limit
+    crashes? Trap {
+    transition limit == 0 || limit > queue.pages.length {
+        true -> false,
+        false ->
+            match |db|::allocate::<|member|::Entry>(limit) {
+                |db|::CreateOutcome::Failed -> false,
+                |db|::CreateOutcome::Ok { buffer as targets_init } ->
+                    match |db|::resize_zeroed::<|member|::Entry>(move targets_init, limit) {
+                        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                            |db|::release::<|member|::Entry>(move unchanged);
+                            false
+                        },
+                        |db|::GrowOutcome::Ok { buffer as targets_sized } -> {
+                            mutable unique_targets: |db|::DynamicBuffer<|member|::Entry> = move targets_sized;
+                            let ok: bool8 = check_pages_with_targets(
+                                slot,
+                                variant,
+                                name,
+                                library,
+                                library_bytes,
+                                execution,
+                                build,
+                                inputs,
+                                input_slabs,
+                                scratch,
+                                scratch_slabs,
+                                product,
+                                queue,
+                                session_buffers,
+                                limit,
+                                |db|::as_mut_slice::<|member|::Entry>(@mutable unique_targets)
+                            );
+                            |db|::release::<|member|::Entry>(move unique_targets);
+                            ok
+                        }
+                    }
+            }
+    }
+}
+
+machine check_pages_with_targets(
+    slot: u64,
+    variant: u8,
+    name: @[u8],
+    library: @|bundle|::Workspace,
+    library_bytes: @[u8],
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slab_views|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
+    queue: @mutable Queue,
+    session_buffers: @|installed|::SessionBuffers,
+    limit: u64,
+    unique_targets: @mutable [|member|::Entry]
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Abort
+    crashes? Trap {
+    match |db|::allocate::<u64>(limit) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer as ids_init } ->
+            match |db|::resize_zeroed::<u64>(move ids_init, limit) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u64>(move unchanged);
+                    false
+                },
+                |db|::GrowOutcome::Ok { buffer as ids_sized } -> {
+                    mutable page_source_ids: |db|::DynamicBuffer<u64> = move ids_sized;
+                    let ok: bool8 = check_pages_with_buffers(
+                        slot,
+                        variant,
+                        name,
+                        library,
+                        library_bytes,
+                        execution,
+                        build,
+                        inputs,
+                        input_slabs,
+                        scratch,
+                        scratch_slabs,
+                        product,
+                        queue,
+                        session_buffers,
+                        limit,
+                        unique_targets,
+                        |db|::as_mut_slice::<u64>(@mutable page_source_ids)
+                    );
+                    |db|::release::<u64>(move page_source_ids);
+                    ok
+                }
+            }
+    }
+}
+
+machine check_pages_with_buffers(
+    slot: u64,
+    variant: u8,
+    name: @[u8],
+    library: @|bundle|::Workspace,
+    library_bytes: @[u8],
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slab_views|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
+    queue: @mutable Queue,
+    session_buffers: @|installed|::SessionBuffers,
+    limit: u64,
+    unique_targets: @mutable [|member|::Entry],
+    page_source_ids: @mutable [u64]
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Abort
+    crashes? Trap {
+    match |db|::allocate::<u8>(|contracts|::CONTRACT_BYTES_CAPACITY) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer as contract_init } ->
+            match |db|::resize_zeroed::<u8>(move contract_init, |contracts|::CONTRACT_BYTES_CAPACITY) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    false
+                },
+                |db|::GrowOutcome::Ok { buffer as contract_sized } -> {
+                    mutable contract_bytes: |db|::DynamicBuffer<u8> = move contract_sized;
+                    let ok: bool8 = run_batched_native_verification(
+                        slot,
+                        variant,
+                        name,
+                        library,
+                        library_bytes,
+                        execution,
+                        build,
+                        inputs,
+                        input_slabs,
+                        scratch,
+                        scratch_slabs,
+                        product,
+                        queue,
+                        limit,
+                        unique_targets,
+                        page_source_ids,
+                        |db|::as_mut_slice::<u8>(@mutable contract_bytes)
+                    );
+                    |db|::release::<u8>(move contract_bytes);
+                    ok
+                }
+            }
+    }
+}
+
+machine run_batched_native_verification(
+    slot: u64,
+    variant: u8,
+    name: @[u8],
+    library: @|bundle|::Workspace,
+    library_bytes: @[u8],
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slab_views|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
+    queue: @mutable Queue,
+    limit: u64,
+    unique_targets: @mutable [|member|::Entry],
+    page_source_ids: @mutable [u64],
+    contract_bytes: @mutable [u8]
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Abort
+    crashes? Trap {
+    match |pages|::installed(library, library_bytes, 0, slot) {
+        |query_pages|::Pinned::Unavailable -> false,
+        |query_pages|::Pinned::Verified { directory } -> {
+            let receiver_ok: bool8 = match directory.receiver {
+                |query_pages|::Receiver::Installed { library as lib_digest, directory as dir_row } ->
+                    |bundled_identity|::matches(@directory.owner.digest, lib_digest, dir_row, directory.bytes, variant, name) && |provenance|::package_key_is_valid(directory.owner),
+                _ -> false
+            };
+            transition !receiver_ok || limit > unique_targets.length || limit > page_source_ids.length || limit > queue.pages.length {
+                true -> false,
+                false -> {
+                    mutable unique_count: u64 = 0u64;
+                    let collected: bool8 = collect_batch_targets(
+                        directory.bytes,
+                        directory.files,
+                        directory.owner,
+                        execution,
+                        build,
+                        inputs,
+                        input_slabs,
+                        scratch,
+                        scratch_slabs,
+                        queue,
+                        unique_targets,
+                        page_source_ids,
+                        @mutable unique_count,
+                        0u64,
+                        limit
+                    );
+                    transition !collected || unique_count == 0u64 || unique_count > unique_targets.length {
+                        true -> false,
+                        false ->
+                            match |query|::check_batch(
+                                    library,
+                                    library_bytes,
+                                    0u64,
+                                    @unique_targets[..unique_count],
+                                    unique_count,
+                                    execution,
+                                    scratch,
+                                    scratch_slabs,
+                                    product
+                                ) {
+                                |query|::CheckedPages::Refused -> false,
+                                |query|::CheckedPages::Capacity -> false,
+                                |query|::CheckedPages::Ready ->
+                                    verify_all_batched(
+                                        library.batch.sources[0].package_key,
+                                        execution,
+                                        build,
+                                        inputs,
+                                        input_slabs,
+                                        scratch,
+                                        scratch_slabs,
+                                        product,
+                                        queue,
+                                        @page_source_ids[..limit],
+                                        contract_bytes,
+                                        0u64,
+                                        limit
+                                    ) && absorb(scratch, @scratch_slabs.product_pool[..]),
+                                |query|::CheckedPages::Expanded { storage as owned } -> {
+                                    mutable storage: |page_slabs|::PageStorage = move owned;
+                                    mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                                    |page_slabs|::borrow_pages(@mutable storage, @mutable loan);
+                                    mutable scaled: |slab_views|::PageSlabs = match loan {
+                                        |page_slabs|::Loan::Active { pages } -> move pages,
+                                        |page_slabs|::Loan::Idle -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                    let verified: bool8 = verify_all_batched(
+                                        library.batch.sources[0].package_key,
+                                        execution,
+                                        build,
+                                        inputs,
+                                        input_slabs,
+                                        scratch,
+                                        @mutable scaled,
+                                        product,
+                                        queue,
+                                        @page_source_ids[..limit],
+                                        contract_bytes,
+                                        0u64,
+                                        limit
+                                    ) && absorb(scratch, @scaled.product_pool[..]);
+                                    |page_slabs|::release(move storage);
+                                    verified
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_target(
+    unique_targets: @[|member|::Entry],
+    target: |member|::Entry,
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= count && count <= unique_targets.length
+    terminates by count - index {
+    transition {
+        index == count -> count,
+        unique_targets[index].start == target.start && unique_targets[index].end == target.end -> index,
+        _ -> find_unique_target(unique_targets, target, index + 1u64, count)
+    }
+}
+
+machine record_batch_target(
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    issuer_path: @[u8],
+    issuer_text: @[u8],
+    target_path: @[u8],
+    queue: @mutable Queue,
+    unique_targets: @mutable [|member|::Entry],
+    page_source_ids: @mutable [u64],
+    unique_count: @mutable u64,
+    index: u64
+) -> bool8
+    requires index < queue.pages.length && index < page_source_ids.length {
+    transition |views|::view_bytes_equal(issuer_path, |views|::FieldSpan { offset: 0, length: issuer_path.length }, target_path) {
+        true -> false,
+        false ->
+            match |member|::file(snapshot, members, issuer_path) {
+                |member|::FileLookup::Found { file as issuer } ->
+                    match issuer.body > issuer.limit || issuer.limit > snapshot.length || !|views|::view_bytes_equal(
+                            snapshot,
+                            |views|::FieldSpan { offset: issuer.body, length: issuer.limit - issuer.body },
+                            issuer_text
+                        ) {
+                        true -> false,
+                        false ->
+                            match |member|::file(snapshot, members, target_path) {
+                                |member|::FileLookup::Found { file as target } -> {
+                                    queue.pages[index].author = issuer;
+                                    queue.pages[index].target = target;
+                                    let current_unique: u64 = $unique_count;
+                                    transition current_unique <= unique_targets.length {
+                                        false -> false,
+                                        true -> {
+                                            let found_slot: u64 = find_unique_target(@unique_targets[..], target, 0u64, current_unique);
+                                            transition {
+                                                found_slot < current_unique -> {
+                                                    page_source_ids[index] = found_slot;
+                                                    true
+                                                },
+                                                current_unique >= unique_targets.length -> false,
+                                                _ -> {
+                                                    unique_targets[current_unique] = target;
+                                                    page_source_ids[index] = current_unique;
+                                                    $unique_count = current_unique + 1u64;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> false
+                            }
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine collect_batch_targets(
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    owner: |provenance|::PackageKeyIdentity,
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slab_views|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
+    queue: @mutable Queue,
+    unique_targets: @mutable [|member|::Entry],
+    page_source_ids: @mutable [u64],
+    unique_count: @mutable u64,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= queue.pages.length && limit <= unique_targets.length && limit <= page_source_ids.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> true,
+        false -> {
+            let page: Page = queue.pages[index];
+            let id: u64 = page.source_id;
+            let cursor: u64 = page.first;
+            let used: u64 = inputs.prepared.byte_count;
+            transition {
+                id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
+                cursor >= queue.by_formation.length || queue.by_formation[cursor] != index || scratch_slabs.scratch.length == 0 -> false,
+                _ -> {
+                    let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
+                    match select_page(
+                            build,
+                            execution,
+                            inputs,
+                            @input_slabs.product_pool[..],
+                            @input_slabs.additional[..],
+                            @mutable scratch_slabs.scratch[0].parsed,
+                            row,
+                            id,
+                            page.generation as u32,
+                            @mutable scratch.selected
+                        ) {
+                        |imports|::Selection::Local { ordinal } -> {
+                            let author_file: |custody|::SourceFile = inputs.files[id];
+                            let author_path: |custody|::TextSpan = author_file.path;
+                            let author_text: |custody|::TextSpan = author_file.source;
+                            let target_span: |custody|::TextSpan = scratch.selected.local_paths[0];
+                            let pool: @[u8] = @input_slabs.product_pool[..];
+                            let path_start: u64 = author_path.start;
+                            let path_len: u64 = author_path.len;
+                            let text_start: u64 = author_text.start;
+                            let text_len: u64 = author_text.len;
+                            transition {
+                                ordinal != page.ordinal || scratch.selected.local_count != 1 || scratch.selected.used > scratch.selected.paths.length -> false,
+                                author_file.origin != |custody|::SOURCE_ORIGIN_USER || author_file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+                                author_file.resolution_stratum != |custody|::STRATUM_BASE || author_file.package_root.len != 0 -> false,
+                                author_file.has_package_identity && !|provenance|::package_key_eq(author_file.package_identity, owner) -> false,
+                                !author_file.has_package_identity && |provenance|::package_key_is_valid(author_file.package_identity) -> false,
+                                path_start > used || path_len > used - path_start -> false,
+                                path_start > pool.length || path_len > pool.length - path_start -> false,
+                                text_len == 0 || text_start > used || text_len > used - text_start -> false,
+                                text_start > pool.length || text_len > pool.length - text_start -> false,
+                                target_span.start > scratch.selected.used || target_span.len > scratch.selected.used - target_span.start -> false,
+                                !record_batch_target(snapshot, members, @pool[path_start..path_start + path_len], @pool[text_start..text_start + text_len], @scratch.selected.paths[target_span.start..target_span.start + target_span.len], queue, unique_targets, page_source_ids, unique_count, index) ->
+                                    false,
+                                _ ->
+                                    collect_batch_targets(
+                                        snapshot,
+                                        members,
+                                        owner,
+                                        execution,
+                                        build,
+                                        inputs,
+                                        input_slabs,
+                                        scratch,
+                                        scratch_slabs,
+                                        queue,
+                                        unique_targets,
+                                        page_source_ids,
+                                        unique_count,
+                                        index + 1u64,
+                                        limit
+                                    )
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_all_batched(
+    package: [u8; 32],
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slab_views|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    active_slabs: @mutable |slab_views|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
+    queue: @mutable Queue,
+    page_source_ids: @[u64],
+    contract_bytes: @mutable [u8],
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= page_source_ids.length
     terminates by limit - index
     crashes? Trap {
     transition {
@@ -556,54 +1049,68 @@ machine check_pages(
             let id: u64 = page.source_id;
             let cursor: u64 = page.first;
             let used: u64 = inputs.prepared.byte_count;
+            let target_source_id: u64 = page_source_ids[index];
             transition {
                 id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
-                cursor >= queue.by_formation.length || queue.by_formation[cursor] != index -> false,
+                cursor >= queue.by_formation.length || queue.by_formation[cursor] != index || active_slabs.scratch.length == 0 -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
-                    transition scratch_slabs.scratch.length != 0 {
-                        false -> false,
-                        true ->
-                            match select_page(
-                                    build,
-                                    execution,
-                                    inputs,
-                                    @input_slabs.product_pool[..],
-                                    @input_slabs.additional[..],
-                                    @mutable scratch_slabs.scratch[0].parsed,
-                                    row,
-                                    id,
-                                    page.generation as u32,
-                                    @mutable scratch.selected
-                                ) {
-                                |imports|::Selection::Local { ordinal } -> {
-                                    transition {
-                                        ordinal != page.ordinal -> false,
-                                        !pin(slot, variant, name, library, library_bytes, inputs.files[id], @input_slabs.product_pool[..used], index, execution, scratch, scratch_slabs, product, queue, session_buffers) ->
-                                            false,
-                                        _ ->
-                                            check_pages(
-                                                slot,
-                                                variant,
-                                                name,
-                                                library,
-                                                library_bytes,
+                    match select_page(
+                            build,
+                            execution,
+                            inputs,
+                            @input_slabs.product_pool[..],
+                            @input_slabs.additional[..],
+                            @mutable active_slabs.scratch[0].parsed,
+                            row,
+                            id,
+                            page.generation as u32,
+                            @mutable scratch.selected
+                        ) {
+                        |imports|::Selection::Local { ordinal } -> {
+                            transition ordinal != page.ordinal {
+                                true -> false,
+                                false -> {
+                                    let page_ok: bool8 = verify_batched_page_entry(
+                                        package,
+                                        index,
+                                        target_source_id,
+                                        inputs.files[id],
+                                        @input_slabs.product_pool[..used],
+                                        execution,
+                                        scratch,
+                                        @active_slabs.product_pool[..],
+                                        @active_slabs.additional[..],
+                                        @active_slabs.additional_bindings[..],
+                                        @active_slabs.typed_pages[..],
+                                        @mutable active_slabs.scratch[0],
+                                        product,
+                                        queue,
+                                        contract_bytes
+                                    );
+                                    transition page_ok {
+                                        false -> false,
+                                        true ->
+                                            verify_all_batched(
+                                                package,
                                                 execution,
                                                 build,
                                                 inputs,
                                                 input_slabs,
                                                 scratch,
-                                                scratch_slabs,
+                                                active_slabs,
                                                 product,
                                                 queue,
-                                                session_buffers,
-                                                index + 1,
+                                                page_source_ids,
+                                                contract_bytes,
+                                                index + 1u64,
                                                 limit
                                             )
                                     }
-                                },
-                                _ -> false
+                                }
                             }
+                        },
+                        _ -> false
                     }
                 }
             }
@@ -611,110 +1118,100 @@ machine check_pages(
     }
 }
 
-machine verify_with_contract_bytes(
-    library: @|bundle|::Workspace,
-    library_bytes: @[u8],
-    next: u64,
-    product_file: |custody|::SourceFile,
-    extent: u64,
+machine verify_batched_page_entry(
+    package: [u8; 32],
+    index: u64,
+    target_source_id: u64,
+    build_file: |custody|::SourceFile,
+    build_pool: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |slab_views|::PageSlabs,
-    product: @mutable |frontend|::Stage03Workspace,
-    queue: @mutable Queue
-) -> bool8
-    reaches |vm|::OsPageMemory
-    crashes? Abort
-    crashes? Trap {
-    let total: u64 = execution.dependencies.native.formation_count;
-    transition |db|::allocate::<u8>(|contracts|::CONTRACT_BYTES_CAPACITY) {
-        |db|::CreateOutcome::Failed -> false,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, |contracts|::CONTRACT_BYTES_CAPACITY) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    false
-                },
-                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                    mutable contract_bytes: |db|::DynamicBuffer<u8> = move sized;
-                    let ok: bool8 = verify_checked_entry(
-                        library,
-                        library_bytes,
-                        next,
-                        product_file,
-                        extent,
-                        execution,
-                        scratch,
-                        scratch_slabs,
-                        product,
-                        queue,
-                        |db|::as_mut_slice::<u8>(@mutable contract_bytes),
-                        total
-                    );
-                    |db|::release::<u8>(move contract_bytes);
-                    ok
-                }
-            }
-    }
-}
-
-machine verify_checked_entry(
-    library: @|bundle|::Workspace,
-    library_bytes: @[u8],
-    next: u64,
-    product_file: |custody|::SourceFile,
-    extent: u64,
-    execution: @|activation|::InterpreterWorkspace,
-    scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |slab_views|::PageSlabs,
+    product_pool: @[u8],
+    additional: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolution|::ResolvedPage],
+    typed_pages: @[|typing|::TypedPage],
+    scratch_slot: @mutable |slab_views|::Scratch,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
-    contract_bytes: @mutable [u8],
-    total: u64
+    contract_bytes: @mutable [u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
-    crashes? Abort
     crashes? Trap {
-    match |query|::check_entry(library, library_bytes, 0, product_file, extent, "", execution, scratch, scratch_slabs, product) {
-        |query|::CheckedPages::Refused -> false,
-        |query|::CheckedPages::Capacity -> false,
-        |query|::CheckedPages::Ready ->
-            verify_group(library.batch.sources[0].package_key, next, execution, scratch, scratch_slabs, product, queue, contract_bytes, 0, total)
-                && absorb(scratch, @scratch_slabs.product_pool[..]),
-        |query|::CheckedPages::Expanded { storage as owned } -> {
-            mutable storage: |page_slabs|::PageStorage = move owned;
-            mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
-            |page_slabs|::borrow_pages(@mutable storage, @mutable loan);
-            mutable scaled: |slab_views|::PageSlabs = match loan {
-                |page_slabs|::Loan::Active { pages } -> move pages,
-                |page_slabs|::Loan::Idle -> {
-                    crash Trap;
+    let total: u64 = execution.dependencies.native.formation_count;
+    transition target_source_id == 0u64 {
+        true ->
+            match typed_pages.length == 0 {
+                true -> false,
+                false ->
+                    verify_group_batched_entry0(
+                        package,
+                        index,
+                        build_file,
+                        build_pool,
+                        execution,
+                        scratch,
+                        product_pool,
+                        @typed_pages[0],
+                        product,
+                        queue,
+                        contract_bytes,
+                        0u64,
+                        total
+                    )
+            },
+        false -> {
+            let rel_index: u64 = target_source_id - 1u64;
+            let block_index: u64 = rel_index / |batch|::RANGES_PER_BLOCK;
+            let slot_index: u64 = rel_index % |batch|::RANGES_PER_BLOCK;
+            let page_index: u64 = 1u64 +| block_index;
+            transition rel_index >= additional_bindings.length || typed_pages.length <= 1u64 || page_index >= typed_pages.length {
+                true -> false,
+                false -> {
+                    let block_page: @|typing|::TypedPage = @typed_pages[page_index];
+                    transition {
+                        slot_index >= block_page.ranges.length -> false,
+                        !|packed|::read(additional, rel_index, @mutable scratch_slot.parsed) -> false,
+                        _ -> {
+                            let range_start: u64 = block_page.ranges[slot_index].start;
+                            let range_len: u64 = block_page.ranges[slot_index].len;
+                            transition !|typing|::unpack(@typed_pages[1u64..], rel_index, range_start, range_len, @mutable scratch_slot.types) {
+                                true -> false,
+                                false ->
+                                    verify_group_batched_additional(
+                                        package,
+                                        index,
+                                        target_source_id,
+                                        build_file,
+                                        build_pool,
+                                        execution,
+                                        scratch,
+                                        product_pool,
+                                        @scratch_slot.parsed.roots,
+                                        @additional_bindings[rel_index],
+                                        @scratch_slot.types,
+                                        product,
+                                        queue,
+                                        contract_bytes,
+                                        0u64,
+                                        total
+                                    )
+                            }
+                        }
+                    }
                 }
-            };
-            let verified: bool8 = verify_group(
-                library.batch.sources[0].package_key,
-                next,
-                execution,
-                scratch,
-                @scaled,
-                product,
-                queue,
-                contract_bytes,
-                0,
-                total
-            );
-            |page_slabs|::release(move storage);
-            verified && absorb(scratch, @scratch_slabs.product_pool[..])
+            }
         }
     }
 }
 
-machine verify_group(
+machine verify_group_batched_entry0(
     package: [u8; 32],
     index: u64,
+    build_file: |custody|::SourceFile,
+    build_pool: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @|slab_views|::PageSlabs,
+    product_pool: @[u8],
+    typed_page: @|typing|::TypedPage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     contract_bytes: @mutable [u8],
@@ -728,15 +1225,32 @@ machine verify_group(
         cursor == count -> true,
         cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
         queue.by_formation[cursor] != index ->
-            verify_group(package, index, execution, scratch, scratch_slabs, product, queue, contract_bytes, cursor + 1, count),
+            verify_group_batched_entry0(
+                package,
+                index,
+                build_file,
+                build_pool,
+                execution,
+                scratch,
+                product_pool,
+                typed_page,
+                product,
+                queue,
+                contract_bytes,
+                cursor + 1u64,
+                count
+            ),
         queue.checked >= count -> false,
         _ -> {
-            let anchor: |declarations|::Anchor = |declarations|::resolve(
+            let anchor: |declarations|::Anchor = |declarations|::resolve_in_batch_entry0(
                 package,
                 execution.dependencies.native.formations[cursor],
                 @execution.dependencies.native.names,
+                build_file,
+                build_pool,
+                typed_page,
                 scratch,
-                scratch_slabs,
+                product_pool,
                 product,
                 @mutable queue.contracts,
                 contract_bytes
@@ -752,7 +1266,117 @@ machine verify_group(
                     };
                     queue.anchors[cursor] = anchor;
                     queue.checked = queue.checked + 1;
-                    verify_group(package, index, execution, scratch, scratch_slabs, product, queue, contract_bytes, cursor + 1, count)
+                    verify_group_batched_entry0(
+                        package,
+                        index,
+                        build_file,
+                        build_pool,
+                        execution,
+                        scratch,
+                        product_pool,
+                        typed_page,
+                        product,
+                        queue,
+                        contract_bytes,
+                        cursor + 1u64,
+                        count
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine verify_group_batched_additional(
+    package: [u8; 32],
+    index: u64,
+    target_source_id: u64,
+    build_file: |custody|::SourceFile,
+    build_pool: @[u8],
+    execution: @|activation|::InterpreterWorkspace,
+    scratch: @mutable |standalone_query|::Workspace,
+    product_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolution|::ResolvedPage,
+    typed_page: @|typing|::TypedPage,
+    product: @mutable |frontend|::Stage03Workspace,
+    queue: @mutable Queue,
+    contract_bytes: @mutable [u8],
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires cursor <= count
+    terminates by count - cursor
+    crashes? Trap {
+    transition {
+        cursor == count -> true,
+        cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
+        queue.by_formation[cursor] != index ->
+            verify_group_batched_additional(
+                package,
+                index,
+                target_source_id,
+                build_file,
+                build_pool,
+                execution,
+                scratch,
+                product_pool,
+                roots,
+                binding,
+                typed_page,
+                product,
+                queue,
+                contract_bytes,
+                cursor + 1u64,
+                count
+            ),
+        queue.checked >= count -> false,
+        _ -> {
+            let anchor: |declarations|::Anchor = |declarations|::resolve_in_batch(
+                package,
+                execution.dependencies.native.formations[cursor],
+                @execution.dependencies.native.names,
+                target_source_id,
+                build_file,
+                build_pool,
+                roots,
+                binding,
+                typed_page,
+                scratch,
+                product_pool,
+                product,
+                @mutable queue.contracts,
+                contract_bytes
+            );
+            transition {
+                !anchor.valid || queue.committed > queue.checked -> false,
+                _ -> {
+                    match anchor.evidence in |contracts|::Evidence::Committed {
+                        true -> {
+                            queue.committed = queue.committed + 1;
+                        },
+                        false -> {}
+                    };
+                    queue.anchors[cursor] = anchor;
+                    queue.checked = queue.checked + 1;
+                    verify_group_batched_additional(
+                        package,
+                        index,
+                        target_source_id,
+                        build_file,
+                        build_pool,
+                        execution,
+                        scratch,
+                        product_pool,
+                        roots,
+                        binding,
+                        typed_page,
+                        product,
+                        queue,
+                        contract_bytes,
+                        cursor + 1u64,
+                        count
+                    )
                 }
             }
         }
