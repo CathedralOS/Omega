@@ -633,6 +633,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
     } else {
         collect_protected_foreign_ops(function)
     };
+    let protected_foreign_return_insts = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        collect_protected_foreign_return_transport_inst_ids(function)
+    };
     let mut any_removed = false;
     let mut removed: Vec<bool> = Vec::new();
     for b_idx in 0..block_count {
@@ -667,8 +672,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                 .instructions
                 .iter()
                 .rposition(|inst| {
-                    is_provenance_transfer_host(inst)
-                        && inst.kind != SelectedInstructionKind::ZeroBytes
+                    is_provenance_transfer_host(
+                        inst,
+                        &protected_foreign_ops,
+                        &protected_foreign_return_insts,
+                    ) && inst.kind != SelectedInstructionKind::ZeroBytes
                         && !matches!(
                             direct_frame_access(&inst.kind),
                             Some((FrameStorageSlotId::Local(_), true, ..))
@@ -772,11 +780,13 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                 if can_transfer_to_term {
                     let tp = term_prov_mut(&mut function.blocks[b_idx].terminator);
                     merge_transfers(tp, transferred_provs);
-                } else if let Some(host) = insts
-                    .iter_mut()
-                    .rev()
-                    .find(|inst| is_provenance_transfer_host(inst))
-                {
+                } else if let Some(host) = insts.iter_mut().rev().find(|inst| {
+                    is_provenance_transfer_host(
+                        inst,
+                        &protected_foreign_ops,
+                        &protected_foreign_return_insts,
+                    )
+                }) {
                     merge_transfers(&mut host.provenance, transferred_provs);
                 }
             }
@@ -1007,6 +1017,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
     } else {
         collect_protected_foreign_ops(function)
     };
+    let protected_foreign_return_insts = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        collect_protected_foreign_return_transport_inst_ids(function)
+    };
 
     // Forward scan in the entry block to find each slot's earliest escape point.
     let mut first_escape: SlotMap<usize> = SlotMap::new();
@@ -1152,8 +1167,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         None
     } else {
         entry_block.instructions.iter().position(|inst| {
-            is_provenance_transfer_host(inst)
-                && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+            is_provenance_transfer_host(
+                inst,
+                &protected_foreign_ops,
+                &protected_foreign_return_insts,
+            ) && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
         })
     };
     let can_transfer_work = can_transfer_to_term || host_pos.is_some();
@@ -1409,10 +1427,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         if can_transfer_to_term {
             let tp = term_prov_mut(&mut function.blocks[entry_idx].terminator);
             merge_transfers(tp, transferred_provs);
-        } else if let Some(host) = insts
-            .iter_mut()
-            .find(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }))
-        {
+        } else if let Some(host) = insts.iter_mut().find(|inst| {
+            matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+                && !is_protected_foreign_instruction(
+                    inst,
+                    &protected_foreign_ops,
+                    &protected_foreign_return_insts,
+                )
+        }) {
             merge_transfers(&mut host.provenance, transferred_provs);
         }
     }

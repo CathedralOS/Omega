@@ -2727,3 +2727,317 @@ fn aarch64_atomic_and_fence_barriers_block_cse_dse_and_licm() {
         );
     }
 }
+
+#[test]
+fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+    use operation_evidence::provenance::EffectLink;
+    use semantic_vocabulary::{BlockId, EdgeId, ObligationId, OperationId, ValueId};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let copy_key = keys.copy_i64;
+    let mat_key = keys.materialize_i64;
+    let branch_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+    let copy_row = env.constraint(copy_key).unwrap();
+    let mat_row = env.constraint(mat_key).unwrap();
+    let branch_row = env.constraint(branch_key).unwrap();
+    let ret_row = env.constraint(ret_key).unwrap();
+    let gp_class = copy_row.operands[0].class;
+
+    let shape = ValueShape::integer(8, 8);
+    let boundary_entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        CallingPolicy::Aapcs64,
+        &CallSignature {
+            parameters: Vec::new(),
+            result: Some(shape),
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+
+    let v_dead = VirtualRegisterId(0);
+    let v_raw_ret = VirtualRegisterId(1);
+    let v_norm_ret = VirtualRegisterId(2);
+
+    let dead_op = OperationId::new(22).unwrap();
+    let foreign_op = OperationId::new(34).unwrap();
+    let dead_obl = ObligationId::new(1).unwrap();
+    let ret_val = ValueId::new(31).unwrap();
+
+    let vregs = vec![
+        VirtualRegister {
+            id: v_dead,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(20).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_raw_ret,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ret_val,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_norm_ret,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ret_val,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let insts = vec![
+        // Dead instruction with an obligation in a ConditionalBranch block;
+        // DCE prefers a non-call host over the branch terminator, but must
+        // refuse the foreign-call result normalization CopyI64.
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Signed(3),
+            },
+            constraint: mat_key,
+            operands: (vec![op_from(mat_row, 0, v_dead)]).into(),
+            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+            clobbers: (mat_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![dead_op],
+                    obligations: vec![dead_obl],
+                    ..Default::default()
+                },
+            ),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::NormalizedForeignCall {
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                ordinal: 0,
+            },
+            constraint: ret_key,
+            operands: (vec![SelectedOperand {
+                operand: 0,
+                virtual_register: v_raw_ret,
+                access: RegisterOperandAccess::Def,
+                class: gp_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![foreign_op],
+                    ..Default::default()
+                },
+            ),
+        },
+        // Scalar result normalization CopyI64: Stage 09 requires provenance.operations == [foreign_op].
+        SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_key,
+            operands: (vec![
+                op_from(copy_row, 0, v_raw_ret),
+                op_from(copy_row, 1, v_norm_ret),
+            ])
+            .into(),
+            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![foreign_op],
+                    values: vec![ret_val],
+                    ..Default::default()
+                },
+            ),
+        },
+    ];
+
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(9), ret_key);
+    let branch_inst = SelectedInstruction {
+        id: SelectedInstructionId(3),
+        kind: SelectedInstructionKind::ConditionalBranchZero,
+        constraint: branch_key,
+        operands: (vec![SelectedOperand {
+            operand: 0,
+            virtual_register: v_norm_ret,
+            access: RegisterOperandAccess::Use,
+            class: gp_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }])
+        .into(),
+        implicit_uses: (branch_row.implicit_uses.as_slice()).into(),
+        implicit_defs: (branch_row.implicit_defs.as_slice()).into(),
+        clobbers: (branch_row.clobbers.as_slice()).into(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let make_ret_block = |id: u32, inst_id: u32| SelectedBlock {
+        id: SelectedBlockId(id),
+        origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+        instructions: Vec::new(),
+        terminator: SelectedTerminator::Return {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(inst_id),
+                kind: SelectedInstructionKind::ReturnUnit,
+                constraint: ret_key,
+                operands: Default::default(),
+                implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                clobbers: (ret_row.clobbers.as_slice()).into(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            psi_return_edge: EdgeId::new(u64::from(id) + 10).unwrap(),
+        },
+    };
+    func.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
+        instruction: branch_inst,
+        when_zero: selected_instructions::SelectedSuccessor {
+            block: SelectedBlockId(1),
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            source_target: BlockId::new(2).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+        when_nonzero: selected_instructions::SelectedSuccessor {
+            block: SelectedBlockId(2),
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            source_target: BlockId::new(3).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    func.blocks.push(make_ret_block(1, 4));
+    func.blocks.push(make_ret_block(2, 5));
+
+    Arc::make_mut(&mut func.contracts)
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            transport: Default::default(),
+            instruction: SelectedInstructionId(1),
+            invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_op),
+            call: target_vocabulary::LegalizedNormalizedForeignCall {
+                suspension_crossing: None,
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                provider_execution:
+                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                        1,
+                        2,
+                        3,
+                        4,
+                    )
+                    .unwrap()
+                    .into(),
+                binding: target_vocabulary::NormalizedForeignCallBinding {
+                    boundary_entry_plan,
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator: target::normalize_foreign_locator(
+                            target::ForeignLocatorCandidate::ElfVersioned {
+                                object: b"libX11.so.6".to_vec(),
+                                symbol: b"XGetImage".to_vec(),
+                                version: Vec::new(),
+                            },
+                            target::TargetProfile::LinuxArm64,
+                        )
+                        .unwrap(),
+                        receipt: [0u8; 32],
+                        requirement_identity: "XGetImage".into(),
+                    },
+                },
+                scalar_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                structural_indices: Vec::new(),
+                descriptor_input: None,
+                result: target_vocabulary::TargetBoundaryResult::Scalar(
+                    target_vocabulary::TargetUnitScalarHomeRequirement {
+                        defining_operation: foreign_op,
+                        source_value: ret_val,
+                        scalar_type: i64_ty(),
+                        shape,
+                    },
+                ),
+                callbacks: Vec::new(),
+            },
+            effect: EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+
+    let multi_def =
+        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
+    crate::selected_rewrites::vector_promotion::cleanup::dce_and_copy_prop_with_policy(
+        &mut func,
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
+        |v| multi_def.contains(&v),
+        |_| false,
+        false,
+    );
+
+    assert!(
+        !func.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| i.id == SelectedInstructionId(0)),
+        "dead MaterializeI64 should be eliminated by DCE"
+    );
+    let norm_copy = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(2))
+        .expect("foreign-call scalar result normalization CopyI64 must survive");
+    assert_eq!(
+        norm_copy.provenance.operations,
+        vec![foreign_op],
+        "foreign-call result normalization CopyI64 must not absorb dead operation provenance"
+    );
+    assert!(
+        !norm_copy.provenance.has_any_obligations(),
+        "foreign-call result normalization CopyI64 must not absorb dead obligations"
+    );
+    let term_prov = &terminator_instruction(&func.blocks[0].terminator).provenance;
+    assert!(
+        term_prov.operations.contains(&dead_op),
+        "dead operation provenance should fall back to the block terminator"
+    );
+    assert!(
+        term_prov.obligations.contains(&dead_obl),
+        "dead obligation should fall back to the block terminator"
+    );
+}

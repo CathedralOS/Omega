@@ -216,6 +216,18 @@ pub(crate) fn has_protected_foreign_op(
             .any(|operation| protected_foreign_ops.binary_search(operation).is_ok())
 }
 
+pub(crate) fn is_protected_foreign_instruction(
+    inst: &SelectedInstruction,
+    protected_foreign_ops: &[semantic_vocabulary::OperationId],
+    protected_foreign_return_insts: &[SelectedInstructionId],
+) -> bool {
+    has_protected_foreign_op(inst, protected_foreign_ops)
+        || (!protected_foreign_return_insts.is_empty()
+            && protected_foreign_return_insts
+                .binary_search(&inst.id)
+                .is_ok())
+}
+
 /// Collect sorted, deduplicated instruction IDs belonging to every normalized
 /// foreign call's return-transport sequence (`call_position..=normalization_position`),
 /// including any `follow_copies` `CopyI64` instructions whose `provenance.operations`
@@ -379,12 +391,21 @@ pub(super) fn is_pure_scalar_provenance(provenance: &SelectedInstructionProvenan
     provenance.work.is_empty() && provenance.edges.is_empty()
 }
 
-fn is_provenance_transfer_host(inst: &SelectedInstruction) -> bool {
+fn is_provenance_transfer_host(
+    inst: &SelectedInstruction,
+    protected_foreign_ops: &[semantic_vocabulary::OperationId],
+    protected_foreign_return_insts: &[SelectedInstructionId],
+) -> bool {
     !is_call_like_inst(&inst.kind)
         && !matches!(
             inst.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
                 | SelectedInstructionKind::FrameAddress { .. }
+        )
+        && !is_protected_foreign_instruction(
+            inst,
+            protected_foreign_ops,
+            protected_foreign_return_insts,
         )
 }
 

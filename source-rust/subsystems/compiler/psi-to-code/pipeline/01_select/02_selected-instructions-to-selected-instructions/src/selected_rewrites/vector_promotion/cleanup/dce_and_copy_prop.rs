@@ -469,6 +469,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
         scratch.protected_foreign_ops.clear();
     }
     let protected_foreign_ops: &[semantic_vocabulary::OperationId] = &scratch.protected_foreign_ops;
+    let protected_foreign_return_insts = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        collect_protected_foreign_return_transport_inst_ids(function)
+    };
 
     let has_settlements = !function.boundary_settlements.is_empty();
     let settled_blocks = &mut scratch.settled_blocks_buf;
@@ -1579,7 +1584,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
             let mut compute_has_transfer_host = |instructions: &[SelectedInstruction]| -> bool {
                 *has_transfer_host_checked.get_or_insert_with(|| {
                     instructions.iter().any(|inst| {
-                        if !is_provenance_transfer_host(inst) {
+                        if !is_provenance_transfer_host(
+                            inst,
+                            protected_foreign_ops,
+                            &protected_foreign_return_insts,
+                        ) {
                             return false;
                         }
                         let protected = protected_origin_insts.contains(inst.id.0)
@@ -1776,20 +1785,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
                     .instructions
                     .iter()
                     .rposition(|inst| {
-                        is_provenance_transfer_host(inst)
-                            && !is_removable_local_store(inst)
+                        is_provenance_transfer_host(
+                            inst,
+                            protected_foreign_ops,
+                            &protected_foreign_return_insts,
+                        ) && !is_removable_local_store(inst)
                             && !inst.kind.is_pure_flag_setter()
                     })
                     .or_else(|| {
                         block.instructions.iter().rposition(|inst| {
-                            is_provenance_transfer_host(inst) && !is_removable_local_store(inst)
+                            is_provenance_transfer_host(
+                                inst,
+                                protected_foreign_ops,
+                                &protected_foreign_return_insts,
+                            ) && !is_removable_local_store(inst)
                         })
                     })
                     .or_else(|| {
-                        block
-                            .instructions
-                            .iter()
-                            .rposition(is_provenance_transfer_host)
+                        block.instructions.iter().rposition(|inst| {
+                            is_provenance_transfer_host(
+                                inst,
+                                protected_foreign_ops,
+                                &protected_foreign_return_insts,
+                            )
+                        })
                     });
                 let mut to_term = Vec::new();
                 let mut to_host = Vec::new();
