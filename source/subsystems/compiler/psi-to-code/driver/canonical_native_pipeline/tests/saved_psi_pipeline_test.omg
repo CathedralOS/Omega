@@ -1,0 +1,513 @@
+use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+// Saved Psi goes through the same inspection, lowering and emission as a project build.
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {backend_target}/target_profile.omg as profile;
+use canonical_native_pipeline.omg as driver;
+use tests/canonical_native_pipeline_test.omg as fixtures;
+use psiart_to_canonical_native.omg as bridge;
+use tier6b_incremental_backend.omg as t6b;
+
+public trait SavedPsiPipelineTests {
+    machine run(
+        bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+    )
+        crashes? Trap;
+}
+
+machine operation(
+    id: u64,
+    kind: u8,
+    constant: u64,
+    left: u64,
+    right: u64
+) -> |scalar|::ScalarOperation {
+    |scalar|::ScalarOperation {
+        id: id,
+        result: |scalar|::ScalarValue { id: id, scalar_type: |scalar|::unsigned_type(64) },
+        kind: kind,
+        constant: constant,
+        left: left,
+        right: right,
+        ..
+    }
+}
+
+machine publish(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+) -> u64
+    ensures result > 0 && result <= 16384
+    crashes? Trap {
+    let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    |fixtures|::require_ok(artifact.ok && artifact.written > 0 && artifact.written <= 16384);
+    artifact.written
+}
+
+machine compile(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs,
+    length: u64,
+    target: u8,
+    optimizations: |selections|::OptimizationSelections
+) -> |driver|::CanonicalNativeResult
+    requires length <= 16384
+    crashes? Trap {
+    mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(target);
+    request.optimizations = optimizations;
+    let image: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..length],
+        request,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(image.admitted && image.failed_stage == |driver|::STAGE_NONE && image.target_profile == target);
+    |fixtures|::require_ok(image.encoded_instruction_count > 0 && image.text_byte_length > 0 && image.image_byte_length > 64);
+    image
+}
+
+machine same_image(
+    left: @[u8],
+    right: @[u8],
+    remaining: u64
+) -> bool8
+    requires remaining <= left.length && remaining <= right.length
+    terminates by remaining {
+    transition remaining > 0 {
+        false -> true,
+        true ->
+            match left[remaining - 1] == right[remaining - 1] {
+                false -> false,
+                true -> same_image(left, right, remaining - 1)
+            }
+    }
+}
+
+machine little_endian(
+    bytes: @[u8]
+) -> u64 {
+    read(bytes, bytes.length, 0)
+
+    machine read(
+        bytes: @[u8],
+        remaining: u64,
+        value: u64
+    ) -> u64
+        requires remaining <= bytes.length
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> value,
+            true -> read(bytes, remaining - 1, (value <<% 8u64) | (bytes[remaining - 1] as u64))
+        }
+    }
+}
+
+machine check_elf(
+    image: @|driver|::CanonicalNativeResult,
+    bytes: @[u8],
+    arch: u64
+)
+    requires 32 <= bytes.length
+    crashes? Trap {
+    |fixtures|::require_ok(image.object_format == |profile|::FMT_ELF && little_endian(@bytes[..4]) == 1179403647);
+    |fixtures|::require_ok(little_endian(@bytes[16..18]) == 2 && little_endian(@bytes[18..20]) == arch);
+    |fixtures|::require_ok(little_endian(@bytes[24..32]) == image.entry_address);
+}
+
+machine check_pe(
+    bytes: @[u8],
+    arch: u64
+)
+    requires 154 <= bytes.length
+    crashes? Trap {
+    |fixtures|::require_ok(little_endian(@bytes[..2]) == 23117 && little_endian(@bytes[60..64]) == 128);
+    |fixtures|::require_ok(little_endian(@bytes[128..132]) == 17744 && little_endian(@bytes[132..134]) == arch);
+    |fixtures|::require_ok(little_endian(@bytes[152..154]) == 523);
+}
+
+machine check_macho(
+    bytes: @[u8],
+    cpu: u64
+)
+    requires 16 <= bytes.length
+    crashes? Trap {
+    |fixtures|::require_ok(little_endian(@bytes[..4]) == 4277009103 && little_endian(@bytes[4..8]) == cpu);
+    |fixtures|::require_ok(little_endian(@bytes[12..16]) == 2);
+}
+
+machine seed_expression(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    crashes? Trap {
+    |fixtures|::seed_published_sum(bufs);
+    // ((7 *% 8) +% 19) & 255
+    bufs.publish_input.ops[0] = operation(1, |scalar|::INTEGER_CONSTANT, 7, 0, 0);
+    bufs.publish_input.ops[1] = operation(2, |scalar|::INTEGER_CONSTANT, 8, 0, 0);
+    bufs.publish_input.ops[2] = operation(3, |scalar|::WRAPPING_INTEGER_MULTIPLY, 0, 1, 2);
+    bufs.publish_input.ops[3] = operation(4, |scalar|::INTEGER_CONSTANT, 19, 0, 0);
+    bufs.publish_input.ops[4] = operation(5, |scalar|::WRAPPING_INTEGER_ADD, 0, 3, 4);
+    bufs.publish_input.ops[5] = operation(6, |scalar|::INTEGER_CONSTANT, 255, 0, 0);
+    bufs.publish_input.ops[6] = operation(7, |scalar|::INTEGER_BITWISE_AND, 0, 5, 6);
+    bufs.publish_input.op_count = 7;
+    bufs.publish_input.blocks.rows[0].op_count = 7;
+    bufs.publish_input.blocks.rows[0].exit = |scalar|::ScalarExit::Return { edge: 1, value: 7 };
+    bufs.publish_input.machines[0].result.id = 7;
+}
+
+public machine test_saved_expression_on_all_hosted_targets(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    seed_expression(bufs);
+    let length: u64 = publish(bufs);
+    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64, |fixtures|::all_opt_selections());
+    check_elf(@linux, @bufs.image_output[..], 62);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.immediate_folds > 0);
+    mutable repeat: [u8; 131072];
+    let again: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..length],
+        |bridge|::saved_psi_request(|profile|::PROFILE_LINUX_X64),
+        @mutable bufs.bridge_workspace,
+        @mutable repeat[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(again.admitted && again.image_byte_length == linux.image_byte_length && again.image_byte_length <= 131072);
+    |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
+    let arm: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64, |fixtures|::all_opt_selections());
+    check_elf(@arm, @bufs.image_output[..], 183);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.immediate_folds > 0);
+    _ = compile(bufs, length, |profile|::PROFILE_WINDOWS_X64, |fixtures|::all_opt_selections());
+    check_pe(@bufs.image_output[..], 34404);
+    _ = compile(bufs, length, |profile|::PROFILE_WINDOWS_ARM64, |fixtures|::all_opt_selections());
+    check_pe(@bufs.image_output[..], 43620);
+    _ = compile(bufs, length, |profile|::PROFILE_MACOS_X64, |fixtures|::all_opt_selections());
+    check_macho(@bufs.image_output[..], 16777223);
+    _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64, |fixtures|::all_opt_selections());
+    check_macho(@bufs.image_output[..], 16777228);
+}
+
+// helper(12, 30) ^ helper(7, 9) keeps the first call result alive across the second call.
+machine seed_calls(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    crashes? Trap {
+    |fixtures|::seed_published_sum(bufs);
+    bufs.publish_input.ops[0] = operation(1, |scalar|::INTEGER_CONSTANT, 12, 0, 0);
+    bufs.publish_input.ops[1] = operation(2, |scalar|::INTEGER_CONSTANT, 30, 0, 0);
+    bufs.publish_input.ops[2] = operation(3, |scalar|::SCALAR_CALL, 0, 0, 0);
+    bufs.publish_input.ops[2].callee = 2;
+    bufs.publish_input.ops[2].argument_count = 2;
+    bufs.publish_input.ops[3] = operation(4, |scalar|::INTEGER_CONSTANT, 7, 0, 0);
+    bufs.publish_input.ops[4] = operation(5, |scalar|::INTEGER_CONSTANT, 9, 0, 0);
+    bufs.publish_input.ops[5] = operation(6, |scalar|::SCALAR_CALL, 0, 0, 0);
+    bufs.publish_input.ops[5].callee = 2;
+    bufs.publish_input.ops[5].argument_count = 2;
+    bufs.publish_input.ops[5].argument_start = 2;
+    bufs.publish_input.ops[6] = operation(7, |scalar|::INTEGER_BITWISE_XOR, 0, 3, 6);
+    bufs.publish_input.args[0] = 1;
+    bufs.publish_input.args[1] = 2;
+    bufs.publish_input.args[2] = 4;
+    bufs.publish_input.args[3] = 5;
+    bufs.publish_input.arg_count = 4;
+    bufs.publish_input.blocks.rows[0].op_count = 7;
+    bufs.publish_input.blocks.rows[0].exit = |scalar|::ScalarExit::Return { edge: 1, value: 7 };
+    bufs.publish_input.machines[0].result.id = 7;
+
+    bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter { value: bufs.publish_input.ops[0].result, is_mutable: false };
+    bufs.publish_input.params[1] = |canonical_publish|::PublishedParameter { value: bufs.publish_input.ops[1].result, is_mutable: false };
+    bufs.publish_input.param_count = 2;
+    bufs.publish_input.ops[7] = operation(1, |scalar|::WRAPPING_INTEGER_ADD, 0, 1, 2);
+    bufs.publish_input.ops[7].result.id = 3;
+    bufs.publish_input.op_count = 8;
+    bufs.publish_input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1,
+        first_op: 7,
+        op_count: 1,
+        exit: |scalar|::ScalarExit::Return { edge: 1, value: 3 },
+        ..
+    };
+    bufs.publish_input.blocks.count = 2;
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::helper");
+    mutable helper: |canonical_publish|::PublishedMachineSpec = bufs.publish_input.machines[0];
+    helper.id = 2;
+    helper.name_start = name;
+    helper.name_len = 12;
+    helper.param_count = 2;
+    helper.first_block = 1;
+    helper.result.id = 3;
+    bufs.publish_input.machines[1] = helper;
+    bufs.publish_input.machine_count = 2;
+}
+
+public machine test_runtime_calls_after_constant_and_missing_entry(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    seed_expression(bufs);
+    let constant_length: u64 = publish(bufs);
+    _ = compile(bufs, constant_length, |profile|::PROFILE_WINDOWS_X64, |selections|::opt_selections_empty());
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::None;
+    let missing_length: u64 = publish(bufs);
+    bufs.image_output[0] = 99;
+    let missing: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..missing_length],
+        |bridge|::saved_psi_request(|profile|::PROFILE_WINDOWS_X64),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(!missing.admitted && missing.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && missing.status_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY);
+    |fixtures|::require_ok(missing.image_byte_length == 0 && bufs.image_output[0] == 99);
+
+    seed_calls(bufs);
+    let length: u64 = publish(bufs);
+    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64, |selections|::opt_selections_empty());
+    check_elf(@linux, @bufs.image_output[..], 62);
+    |fixtures|::require_ok(linux.machine_count == 2 && linux.encoded_instruction_count > 0 && linux.text_byte_length > 0);
+    let windows: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_WINDOWS_X64, |selections|::opt_selections_empty());
+    check_pe(@bufs.image_output[..], 34404);
+    |fixtures|::require_ok(windows.machine_count == 2 && windows.total_frame_bytes > linux.total_frame_bytes && windows.total_frame_bytes >= 32);
+    |fixtures|::require_ok(windows.encoded_instruction_count > 0 && windows.text_byte_length > 0);
+}
+
+public machine test_linux_external_registration(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    mutable kinds: [u8; 8];
+    let boundary: |bridge|::BoundaryImport = |bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: kinds };
+    mutable linux: |bridge|::ExternalImports = |bridge|::no_imports();
+    |fixtures|::require_ok(!|bridge|::register_linux_syscall(@mutable linux, boundary, 4294967296u64));
+    |fixtures|::require_ok(|bridge|::register_linux_syscall(@mutable linux, boundary, 0u64));
+    |fixtures|::require_ok(linux.table.count == 1 && linux.table.name_len == 0 && linux.table.entries[0].is_linux_syscall);
+    |fixtures|::require_ok(linux.table.entries[0].boundary_id == 17 && linux.table.entries[0].syscall_number == 0);
+    |fixtures|::require_ok(!linux.table.has_process_exit);
+}
+
+public machine test_arm64_process_exit_imports(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    // Publish a real ProcessExit completion carrying the signed status 42.
+    |fixtures|::seed_published_sum(bufs);
+    let input: @mutable |canonical_publish|::CanonicalPublishInput = @mutable bufs.publish_input;
+    let owner: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit");
+    let name: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit::exit_process");
+    input.services[0] = |canonical_publish|::PublishedServiceSpec { id: 1, name_start: owner, name_len: 20, .. };
+    input.service_count = 1;
+    let status: |canonical_publish|::PublishedScalarSpec = |canonical_publish|::PublishedScalarSpec { kind: |canonical_publish|::SCALAR_KIND_SIGNED, width: 32 };
+    |fixtures|::require_ok(|canonical_publish|::push_boundary_scalar_spec_param(input, status) == true);
+    input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
+    input.boundary_param_order_count = 1;
+    input.boundary_service_ids[0] = 1;
+    input.boundary_service_id_count = 1;
+    input.boundary_machines[0] = |canonical_publish|::PublishedBoundaryMachineSpec {
+        id: 1,
+        name_start: name,
+        name_len: 34,
+        owner_start: owner,
+        owner_len: 20,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        unconditional_termination: true,
+        param_order_count: 1,
+        scalar_param_count: 1,
+        result: |calling|::BoundaryCallResultWire { tag: |decl_tags|::CALL_RESULT_UNIT, .. },
+        fixed_reach_count: 1,
+        has_owning_service: true,
+        owning_service: 1,
+        service_ceiling_count: 1,
+        ..
+    };
+    input.boundary_machine_count = 1;
+    input.machine_service_ids[0] = 1;
+    input.machine_service_id_count = 1;
+    input.machines[0].promises.authored_reaches = true;
+    input.machines[0].service_reach_count = 1;
+    input.machines[0].result = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
+    input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::signed_type(32) },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 42,
+        ..
+    };
+    input.op_count = 1;
+    input.blocks.rows[0].op_count = 1;
+    input.blocks.rows[0].exit = |scalar|::ScalarExit::ReturnUnit { edge: 1 };
+    input.external_exits[0] = |canonical_publish|::PublishedExternalExit {
+        block_slot: 0,
+        edge_id: 1,
+        boundary_id: 1,
+        kind: |canonical_publish|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        arg_val: 1
+    };
+    input.external_exit_count = 1;
+    // Application publication retains direct declarations before sealing.
+    // An unchecked wire row alone cannot satisfy native admission.
+    input.boundary_machines[0].source.package_key = input.machines[0].package_key;
+    |fixtures|::require_ok(|canonical_publish|::retain_direct_boundary_sources(input) == true);
+    input.root_service_reach_concrete[0] = 1;
+    input.root_service_reach_concrete_count = 1;
+    |fixtures|::require_ok(|entry_fixture|::add_executable_entry(input, |profile|::profile_target_name(|profile|::PROFILE_LINUX_ARM64)) == true);
+    |fixtures|::require_ok(|canonical_publish|::append_program_entry(
+        input,
+        |profile|::profile_target_name(|profile|::PROFILE_MACOS_ARM64),
+        0,
+        |entry_fixture|::sample_digest(8)
+    ) == true);
+    |fixtures|::require_ok(|canonical_publish|::append_program_entry(
+        input,
+        |profile|::profile_target_name(|profile|::PROFILE_WINDOWS_ARM64),
+        0,
+        |entry_fixture|::sample_digest(9)
+    ) == true);
+    let length: u64 = publish(bufs);
+    let windows: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_WINDOWS_ARM64, |fixtures|::all_opt_selections());
+    check_pe(@bufs.image_output[..], 43620);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.slot_call_count == 1);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.has_process_exit);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.count == 1);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.name_len == 23);
+
+    // The decoded program carries the same completion even without publication metadata.
+    mutable repeat: [u8; 131072];
+    mutable parameters: [|scalar|::ScalarValue; 0] = [];
+    mutable operations: [|scalar|::ScalarOperation; 1];
+    mutable arguments: [u64; 0] = [];
+    |fixtures|::require_ok(
+        match |scalar_inspection|::inspect_program(
+                @bufs.psiart_bytes[..length],
+                |closed_module|::default_load_limits(),
+                |profile|::profile_target_name(|profile|::PROFILE_WINDOWS_ARM64),
+                @mutable parameters[..],
+                @mutable operations[..],
+                @mutable arguments[..],
+                true,
+                @mutable bufs.ids[..],
+                @mutable bufs.inspection
+            ) {
+            |scalar_inspection|::InspectionStatus::Program -> true,
+            _ -> false
+        }
+    );
+    let again: |driver|::CanonicalNativeResult = |bridge|::compile_program(
+        |profile|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.inspection.summary,
+        @mutable parameters[..],
+        @mutable operations[..],
+        @mutable arguments[..],
+        @mutable bufs.bridge_workspace,
+        @mutable repeat[..]
+    );
+    |fixtures|::require_ok(again.admitted && again.image_byte_length == windows.image_byte_length && again.image_byte_length <= 65536);
+    |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
+    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64, |fixtures|::all_opt_selections());
+    check_elf(@linux, @bufs.image_output[..], 183);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.entries[0].is_linux_syscall);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.name_len == 0);
+    _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64, |fixtures|::all_opt_selections());
+    check_macho(@bufs.image_output[..], 16777228);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.entries[0].symbol_len == 5);
+}
+
+public machine test_saved_psi_incremental_reuse_and_tamper(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    seed_expression(bufs);
+    let length: u64 = publish(bufs);
+    mutable inc_ws: |bridge|::IncrementalBridgeWorkspace;
+    mutable snap_cold: [u8; 32768];
+    mutable snap_next: [u8; 32768];
+    mutable repeat: [u8; 131072];
+    let empty: [u8; 0] = [];
+    let comp_id: [u8; 32] = [
+        0x33u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8,
+        26u8, 27u8, 28u8, 29u8, 30u8, 31u8
+    ];
+    let req1: |bridge|::IncrementalRequest = |bridge|::IncrementalRequest {
+        saved: |bridge|::saved_psi_request(|profile|::PROFILE_MACOS_ARM64),
+        compiler_identity: comp_id
+    };
+    let req2: |bridge|::IncrementalRequest = |bridge|::IncrementalRequest {
+        saved: |bridge|::saved_psi_request(|profile|::PROFILE_MACOS_ARM64),
+        compiler_identity: comp_id
+    };
+    let req3: |bridge|::IncrementalRequest = |bridge|::IncrementalRequest {
+        saved: |bridge|::saved_psi_request(|profile|::PROFILE_MACOS_ARM64),
+        compiler_identity: comp_id
+    };
+
+    // 1. Cold sealed PSIART v4 -> signed Mach-O ARM64 + OMGNTV01 snapshot.
+    let cold: |t6b|::Tier6bRunResult = |bridge|::compile_saved_psi_incremental(
+        @bufs.psiart_bytes[..length],
+        req1,
+        @empty[..],
+        @mutable bufs.bridge_workspace,
+        @mutable inc_ws,
+        @mutable bufs.image_output[..],
+        @mutable snap_cold[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(cold.native.admitted && cold.snapshot.status == |t6b|::TIER6B_OK && cold.snapshot.written_bytes > 0u64);
+    |fixtures|::require_ok(cold.plan.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE && cold.plan.reused_machines == 0u64);
+    check_macho(@bufs.image_output[..], 16777228);
+    let snap_len: u64 = cold.snapshot.written_bytes;
+    |fixtures|::require_ok(snap_len > 160u64 && snap_len <= snap_cold.length);
+
+    // 2. Unchanged sealed PSIART v4 -> REUSE_ALL (100% backend skipped), bit-exact Mach-O bytes.
+    let reuse: |t6b|::Tier6bRunResult = |bridge|::compile_saved_psi_incremental(
+        @bufs.psiart_bytes[..length],
+        req2,
+        @snap_cold[..snap_len],
+        @mutable bufs.bridge_workspace,
+        @mutable inc_ws,
+        @mutable repeat[..],
+        @mutable snap_next[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(reuse.native.admitted && reuse.plan.prior_status == |t6b|::TIER6B_OK);
+    |fixtures|::require_ok(reuse.plan.decision == |t6b|::TIER6B_DECISION_REUSE_ALL && reuse.plan.reused_machines == reuse.native.machine_count
+        && reuse.plan.recompiled_machines == 0u64);
+    |fixtures|::require_ok(reuse.native.image_byte_length == cold.native.image_byte_length && reuse.native.image_byte_length <= 65536u64);
+    |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], reuse.native.image_byte_length));
+
+    // 3. 1-bit flip in OMGNTV01 snapshot -> fails closed to FULL_RECOMPILE (0 reused), bit-exact Mach-O bytes.
+    snap_cold[snap_len - 1u64] = snap_cold[snap_len - 1u64] ^ 1u8;
+    let tampered: |t6b|::Tier6bRunResult = |bridge|::compile_saved_psi_incremental(
+        @bufs.psiart_bytes[..length],
+        req3,
+        @snap_cold[..snap_len],
+        @mutable bufs.bridge_workspace,
+        @mutable inc_ws,
+        @mutable repeat[..],
+        @mutable snap_next[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(tampered.native.admitted && tampered.plan.prior_status == |t6b|::TIER6B_ERR_DIGEST_MISMATCH);
+    |fixtures|::require_ok(tampered.plan.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE && tampered.plan.reused_machines == 0u64);
+    |fixtures|::require_ok(tampered.native.image_byte_length == cold.native.image_byte_length && tampered.native.image_byte_length <= 65536u64);
+    |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], tampered.native.image_byte_length));
+}
