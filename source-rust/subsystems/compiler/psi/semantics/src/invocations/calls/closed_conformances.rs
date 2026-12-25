@@ -1382,14 +1382,14 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                         use application_identity::conformance_identity::MachineOperandSelectionIdentity;
                         match argument {
                             ClosedReachArgument::Type(index) => {
-                                Ok(MachineOperandSelectionIdentity::Type(identity(module, *index)?.to_owned()))
+                                Ok(MachineOperandSelectionIdentity::Type(std::sync::Arc::from(identity(module, *index)?)))
                             }
                             ClosedReachArgument::Const(index) => {
-                                Ok(MachineOperandSelectionIdentity::Const(identity(module, *index)?.to_owned()))
+                                Ok(MachineOperandSelectionIdentity::Const(std::sync::Arc::from(identity(module, *index)?)))
                             }
                             ClosedReachArgument::Conformance { identity: index, .. } => {
                                 Ok(MachineOperandSelectionIdentity::Conformance(
-                                    identity(module, *index)?.to_owned(),
+                                    std::sync::Arc::from(identity(module, *index)?),
                                 ))
                             }
                             _ => Err("selected public member needs a complete type, value or conformance tuple"),

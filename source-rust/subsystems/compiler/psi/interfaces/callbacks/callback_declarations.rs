@@ -112,7 +112,7 @@ impl Default for CallbackUseDeclaration {
 impl CallbackDeclarationRoster {
     pub fn declaration<'a>(&self, usage: &'a CallbackUseDeclaration) -> CallbackDeclaration<'a> {
         CallbackDeclaration {
-            registration: usage.registration.clone().map_err(|err| err.to_string()),
+            registration: usage.registration.clone(),
             satisfaction_is_boundary: self.requirements.get(usage.requirement).is_boundary,
             has_checked_entry: usage.entry.is_some(),
             requirement_overload: &usage.requirement_overload,

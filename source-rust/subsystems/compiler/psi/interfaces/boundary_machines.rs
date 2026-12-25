@@ -428,17 +428,21 @@ impl CheckedBoundaryCallable {
                 use application_identity::conformance_identity::MachineOperandSelectionIdentity;
                 match argument {
                     crate::ClosedReachArgument::Type(index) => Ok(
-                        MachineOperandSelectionIdentity::Type(text(*index)?.to_owned()),
+                        MachineOperandSelectionIdentity::Type(std::sync::Arc::from(text(*index)?)),
                     ),
                     crate::ClosedReachArgument::Const(index) => Ok(
-                        MachineOperandSelectionIdentity::Const(text(*index)?.to_owned()),
+                        MachineOperandSelectionIdentity::Const(std::sync::Arc::from(text(*index)?)),
                     ),
-                    crate::ClosedReachArgument::Machine { identity, .. } => Ok(
-                        MachineOperandSelectionIdentity::Machine(text(*identity)?.to_owned()),
-                    ),
-                    crate::ClosedReachArgument::Conformance { identity, .. } => Ok(
-                        MachineOperandSelectionIdentity::Conformance(text(*identity)?.to_owned()),
-                    ),
+                    crate::ClosedReachArgument::Machine { identity, .. } => {
+                        Ok(MachineOperandSelectionIdentity::Machine(
+                            std::sync::Arc::from(text(*identity)?),
+                        ))
+                    }
+                    crate::ClosedReachArgument::Conformance { identity, .. } => {
+                        Ok(MachineOperandSelectionIdentity::Conformance(
+                            std::sync::Arc::from(text(*identity)?),
+                        ))
+                    }
                     _ => Err(
                         "boundary calling needs a complete type, value, machine or conformance tuple"
                             .to_owned(),

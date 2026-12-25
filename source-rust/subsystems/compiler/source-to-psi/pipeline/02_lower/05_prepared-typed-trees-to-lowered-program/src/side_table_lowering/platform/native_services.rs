@@ -1679,7 +1679,7 @@ pub fn attach_native_services(
                     match kind {
                         semantic_vocabulary::CallingOperandKind::Const => {
                             commitment_args.push(MachineOperandSelectionIdentity::Const(
-                                operand_owned.clone(),
+                                std::sync::Arc::clone(operand_text),
                             ));
                             method_arguments
                                 .push(terminal_psi::ClosedReachArgument::Const(operand_id));
@@ -1689,8 +1689,9 @@ pub fn attach_native_services(
                             ));
                         }
                         semantic_vocabulary::CallingOperandKind::Type => {
-                            commitment_args
-                                .push(MachineOperandSelectionIdentity::Type(operand_owned.clone()));
+                            commitment_args.push(MachineOperandSelectionIdentity::Type(
+                                std::sync::Arc::clone(operand_text),
+                            ));
                             method_arguments
                                 .push(terminal_psi::ClosedReachArgument::Type(operand_id));
                             param_entries.push(compound(

@@ -57,15 +57,15 @@ fn machine_const_commitments_preserve_scalars_and_exact_callable_records() {
 }
 
 fn description<'identity>(
-    lanes: &'identity [Vec<String>; 4],
+    lanes: &'identity [&'identity [&'identity str]; 4],
 ) -> ConformanceIdentityDescription<'identity> {
     ConformanceIdentityDescription {
         declaration: "Pick",
         trait_name: "Slot",
-        lifetime_arguments: &lanes[0],
-        type_arguments: &lanes[1],
-        trait_lifetime_arguments: &lanes[2],
-        trait_arguments: &lanes[3],
+        lifetime_arguments: lanes[0],
+        type_arguments: lanes[1],
+        trait_lifetime_arguments: lanes[2],
+        trait_arguments: lanes[3],
         const_arguments: vec![
             ConformanceConstIdentity::Evaluated {
                 parameter_carrier: "u64".into(),
@@ -126,12 +126,12 @@ fn description<'identity>(
     }
 }
 
-fn lanes() -> [Vec<String>; 4] {
+fn lanes() -> [&'static [&'static str]; 4] {
     [
-        vec!["'a".into(), "'b".into()],
-        vec!["Pair<u8>".into()],
-        vec!["'b".into()],
-        vec!["Pair<u8>".into(), "Layout".into(), "Callback".into()],
+        &["'a", "'b"],
+        &["Pair<u8>"],
+        &["'b"],
+        &["Pair<u8>", "Layout", "Callback"],
     ]
 }
 
@@ -235,7 +235,7 @@ fn selected_slot_record_preserves_roles_and_source_preimage() {
             .contains("Source-v4 identity preimage")
     );
     let mut changed = selection;
-    changed.requirement_identity.clear();
+    changed.requirement_identity = "".into();
     assert!(
         changed
             .validate_identity_encoding()
