@@ -947,7 +947,6 @@
 60 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/types/domain_classification.omg
 56 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/types/type_domains.omg
 84 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/recasts/recasts.omg
-112 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection/reflection.omg
 88 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema/schema.omg
 96 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/tagged/tagged.omg
 72 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/validation/validation.omg
