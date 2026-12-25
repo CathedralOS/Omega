@@ -3,6 +3,8 @@
 // evidence-lane correspondence, connective normalization, goal ordering,
 // and runtime callable evidence roster validation.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const CRASH_POLICY_OPEN: u64 = 0u64;
 public const CRASH_POLICY_CLOSED: u64 = 1u64;
 
@@ -340,133 +342,6 @@ machine lookup_mapped_id_loop(
     }
 }
 
-machine sift_down_u64(
-    out: @mutable [u64],
-    heap_len: u64,
-    root_index: u64
-)
-    requires heap_len <= out.length && root_index < heap_len
-    terminates by heap_len - root_index {
-    let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match out[right_child] > out[left_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && out[largest_child] > out[root_index] {
-                true -> {
-                    let tmp: u64 = out[root_index];
-                    out[root_index] = out[largest_child];
-                    out[largest_child] = tmp;
-                    sift_down_u64(out, heap_len, largest_child)
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
-}
-
-machine build_u64_heap(
-    out: @mutable [u64],
-    count: u64,
-    remaining: u64
-)
-    requires count <= out.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
-        true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_u64(out, count, node_index);
-            build_u64_heap(out, count, node_index)
-        },
-        false -> {}
-    }
-}
-
-machine extract_u64_heap(
-    out: @mutable [u64],
-    heap_len: u64
-)
-    requires heap_len <= out.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
-        true -> {
-            let last_index: u64 = heap_len - 1u64;
-            let top_item: u64 = out[0u64];
-            out[0u64] = out[last_index];
-            out[last_index] = top_item;
-            sift_down_u64(out, last_index, 0u64);
-            extract_u64_heap(out, last_index)
-        },
-        false -> {}
-    }
-}
-
-machine sort_u64_heapsort(
-    out: @mutable [u64],
-    count: u64
-)
-    requires count <= out.length {
-    match count <= 1u64 {
-        true -> {},
-        false -> {
-            build_u64_heap(out, count, count / 2u64);
-            extract_u64_heap(out, count)
-        }
-    }
-}
-
-machine is_strictly_increasing_u64_loop(
-    values: @[u64],
-    count: u64,
-    idx: u64
-) -> bool8
-    requires idx <= count && count <= values.length
-    terminates by count - idx {
-    match count > 1u64 && idx < count - 1u64 {
-        false -> true,
-        true ->
-            match values[idx] < values[idx + 1u64] {
-                false -> false,
-                true -> is_strictly_increasing_u64_loop(values, count, idx + 1u64)
-            }
-    }
-}
-
-machine dedup_sorted_u64_loop(
-    values: @mutable [u64],
-    count: u64,
-    read_idx: u64,
-    write_idx: u64
-) -> u64
-    requires write_idx <= read_idx && read_idx <= count && count <= values.length
-    ensures result <= count
-    terminates by count - read_idx {
-    match read_idx < count {
-        false -> write_idx,
-        true -> {
-            let v: u64 = values[read_idx];
-            match write_idx > 0u64 && values[write_idx - 1u64] == v {
-                true -> dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx),
-                false -> {
-                    values[write_idx] = v;
-                    dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
 machine copy_u64_loop(
     src: @[u64],
     dst: @mutable [u64],
@@ -493,13 +368,7 @@ public machine normalize_connective(
 ) -> NormResult
     requires count <= input.length && count <= out.length {
     copy_u64_loop(input, out, count, 0u64);
-    let final_count: u64 = match count > 1u64 && !is_strictly_increasing_u64_loop(out, count, 0u64) {
-        true -> {
-            sort_u64_heapsort(out, count);
-            dedup_sorted_u64_loop(out, count, 0u64, 0u64)
-        },
-        false -> count
-    };
+    let final_count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(out, count);
     match final_count == 0u64 {
         true ->
             NormResult {
@@ -1476,13 +1345,7 @@ public machine collect_refinement_goal_keys(
                         false -> g1,
                         true -> {
                             copy_u64_loop(sel_crash_causes, scratch_causes, sel_crash_causes.length, 0u64);
-                            let unique_causes: u64 = match sel_crash_causes.length > 1u64 {
-                                true -> {
-                                    sort_u64_heapsort(scratch_causes, sel_crash_causes.length);
-                                    dedup_sorted_u64_loop(scratch_causes, sel_crash_causes.length, 0u64, 0u64)
-                                },
-                                false -> sel_crash_causes.length
-                            };
+                            let unique_causes: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(scratch_causes, sel_crash_causes.length);
                             append_crash_goals_loop(scratch_causes, unique_causes, 0u64, out_goals, g1.count)
                         }
                     };
@@ -1826,7 +1689,7 @@ public machine validate_contract_evidence_roster(
     all_lanes: @[EvidenceLane],
     scratch_actual: @mutable [EvidenceLane]
 ) -> u64 {
-    match is_strictly_increasing_u64_loop(ensures_obligations, ensures_obligations.length, 0u64) {
+    match |slice_ordering|::u64_slice_is_strictly_increasing(ensures_obligations) {
         false -> ERR_OBLIGATION_ORDER,
         true ->
             match all_lanes.length == 0u64 && expected_lanes.length == 0u64 {

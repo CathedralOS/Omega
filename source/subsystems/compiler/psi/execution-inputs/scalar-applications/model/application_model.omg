@@ -1,7 +1,7 @@
 // Core scalar application observation records and sorted completed condition sets.
 // Rust counterpart in `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/scalar_applications.rs`.
 
-use model/conditions.omg as cond;
+use {compiler_foundation}/numerics/slice_ordering.omg;
 
 public const SCALAR_TYPE_BOOL: u8 = 0u8;
 public const SCALAR_TYPE_SIGNED_INT: u8 = 1u8;
@@ -60,10 +60,7 @@ public machine build_completed_scalar_conditions(
     )
         requires src.length <= dst.length {
         copy_slice(src, dst, 0u64);
-        match !|cond|::is_sorted_u64(@dst[0u64..src.length]) {
-            true -> sort_u64_heapsort(dst, src.length),
-            false -> {}
-        };
+        |slice_ordering|::heapsort_u64_prefix_if_unsorted(dst, src.length);
     }
 
     machine copy_slice(
@@ -79,94 +76,6 @@ public machine build_completed_scalar_conditions(
                 copy_slice(src, dst, element_index + 1u64)
             },
             false -> {}
-        }
-    }
-
-    machine sift_down_u64(
-        items: @mutable [u64],
-        heap_count: u64,
-        root_index: u64
-    )
-        requires heap_count <= items.length
-        requires root_index < heap_count
-        terminates by heap_count - root_index {
-        let tail_count: u64 = heap_count - root_index;
-        transition tail_count > root_index + 1u64 {
-            false -> {},
-            true -> {
-                let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                let left_child: u64 = heap_count - rem_after_left;
-                let best_child: u64 = match rem_after_left > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                        match items[left_child] < items[right_child] {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                match best_child > root_index && heap_count - best_child < heap_count - root_index && items[root_index] < items[best_child] {
-                    true -> {
-                        let saved: u64 = items[root_index];
-                        items[root_index] = items[best_child];
-                        items[best_child] = saved;
-                        sift_down_u64(items, heap_count, best_child)
-                    },
-                    false -> {}
-                }
-            }
-        }
-    }
-
-    machine heapify_u64(
-        items: @mutable [u64],
-        count: u64,
-        next_cursor: u64
-    )
-        requires count <= items.length
-        requires next_cursor <= count
-        terminates by next_cursor {
-        match next_cursor == 0u64 {
-            true -> {},
-            false -> {
-                let root_index: u64 = next_cursor - 1u64;
-                sift_down_u64(items, count, root_index);
-                heapify_u64(items, count, root_index)
-            }
-        }
-    }
-
-    machine extract_u64(
-        items: @mutable [u64],
-        heap_count: u64
-    )
-        requires heap_count <= items.length
-        terminates by heap_count {
-        match heap_count <= 1u64 {
-            true -> {},
-            false -> {
-                let last_index: u64 = heap_count - 1u64;
-                let saved: u64 = items[0u64];
-                items[0u64] = items[last_index];
-                items[last_index] = saved;
-                sift_down_u64(items, last_index, 0u64);
-                extract_u64(items, last_index)
-            }
-        }
-    }
-
-    machine sort_u64_heapsort(
-        items: @mutable [u64],
-        count: u64
-    )
-        requires count <= items.length {
-        match count <= 1u64 {
-            true -> {},
-            false -> {
-                heapify_u64(items, count, count / 2u64);
-                extract_u64(items, count)
-            }
         }
     }
 }

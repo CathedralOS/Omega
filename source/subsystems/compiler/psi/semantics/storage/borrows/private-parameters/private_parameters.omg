@@ -4,6 +4,9 @@
 // - `PrivateLocations`: tag-privacy observation with `path_overwrites_tag` and root partitioning
 // - `provider_outputs_cover_slots`: exact 1:1 coverage check via sorted slot/output matching
 
+use {compiler_foundation}/numerics/checked_arithmetic.omg as checked_arith;
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_CASE: u8 = 1u8;
 public const SEG_FIXED_INDEX: u8 = 2u8;
@@ -276,10 +279,13 @@ public machine path_overwrites_tag(
                             let first_idx: u64 = write_start + subj_len;
                             let first: PathSegment = pool[first_idx];
                             let has_second: bool8 = first.kind == SEG_CASE && write_len > subj_len + 1u64 && first_idx + 1u64 < pool.length;
-                            match {
-                                first.kind == SEG_FIELD -> false,
-                                has_second -> pool[first_idx + 1u64].kind != SEG_FIELD,
-                                _ -> true
+                            match first.kind == SEG_FIELD {
+                                true -> false,
+                                false ->
+                                    match has_second {
+                                        true -> pool[first_idx + 1u64].kind != SEG_FIELD,
+                                        false -> true
+                                    }
                             }
                         }
                     }
@@ -539,26 +545,7 @@ machine upper_bound_u64(
 machine u64_strictly_sorted(
     items: @[u64]
 ) -> bool8 {
-    match items.length <= 1u64 {
-        true -> true,
-        false -> scan(items, 1u64)
-    }
-
-    machine scan(
-        xs: @[u64],
-        idx: u64
-    ) -> bool8
-        requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx {
-        transition idx < xs.length {
-            false -> true,
-            true ->
-                match xs[idx - 1u64] < xs[idx] {
-                    true -> scan(xs, idx + 1u64),
-                    false -> false
-                }
-        }
-    }
+    |slice_ordering|::u64_slice_is_strictly_increasing(items)
 }
 
 machine u64_all_distinct(
@@ -968,8 +955,6 @@ machine checked_add_u64(
     a: u64,
     b: u64
 ) -> CheckedU64 {
-    transition (a > 18446744073709551615u64 - b) {
-        true -> CheckedU64 { ok: false, value: 0u64 },
-        false -> CheckedU64 { ok: true, value: a + b }
-    }
+    let added: |checked_arith|::CheckedU64 = |checked_arith|::checked_add_u64(a, b);
+    CheckedU64 { ok: added.ok, value: added.value }
 }

@@ -7,6 +7,8 @@
 // - `commitment.omg`: published write-frame commitment digesting and normalization
 // - `write_frames.omg`: write-frame path construction and comparison
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const FLOW_USES: u8 = 0u8;
 public const FLOW_RETURNS: u8 = 1u8;
 public const FLOW_ACQUIRES: u8 = 2u8;
@@ -34,120 +36,6 @@ public data SetDepResult [copy] {
     overflow: bool8;
 }
 
-machine sift_down_u32(
-    buf: @mutable [u32],
-    heap_len: u64,
-    root_index: u64
-)
-    requires heap_len <= buf.length && root_index < heap_len
-    terminates by heap_len - root_index {
-    let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match buf[right_child] > buf[left_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
-                true -> {
-                    let tmp: u32 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = tmp;
-                    sift_down_u32(buf, heap_len, largest_child)
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
-}
-
-machine build_u32_heap(
-    buf: @mutable [u32],
-    count: u64,
-    remaining: u64
-)
-    requires count <= buf.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
-        true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_u32(buf, count, node_index);
-            build_u32_heap(buf, count, node_index)
-        },
-        false -> {}
-    }
-}
-
-machine extract_u32_heap(
-    buf: @mutable [u32],
-    heap_len: u64
-)
-    requires heap_len <= buf.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
-        true -> {
-            let last_index: u64 = heap_len - 1u64;
-            let top_value: u32 = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_value;
-            sift_down_u32(buf, last_index, 0u64);
-            extract_u32_heap(buf, last_index)
-        },
-        false -> {}
-    }
-}
-
-machine sort_u32_heapsort(
-    buf: @mutable [u32],
-    len: u64
-)
-    requires len <= buf.length {
-    match len <= 1u64 {
-        true -> {},
-        false -> {
-            build_u32_heap(buf, len, len / 2u64);
-            extract_u32_heap(buf, len)
-        }
-    }
-}
-
-machine dedup_sorted_u32_loop(
-    buf: @mutable [u32],
-    r: u64,
-    w: u64,
-    len: u64
-) -> u64
-    requires len <= buf.length
-    requires w <= r
-    requires w > 0u64
-    requires r <= len
-    ensures result <= len
-    terminates by len - r {
-    transition r >= len {
-        true -> w,
-        false -> {
-            let cur: u32 = buf[r];
-            let prev: u32 = buf[w - 1u64];
-            transition cur != prev {
-                true -> {
-                    buf[w] = cur;
-                    dedup_sorted_u32_loop(buf, r + 1u64, w + 1u64, len)
-                },
-                false -> dedup_sorted_u32_loop(buf, r + 1u64, w, len)
-            }
-        }
-    }
-}
-
 public machine sort_and_dedup_u32(
     buf: @mutable [u32],
     len: u64
@@ -159,10 +47,7 @@ public machine sort_and_dedup_u32(
         false -> {
             transition is_strictly_increasing_u32(@buf[..], len) {
                 true -> len,
-                false -> {
-                    sort_u32_heapsort(buf, len);
-                    dedup_sorted_u32_loop(buf, 1u64, 1u64, len)
-                }
+                false -> |slice_ordering|::sort_and_dedup_u32_prefix(buf, len)
             }
         }
     }

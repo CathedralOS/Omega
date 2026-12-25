@@ -870,7 +870,7 @@
 52 source/subsystems/compiler/psi/semantics/structural/owned-structure-claims/claim_roster_and_intrinsic.omg
 60 source/subsystems/compiler/psi/semantics/structural/projections/static_path.omg
 72 source/subsystems/compiler/psi/semantics/structural/qualifications/model/default_requirements.omg
-56 source/subsystems/compiler/psi/semantics/structural/qualifications/model/structural_qualifications.omg
+52 source/subsystems/compiler/psi/semantics/structural/qualifications/model/structural_qualifications.omg
 56 source/subsystems/compiler/psi/semantics/structural/qualifications/rules/machine_validation.omg
 76 source/subsystems/compiler/psi/semantics/structural/qualifications/rules/operation_permissions.omg
 72 source/subsystems/compiler/psi/semantics/structural/store/atomic_cell.omg

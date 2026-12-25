@@ -15,6 +15,8 @@ Includes winning zero-allocation designs backported to Rust:
 - Dense visited bitset reset per rewrite pass (prevents exponential DAG walk).
 */
 
+use {compiler_foundation}/numerics/checked_arithmetic.omg as checked_arith;
+
 public const INVALID_U32: u32 = 4294967295u32;
 
 public const TK_INT_LIT: u8 = 0u8;
@@ -409,18 +411,8 @@ machine checked_add_i64(
     right_val: i64
 ) -> OptI64
     reaches none {
-    match right_val >= 0i64 {
-        true ->
-            match left_val <= 9223372036854775807i64 - right_val {
-                true -> OptI64 { ok: true, value: left_val + right_val },
-                false -> OptI64 { ok: false, value: 0i64 }
-            },
-        false ->
-            match left_val >= -9223372036854775808i64 - right_val {
-                true -> OptI64 { ok: true, value: left_val + right_val },
-                false -> OptI64 { ok: false, value: 0i64 }
-            }
-    }
+    let sum: |checked_arith|::CheckedI64 = |checked_arith|::checked_add_i64(left_val, right_val);
+    OptI64 { ok: sum.ok, value: sum.value }
 }
 
 machine checked_sub_i64(
@@ -428,18 +420,8 @@ machine checked_sub_i64(
     right_val: i64
 ) -> OptI64
     reaches none {
-    match right_val >= 0i64 {
-        true ->
-            match left_val >= -9223372036854775808i64 + right_val {
-                true -> OptI64 { ok: true, value: left_val - right_val },
-                false -> OptI64 { ok: false, value: 0i64 }
-            },
-        false ->
-            match left_val <= 9223372036854775807i64 + right_val {
-                true -> OptI64 { ok: true, value: left_val - right_val },
-                false -> OptI64 { ok: false, value: 0i64 }
-            }
-    }
+    let diff: |checked_arith|::CheckedI64 = |checked_arith|::checked_sub_i64(left_val, right_val);
+    OptI64 { ok: diff.ok, value: diff.value }
 }
 
 machine checked_mul_i64(
@@ -447,63 +429,8 @@ machine checked_mul_i64(
     right_val: i64
 ) -> OptI64
     reaches none {
-    match left_val == 0i64 || right_val == 0i64 {
-        true -> OptI64 { ok: true, value: 0i64 },
-        false ->
-            match left_val == 1i64 {
-                true -> OptI64 { ok: true, value: right_val },
-                false ->
-                    match right_val == 1i64 {
-                        true -> OptI64 { ok: true, value: left_val },
-                        false ->
-                            match left_val == -1i64 {
-                                true ->
-                                    match right_val == -9223372036854775808i64 {
-                                        true -> OptI64 { ok: false, value: 0i64 },
-                                        false -> OptI64 { ok: true, value: -right_val }
-                                    },
-                                false ->
-                                    match right_val == -1i64 {
-                                        true ->
-                                            match left_val == -9223372036854775808i64 {
-                                                true -> OptI64 { ok: false, value: 0i64 },
-                                                false -> OptI64 { ok: true, value: -left_val }
-                                            },
-                                        false ->
-                                            // Both |a| >= 2 and |b| >= 2; check quotient bound before multiplying.
-                                            match left_val > 0i64 {
-                                                true ->
-                                                    match right_val > 0i64 {
-                                                        true ->
-                                                            match left_val <= 9223372036854775807i64 / right_val {
-                                                                true -> OptI64 { ok: true, value: left_val *% right_val },
-                                                                false -> OptI64 { ok: false, value: 0i64 }
-                                                            },
-                                                        false ->
-                                                            match left_val <= -9223372036854775808i64 / right_val {
-                                                                true -> OptI64 { ok: true, value: left_val *% right_val },
-                                                                false -> OptI64 { ok: false, value: 0i64 }
-                                                            }
-                                                    },
-                                                false ->
-                                                    match right_val > 0i64 {
-                                                        true ->
-                                                            match left_val >= -9223372036854775808i64 / right_val {
-                                                                true -> OptI64 { ok: true, value: left_val *% right_val },
-                                                                false -> OptI64 { ok: false, value: 0i64 }
-                                                            },
-                                                        false ->
-                                                            match left_val >= 9223372036854775807i64 / right_val {
-                                                                true -> OptI64 { ok: true, value: left_val *% right_val },
-                                                                false -> OptI64 { ok: false, value: 0i64 }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
+    let product: |checked_arith|::CheckedI64 = |checked_arith|::checked_mul_i64(left_val, right_val);
+    OptI64 { ok: product.ok, value: product.value }
 }
 
 machine eval_floor_div_i64(

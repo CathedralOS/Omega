@@ -1,5 +1,7 @@
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/access_policies.rs`.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const SCALAR_BOOL: u8 = 0u8;
 public const SCALAR_INT: u8 = 1u8;
 public const SCALAR_F32: u8 = 2u8;
@@ -109,204 +111,6 @@ machine copy_u64_loop(
     }
 }
 
-machine sift_down_u64(
-    values: @mutable [u64],
-    heap_length: u64,
-    root_index: u64
-)
-    requires heap_length <= values.length
-    requires root_index < heap_length
-    terminates by heap_length - root_index {
-    let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1u64 {
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_length - rem_after_left;
-            let largest_index: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
-                    match values[left_child] < values[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match largest_index > root_index && heap_length - largest_index < heap_length - root_index && values[root_index] < values[largest_index] {
-                true -> {
-                    let saved_root: u64 = values[root_index];
-                    values[root_index] = values[largest_index];
-                    values[largest_index] = saved_root;
-                    sift_down_u64(values, heap_length, largest_index)
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
-}
-
-machine build_u64_heap(
-    values: @mutable [u64],
-    heap_length: u64,
-    next_root: u64
-)
-    requires heap_length <= values.length
-    requires next_root <= heap_length
-    terminates by next_root {
-    match next_root == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = next_root - 1u64;
-            sift_down_u64(values, heap_length, root_index);
-            build_u64_heap(values, heap_length, root_index)
-        }
-    }
-}
-
-machine extract_u64_heap(
-    values: @mutable [u64],
-    heap_length: u64
-)
-    requires heap_length <= values.length
-    terminates by heap_length {
-    match heap_length <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_length - 1u64;
-            let top_value: u64 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = top_value;
-            sift_down_u64(values, last_index, 0u64);
-            extract_u64_heap(values, last_index)
-        }
-    }
-}
-
-machine sort_u64_heapsort(
-    values: @mutable [u64],
-    value_count: u64
-)
-    requires value_count <= values.length {
-    match value_count <= 1u64 {
-        true -> {},
-        false -> {
-            build_u64_heap(values, value_count, value_count / 2u64);
-            extract_u64_heap(values, value_count);
-        }
-    }
-}
-
-machine is_sorted_u64_loop(
-    values: @[u64],
-    count: u64,
-    idx: u64
-) -> bool8
-    requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        true -> {
-            transition idx > 0u64 {
-                true -> {
-                    transition values[idx - 1u64] <= values[idx] {
-                        true -> is_sorted_u64_loop(values, count, idx + 1u64),
-                        false -> false
-                    }
-                },
-                false -> is_sorted_u64_loop(values, count, idx + 1u64)
-            }
-        },
-        false -> true
-    }
-}
-
-machine has_adjacent_duplicate_loop(
-    values: @[u64],
-    count: u64,
-    idx: u64
-) -> bool8
-    requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        true -> {
-            transition idx > 0u64 {
-                true -> {
-                    transition values[idx - 1u64] == values[idx] {
-                        true -> true,
-                        false -> has_adjacent_duplicate_loop(values, count, idx + 1u64)
-                    }
-                },
-                false -> has_adjacent_duplicate_loop(values, count, idx + 1u64)
-            }
-        },
-        false -> false
-    }
-}
-
-machine binary_search_u64_loop(
-    values: @[u64],
-    count: u64,
-    target: u64,
-    lo: u64,
-    span: u64
-) -> bool8
-    requires count <= values.length
-    terminates by span {
-    transition span > 0u64 {
-        true -> {
-            let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
-                false -> false,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    transition mid < count && mid < values.length {
-                        false -> false,
-                        true -> {
-                            let v: u64 = values[mid];
-                            transition v == target {
-                                true -> true,
-                                false -> {
-                                    transition v < target {
-                                        true -> {
-                                            transition rem >= 1u64 {
-                                                true -> binary_search_u64_loop(values, count, target, mid + 1u64, rem - 1u64),
-                                                false -> false
-                                            }
-                                        },
-                                        false -> binary_search_u64_loop(values, count, target, lo, half)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        false -> false
-    }
-}
-
-machine sort_if_unsorted(
-    values: @mutable [u64],
-    count: u64
-)
-    requires count <= values.length {
-    transition count > 1u64 {
-        true -> {
-            transition is_sorted_u64_loop(@values[..], count, 0u64) {
-                true -> {},
-                false -> {
-                    sort_u64_heapsort(values, count);
-                }
-            }
-        },
-        false -> {}
-    }
-}
-
 machine member_case_seen_before_loop(
     members: @[SchemaMemberRow],
     idx: u64,
@@ -344,12 +148,10 @@ machine verify_schema_case_members_loop(
             let m: SchemaMemberRow = members[idx];
             transition {
                 m.kind == MEMBER_CASE -> {
-                    transition !member_case_seen_before_loop(members, 0u64, idx, m.identity) && binary_search_u64_loop(
+                    transition !member_case_seen_before_loop(members, 0u64, idx, m.identity) && |slice_ordering|::binary_search_u64_prefix(
                             sorted_cases,
                             case_count,
-                            m.identity,
-                            0u64,
-                            case_count
+                            m.identity
                         ) {
                         true -> verify_schema_case_members_loop(members, idx + 1u64, sorted_cases, case_count, matched_count + 1u64),
                         false -> false
@@ -376,8 +178,8 @@ public machine validate_cases_against_schema(
     requires source_cases.length <= scratch.length {
     let effective_count: u64 = transition_effective_case_count(opaque_subject, source_cases.length);
     copy_u64_loop(source_cases, effective_count, 0u64, scratch);
-    sort_if_unsorted(scratch, effective_count);
-    transition effective_count > 1u64 && has_adjacent_duplicate_loop(@scratch[..], effective_count, 0u64) {
+    |slice_ordering|::heapsort_u64_prefix_if_unsorted(scratch, effective_count);
+    transition effective_count > 1u64 && |slice_ordering|::u64_prefix_has_adjacent_duplicate(@scratch[..], effective_count) {
         true -> CASE_CHECK_DUPLICATE_SOURCE,
         false -> {
             transition verify_schema_case_members_loop(members, 0u64, @scratch[..], effective_count, 0u64) {

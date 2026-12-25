@@ -1,5 +1,7 @@
 // Port of `source-rust/subsystems/compiler/psi/execution/packages.rs`.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const PACKAGE_EVENT_CONSTRUCT: u8 = 1u8;
 public const PACKAGE_EVENT_PROJECT: u8 = 2u8;
 public const PACKAGE_EVENT_INVOKE: u8 = 3u8;
@@ -27,167 +29,13 @@ public data TerminalPackageSite [copy] {
     field_id: u64;
 }
 
-machine is_strictly_sorted_u64(
-    arr: @[u64],
-    count: u64,
-    idx: u64
-) -> bool8
-    requires count <= arr.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        false -> true,
-        true ->
-            match idx == 0u64 {
-                true -> is_strictly_sorted_u64(arr, count, 1u64),
-                false ->
-                    match arr[idx - 1u64] < arr[idx] {
-                        true -> is_strictly_sorted_u64(arr, count, idx + 1u64),
-                        false -> false
-                    }
-            }
-    }
-}
-
-machine is_non_decreasing_u64(
-    arr: @[u64],
-    count: u64,
-    idx: u64
-) -> bool8
-    requires count <= arr.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        false -> true,
-        true ->
-            match idx == 0u64 {
-                true -> is_non_decreasing_u64(arr, count, 1u64),
-                false ->
-                    match arr[idx - 1u64] <= arr[idx] {
-                        true -> is_non_decreasing_u64(arr, count, idx + 1u64),
-                        false -> false
-                    }
-            }
-    }
-}
-
-machine sift_down_u64(
-    arr: @mutable [u64],
-    heap_len: u64,
-    root: u64
-)
-    requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root {
-    let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
-        true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = heap_len - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match arr[left] < arr[right] {
-                        true -> right,
-                        false -> left
-                    }
-                },
-                false -> left
-            };
-            match best > root && heap_len - best < heap_len - root && arr[root] < arr[best] {
-                true -> {
-                    let tmp: u64 = arr[root];
-                    arr[root] = arr[best];
-                    arr[best] = tmp;
-                    sift_down_u64(arr, heap_len, best)
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
-}
-
-machine heapify_u64(
-    arr: @mutable [u64],
-    len: u64,
-    remaining: u64
-)
-    requires len <= arr.length && remaining <= len
-    terminates by remaining {
-    transition remaining > 0u64 {
-        false -> {},
-        true -> {
-            let root: u64 = remaining - 1u64;
-            sift_down_u64(arr, len, root);
-            heapify_u64(arr, len, root)
-        }
-    }
-}
-
-machine extract_u64(
-    arr: @mutable [u64],
-    heap_len: u64
-)
-    requires heap_len <= arr.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
-        false -> {},
-        true -> {
-            let last: u64 = heap_len - 1u64;
-            let tmp: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_u64(arr, last, 0u64);
-            extract_u64(arr, last)
-        }
-    }
-}
-
-machine dedup_sorted_u64(
-    arr: @mutable [u64],
-    count: u64,
-    read_idx: u64,
-    write_idx: u64
-) -> u64
-    requires count <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
-    ensures result <= count && result <= arr.length
-    terminates by count - read_idx {
-    transition read_idx < count {
-        false -> write_idx,
-        true -> {
-            let val: u64 = arr[read_idx];
-            match val == arr[write_idx - 1u64] {
-                true -> dedup_sorted_u64(arr, count, read_idx + 1u64, write_idx),
-                false -> {
-                    arr[write_idx] = val;
-                    dedup_sorted_u64(arr, count, read_idx + 1u64, write_idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
 machine compact_sorted_unique_u64(
     out: @mutable [u64],
     count: u64
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
-    transition count <= 1u64 {
-        true -> count,
-        false ->
-            match is_strictly_sorted_u64(@out[..], count, 1u64) {
-                true -> count,
-                false -> {
-                    match is_non_decreasing_u64(@out[..], count, 1u64) {
-                        true -> {},
-                        false -> {
-                            heapify_u64(out, count, count / 2u64);
-                            extract_u64(out, count);
-                        }
-                    };
-                    dedup_sorted_u64(out, count, 1u64, 1u64)
-                }
-            }
-    }
+    |slice_ordering|::sort_and_dedup_u64_prefix(out, count)
 }
 
 machine push_buffered_witness(

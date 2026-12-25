@@ -3,6 +3,8 @@
 // carrier-bound binder accounting, zero-allocation disjunction injection plans,
 // O(N) sum case-exhaustion permutation validation, and sum-input identity checks.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const CARRIER_BOOLEAN: u64 = 0u64;
 public const CARRIER_IEEE_FLOAT: u64 = 1u64;
 public const CARRIER_FIXED_SIGNED: u64 = 2u64;
@@ -65,23 +67,6 @@ machine has_dup_outer_slice(
     }
 }
 
-machine is_strictly_ascending_slice(
-    ids: @[u64],
-    count: u64,
-    idx: u64
-) -> bool8
-    requires count <= ids.length && idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
-        true -> true,
-        false ->
-            match ids[idx - 1u64] < ids[idx] {
-                true -> is_strictly_ascending_slice(ids, count, idx + 1u64),
-                false -> false
-            }
-    }
-}
-
 machine copy_u64_prefix_loop(
     src: @[u64],
     dst: @mutable [u64],
@@ -95,78 +80,6 @@ machine copy_u64_prefix_loop(
         false -> {
             dst[idx] = src[idx];
             copy_u64_prefix_loop(src, dst, count, idx + 1u64)
-        }
-    }
-}
-
-machine sift_down_u64(
-    arr: @mutable [u64],
-    end: u64,
-    root: u64
-)
-    requires end <= arr.length && root < end
-    terminates by end - root {
-    let tail_count: u64 = end - root;
-    transition tail_count > root + 1u64 {
-        true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
-                    match arr[right] > arr[left] {
-                        true -> right,
-                        false -> left
-                    }
-                },
-                false -> left
-            };
-            match best > root && end - best < end - root && arr[best] > arr[root] {
-                true -> {
-                    let tmp: u64 = arr[root];
-                    arr[root] = arr[best];
-                    arr[best] = tmp;
-                    sift_down_u64(arr, end, best)
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
-}
-
-machine heapify_u64(
-    arr: @mutable [u64],
-    n: u64,
-    rem: u64
-)
-    requires n <= arr.length && rem <= n
-    terminates by rem {
-    transition rem == 0u64 {
-        true -> {},
-        false -> {
-            let idx: u64 = rem - 1u64;
-            sift_down_u64(arr, n, idx);
-            heapify_u64(arr, n, idx)
-        }
-    }
-}
-
-machine drain_heap_u64(
-    arr: @mutable [u64],
-    end: u64
-)
-    requires end <= arr.length
-    terminates by end {
-    transition end <= 1u64 {
-        true -> {},
-        false -> {
-            let last: u64 = end - 1u64;
-            let tmp: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_u64(arr, last, 0u64);
-            drain_heap_u64(arr, last)
         }
     }
 }
@@ -185,7 +98,7 @@ public machine subjects_are_unique_slice(
                     match count == 2u64 {
                         true -> ids[0u64] != ids[1u64],
                         false ->
-                            match is_strictly_ascending_slice(ids, count, 1u64) {
+                            match |slice_ordering|::u64_prefix_is_strictly_increasing(ids, count) {
                                 true -> true,
                                 false -> !has_dup_outer_slice(ids, count, 0u64)
                             }
@@ -209,13 +122,12 @@ public machine subjects_are_unique_into(
                     match count == 2u64 {
                         true -> ids[0u64] != ids[1u64],
                         false ->
-                            match is_strictly_ascending_slice(ids, count, 1u64) {
+                            match |slice_ordering|::u64_prefix_is_strictly_increasing(ids, count) {
                                 true -> true,
                                 false -> {
                                     copy_u64_prefix_loop(ids, scratch, count, 0u64);
-                                    heapify_u64(scratch, count, count / 2u64);
-                                    drain_heap_u64(scratch, count);
-                                    is_strictly_ascending_slice(scratch, count, 1u64)
+                                    |slice_ordering|::heapsort_u64_prefix(scratch, count);
+                                    |slice_ordering|::u64_prefix_is_strictly_increasing(scratch, count)
                                 }
                             }
                     }

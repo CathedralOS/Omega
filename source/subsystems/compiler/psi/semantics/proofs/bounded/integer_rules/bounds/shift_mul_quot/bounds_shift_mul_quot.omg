@@ -3,6 +3,8 @@
 // policies (Exact/Saturating/Wrapping), 8-way direct quotient core pre-check,
 // signed binary-applied add routing, and wrap no-wrap headroom checks.
 
+use {compiler_foundation}/numerics/checked_arithmetic.omg as checked_arith;
+
 public const MUL_POLICY_EXACT: u64 = 0u64;
 public const MUL_POLICY_SATURATING: u64 = 1u64;
 public const MUL_POLICY_WRAPPING: u64 = 2u64;
@@ -48,84 +50,31 @@ machine checked_add_i64(
     a: i64,
     b: i64
 ) -> CheckedI64 {
-    transition b >= 0i64 {
-        true -> {
-            transition a <= 9223372036854775807i64 - b {
-                true -> CheckedI64 { ok: true, value: a + b },
-                false -> CheckedI64 { ok: false, value: 0i64 }
-            }
-        },
-        false -> {
-            transition a >= (-9223372036854775807i64 - 1i64) - b {
-                true -> CheckedI64 { ok: true, value: a + b },
-                false -> CheckedI64 { ok: false, value: 0i64 }
-            }
-        }
-    }
+    let added: |checked_arith|::CheckedI64 = |checked_arith|::checked_add_i64(a, b);
+    CheckedI64 { ok: added.ok, value: added.value }
 }
 
 machine checked_sub_i64(
     a: i64,
     b: i64
 ) -> CheckedI64 {
-    transition b >= 0i64 {
-        true -> {
-            transition a >= (-9223372036854775807i64 - 1i64) + b {
-                true -> CheckedI64 { ok: true, value: a - b },
-                false -> CheckedI64 { ok: false, value: 0i64 }
-            }
-        },
-        false -> {
-            transition a <= 9223372036854775807i64 + b {
-                true -> CheckedI64 { ok: true, value: a - b },
-                false -> CheckedI64 { ok: false, value: 0i64 }
-            }
-        }
-    }
+    let diff: |checked_arith|::CheckedI64 = |checked_arith|::checked_sub_i64(a, b);
+    CheckedI64 { ok: diff.ok, value: diff.value }
 }
 
 machine checked_neg_i64(
     a: i64
 ) -> CheckedI64 {
-    transition a >(-9223372036854775807i64 - 1i64) {
-        true -> CheckedI64 { ok: true, value: 0i64 - a },
-        false -> CheckedI64 { ok: false, value: 0i64 }
-    }
+    let neg: |checked_arith|::CheckedI64 = |checked_arith|::checked_neg_i64(a);
+    CheckedI64 { ok: neg.ok, value: neg.value }
 }
 
 machine checked_mul_i64(
     a: i64,
     b: i64
 ) -> CheckedI64 {
-    transition a == 0i64 || b == 0i64 {
-        true -> CheckedI64 { ok: true, value: 0i64 },
-        false -> {
-            transition a == 1i64 {
-                true -> CheckedI64 { ok: true, value: b },
-                false -> {
-                    transition b == 1i64 {
-                        true -> CheckedI64 { ok: true, value: a },
-                        false -> {
-                            transition a == -1i64 {
-                                true -> checked_neg_i64(b),
-                                false -> {
-                                    transition b == -1i64 {
-                                        true -> checked_neg_i64(a),
-                                        false -> {
-                                            transition a >= -3037000499i64 && a <= 3037000499i64 && b >= -3037000499i64 && b <= 3037000499i64 {
-                                                true -> CheckedI64 { ok: true, value: a * b },
-                                                false -> CheckedI64 { ok: false, value: 0i64 }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let product: |checked_arith|::CheckedI64 = |checked_arith|::checked_mul_i64(a, b);
+    CheckedI64 { ok: product.ok, value: product.value }
 }
 
 machine min_i64(

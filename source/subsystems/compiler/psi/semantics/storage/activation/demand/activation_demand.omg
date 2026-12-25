@@ -1,6 +1,8 @@
 // 1:1 port of `invocations/calls/owned_activation/demand.rs` and
 // `invocations/calls/owned_activation/preparation.rs`.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const PARAM_SCALAR: u64 = 0u64;
 public const PARAM_STRUCTURAL: u64 = 1u64;
 
@@ -279,115 +281,6 @@ machine collect_frame_crossings_loop(
     }
 }
 
-machine sift_down_u64(
-    buf: @mutable [u64],
-    heap_length: u64,
-    root_index: u64
-)
-    requires heap_length <= buf.length
-    requires root_index < heap_length
-    terminates by heap_length - root_index {
-    let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1u64 {
-        false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_length - rem_after_left;
-            let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
-                true -> left_child,
-                false -> root_index
-            };
-            let largest_index: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
-                    match buf[largest_with_left] < buf[right_child] {
-                        true -> right_child,
-                        false -> largest_with_left
-                    }
-                },
-                false -> largest_with_left
-            };
-            transition largest_index > root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
-                false -> {},
-                true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_index];
-                    buf[largest_index] = saved_root;
-                    sift_down_u64(buf, heap_length, largest_index)
-                }
-            }
-        }
-    }
-}
-
-machine build_u64_heap(
-    buf: @mutable [u64],
-    heap_length: u64,
-    next_root: u64
-)
-    requires heap_length <= buf.length
-    requires next_root <= heap_length
-    terminates by next_root {
-    transition next_root == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = next_root - 1u64;
-            sift_down_u64(buf, heap_length, root_index);
-            build_u64_heap(buf, heap_length, root_index)
-        }
-    }
-}
-
-machine extract_u64_heap(
-    buf: @mutable [u64],
-    heap_length: u64
-)
-    requires heap_length <= buf.length
-    terminates by heap_length {
-    transition heap_length <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_length - 1u64;
-            let top_value: u64 = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_value;
-            sift_down_u64(buf, last_index, 0u64);
-            extract_u64_heap(buf, last_index)
-        }
-    }
-}
-
-machine sort_u64_heapsort(
-    buf: @mutable [u64],
-    value_count: u64
-)
-    requires value_count <= buf.length {
-    match value_count <= 1u64 {
-        true -> {},
-        false -> {
-            build_u64_heap(buf, value_count, value_count / 2u64);
-            extract_u64_heap(buf, value_count);
-        }
-    }
-}
-
-machine has_dup_sorted_u64_loop(
-    buf: @[u64],
-    len: u64,
-    idx: u64
-) -> bool8
-    requires idx <= len && len <= buf.length
-    terminates by len - idx {
-    match len > 1u64 && idx < len - 1u64 {
-        false -> false,
-        true ->
-            match buf[idx] == buf[idx + 1u64] {
-                true -> true,
-                false -> has_dup_sorted_u64_loop(buf, len, idx + 1u64)
-            }
-    }
-}
-
 machine push_children_rev_loop(
     children: @[u64],
     rem: u64,
@@ -623,26 +516,16 @@ public machine project_caller_demand(
                                 crossing_count: 0u64
                             },
                         true -> {
-                            match nf > 1u64 {
-                                true -> {
-                                    sort_u64_heapsort(out_frames, nf);
-                                },
-                                false -> {}
-                            };
-                            match has_dup_sorted_u64_loop(@out_frames[..], nf, 0u64) {
+                            |slice_ordering|::heapsort_u64_prefix_if_unsorted(out_frames, nf);
+                            match |slice_ordering|::u64_prefix_has_adjacent_duplicate(@out_frames[..], nf) {
                                 true -> DemandResult {
                                         status: DEMAND_ERR_DUP_FRAME,
                                         frame_count: 0u64,
                                         crossing_count: 0u64
                                     },
                                 false -> {
-                                    match nc > 1u64 {
-                                        true -> {
-                                            sort_u64_heapsort(out_crossings, nc);
-                                        },
-                                        false -> {}
-                                    };
-                                    match has_dup_sorted_u64_loop(@out_crossings[..], nc, 0u64) {
+                                    |slice_ordering|::heapsort_u64_prefix_if_unsorted(out_crossings, nc);
+                                    match |slice_ordering|::u64_prefix_has_adjacent_duplicate(@out_crossings[..], nc) {
                                         true -> DemandResult {
                                                 status: DEMAND_ERR_DUP_CROSSING,
                                                 frame_count: 0u64,

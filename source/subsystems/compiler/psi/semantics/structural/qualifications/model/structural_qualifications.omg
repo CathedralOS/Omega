@@ -2,6 +2,8 @@
 // and default-storage write classification.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/structural_qualifications.rs`.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_CASE: u8 = 1u8;
 public const SEG_FIXED_INDEX: u8 = 2u8;
@@ -623,67 +625,10 @@ public machine sorted_u64_find(
     match count == 0u64 || count > sorted.length {
         true -> count,
         false -> {
-            let first: u64 = sorted[0u64];
-            match target < first {
-                true -> count,
-                false ->
-                    match target == first {
-                        true -> 0u64,
-                        false -> {
-                            let last_idx: u64 = count - 1u64;
-                            let last: u64 = sorted[last_idx];
-                            match target > last {
-                                true -> count,
-                                false ->
-                                    match target == last {
-                                        true -> last_idx,
-                                        false -> {
-                                            let dense_idx: u64 = target -first;
-                                            match dense_idx < count && sorted[dense_idx] == target {
-                                                true -> dense_idx,
-                                                false ->
-                                                    match last_idx <= 1u64 {
-                                                        true -> count,
-                                                        false -> bsearch(sorted, count, target, 1u64, last_idx)
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
-    machine bsearch(
-        sorted: @[u64],
-        count: u64,
-        target: u64,
-        lo: u64,
-        hi: u64
-    ) -> u64
-        requires count <= sorted.length && lo <= hi
-        ensures result <= count
-        terminates by hi - lo {
-        match lo >= hi {
-            true -> count,
-            false -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < count && mid < sorted.length {
-                    false -> count,
-                    true -> {
-                        let cur: u64 = sorted[mid];
-                        match cur == target {
-                            true -> mid,
-                            false ->
-                                match cur < target {
-                                    true -> bsearch(sorted, count, target, mid + 1u64, hi),
-                                    false -> bsearch(sorted, count, target, lo, mid)
-                                }
-                        }
-                    }
-                }
+            let found: |slice_ordering|::U64SearchResult = |slice_ordering|::binary_search_u64_index_prefix(sorted, count, target);
+            match found.found {
+                true -> found.index,
+                false -> count
             }
         }
     }
