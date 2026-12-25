@@ -450,6 +450,7 @@ fn classify_parameterized_intrinsic(
         | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte
+        | CompilerIntrinsicExecutionIdentity::AlphaHeapAllocate
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
         | CompilerIntrinsicExecutionIdentity::CoreResident(_)
         | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut

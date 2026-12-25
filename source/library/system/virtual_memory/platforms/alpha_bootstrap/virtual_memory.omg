@@ -1,0 +1,47 @@
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/alpha_primitives.omg as alpha_prim;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
+
+// `alpha_bootstrap` virtual-memory provider backed by the upper 64 GiB of
+// zeroed AlphaBootstrapV5 linear memory (`[0x10_0000_1000 .. 0x20_0000_0000)`).
+public AlphaBootstrapVirtualMemory satisfies |vm|::VirtualMemoryHost {
+    machine try_allocate(
+        byte_count: u64
+    ) -> |vm|::VirtualMemoryResult
+        reaches |vm|::OsPageMemory {
+        let aligned: u64 = |vm|::page_round_up_4k(byte_count);
+        transition aligned == 0u64 {
+            true -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 }),
+            false -> allocate_aligned(aligned)
+        }
+
+        machine allocate_aligned(
+            aligned: u64
+        ) -> |vm|::VirtualMemoryResult
+            requires aligned >= 4096u64
+            reaches |vm|::OsPageMemory {
+            let base_u64: u64 = |alpha_prim|::AlphaHeapAllocatePrimitive(aligned);
+            transition base_u64 >= 4096u64 && aligned <= 18446744073709551615u64 - base_u64 {
+                true -> build_extent(base_u64, aligned),
+                false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
+            }
+        }
+
+        machine build_extent(
+            base_u64: u64,
+            aligned: u64
+        ) -> |vm|::VirtualMemoryResult
+            requires base_u64 >= 4096u64, aligned >= 4096u64, aligned <= 18446744073709551615u64 - base_u64
+            reaches |vm|::OsPageMemory {
+            |vm|::grant_zeroed_mapping(base_u64 as address, aligned)
+        }
+    }
+
+    machine deallocate(
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
+    )
+        reaches |vm|::OsPageMemory {
+        let _raw: |vm|::RawMapping = |vm|::discard_mapping(move storage);
+    }
+}

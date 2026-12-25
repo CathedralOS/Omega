@@ -298,7 +298,8 @@ pub fn direct_compiler_primitive_leaves(
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptFinishCompletion
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
             | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
-            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte => continue,
+            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
+            | terminal_psi::CheckedBoundaryExecution::AlphaHeapAllocate => continue,
         };
         let canonical = match target_kind {
             PrimitiveTarget::Intrinsic { canonical, .. }

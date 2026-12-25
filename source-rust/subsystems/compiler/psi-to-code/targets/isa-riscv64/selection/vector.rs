@@ -604,6 +604,7 @@ fn try_analyze_header(
             | Kind::HostedWriteByteI32 { .. }
             | Kind::AlphaConsoleReadByte { .. }
             | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::AlphaHeapAllocate { .. }
             | Kind::StructuralScalarFieldStore { .. }
             | Kind::EstablishByteSequenceLiteral { .. }
             | Kind::ByteSequenceSubslice { .. }
@@ -778,6 +779,7 @@ fn try_analyze_header(
                 | Kind::HostedWriteByteI32 { .. }
                 | Kind::AlphaConsoleReadByte { .. }
                 | Kind::AlphaConsoleWriteByte { .. }
+                | Kind::AlphaHeapAllocate { .. }
                 | Kind::StructuralScalarFieldStore { .. }
                 | Kind::EstablishByteSequenceLiteral { .. }
                 | Kind::ByteSequenceSubslice { .. }
@@ -888,6 +890,7 @@ fn try_analyze_header(
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::StructuralScalarFieldStore { .. }
         | Kind::EstablishByteSequenceLiteral { .. }
         | Kind::ByteSequenceSubslice { .. }
@@ -1113,6 +1116,7 @@ fn try_analyze_header(
             | Kind::HostedWriteByteI32 { .. }
             | Kind::AlphaConsoleReadByte { .. }
             | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::AlphaHeapAllocate { .. }
             | Kind::EstablishByteSequenceLiteral { .. }
             | Kind::ByteSequenceSubslice { .. }
             | Kind::ByteSequenceRead { .. }
@@ -1424,6 +1428,7 @@ fn try_analyze_header(
                     | Kind::HostedWriteByteI32 { .. }
                     | Kind::AlphaConsoleReadByte { .. }
                     | Kind::AlphaConsoleWriteByte { .. }
+                    | Kind::AlphaHeapAllocate { .. }
                     | Kind::StructuralScalarFieldStore { .. }
                     | Kind::EstablishByteSequenceLiteral { .. }
                     | Kind::ByteSequenceSubslice { .. }
@@ -1635,6 +1640,7 @@ fn try_analyze_header(
             | Kind::HostedWriteByteI32 { .. }
             | Kind::AlphaConsoleReadByte { .. }
             | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::AlphaHeapAllocate { .. }
             | Kind::StructuralScalarFieldStore { .. }
             | Kind::EstablishByteSequenceLiteral { .. }
             | Kind::ByteSequenceSubslice { .. }

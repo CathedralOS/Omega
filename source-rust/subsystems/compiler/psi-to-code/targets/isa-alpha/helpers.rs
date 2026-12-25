@@ -59,10 +59,12 @@ pub(crate) enum AlphaRuntimeHelper {
     WideMulHiU64 = 21,
     WideDivRemU128 = 22,
     Popcnt64 = 23,
+    HeapAllocate = 24,
+    ZeroBytes = 25,
 }
 
 impl AlphaRuntimeHelper {
-    pub(crate) const ALL: [Self; 24] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::BitwiseAnd,
         Self::BitwiseOr,
         Self::BitwiseXor,
@@ -87,6 +89,8 @@ impl AlphaRuntimeHelper {
         Self::WideMulHiU64,
         Self::WideDivRemU128,
         Self::Popcnt64,
+        Self::HeapAllocate,
+        Self::ZeroBytes,
     ];
 
     pub(crate) const fn bit(self) -> u32 {
@@ -969,6 +973,88 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
                 Instruction::Imm(SCRATCH, 1),
                 Instruction::Sub(W6, SCRATCH),
                 Instruction::Jump(loop_head),
+                Instruction::Label(done),
+                Instruction::Return,
+            ]);
+        }
+        AlphaRuntimeHelper::HeapAllocate => {
+            // Input: SCRATCH = byte_count (u64).
+            // Output: SCRATCH = 4096-byte-aligned address in [HEAP_ORIGIN + 4096 .. MEMORY_BYTES),
+            //         or 0 on zero/overflow/exhaustion.
+            // Cursor word lives at M[HEAP_ORIGIN] (zero-initialized by the Alpha loader).
+            const ALPHA_HEAP_ORIGIN: u64 = 1u64 << 36;
+            const ALPHA_MEMORY_BYTES: u64 = 1u64 << 37;
+            const ALPHA_PAGE_BYTES: u64 = 4096;
+            const ALPHA_HEAP_FIRST_PAGE: u64 = ALPHA_HEAP_ORIGIN + ALPHA_PAGE_BYTES;
+            const ALPHA_MAX_ALLOC: u64 = ALPHA_MEMORY_BYTES - ALPHA_HEAP_FIRST_PAGE;
+
+            let fail = e.label();
+            let init_cursor = e.label();
+            let have_cursor = e.label();
+            e.out.extend([
+                // Reject byte_count == 0, >= 2^63 (negative in signed JLT), or > ALPHA_MAX_ALLOC.
+                Instruction::JumpZero(SCRATCH, fail),
+                Instruction::Imm(TEMP1, 0),
+                Instruction::JumpLess(SCRATCH, TEMP1, fail),
+                Instruction::Imm(TEMP1, ALPHA_MAX_ALLOC),
+                Instruction::JumpLess(TEMP1, SCRATCH, fail),
+                // Round byte_count up to 4096-byte page multiple.
+                Instruction::Imm(TEMP1, ALPHA_PAGE_BYTES - 1),
+                Instruction::Add(SCRATCH, TEMP1),
+                Instruction::Imm(TEMP2, ALPHA_PAGE_BYTES),
+                Instruction::Div(SCRATCH, TEMP2),
+                Instruction::Mul(SCRATCH, TEMP2),
+                // Load heap cursor from M[ALPHA_HEAP_ORIGIN]; initialize on first use.
+                Instruction::Imm(RIGHT_SCRATCH, ALPHA_HEAP_ORIGIN),
+                Instruction::Load(AUXILIARY, RIGHT_SCRATCH),
+                Instruction::JumpZero(AUXILIARY, init_cursor),
+                // Align any existing cursor up to a 4096-byte boundary.
+                Instruction::Add(AUXILIARY, TEMP1),
+                Instruction::Div(AUXILIARY, TEMP2),
+                Instruction::Mul(AUXILIARY, TEMP2),
+                Instruction::Jump(have_cursor),
+                Instruction::Label(init_cursor),
+                Instruction::Imm(AUXILIARY, ALPHA_HEAP_FIRST_PAGE),
+                Instruction::Label(have_cursor),
+                // Compute new_end = cursor + aligned_size; fail if new_end > ALPHA_MEMORY_BYTES.
+                Instruction::Mov(TEMP3, AUXILIARY),
+                Instruction::Add(TEMP3, SCRATCH),
+                Instruction::Imm(TEMP1, ALPHA_MEMORY_BYTES),
+                Instruction::JumpLess(TEMP1, TEMP3, fail),
+                // Commit new cursor and return the 4096-byte-aligned base address.
+                Instruction::Store(RIGHT_SCRATCH, TEMP3),
+                Instruction::Mov(SCRATCH, AUXILIARY),
+                Instruction::Return,
+                Instruction::Label(fail),
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::Return,
+            ]);
+        }
+        AlphaRuntimeHelper::ZeroBytes => {
+            // IN: TEMP1 = dst, TEMP3 = byte_count.
+            // Zeroes 8 bytes per iteration while remaining >= 8, then finishes
+            // with a 1-byte tail loop. Advances TEMP1; preserves TEMP5..TEMP7,
+            // AUXILIARY, R128..R255.
+            let word_loop = e.label();
+            let tail_init = e.label();
+            let byte_loop = e.label();
+            let done = e.label();
+            e.out.extend([
+                Instruction::Imm(RIGHT_SCRATCH, 0),
+                Instruction::Label(word_loop),
+                Instruction::JumpLess(TEMP3, STRIDE, tail_init),
+                Instruction::Store(TEMP1, RIGHT_SCRATCH),
+                Instruction::Add(TEMP1, STRIDE),
+                Instruction::Sub(TEMP3, STRIDE),
+                Instruction::Jump(word_loop),
+                Instruction::Label(tail_init),
+                Instruction::Imm(TEMP4, 1),
+                Instruction::Label(byte_loop),
+                Instruction::JumpZero(TEMP3, done),
+                Instruction::StoreByte(TEMP1, RIGHT_SCRATCH),
+                Instruction::Add(TEMP1, TEMP4),
+                Instruction::Sub(TEMP3, TEMP4),
+                Instruction::Jump(byte_loop),
                 Instruction::Label(done),
                 Instruction::Return,
             ]);

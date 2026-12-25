@@ -1225,6 +1225,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
                     | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
                     | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                    | LegalizedScalarInstructionKind::AlphaHeapAllocate { .. }
                     | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
                     | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
                     | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }

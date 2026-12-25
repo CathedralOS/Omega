@@ -160,6 +160,47 @@ impl Selector<'_> {
         Ok(())
     }
 
+    pub(super) fn alpha_heap_allocate(
+        &mut self,
+        byte_count: ValueId,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let byte_count_type = self
+            .value_types
+            .binary_search_by_key(&byte_count, |&(id, _)| id)
+            .ok()
+            .map(|position| self.value_types[position].1);
+        if !matches!(
+            byte_count_type,
+            Some(ClosedScalarType::Integer(integer))
+                if integer.bits() == 64 && integer.sign() == IntegerSign::Unsigned
+        ) {
+            return Err(format!(
+                "Alpha AlphaHeapAllocate expects a u64 byte_count, found {byte_count_type:?}"
+            ));
+        }
+        let dest_type = self
+            .value_types
+            .binary_search_by_key(&destination, |&(id, _)| id)
+            .ok()
+            .map(|position| self.value_types[position].1);
+        if !matches!(
+            dest_type,
+            Some(ClosedScalarType::Integer(integer))
+                if integer.bits() == 64 && integer.sign() == IntegerSign::Unsigned
+        ) {
+            return Err(format!(
+                "Alpha AlphaHeapAllocate expects a u64 destination, found {dest_type:?}"
+            ));
+        }
+        self.code.extend([
+            Instruction::Mov(SCRATCH, Value(byte_count)),
+            Instruction::Call(Label::RuntimeHelper(AlphaRuntimeHelper::HeapAllocate)),
+            Instruction::Mov(Value(destination), SCRATCH),
+        ]);
+        Ok(())
+    }
+
     // `BoundedOwned` stores `len` at offset 0 (inline bytes follow at +8);
     // `ViewSlot` stores `{ ptr, len }` with `len` at offset +8.
     pub(super) fn byte_sequence_length(

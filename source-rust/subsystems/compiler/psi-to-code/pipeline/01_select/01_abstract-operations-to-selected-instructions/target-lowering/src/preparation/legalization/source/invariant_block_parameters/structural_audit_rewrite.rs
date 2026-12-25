@@ -414,6 +414,7 @@ pub(super) fn audit_instruction_places(
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::EstablishByteSequenceLiteral { .. }
         | Kind::Constant(_)
         | Kind::BooleanNot { .. }
@@ -801,6 +802,7 @@ pub(super) fn rewrite_instruction_places(
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::EstablishByteSequenceLiteral { .. }
         | Kind::Constant(_)
         | Kind::BooleanNot { .. }

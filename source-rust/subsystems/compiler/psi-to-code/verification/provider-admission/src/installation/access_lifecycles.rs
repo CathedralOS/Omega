@@ -326,6 +326,46 @@ pub(crate) fn settle_empty_releases<'execution>(
                     target_vocabulary::BoundaryRealization::AlphaConsoleWriteByte,
                 )
             }
+            Some(CheckedBoundaryExecution::AlphaHeapAllocate) => {
+                if profile != target::TargetProfile::AlphaBootstrap {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "Alpha heap allocate primitive requires target `alpha_bootstrap`",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]);
+                }
+                let valid_param = matches!(
+                    boundary.scalar_parameters.as_slice(),
+                    [semantic_vocabulary::ScalarType::Integer(integer)]
+                        if integer.bits() == Some(64)
+                            && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                );
+                let valid_result = matches!(
+                    &boundary.result,
+                    terminal_psi::BoundaryMachineResult::Scalar(scalar)
+                        if matches!(
+                            scalar.scalar_type,
+                            semantic_vocabulary::ScalarType::Integer(integer)
+                                if integer.bits() == Some(64)
+                                    && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        )
+                );
+                if !valid_param || !boundary.structural_parameters.is_empty() || !valid_result {
+                    return Err(vec![
+                        Diagnostic::error("Alpha heap allocate primitive requires `(u64) -> u64`")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]);
+                }
+                (
+                    CompilerIntrinsicExecutionIdentity::AlphaHeapAllocate,
+                    target_vocabulary::BoundaryRealization::AlphaHeapAllocate,
+                )
+            }
             None
             | Some(
                 CheckedBoundaryExecution::Provider

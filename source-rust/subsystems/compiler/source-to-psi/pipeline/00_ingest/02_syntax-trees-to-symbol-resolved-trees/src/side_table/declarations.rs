@@ -1167,6 +1167,9 @@ fn sealed_boundary_intrinsic(
         SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleWriteByte) => {
             SealedBoundaryIntrinsic::AlphaConsoleWriteByte
         }
+        SealedIntrinsic::AlphaPrimitive(AlphaOperation::HeapAllocate) => {
+            SealedBoundaryIntrinsic::AlphaHeapAllocate
+        }
         SealedIntrinsic::OwnedActivation(operation) => {
             use language_core::sealed_intrinsics::ActivationOperation as Op;
             match operation {

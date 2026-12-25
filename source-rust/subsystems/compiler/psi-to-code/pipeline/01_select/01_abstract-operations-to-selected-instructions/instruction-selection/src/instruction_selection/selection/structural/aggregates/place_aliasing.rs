@@ -756,6 +756,7 @@ impl PlaceAliasingFacts {
                     | Kind::HostedWriteByteI32 { .. }
                     | Kind::AlphaConsoleReadByte { .. }
                     | Kind::AlphaConsoleWriteByte { .. }
+                    | Kind::AlphaHeapAllocate { .. }
                     | Kind::BoundarySettlement(_)
                     | Kind::Constant(_)
                     | Kind::BooleanNot { .. }

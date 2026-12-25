@@ -29,6 +29,7 @@ pub(crate) fn is_direct_compiler_primitive(
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
                 | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
                 | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
+                | terminal_psi::CheckedBoundaryExecution::AlphaHeapAllocate
         )
     })
 }

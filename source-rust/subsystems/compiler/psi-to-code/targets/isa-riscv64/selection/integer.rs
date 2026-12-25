@@ -347,6 +347,7 @@ impl Selector<'_> {
             | Kind::HostedWriteByteI32 { .. }
             | Kind::AlphaConsoleReadByte { .. }
             | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::AlphaHeapAllocate { .. }
             | Kind::StructuralScalarFieldStore { .. }
             | Kind::EstablishByteSequenceLiteral { .. }
             | Kind::ByteSequenceSubslice { .. }

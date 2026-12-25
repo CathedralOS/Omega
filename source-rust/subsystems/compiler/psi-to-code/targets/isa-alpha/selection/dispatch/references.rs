@@ -610,6 +610,184 @@ impl Selector<'_> {
         Ok(())
     }
 
+    fn follow_pointer_offsets(
+        &mut self,
+        place: PlaceId,
+        pointer_offsets: &[u32],
+    ) -> Result<(), String> {
+        self.local_address(place)?;
+        for &offset in pointer_offsets {
+            if offset != 0 {
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                ]);
+            }
+            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+        }
+        Ok(())
+    }
+
+    pub(super) fn core_resident_store(
+        &mut self,
+        address: ValueId,
+        value: &target_vocabulary::CoreResidentValueSource,
+    ) -> Result<(), String> {
+        match value {
+            target_vocabulary::CoreResidentValueSource::Scalar {
+                value: scalar_val,
+                byte_size,
+                ..
+            } => {
+                let width = u8::try_from(*byte_size).map_err(|_| {
+                    format!("Alpha CoreResidentStore scalar width {byte_size} exceeds u8")
+                })?;
+                self.code.push(Instruction::Mov(SCRATCH, Value(address)));
+                self.store_value_le_bytes(*scalar_val, width)?;
+            }
+            target_vocabulary::CoreResidentValueSource::Structural {
+                source,
+                pointer_offsets,
+                byte_offset,
+                byte_size,
+            } => {
+                if *byte_size > 0 {
+                    self.follow_pointer_offsets(source.place, pointer_offsets)?;
+                    if *byte_offset != 0 {
+                        self.code.extend([
+                            Instruction::Imm(RIGHT_SCRATCH, u64::from(*byte_offset)),
+                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                        ]);
+                    }
+                    self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+                    self.code.push(Instruction::Mov(TEMP1, Value(address)));
+                    self.emit_copy_ptr_bytes(*byte_size);
+                }
+            }
+            target_vocabulary::CoreResidentValueSource::ZeroBytes { byte_length } => {
+                self.code.extend([
+                    Instruction::Mov(TEMP1, Value(address)),
+                    Instruction::Mov(TEMP3, Value(*byte_length)),
+                ]);
+                self.call_helper(AlphaRuntimeHelper::ZeroBytes);
+            }
+            target_vocabulary::CoreResidentValueSource::CopyBytes {
+                source_address,
+                byte_length,
+            } => {
+                self.code.extend([
+                    Instruction::Mov(TEMP1, Value(address)),
+                    Instruction::Mov(TEMP2, Value(*source_address)),
+                    Instruction::Mov(TEMP3, Value(*byte_length)),
+                ]);
+                self.call_helper(AlphaRuntimeHelper::CopyBytes);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn core_resident_load(
+        &mut self,
+        destination: PlaceId,
+        address: ValueId,
+        value_offset: u32,
+        value_byte_size: u32,
+    ) -> Result<(), String> {
+        if value_byte_size > 0 {
+            self.local_address(destination)?;
+            if value_offset != 0 {
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(value_offset)),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                ]);
+            }
+            self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+            self.code.push(Instruction::Mov(TEMP2, Value(address)));
+            self.emit_copy_ptr_bytes(value_byte_size);
+        }
+        Ok(())
+    }
+
+    pub(super) fn core_resident_project(
+        &mut self,
+        destination: PlaceId,
+        address_source: &target_vocabulary::CoreResidentAddressSource,
+        scalar_codec: Option<u64>,
+    ) -> Result<(), String> {
+        let slice_count = match address_source {
+            target_vocabulary::CoreResidentAddressSource::ScalarAddress(address) => {
+                self.code.push(Instruction::Mov(TEMP1, Value(*address)));
+                None
+            }
+            target_vocabulary::CoreResidentAddressSource::Slice { base, count } => {
+                self.code.push(Instruction::Mov(TEMP1, Value(*base)));
+                Some(*count)
+            }
+            target_vocabulary::CoreResidentAddressSource::PinnedField {
+                source,
+                pointer_offsets,
+                addr_offset,
+                field_byte_offset,
+            } => {
+                self.follow_pointer_offsets(source.place, pointer_offsets)?;
+                if *addr_offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(*addr_offset)),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                self.code.push(Instruction::Load(TEMP1, SCRATCH));
+                if *field_byte_offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(*field_byte_offset)),
+                        Instruction::Add(TEMP1, RIGHT_SCRATCH),
+                    ]);
+                }
+                None
+            }
+            target_vocabulary::CoreResidentAddressSource::PlaceAddress {
+                source,
+                pointer_offsets,
+                byte_offset,
+            } => {
+                self.follow_pointer_offsets(source.place, pointer_offsets)?;
+                if *byte_offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(*byte_offset)),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+                None
+            }
+        };
+        self.local_address(destination)?;
+        self.code.push(Instruction::Store(SCRATCH, TEMP1));
+        match (slice_count, scalar_codec) {
+            (Some(count), None) => {
+                self.code.extend([
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, Value(count)),
+                ]);
+            }
+            (None, Some(bits)) => {
+                self.code.extend([
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Imm(TEMP2, bits),
+                    Instruction::Store(SCRATCH, TEMP2),
+                ]);
+            }
+            (None, None) => {}
+            (Some(_), Some(_)) => {
+                return Err(
+                    "Alpha CoreResidentProject cannot carry both slice count and scalar codec"
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn establish_activation_claim(
         &mut self,
         destination: PlaceId,

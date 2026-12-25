@@ -2278,6 +2278,9 @@ Tag 23 names CoreEach and carries a `u8` operation byte (0 for `empty_quantity`,
 20 for `sparse_into_range`, 21 for `sparse_merge`, 22 for `sparse_split_one`,
 23 for `sparse_borrow_one`, 24 for `sparse_borrow_one_mut`); other values
 reject.
+Tag 24 names AlphaHeapAllocate, with no additional tag payload; it designates
+the target-sealed AlphaBootstrapV5 bump page-allocation primitive admitted only
+on `alpha_bootstrap`.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,

@@ -204,6 +204,11 @@ pub(crate) fn lower_boundary_call(
                             IntegerType::new(IntegerSign::Signed, 32).expect("i32 is a valid type"),
                             ValueShape::integer(4, 4),
                         ),
+                        BoundaryRealization::AlphaHeapAllocate => (
+                            IntegerType::new(IntegerSign::Unsigned, 64)
+                                .expect("u64 is a valid type"),
+                            ValueShape::integer(8, 8),
+                        ),
                         BoundaryRealization::CoreResident(_)
                         | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
                         | BoundaryRealization::CoreEach(_)
@@ -253,7 +258,8 @@ pub(crate) fn lower_boundary_call(
                 (realization, &target_result),
                 (
                     BoundaryRealization::DirectPortReadU8(_)
-                        | BoundaryRealization::AlphaConsoleReadByte,
+                        | BoundaryRealization::AlphaConsoleReadByte
+                        | BoundaryRealization::AlphaHeapAllocate,
                     target_operations::TargetBoundaryResult::Scalar(_)
                 )
             ) && !matches!(
@@ -473,6 +479,61 @@ pub(crate) fn lower_boundary_call(
                         source: known.into_target_source(*source_value),
                         placement,
                     });
+                }
+                BoundaryRealization::AlphaHeapAllocate => {
+                    let u64_type =
+                        IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+                    let [byte_count_value] = arguments.as_slice() else {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    };
+                    let Some(known) = live.integers.get(byte_count_value).copied() else {
+                        return Err(LoweringError::UnknownValue(*byte_count_value));
+                    };
+                    let shape = fixed_native_integer_shape(u64_type)
+                        .ok_or(LoweringError::BoundaryRealizationMismatch(*boundary))?;
+                    if target.architecture != Architecture::Alpha
+                        || declaration.scalar_parameters.as_slice()
+                            != [ScalarType::Integer(u64_type)]
+                        || !declaration.structural_parameters.is_empty()
+                        || known.scalar_type() != u64_type
+                        || !structural_arguments.is_empty()
+                        || !completion_claim_sources.is_empty()
+                        || !completion_receipts.is_empty()
+                    {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    let target_operations::TargetBoundaryResult::Scalar(home) = &target_result
+                    else {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    };
+                    if home.scalar_type != ScalarType::Integer(u64_type) {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    let mut call_plan = evaluate_call_plan(
+                        CallingPolicy::native_for_target(target),
+                        &CallSignature {
+                            parameters: vec![shape],
+                            result: Some(shape),
+                        },
+                    )
+                    .map_err(LoweringError::AbiPlan)?;
+                    if call_plan.parameters.len() != 1 || call_plan.parameters[0].shape != shape {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    let placement = call_plan
+                        .parameters
+                        .pop()
+                        .expect("single parameter checked");
+                    runtime_scalar_arguments.push(TargetUnitScalarCallArgument {
+                        parameter_index: 0,
+                        source: known.into_target_source(*byte_count_value),
+                        placement,
+                    });
+                    insert_known_unit_integer(
+                        &mut live.integers,
+                        home.source_value,
+                        KnownUnitInteger::Home(*home),
+                    )?;
                 }
                 BoundaryRealization::ProgramImageRetainedSuffixStart
                 | BoundaryRealization::WasmIntrinsic

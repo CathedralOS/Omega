@@ -344,7 +344,8 @@ pub fn compiler_primitive_schemas(module: &TerminalModule) -> Result<Vec<Service
             | CheckedBoundaryExecution::StaticInterruptFinishCompletion
             | CheckedBoundaryExecution::StaticInterruptArrivalFrame
             | CheckedBoundaryExecution::AlphaConsoleReadByte
-            | CheckedBoundaryExecution::AlphaConsoleWriteByte => continue,
+            | CheckedBoundaryExecution::AlphaConsoleWriteByte
+            | CheckedBoundaryExecution::AlphaHeapAllocate => continue,
         };
         let requirement = match kind {
             DirectPrimitiveKind::Hosted { requirement, .. }

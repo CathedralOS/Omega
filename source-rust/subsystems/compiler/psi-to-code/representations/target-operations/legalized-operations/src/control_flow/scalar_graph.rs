@@ -223,6 +223,7 @@ impl LegalizedScalarFunction {
                     | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
                     | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
                     | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                    | LegalizedScalarInstructionKind::AlphaHeapAllocate { .. }
                     | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
                     | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
                     | LegalizedScalarInstructionKind::ByteSequenceSubslice { .. }
@@ -543,7 +544,10 @@ impl LegalizedScalarInstruction {
                 }
             }
             LegalizedScalarInstructionKind::HostedWriteByteI32 { source, .. }
-            | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { source, .. } => {
+            | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { source, .. }
+            | LegalizedScalarInstructionKind::AlphaHeapAllocate {
+                byte_count: source, ..
+            } => {
                 visit(*source)?;
             }
             LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. } => {}
@@ -1319,6 +1323,11 @@ pub enum LegalizedScalarInstructionKind {
         execution: target_vocabulary::BoundaryExecutionBinding,
         source: ValueId,
     },
+    AlphaHeapAllocate {
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        execution: target_vocabulary::BoundaryExecutionBinding,
+        byte_count: ValueId,
+    },
     StructuralScalarFieldStore {
         destination: operation_operands::structural_stores::StructuralScalarStoreDestination,
         path: Vec<terminal_psi::StructuralPathSegment>,
@@ -1616,6 +1625,7 @@ impl LegalizedScalarInstructionKind {
             | Self::HostedWriteByteI32 { .. }
             | Self::AlphaConsoleReadByte { .. }
             | Self::AlphaConsoleWriteByte { .. }
+            | Self::AlphaHeapAllocate { .. }
             | Self::StructuralScalarFieldStore { .. }
             | Self::EstablishByteSequenceLiteral { .. }
             | Self::ByteSequenceWrite { .. }

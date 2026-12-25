@@ -167,6 +167,7 @@ fn serial_builtin(execution: target_vocabulary::CompilerBuiltinExecution) -> boo
         | WasmMemoryGrow
         | AlphaConsoleReadByte
         | AlphaConsoleWriteByte
+        | AlphaHeapAllocate
         | NearestIeeeFloatArithmetic { .. } => true,
     }
 }
@@ -412,6 +413,7 @@ fn admit_native_providers_inner<'request>(
                     | WasmMemoryGrow
                     | AlphaConsoleReadByte
                     | AlphaConsoleWriteByte
+                    | AlphaHeapAllocate
                     | NearestIeeeFloatArithmetic { .. } => false,
                 }
             }
@@ -608,6 +610,7 @@ fn require_reached_providers(
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                         | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
                         | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
+                        | terminal_psi::CheckedBoundaryExecution::AlphaHeapAllocate
                 )
             }) {
                 return None;

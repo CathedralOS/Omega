@@ -235,6 +235,7 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::WasmAtomicNotify => 244,
         CompilerBuiltinExecution::AlphaConsoleReadByte => 245,
         CompilerBuiltinExecution::AlphaConsoleWriteByte => 246,
+        CompilerBuiltinExecution::AlphaHeapAllocate => 247,
         CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
             4 + 2 * float_arithmetic_tag(operation) + float_format_tag(format)
         }
@@ -287,6 +288,7 @@ fn hash_boundary_realization(
         BoundaryRealization::WasmIntrinsic => digest.byte(17),
         BoundaryRealization::AlphaConsoleReadByte => digest.byte(18),
         BoundaryRealization::AlphaConsoleWriteByte => digest.byte(19),
+        BoundaryRealization::AlphaHeapAllocate => digest.byte(23),
         BoundaryRealization::AccessorScalarAccess(access) => {
             digest.byte(9);
             digest.raw(&access.contract);

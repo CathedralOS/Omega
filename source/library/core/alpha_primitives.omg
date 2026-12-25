@@ -11,3 +11,12 @@ public boundary machine AlphaConsoleWriteBytePrimitive(
     byte: u8
 )
     reaches |process|::StandardOutput;
+
+// Target-sealed AlphaBootstrapV5 linear bump-allocator primitive over the upper
+// 64 GiB of zeroed Alpha VM memory (`[HEAP_ORIGIN + 4096 .. MEMORY_BYTES)`).
+// Returns a 4096-byte-aligned nonzero address on success, or `0` on invalid
+// size or exhaustion.
+public boundary machine AlphaHeapAllocatePrimitive(
+    byte_count: u64
+) -> u64
+    reaches none;

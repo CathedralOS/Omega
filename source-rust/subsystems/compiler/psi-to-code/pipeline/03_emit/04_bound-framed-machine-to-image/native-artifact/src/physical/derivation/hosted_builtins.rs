@@ -95,6 +95,7 @@ pub(crate) fn hosted_builtin_settlement(
         | CompilerBuiltinExecution::WasmAtomicNotify
         | CompilerBuiltinExecution::AlphaConsoleReadByte
         | CompilerBuiltinExecution::AlphaConsoleWriteByte
+        | CompilerBuiltinExecution::AlphaHeapAllocate
         | CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. } => return None,
     };
     (builtin.realization == settlement.realization).then_some(builtin)

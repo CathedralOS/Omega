@@ -445,6 +445,7 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
                 | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
                 | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                | LegalizedScalarInstructionKind::AlphaHeapAllocate { .. }
                 | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
                 | LegalizedScalarInstructionKind::Constant(_)
                 | LegalizedScalarInstructionKind::BoundarySettlement(_)

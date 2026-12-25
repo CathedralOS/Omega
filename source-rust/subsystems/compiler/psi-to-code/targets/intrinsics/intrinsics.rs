@@ -35,6 +35,7 @@ pub enum CompilerIntrinsicExecutionIdentity {
     WasmAtomicNotify,
     AlphaConsoleReadByte,
     AlphaConsoleWriteByte,
+    AlphaHeapAllocate,
     AccessLifecycle(terminal_psi::TerminalAccessLifecycleOperation),
     CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
     CoreResidentPinnedFieldMut,
@@ -259,6 +260,7 @@ enum IntrinsicTag {
     CoreResident = 30,
     CoreResidentPinnedFieldMut = 31,
     CoreEach = 32,
+    AlphaHeapAllocate = 33,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -285,6 +287,7 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         | Execution::WasmAtomicNotify
         | Execution::AlphaConsoleReadByte
         | Execution::AlphaConsoleWriteByte
+        | Execution::AlphaHeapAllocate
         | Execution::AccessLifecycle(_)
         | Execution::CoreResident(_)
         | Execution::CoreResidentPinnedFieldMut
@@ -319,6 +322,7 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         Execution::WasmAtomicNotify => IntrinsicTag::WasmAtomicNotify,
         Execution::AlphaConsoleReadByte => IntrinsicTag::AlphaConsoleReadByte,
         Execution::AlphaConsoleWriteByte => IntrinsicTag::AlphaConsoleWriteByte,
+        Execution::AlphaHeapAllocate => IntrinsicTag::AlphaHeapAllocate,
         Execution::FixedActivation(operation) => {
             use language_core::sealed_intrinsics::ActivationOperation as Op;
             bytes[1] = match operation {

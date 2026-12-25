@@ -84,6 +84,9 @@ fn compiler_builtin_execution(
         CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte => {
             Some(CompilerBuiltinExecution::AlphaConsoleWriteByte)
         }
+        CompilerIntrinsicExecutionIdentity::AlphaHeapAllocate => {
+            Some(CompilerBuiltinExecution::AlphaHeapAllocate)
+        }
         CompilerIntrinsicExecutionIdentity::HostedExitProcessI32 => {
             Some(CompilerBuiltinExecution::HostedExitProcessI32)
         }

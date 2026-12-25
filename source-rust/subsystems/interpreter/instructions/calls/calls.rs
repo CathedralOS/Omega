@@ -364,7 +364,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptFinishCompletion
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
                 | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
-                | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte => {}
+                | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
+                | terminal_psi::CheckedBoundaryExecution::AlphaHeapAllocate => {}
             }
             if let Some(placement_operation) = execution.placement_operation() {
                 let plan = program

@@ -74,7 +74,8 @@ impl DirectBindingSource {
             | CheckedBoundaryExecution::StaticInterruptFinishCompletion
             | CheckedBoundaryExecution::StaticInterruptArrivalFrame
             | CheckedBoundaryExecution::AlphaConsoleReadByte
-            | CheckedBoundaryExecution::AlphaConsoleWriteByte => {
+            | CheckedBoundaryExecution::AlphaConsoleWriteByte
+            | CheckedBoundaryExecution::AlphaHeapAllocate => {
                 Err("a direct native binding cannot supply this compiler-owned operation")
             }
         }

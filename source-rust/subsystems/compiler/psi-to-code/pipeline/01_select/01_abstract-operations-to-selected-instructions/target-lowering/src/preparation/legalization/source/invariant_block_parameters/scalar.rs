@@ -631,6 +631,7 @@ pub(super) fn audit_unsupported_scalar_uses(
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleWriteByte { .. }
         | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::StructuralScalarFieldStore { .. }
         | Kind::WriteOnlyPrimitiveStore { .. }
         | Kind::EstablishPrimitiveLocal { .. }
@@ -948,7 +949,10 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 }
             }
             Kind::HostedWriteByteI32 { source, .. }
-            | Kind::AlphaConsoleWriteByte { source, .. } => remap_val(source, map),
+            | Kind::AlphaConsoleWriteByte { source, .. }
+            | Kind::AlphaHeapAllocate {
+                byte_count: source, ..
+            } => remap_val(source, map),
             Kind::AlphaConsoleReadByte { .. } => {}
             Kind::StructuralScalarFieldStore {
                 path,

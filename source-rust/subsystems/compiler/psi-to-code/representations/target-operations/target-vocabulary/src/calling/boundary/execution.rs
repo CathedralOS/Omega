@@ -549,6 +549,7 @@ pub enum CompilerBuiltinExecution {
     WasmAtomicNotify,
     AlphaConsoleReadByte,
     AlphaConsoleWriteByte,
+    AlphaHeapAllocate,
     NearestIeeeFloatArithmetic {
         operation: IeeeFloatArithmeticOperation,
         format: semantic_vocabulary::IeeeFloatFormat,

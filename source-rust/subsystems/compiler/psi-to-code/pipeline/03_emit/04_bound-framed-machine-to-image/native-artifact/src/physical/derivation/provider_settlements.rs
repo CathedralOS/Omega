@@ -159,6 +159,7 @@ pub(super) fn derive_admitted_provider_settlement_child(
         | BoundaryRealization::WasmIntrinsic
         | BoundaryRealization::AlphaConsoleReadByte
         | BoundaryRealization::AlphaConsoleWriteByte
+        | BoundaryRealization::AlphaHeapAllocate
         | BoundaryRealization::AccessorScalarAccess(_)
         | BoundaryRealization::HostedExitProcessI32(_)
         | BoundaryRealization::HostedWriteByteI32(_)

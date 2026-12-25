@@ -77,7 +77,8 @@ fn helpers_match(module: &TerminalModule) -> bool {
                 | CheckedBoundaryExecution::StaticInterruptFinishCompletion
                 | CheckedBoundaryExecution::StaticInterruptArrivalFrame
                 | CheckedBoundaryExecution::AlphaConsoleReadByte
-                | CheckedBoundaryExecution::AlphaConsoleWriteByte => continue,
+                | CheckedBoundaryExecution::AlphaConsoleWriteByte
+                | CheckedBoundaryExecution::AlphaHeapAllocate => continue,
             };
             for ordinal in ordinals {
                 let Ok(helper_index) =

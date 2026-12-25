@@ -904,6 +904,7 @@ pub(crate) fn assess_target_supply_with_analyses(
                 | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
                 | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
                 | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
+                | terminal_psi::CheckedBoundaryExecution::AlphaHeapAllocate
         ) || declaration.execution.static_interrupt_operation().is_some()
             || (matches!(
                 declaration.execution,

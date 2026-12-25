@@ -393,6 +393,9 @@ pub fn encode_boundary_execution_identity(
         BoundaryExecutionBinding::CompilerBuiltin(
             CompilerBuiltinExecution::AlphaConsoleWriteByte,
         ) => bytes.push(18),
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::AlphaHeapAllocate) => {
+            bytes.push(22)
+        }
         BoundaryExecutionBinding::CompilerBuiltin(
             CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format },
         ) => {
@@ -441,6 +444,7 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
             BoundaryRealization::WasmIntrinsic => bytes.push(17),
             BoundaryRealization::AlphaConsoleReadByte => bytes.push(18),
             BoundaryRealization::AlphaConsoleWriteByte => bytes.push(19),
+            BoundaryRealization::AlphaHeapAllocate => bytes.push(23),
             BoundaryRealization::AccessorScalarAccess(access) => {
                 bytes.push(9);
                 bytes.extend_from_slice(&access.contract);

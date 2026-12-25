@@ -962,6 +962,7 @@ pub enum BoundaryRealization {
     WasmIntrinsic,
     AlphaConsoleReadByte,
     AlphaConsoleWriteByte,
+    AlphaHeapAllocate,
     AccessorScalarAccess(AccessorScalarAccessRealization),
     MetadataOnlyPort(MetadataOnlyPortRealization),
     DirectPortReadU8(DirectPortReadU8Realization),

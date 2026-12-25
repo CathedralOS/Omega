@@ -87,7 +87,7 @@ public machine process_exit_native_bytes(
 // source/library/core/alpha_primitives.omg
 public machine alpha_primitives_bytes(
 ) -> @[u8] {
-    "use authority/process_authority.omg as process;\n\n// Target-sealed AlphaBootstrapV5 scalar console stream primitives.\n// Admitted only on the `alpha_bootstrap` deployment profile (`0x11 READ`, `0x12 WRITE`).\npublic boundary machine AlphaConsoleReadBytePrimitive(\n) -> i32\n    reaches |process|::StandardInput\n    blocks?;\n\npublic boundary machine AlphaConsoleWriteBytePrimitive(\n    byte: u8\n)\n    reaches |process|::StandardOutput;\n"
+    "use authority/process_authority.omg as process;\n\n// Target-sealed AlphaBootstrapV5 scalar console stream primitives.\n// Admitted only on the `alpha_bootstrap` deployment profile (`0x11 READ`, `0x12 WRITE`).\npublic boundary machine AlphaConsoleReadBytePrimitive(\n) -> i32\n    reaches |process|::StandardInput\n    blocks?;\n\npublic boundary machine AlphaConsoleWriteBytePrimitive(\n    byte: u8\n)\n    reaches |process|::StandardOutput;\n\n// Target-sealed AlphaBootstrapV5 linear bump-allocator primitive over the upper\n// 64 GiB of zeroed Alpha VM memory (`[HEAP_ORIGIN + 4096 .. MEMORY_BYTES)`).\n// Returns a 4096-byte-aligned nonzero address on success, or `0` on invalid\n// size or exhaustion.\npublic boundary machine AlphaHeapAllocatePrimitive(\n    byte_count: u64\n) -> u64\n    reaches none;\n"
 }
 
 // source/library/core/authority/process_authority.omg

@@ -262,6 +262,7 @@ wire_enum! {
             field: Id,
         },
         23 => CoreEach(operation: CoreEachOp),
+        24 => AlphaHeapAllocate,
     }
     Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
     RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {
@@ -371,6 +372,7 @@ mod execution_tag_tests {
             (CheckedBoundaryExecution::StaticInterruptArrivalFrame, 17),
             (CheckedBoundaryExecution::AlphaConsoleReadByte, 19),
             (CheckedBoundaryExecution::AlphaConsoleWriteByte, 20),
+            (CheckedBoundaryExecution::AlphaHeapAllocate, 24),
         ] {
             let mut writer = Writer::default();
             Execution::write(&mut writer, &value).unwrap();

@@ -161,6 +161,7 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                     | target_vocabulary::CompilerBuiltinExecution::WasmMemoryGrow
                     | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleReadByte
                     | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte
+                    | target_vocabulary::CompilerBuiltinExecution::AlphaHeapAllocate
                     | target_vocabulary::CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
                         ..
                     } => unreachable!(),
@@ -217,7 +218,8 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
             @ target_vocabulary::CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
             | other @ target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32
             | other @ target_vocabulary::CompilerBuiltinExecution::AlphaConsoleReadByte
-            | other @ target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte => {
+            | other @ target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte
+            | other @ target_vocabulary::CompilerBuiltinExecution::AlphaHeapAllocate => {
                 return Err(vec![Diagnostic::error(format!(
                     "compiler builtin {:?} is unsupported on Wasm target",
                     other

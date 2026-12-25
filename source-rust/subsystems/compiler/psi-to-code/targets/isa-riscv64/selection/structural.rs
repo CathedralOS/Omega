@@ -1617,6 +1617,7 @@ impl Selector<'_> {
             | Kind::HostedWriteByteI32 { .. }
             | Kind::AlphaConsoleReadByte { .. }
             | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::AlphaHeapAllocate { .. }
             | Kind::Constant(_)
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. }

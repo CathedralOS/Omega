@@ -2121,3 +2121,246 @@ machine entry_start()
         );
     }
 }
+
+#[test]
+fn alpha_virtual_memory_and_dynamic_buffer_execute_on_alpha() {
+    let build_source = r#"
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "alpha_vm_heap" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @reach[..]);
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
+}
+"#;
+    let main_source = r#"
+use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine verify_zeroed(
+    slice: @[u64]
+) -> bool8
+    reaches none {
+    step(slice, 0u64)
+
+    machine step(
+        slice: @[u64],
+        idx: u64
+    ) -> bool8
+        reaches none
+        requires idx <= slice.length
+        terminates by slice.length - idx {
+        transition idx < slice.length {
+            false -> true,
+            true -> {
+                transition slice[idx] == 0u64 {
+                    false -> false,
+                    true -> step(slice, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_pattern(
+    slice: @mutable [u64],
+    base: u64
+)
+    reaches none
+    requires base <= 1000000u64 {
+    transition slice.length <= 1000000u64 {
+        false -> {},
+        true -> step(slice, base, 0u64)
+    }
+
+    machine step(
+        slice: @mutable [u64],
+        base: u64,
+        idx: u64
+    )
+        reaches none
+        requires idx <= slice.length, slice.length <= 1000000u64, base <= 1000000u64
+        terminates by slice.length - idx {
+        transition idx < slice.length {
+            false -> {},
+            true -> {
+                slice[idx] = base + idx * 3u64;
+                step(slice, base, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_pattern(
+    slice: @[u64],
+    base: u64
+) -> bool8
+    reaches none
+    requires base <= 1000000u64 {
+    transition slice.length <= 1000000u64 {
+        false -> false,
+        true -> step(slice, base, 0u64)
+    }
+
+    machine step(
+        slice: @[u64],
+        base: u64,
+        idx: u64
+    ) -> bool8
+        reaches none
+        requires idx <= slice.length, slice.length <= 1000000u64, base <= 1000000u64
+        terminates by slice.length - idx {
+        transition idx < slice.length {
+            false -> true,
+            true -> {
+                transition slice[idx] == base + idx * 3u64 {
+                    false -> false,
+                    true -> step(slice, base, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine push_range(
+    buf: @mutable |db|::DynamicBuffer<u64>,
+    pushed: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires pushed <= 188u64
+    terminates by 188u64 - pushed {
+    transition pushed < 188u64 {
+        false -> true,
+        true -> {
+            let expected_val: u64 = 1000u64 + (512u64 + pushed) * 3u64;
+            transition |db|::push_in_place::<u64>(buf, expected_val) {
+                false -> false,
+                true -> push_range(buf, pushed + 1u64)
+            }
+        }
+    }
+}
+
+machine entry_start()
+    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit
+    crashes? Trap
+    crashes? Abort {
+    match |db|::allocate_zeroed::<u64>(512u64) {
+        |db|::CreateOutcome::Failed -> {
+            |process_exit|::ProcessExit::exit_process(1i32);
+        },
+        |db|::CreateOutcome::Ok { buffer as first_owned } -> {
+            mutable first: |db|::DynamicBuffer<u64> = move first_owned;
+            let first_zero: bool8 = verify_zeroed(|db|::as_slice::<u64>(@first));
+            fill_pattern(|db|::as_mut_slice::<u64>(@mutable first), 1000u64);
+            match |db|::allocate_zeroed::<u64>(600u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move first);
+                    |process_exit|::ProcessExit::exit_process(2i32);
+                },
+                |db|::CreateOutcome::Ok { buffer as second_owned } -> {
+                    mutable second: |db|::DynamicBuffer<u64> = move second_owned;
+                    let second_zero: bool8 = verify_zeroed(|db|::as_slice::<u64>(@second));
+                    fill_pattern(|db|::as_mut_slice::<u64>(@mutable second), 90000u64);
+                    // Grow `first` across a page boundary to verify reallocation + copy + old-mapping discard.
+                    let grow_ok: bool8 = push_range(@mutable first, 0u64);
+                    let first_ok: bool8 = |db|::len::<u64>(@first) == 700u64 && check_pattern(|db|::as_slice::<u64>(@first), 1000u64);
+                    let second_ok: bool8 = |db|::len::<u64>(@second) == 600u64 && check_pattern(|db|::as_slice::<u64>(@second), 90000u64);
+                    |db|::release::<u64>(move second);
+                    |db|::release::<u64>(move first);
+                    match first_zero && second_zero && grow_ok && first_ok && second_ok {
+                        true -> {
+                            |process_exit|::ProcessExit::exit_process(42i32);
+                        },
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(3i32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+"#;
+    let directory = project::stage(
+        "alpha-vm-heap",
+        &[("build.omg", build_source), ("main.omg", main_source)],
+    );
+    let root = directory.path();
+    let build = project::omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "alpha virtual memory build failed: {build:?}"
+    );
+    let tape = root.join("out/omega-program.tape");
+    assert!(
+        tape.exists(),
+        "expected emitted Alpha tape at {}",
+        tape.display()
+    );
+
+    let repo = support::repository_root();
+    let reference = alpha_reference_binary(repo);
+    check_execution(
+        "alpha-vm-heap-ref",
+        root,
+        Command::new(reference).arg(&tape).stdin(Stdio::null()),
+        Exit::Exited(42),
+    );
+
+    if let Some(seed) = alpha_seed() {
+        check_execution(
+            "alpha-vm-heap-seed",
+            root,
+            &mut alpha_command(&seed, &tape, b""),
+            Exit::Exited(42),
+        );
+    }
+
+    // Negative twin: calling AlphaHeapAllocatePrimitive on a non-Alpha host target fails closed.
+    if let Some(host) = TargetProfile::host_if_supported() {
+        let neg_source = r#"
+use {omega}/language/core/alpha_primitives.omg as alpha_prim;
+
+machine main() {
+    _ = |alpha_prim|::AlphaHeapAllocatePrimitive(4096u64);
+}
+"#;
+        let neg_dir = project::stage("alpha-heap-non-alpha-refuse", &[("main.omg", neg_source)]);
+        let neg_build = project::omega(
+            neg_dir.path(),
+            &[
+                "build",
+                "--target",
+                host.target_name(),
+                "--build-dir",
+                "out",
+                "main.omg",
+            ],
+        );
+        assert!(
+            !neg_build.status.success(),
+            "AlphaHeapAllocatePrimitive must be refused on non-Alpha target {}",
+            host.target_name()
+        );
+    }
+}

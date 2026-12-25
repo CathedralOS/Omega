@@ -551,7 +551,8 @@ impl<'a> Permissions<'_, 'a> {
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptFinishCompletion
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
             | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
-            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte => None,
+            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
+            | terminal_psi::CheckedBoundaryExecution::AlphaHeapAllocate => None,
         }
     }
 

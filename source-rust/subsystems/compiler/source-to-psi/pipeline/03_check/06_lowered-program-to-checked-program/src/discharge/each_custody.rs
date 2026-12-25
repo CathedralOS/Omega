@@ -283,7 +283,8 @@ fn core_each_operation(module: &TerminalModule, kind: &OperationKind) -> Option<
         | CheckedBoundaryExecution::StaticInterruptFinishCompletion
         | CheckedBoundaryExecution::StaticInterruptArrivalFrame
         | CheckedBoundaryExecution::AlphaConsoleReadByte
-        | CheckedBoundaryExecution::AlphaConsoleWriteByte => None,
+        | CheckedBoundaryExecution::AlphaConsoleWriteByte
+        | CheckedBoundaryExecution::AlphaHeapAllocate => None,
     }
 }
 

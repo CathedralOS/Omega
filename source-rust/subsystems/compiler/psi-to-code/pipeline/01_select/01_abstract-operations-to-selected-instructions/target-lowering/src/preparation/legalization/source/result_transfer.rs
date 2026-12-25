@@ -275,6 +275,7 @@ pub(super) fn restore_result_vectors(kind: &mut Legalized, stolen: StolenResultV
         | Legalized::HostedWriteByteI32 { .. }
         | Legalized::AlphaConsoleReadByte { .. }
         | Legalized::AlphaConsoleWriteByte { .. }
+        | Legalized::AlphaHeapAllocate { .. }
         | Legalized::StructuralScalarFieldStore { .. }
         | Legalized::EstablishByteSequenceLiteral { .. }
         | Legalized::ByteSequenceWrite { .. }

@@ -710,3 +710,38 @@ fn compact_code_folds_identities_imm_stride_load_alu_and_halt() {
         ]
     );
 }
+
+#[test]
+fn heap_allocate_runtime_helper_collects_and_encodes_cleanly() {
+    use super::helpers::{AlphaRuntimeHelper, collect_used_helpers, runtime_helpers_code};
+
+    let entry = Label::Function(machine());
+    let mut code = vec![
+        Instruction::Label(entry),
+        Instruction::Imm(Fixed(3), 4096),
+        Instruction::Call(Label::RuntimeHelper(AlphaRuntimeHelper::HeapAllocate)),
+        Instruction::Halt(Fixed(3)),
+    ];
+    let used = collect_used_helpers(&code);
+    assert_eq!(used, AlphaRuntimeHelper::HeapAllocate.bit());
+
+    let helper = runtime_helpers_code(used);
+    assert!(
+        helper.first().is_some_and(|inst| *inst
+            == Instruction::Label(Label::RuntimeHelper(AlphaRuntimeHelper::HeapAllocate)))
+    );
+    assert!(
+        helper.contains(&Instruction::Imm(Fixed(4), 1u64 << 36)),
+        "HeapAllocate must address the Alpha bump cursor at HEAP_ORIGIN (1 << 36)"
+    );
+    assert!(
+        helper.contains(&Instruction::Imm(Fixed(9), 1u64 << 37)),
+        "HeapAllocate must bound allocations at MEMORY_BYTES (1 << 37)"
+    );
+    code.extend(helper);
+
+    let mut tape = Tape::default();
+    tape.append(&code).unwrap();
+    let bytes = tape.finish().unwrap();
+    assert!(!bytes.is_empty());
+}

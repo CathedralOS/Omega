@@ -325,6 +325,7 @@ fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: 
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::ByteSequenceSubslice { .. }
         | Kind::EstablishElementView { .. }
         | Kind::ElementViewSubslice { .. }
@@ -521,6 +522,7 @@ fn matching_full_word_field_read(
         | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
         | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
         | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+        | LegalizedScalarInstructionKind::AlphaHeapAllocate { .. }
         | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
         | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
         | LegalizedScalarInstructionKind::ByteSequenceSubslice { .. }

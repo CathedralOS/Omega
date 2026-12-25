@@ -44,6 +44,7 @@ pub(super) fn function_clobbers_all_xmm(
                     LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
                         | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
                         | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                        | LegalizedScalarInstructionKind::AlphaHeapAllocate { .. }
                         | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
                         | LegalizedScalarInstructionKind::RegisterAccess { .. }
                 )

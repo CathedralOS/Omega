@@ -35,6 +35,7 @@ pub(super) fn unsupported_scalar_call(
                     BoundaryRealization::HostedExitProcessI32(_)
                         | BoundaryRealization::HostedWriteByteI32(_)
                         | BoundaryRealization::AlphaConsoleWriteByte
+                        | BoundaryRealization::AlphaHeapAllocate
                         | BoundaryRealization::NearestIeeeFloatArithmetic(_)
                         | BoundaryRealization::AccessorScalarAccess(_)
                         | BoundaryRealization::CoreResident(_)

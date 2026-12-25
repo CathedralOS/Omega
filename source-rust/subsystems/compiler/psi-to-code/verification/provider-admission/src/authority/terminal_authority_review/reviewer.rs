@@ -298,6 +298,40 @@ impl<'a> Reviewer<'a> {
             }
             return Ok(());
         }
+        if matches!(
+            declaration.declaration.as_ref().map(|row| row.execution),
+            Some(terminal_psi::CheckedBoundaryExecution::AlphaHeapAllocate)
+        ) {
+            if self.context.target_profile != target::TargetProfile::AlphaBootstrap {
+                return Err(format!(
+                    "Alpha heap allocate primitive {boundary:?} requires target `alpha_bootstrap`"
+                ));
+            }
+            let expected = TerminalMechanismIdentity::CompilerIntrinsic(
+                native_intrinsics::CompilerIntrinsicExecutionIdentity::AlphaHeapAllocate,
+            );
+            if self.context.mechanism(boundary) != Some(&expected) {
+                return Err(format!(
+                    "Alpha heap allocate primitive {boundary:?} has no exact admitted execution"
+                ));
+            }
+            let exercised = self
+                .context
+                .physical_policy
+                .classify(expected)
+                .map_err(|error| {
+                    format!(
+                        "Alpha heap allocate primitive {boundary:?} has no physical classification: {:?}",
+                        error.mechanism()
+                    )
+                })?;
+            if !exercised.classes().is_empty() {
+                return Err(format!(
+                    "Alpha heap allocate primitive {boundary:?} unexpectedly exercises host authority"
+                ));
+            }
+            return Ok(());
+        }
         if let Some((alpha_intrinsic, expected_class, expected_service)) =
             match declaration.declaration.as_ref().map(|row| row.execution) {
                 Some(terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte) => Some((

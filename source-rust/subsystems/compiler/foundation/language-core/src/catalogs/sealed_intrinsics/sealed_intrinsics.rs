@@ -455,6 +455,8 @@ pub enum AlphaOperation {
     ConsoleReadByte,
     /// core `AlphaConsoleWriteBytePrimitive` (`0x12 WRITE`).
     ConsoleWriteByte,
+    /// core `AlphaHeapAllocatePrimitive` (upper-64 GiB bump allocator).
+    HeapAllocate,
 }
 
 impl AlphaOperation {
@@ -1729,6 +1731,12 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "AlphaConsoleWriteBytePrimitive",
         BundledFile::CoreAlphaPrimitives,
         SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleWriteByte),
+    ),
+    row(
+        "alpha_primitives.omg",
+        "AlphaHeapAllocatePrimitive",
+        BundledFile::CoreAlphaPrimitives,
+        SealedIntrinsic::AlphaPrimitive(AlphaOperation::HeapAllocate),
     ),
     SealedIntrinsicRow {
         file: "hardware/static_interrupt.omg",

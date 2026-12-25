@@ -2095,6 +2095,7 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::AccessView => CheckedBoundaryExecution::AccessView,
         Intrinsic::AlphaConsoleReadByte => CheckedBoundaryExecution::AlphaConsoleReadByte,
         Intrinsic::AlphaConsoleWriteByte => CheckedBoundaryExecution::AlphaConsoleWriteByte,
+        Intrinsic::AlphaHeapAllocate => CheckedBoundaryExecution::AlphaHeapAllocate,
         Intrinsic::NumericPrimitive
         | Intrinsic::ActivationTryClaim
         | Intrinsic::ActivationClaimBytes

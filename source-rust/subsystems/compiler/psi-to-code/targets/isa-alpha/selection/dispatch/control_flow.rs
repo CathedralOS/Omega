@@ -478,9 +478,11 @@ impl Selector<'_> {
                 (None, Some(callee))
             }
         };
+        // `claim_transfers` carries static linear-claim ownership transfer metadata
+        // already verified by the lowered-form checker and has zero runtime bits;
+        // physical argument bytes are governed entirely by `call.arguments`.
         if call.suspension_crossing.is_some()
             || (result.is_some() && call.structural_result.is_some())
-            || !call.claim_transfers.is_empty()
             || call
                 .crash_continuations
                 .iter()
@@ -488,11 +490,10 @@ impl Selector<'_> {
             || call.stored_plan_placements(CallingPolicy::Alpha).is_none()
         {
             return Err(format!(
-                "unsupported Alpha call contract in {:?}: suspension={} both_results={} claims={} crash_causes={:?} has_alpha_plan={}",
+                "unsupported Alpha call contract in {:?}: suspension={} both_results={} crash_causes={:?} has_alpha_plan={}",
                 self.machine,
                 call.suspension_crossing.is_some(),
                 result.is_some() && call.structural_result.is_some(),
-                !call.claim_transfers.is_empty(),
                 call.crash_continuations
                     .iter()
                     .map(|route| route.cause)

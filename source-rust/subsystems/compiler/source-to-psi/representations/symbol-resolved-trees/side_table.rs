@@ -630,6 +630,7 @@ pub enum SealedBoundaryIntrinsic {
     AccessView,
     AlphaConsoleReadByte,
     AlphaConsoleWriteByte,
+    AlphaHeapAllocate,
     NumericPrimitive,
     ActivationTryClaim,
     ActivationClaimBytes,

@@ -432,6 +432,7 @@ pub const fn catalog_realization(
         | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte
         | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte
+        | CompilerIntrinsicExecutionIdentity::AlphaHeapAllocate
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
         | CompilerIntrinsicExecutionIdentity::CoreResident(_)
         | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut

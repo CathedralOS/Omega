@@ -246,6 +246,7 @@ pub(super) fn for_each_instruction_place(
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::BoundarySettlement(_)
         | Kind::Constant(_)
         | Kind::BooleanNot { .. }
@@ -728,6 +729,7 @@ pub(super) fn instruction_is_disjoint_from_place(
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::BoundarySettlement(_)
         | Kind::Constant(_)
         | Kind::BooleanNot { .. }
@@ -861,6 +863,7 @@ pub(super) fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstru
         | Kind::HostedWriteByteI32 { .. }
         | Kind::AlphaConsoleReadByte { .. }
         | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaHeapAllocate { .. }
         | Kind::MergeActivationClaim { .. }
         | Kind::ReleaseActivationClaim { .. }
         | Kind::ReleaseReference { .. }

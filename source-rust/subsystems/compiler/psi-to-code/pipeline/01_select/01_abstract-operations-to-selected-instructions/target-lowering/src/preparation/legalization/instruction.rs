@@ -748,6 +748,16 @@ pub(crate) fn project<'a>(
                     source: argument.source.source_value(),
                 }
             }
+            target_operations::BoundaryRealization::AlphaHeapAllocate => {
+                let [argument] = runtime_scalar_arguments.as_slice() else {
+                    return Err(Error::custody());
+                };
+                Kind::AlphaHeapAllocate {
+                    boundary: *boundary,
+                    execution: *execution,
+                    byte_count: argument.source.source_value(),
+                }
+            }
             target_operations::BoundaryRealization::CoreResident(_)
             | target_operations::BoundaryRealization::CoreResidentPinnedFieldMut { .. }
             | target_operations::BoundaryRealization::CoreEach(_)
