@@ -35,7 +35,7 @@ public const MOVEMASK_U8X16: u8 = 0u8;
 public const MOVEMASK_U32X4: u8 = 1u8;
 public const MOVEMASK_U64X2: u8 = 2u8;
 
-// Accumulator operations (`FMA/MLA/MLS/UMLAL/UDOT/SDOT`).
+// Accumulator operations (`FMA/MLA/MLS/UMLAL/UMLAL2/SMLAL/SMLAL2/UDOT/SDOT`).
 public const ACC_FMA_F32X4: u8 = 0u8;
 public const ACC_FMA_F64X2: u8 = 1u8;
 public const ACC_MLA_I32X4: u8 = 2u8;
@@ -44,6 +44,9 @@ public const ACC_MLS_I16X8: u8 = 4u8;
 public const ACC_UMLAL_U8X8: u8 = 5u8;
 public const ACC_UDOT_U8X16: u8 = 6u8;
 public const ACC_SDOT_I8X16: u8 = 7u8;
+public const ACC_UMLAL2_U8X16: u8 = 8u8;
+public const ACC_SMLAL_I16X4: u8 = 9u8;
+public const ACC_SMLAL2_I16X8: u8 = 10u8;
 
 // Narrowing pair kinds.
 public const NARROW_PAIR_SQXTN_I32_I16: u8 = 0u8;
@@ -594,14 +597,31 @@ machine acc_op_word(
     kind: u8
 ) -> u32 {
     transition {
-        kind == ACC_FMA_F32X4 -> 1310772224u32, // 0x4e20_cc00
-        kind == ACC_FMA_F64X2 -> 1314966528u32, // 0x4e60_cc00
-        kind == ACC_MLA_I32X4 -> 1319146496u32, // 0x4ea0_9400
-        kind == ACC_MLA_I16X8 -> 1314952192u32, // 0x4e60_9400
-        kind == ACC_MLS_I16X8 -> 1851823104u32, // 0x6e60_9400
-        kind == ACC_UMLAL_U8X8 -> 773881856u32, // 0x2e20_8000
-        kind == ACC_SDOT_I8X16 -> 1317049344u32, // 0x4e80_9400
-        _ -> 1853920256u32 // 0x6e80_9400 udot
+        kind == ACC_FMA_F32X4 -> 0x4e20cc00u32,
+        kind == ACC_FMA_F64X2 -> 0x4e60cc00u32,
+        kind == ACC_MLA_I32X4 -> 0x4ea09400u32,
+        kind == ACC_MLA_I16X8 -> 0x4e609400u32,
+        kind == ACC_MLS_I16X8 -> 0x6e609400u32,
+        kind == ACC_UMLAL_U8X8 -> 0x2e208000u32,
+        kind == ACC_UDOT_U8X16 -> 0x6e809400u32,
+        kind == ACC_SDOT_I8X16 -> 0x4e809400u32,
+        kind == ACC_UMLAL2_U8X16 -> 0x6e208000u32,
+        kind == ACC_SMLAL_I16X4 -> 0x0e608000u32,
+        _ -> 0x4e608000u32
+    }
+}
+
+machine pick_acc_scratch_31_down_28(
+    first: u8,
+    second: u8,
+    accumulator: u8
+) -> u8
+    ensures result < 32u8 {
+    transition {
+        31u8 != first && 31u8 != second && 31u8 != accumulator -> 31u8,
+        30u8 != first && 30u8 != second && 30u8 != accumulator -> 30u8,
+        29u8 != first && 29u8 != second && 29u8 != accumulator -> 29u8,
+        _ -> 28u8
     }
 }
 
@@ -648,7 +668,7 @@ public machine encode_packed_acc_reg(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition kind <= ACC_SDOT_I8X16 && first_byte < 32u8 && byte < 32u8 && char_byte < 32u8 && depth < 32u8 {
+    transition kind <= ACC_SMLAL2_I16X8 && first_byte < 32u8 && byte < 32u8 && char_byte < 32u8 && depth < 32u8 {
         true -> {
             transition baseline_fallback && (kind == ACC_UDOT_U8X16 || kind == ACC_SDOT_I8X16) {
                 true -> {
@@ -693,14 +713,16 @@ public machine encode_packed_acc_reg(
                         depth == char_byte -> push_w(out, 0u64, word_neon_rrr(operation, depth, first_byte, byte)),
                         depth != first_byte && depth != byte ->
                             push_w2(out, 0u64, word_neon_rrr(1319115776u32, depth, char_byte, char_byte), word_neon_rrr(operation, depth, first_byte, byte)),
-                        _ ->
+                        _ -> {
+                            let scratch: u8 = pick_acc_scratch_31_down_28(first_byte, byte, char_byte);
                             push_w3(
                                 out,
                                 0u64,
-                                word_neon_rrr(1319115776u32, 31u8, char_byte, char_byte),
-                                word_neon_rrr(operation, 31u8, first_byte, byte),
-                                word_neon_rrr(1319115776u32, depth, 31u8, 31u8)
+                                word_neon_rrr(1319115776u32, scratch, char_byte, char_byte),
+                                word_neon_rrr(operation, scratch, first_byte, byte),
+                                word_neon_rrr(1319115776u32, depth, scratch, scratch)
                             )
+                        }
                     }
                 }
             }
@@ -788,15 +810,43 @@ public machine encode_packed_narrow_pair_reg(
             count
         ) {
         true -> {
-            let lo: u32 = narrow_pair_lo_word(kind, count, left_bound, depth);
-            let hi_src: u8 = match depth != range_value {
-                true -> range_value,
-                false -> 31u8
-            };
-            let hi: u32 = narrow_pair_hi_word(kind, count, hi_src, depth);
-            transition depth != range_value {
-                true -> push_w2(out, 0u64, lo, hi),
-                false -> push_w3(out, 0u64, word_neon_rrr(1319115776u32, 31u8, range_value, range_value), lo, hi)
+            transition {
+                depth != range_value ->
+                    push_w2(out, 0u64, narrow_pair_lo_word(kind, count, left_bound, depth), narrow_pair_hi_word(kind, count, range_value, depth)),
+                left_bound == range_value ->
+                    push_w2(out, 0u64, narrow_pair_lo_word(kind, count, left_bound, depth), 0x4e080400u32 | ((depth as u32) << 5u32) | (depth as u32)),
+                left_bound != 31u8 && range_value != 31u8 ->
+                    push_w3(
+                        out,
+                        0u64,
+                        word_neon_rrr(1319115776u32, 31u8, range_value, range_value),
+                        narrow_pair_lo_word(kind, count, left_bound, depth),
+                        narrow_pair_hi_word(kind, count, 31u8, depth)
+                    ),
+                left_bound == 31u8 ->
+                    push_w3(
+                        out,
+                        0u64,
+                        narrow_pair_lo_word(kind, count, 31u8, 31u8),
+                        narrow_pair_hi_word(kind, count, range_value, 31u8),
+                        word_neon_rrr(1319115776u32, depth, 31u8, 31u8)
+                    ),
+                left_bound != 30u8 ->
+                    push_w3(
+                        out,
+                        0u64,
+                        word_neon_rrr(1319115776u32, 30u8, range_value, range_value),
+                        narrow_pair_lo_word(kind, count, left_bound, depth),
+                        narrow_pair_hi_word(kind, count, 30u8, depth)
+                    ),
+                _ ->
+                    push_w3(
+                        out,
+                        0u64,
+                        narrow_pair_lo_word(kind, count, 30u8, 30u8),
+                        narrow_pair_hi_word(kind, count, range_value, 30u8),
+                        word_neon_rrr(1319115776u32, depth, 30u8, 30u8)
+                    )
             }
         },
         false -> fail_at(0u64)
@@ -813,13 +863,18 @@ public machine encode_packed_shift_bytes_reg(
     ensures result.next_len <= out.length {
     transition count < 16u8 && state < 32u8 && depth < 32u8 {
         true -> {
+            let zero_vec: u32 = match
+            state == 31u8 {
+                true -> 30u32, false -> 31u32
+            }
+            ;
             let vn: u32 = match is_left && count > 0u8 {
-                true -> 31u32,
+                true -> zero_vec,
                 false -> state as u32
             };
             let vm: u32 = match is_left && count > 0u8 {
                 true -> state as u32,
-                false -> 31u32
+                false -> zero_vec
             };
             let imm4: u32 = match is_left && count > 0u8 {
                 true -> (16u8 - count) as u32,
@@ -828,8 +883,8 @@ public machine encode_packed_shift_bytes_reg(
             push_w2(
                 out,
                 0u64,
-                1862329375u32, // 0x6f00_e41f movi v31.2d, #0
-                1845493760u32 | (vm << 16u32) | (imm4 << 11u32) | (vn << 5u32) | (depth as u32) // 0x6e00_0000 ext
+                0x6f00e400u32 | zero_vec, // movi v(zero).2d, #0
+                0x6e000000u32 | (vm << 16u32) | (imm4 << 11u32) | (vn << 5u32) | (depth as u32) // ext
             )
         },
         false -> fail_at(0u64)

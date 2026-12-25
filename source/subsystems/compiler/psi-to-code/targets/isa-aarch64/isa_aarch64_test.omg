@@ -2641,3 +2641,223 @@ public machine test_unbounded_linear_assemble_plan_words(
     bufs.buf_a[0u64] = out[0u64];
     assert_true(bufs.buf_a[0u64] == out[0u64]);
 }
+
+public machine test_packed_neon_reg_aliasing_and_parity(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap {
+    // 1a. Accumulator aliasing fix: `dst == first` with `first=v31, second=v30, acc=v29` picks `v28`.
+    let acc_v28: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_FMA_F32X4, false, 31u8, 30u8, 29u8, 31u8, @mutable bufs.buf_a[..]);
+    assert_true(acc_v28.ok && acc_v28.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rrr(0x4ea01c00u32, 28u8, 29u8, 29u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rrr(0x4e20cc00u32, 28u8, 31u8, 30u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == |pn|::word_neon_rrr(0x4ea01c00u32, 31u8, 28u8, 28u8));
+
+    // `dst == second` with `first=v31, second=v5, acc=v6` picks `v30`.
+    let acc_v30: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_MLA_I32X4, false, 31u8, 5u8, 6u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(acc_v30.ok && acc_v30.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rrr(0x4ea01c00u32, 30u8, 6u8, 6u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rrr(0x4ea09400u32, 30u8, 31u8, 5u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == |pn|::word_neon_rrr(0x4ea01c00u32, 5u8, 30u8, 30u8));
+
+    // 1b. CLMUL aliasing fix: step skips {left, right, dst} in v16..v23; clmul_xor stages pmull2 when dst == xor.
+    let clmul_step: |io|::AppendBytesResult = |pnro|::encode_clmul_reg(false, 16u8, 17u8, 19u8, 18u8, @mutable bufs.buf_a[..]);
+    assert_true(clmul_step.ok && clmul_step.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rrr(0x0ee0e000u32, 19u8, 16u8, 17u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rrr(0x4ee0e000u32, 18u8, 16u8, 17u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == |pn|::word_neon_rrr(0x6e201c00u32, 18u8, 18u8, 19u8));
+
+    let clmul_xor_alias: |io|::AppendBytesResult = |pnro|::encode_clmul_reg(true, 16u8, 17u8, 18u8, 18u8, @mutable bufs.buf_a[..]);
+    assert_true(clmul_xor_alias.ok && clmul_xor_alias.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rrr(0x0ee0e000u32, 19u8, 16u8, 17u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rrr(0x4ee0e000u32, 20u8, 16u8, 17u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == (0xce000000u32 | (19u32 << 16u32) | (18u32 << 10u32) | (20u32 << 5u32) | 18u32));
+
+    let clmul_xor_disjoint: |io|::AppendBytesResult = |pnro|::encode_clmul_reg(true, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(clmul_xor_disjoint.ok && clmul_xor_disjoint.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rrr(0x0ee0e000u32, 17u8, 1u8, 2u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rrr(0x4ee0e000u32, 4u8, 1u8, 2u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == (0xce000000u32 | (17u32 << 16u32) | (3u32 << 10u32) | (4u32 << 5u32) | 4u32));
+
+    // 1c. Shift-bytes aliasing fix: `source == v31` selects `v30` for zero vector; otherwise `v31`.
+    let sb_v31_l: |io|::AppendBytesResult = |pn|::encode_packed_shift_bytes_reg(true, 4u8, 31u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(sb_v31_l.ok && sb_v31_l.next_len == 8u64);
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 0u64) == 0x6f00e41eu32);
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 4u64) == (0x6e000000u32 | (31u32 << 16u32) | (12u32 << 11u32) | (30u32 << 5u32) | 2u32));
+
+    let sb_v31_r: |io|::AppendBytesResult = |pn|::encode_packed_shift_bytes_reg(false, 5u8, 31u8, 31u8, @mutable bufs.buf_a[..]);
+    assert_true(sb_v31_r.ok && sb_v31_r.next_len == 8u64);
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 0u64) == 0x6f00e41eu32);
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 4u64) == (0x6e000000u32 | (30u32 << 16u32) | (5u32 << 11u32) | (31u32 << 5u32) | 31u32));
+
+    let sb_v3_l: |io|::AppendBytesResult = |pn|::encode_packed_shift_bytes_reg(true, 4u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(sb_v3_l.ok && sb_v3_l.next_len == 8u64);
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 0u64) == 0x6f00e41fu32);
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 4u64) == (0x6e000000u32 | (3u32 << 16u32) | (12u32 << 11u32) | (31u32 << 5u32) | 4u32));
+
+    // 1d. Narrow-pair aliasing fix: l==r==d, l==31 && r==d, r==d==31 && l!=30, l==30 && r==d==31.
+    let np_dup: |io|::AppendBytesResult = |pn|::encode_packed_narrow_pair_reg(|pn|::NARROW_PAIR_SQXTN_I32_I16, 0u8, 5u8, 5u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(np_dup.ok && np_dup.next_len == 8u64);
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 0u64) == |pn|::word_neon_rr(0x0e614800u32, 5u8, 5u8));
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 4u64) == (0x4e080400u32 | (5u32 << 5u32) | 5u32));
+
+    let np_l31: |io|::AppendBytesResult = |pn|::encode_packed_narrow_pair_reg(|pn|::NARROW_PAIR_SQXTN_I32_I16, 0u8, 31u8, 4u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(np_l31.ok && np_l31.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rr(0x0e614800u32, 31u8, 31u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rr(0x4e614800u32, 31u8, 4u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == |pn|::word_neon_rrr(0x4ea01c00u32, 4u8, 31u8, 31u8));
+
+    let np_r31: |io|::AppendBytesResult = |pn|::encode_packed_narrow_pair_reg(|pn|::NARROW_PAIR_SQXTUN_I16_U8, 0u8, 3u8, 31u8, 31u8, @mutable bufs.buf_a[..]);
+    assert_true(np_r31.ok && np_r31.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rrr(0x4ea01c00u32, 30u8, 31u8, 31u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rr(0x2e212800u32, 31u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == |pn|::word_neon_rr(0x6e212800u32, 31u8, 30u8));
+
+    let np_30_31: |io|::AppendBytesResult = |pn|::encode_packed_narrow_pair_reg(|pn|::NARROW_PAIR_SQXTUN_I16_U8, 0u8, 30u8, 31u8, 31u8, @mutable bufs.buf_a[..]);
+    assert_true(np_30_31.ok && np_30_31.next_len == 12u64);
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 0u64) == |pn|::word_neon_rr(0x2e212800u32, 30u8, 30u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 4u64) == |pn|::word_neon_rr(0x6e212800u32, 30u8, 31u8));
+    assert_true(word_at(@bufs.buf_a[0u64..12u64], 8u64) == |pn|::word_neon_rrr(0x4ea01c00u32, 31u8, 30u8, 30u8));
+
+    // 2a. New accumulator ops: UMLAL2, SMLAL, SMLAL2.
+    let acc_umlal2: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_UMLAL2_U8X16, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(acc_umlal2.ok && acc_umlal2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x6e208000u32, 3u8, 1u8, 2u8));
+
+    let acc_smlal: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_SMLAL_I16X4, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(acc_smlal.ok && acc_smlal.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x0e608000u32, 3u8, 1u8, 2u8));
+
+    let acc_smlal2: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_SMLAL2_I16X8, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(acc_smlal2.ok && acc_smlal2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x4e608000u32, 3u8, 1u8, 2u8));
+    assert_true(!|pn|::encode_packed_acc_reg(11u8, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // 2b. Mixed dot-product register form (`encode_packed_usdot_add_reg`): normal + scratch-aliased.
+    let usdot_ok: |io|::AppendBytesResult = |pnro|::encode_packed_usdot_add_reg(26u8, 27u8, 28u8, 26u8, @mutable bufs.buf_a[..]);
+    assert_true(usdot_ok.ok && usdot_ok.next_len == 40u64);
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 0u64) == |pn|::word_neon_rr(0x2f08a400u32, 29u8, 26u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 4u64) == |pn|::word_neon_rr(0x0f08a400u32, 31u8, 27u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 8u64) == |pn|::word_neon_rrr(0x4e609c00u32, 29u8, 29u8, 31u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 12u64) == |pn|::word_neon_rr(0x6f08a400u32, 30u8, 26u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 16u64) == |pn|::word_neon_rr(0x4f08a400u32, 31u8, 27u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 20u64) == |pn|::word_neon_rrr(0x4e609c00u32, 30u8, 30u8, 31u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 24u64) == |pn|::word_neon_rr(0x4e602800u32, 29u8, 29u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 28u64) == |pn|::word_neon_rr(0x4e602800u32, 30u8, 30u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 32u64) == |pn|::word_neon_rrr(0x4ea0bc00u32, 29u8, 29u8, 30u8));
+    assert_true(word_at(@bufs.buf_a[0u64..40u64], 36u64) == |pn|::word_neon_rrr(0x4ea08400u32, 26u8, 28u8, 29u8));
+    assert_true(!|pnro|::encode_packed_usdot_add_reg(32u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // 3a. All 7 PackedDifferenceReg variants (including in-place vs separate accumulator).
+    let d_u8: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(|pnro|::NeonDifferenceKind::AbsDiffU8x16, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(d_u8.ok && d_u8.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x6e207400u32, 3u8, 1u8, 2u8));
+    let d_u16: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(|pnro|::NeonDifferenceKind::AbsDiffU16x8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(d_u16.ok && d_u16.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x6e607400u32, 3u8, 1u8, 2u8));
+    let d_i32: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(|pnro|::NeonDifferenceKind::AbsDiffI32x4, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(d_i32.ok && d_i32.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x4ea07400u32, 3u8, 1u8, 2u8));
+    let d_u32: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(|pnro|::NeonDifferenceKind::AbsDiffU32x4, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(d_u32.ok && d_u32.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x6ea07400u32, 3u8, 1u8, 2u8));
+
+    let ap_u8_in: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(
+        |pnro|::NeonDifferenceKind::AccumulatePairsU8x16,
+        1u8,
+        2u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ap_u8_in.ok && ap_u8_in.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rr(0x6e206800u32, 2u8, 1u8));
+    let ap_u8_sep: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(
+        |pnro|::NeonDifferenceKind::AccumulatePairsU8x16,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ap_u8_sep.ok && ap_u8_sep.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |pn|::word_neon_rr(0x6e202800u32, 3u8, 1u8)
+        && word_at(@bufs.buf_a[0u64..8u64], 4u64) == |pn|::word_neon_rrr(0x4e608400u32, 3u8, 3u8, 2u8));
+
+    let ap_u16_in: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(
+        |pnro|::NeonDifferenceKind::AccumulatePairsU16x8,
+        1u8,
+        2u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ap_u16_in.ok && ap_u16_in.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rr(0x6e606800u32, 2u8, 1u8));
+    let ap_u16_sep: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(
+        |pnro|::NeonDifferenceKind::AccumulatePairsU16x8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ap_u16_sep.ok && ap_u16_sep.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |pn|::word_neon_rr(0x6e602800u32, 3u8, 1u8)
+        && word_at(@bufs.buf_a[0u64..8u64], 4u64) == |pn|::word_neon_rrr(0x4ea08400u32, 3u8, 3u8, 2u8));
+
+    let ap_i16_in: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(
+        |pnro|::NeonDifferenceKind::AccumulatePairsI16x8,
+        1u8,
+        2u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ap_i16_in.ok && ap_i16_in.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rr(0x4e606800u32, 2u8, 1u8));
+    let ap_i16_sep: |io|::AppendBytesResult = |pnro|::encode_packed_difference_reg(
+        |pnro|::NeonDifferenceKind::AccumulatePairsI16x8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ap_i16_sep.ok && ap_i16_sep.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |pn|::word_neon_rr(0x4e602800u32, 3u8, 1u8)
+        && word_at(@bufs.buf_a[0u64..8u64], 4u64) == |pn|::word_neon_rrr(0x4ea08400u32, 3u8, 3u8, 2u8));
+    assert_true(!|pnro|::encode_packed_difference_reg(|pnro|::NeonDifferenceKind::AbsDiffU8x16, 32u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // 3b. Standalone udot & widen-dup u8x4.
+    let udot_r: |io|::AppendBytesResult = |pnro|::encode_packed_udot_u8x16_reg(1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(udot_r.ok && udot_r.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 0x4f000403u32 && word_at(@bufs.buf_a[0u64..8u64], 4u64) == |pn|::word_neon_rrr(
+        0x6e809400u32,
+        3u8,
+        1u8,
+        2u8
+    ));
+    assert_true(!|pnro|::encode_packed_udot_u8x16_reg(1u8, 2u8, 32u8, @mutable bufs.buf_a[..]).ok);
+
+    let wdup_r: |io|::AppendBytesResult = |pnro|::encode_packed_widen_dup_u8x4_reg(4u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(wdup_r.ok && wdup_r.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |pn|::word_neon_rrr(0x0e003800u32, 5u8, 4u8, 4u8)
+        && word_at(@bufs.buf_a[0u64..8u64], 4u64) == |pn|::word_neon_rr(0x2f08a400u32, 5u8, 5u8));
+    assert_true(!|pnro|::encode_packed_widen_dup_u8x4_reg(32u8, 5u8, @mutable bufs.buf_a[..]).ok);
+
+    // 3c. Reduction WidenAddU16x8 (`uaddlv s31, vs.8h; fmov wd, s31`).
+    let red_w: |io|::AppendBytesResult = |pnro|::encode_packed_reduce_int_reg(|pnro|::NeonIntReduceKind::WidenAddU16x8, 6u8, 7u8, @mutable bufs.buf_a[..]);
+    assert_true(red_w.ok && red_w.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |pn|::word_neon_rr(0x6e703800u32, 31u8, 6u8) && word_at(
+        @bufs.buf_a[0u64..8u64],
+        4u64
+    ) == |pn|::word_neon_rr(0x1e260000u32, 7u8, 31u8));
+
+    // 3d. 3 new unary ops: WidenHighU8x16ToI16x8, WidenLowI16x8ToI32x4, NarrowI32x4ToI16x4Wrapping.
+    let u_wh: |io|::AppendBytesResult = |pnro|::encode_packed_unary_neon_reg(
+        |pnro|::NeonUnaryRegKind::WidenHighU8x16ToI16x8,
+        2u8,
+        3u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(u_wh.ok && u_wh.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rr(0x6f08a400u32, 3u8, 2u8));
+
+    let u_wl: |io|::AppendBytesResult = |pnro|::encode_packed_unary_neon_reg(
+        |pnro|::NeonUnaryRegKind::WidenLowI16x8ToI32x4,
+        2u8,
+        3u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(u_wl.ok && u_wl.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rr(0x0f10a400u32, 3u8, 2u8));
+
+    let u_nw: |io|::AppendBytesResult = |pnro|::encode_packed_unary_neon_reg(
+        |pnro|::NeonUnaryRegKind::NarrowI32x4ToI16x4Wrapping,
+        2u8,
+        3u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(u_nw.ok && u_nw.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rr(0x0e612800u32, 3u8, 2u8));
+}
