@@ -1096,11 +1096,21 @@ fn symbolic_ieee_bounds_exclude_their_exact_crash_complements() {
             &proof,
         )
         .unwrap();
-        assert!(
-            Prover::new(&context, &[unordered_lower], &[], &values, &mut activity)
-                .prove(&relation(Kind::LessOrEqual, zero, value))
-                .is_err()
-        );
+        // Neither false edge can be reversed into a positive ordered bound.
+        // An unordered operand can satisfy either negated comparison.
+        for (negative, reverse) in [
+            (unordered_lower, Kind::LessOrEqual),
+            (
+                relation(Kind::NotLessOrEqual, value.clone(), zero.clone()),
+                Kind::LessThan,
+            ),
+        ] {
+            assert!(
+                Prover::new(&context, &[negative], &[], &values, &mut activity)
+                    .prove(&relation(reverse, zero.clone(), value.clone()))
+                    .is_err()
+            );
+        }
     }
 }
 

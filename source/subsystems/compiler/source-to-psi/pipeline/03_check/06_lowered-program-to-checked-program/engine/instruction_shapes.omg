@@ -898,7 +898,9 @@ machine byte_field_qualification_for_domain(
         @facts.pool,
         dom_ty
     ) == |lowered_types|::TYPE_U8;
-    let dom_carrier_ok: bool8 = dom_ty == carrier || (carrier_kind == |lowered_types|::TY_KIND_ARRAY && dom_is_byte_slice);
+    // A literal qualification names its exact carrier. Only a restoration
+    // request in arg_b may use a slice predicate for an array field.
+    let dom_carrier_ok: bool8 = dom_ty == carrier || (inst.arg_b != 0u32 && carrier_kind == |lowered_types|::TY_KIND_ARRAY && dom_is_byte_slice);
     transition {
         source == 0u64 || source > slot || slot >= program.insts.length || block_local_slot >= workspace.dominators.length -> false,
         domain == 0u64 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,

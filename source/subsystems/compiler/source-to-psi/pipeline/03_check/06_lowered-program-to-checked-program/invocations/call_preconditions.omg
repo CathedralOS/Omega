@@ -1,3 +1,4 @@
+use bounds/scalar_facts.omg;
 use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 use proofs/bounds/ordering/argument_order.omg;
@@ -5957,18 +5958,16 @@ machine cp_same_leaf(
     let bi: |lpir|::LoweredInst = cp_inst(program, bp);
     let same_const: bool8 = (ai.op == |lpir|::OP_CONST_UINT && bi.op == |lpir|::OP_CONST_UINT && ai.imm_u64 == bi.imm_u64) || (ai.op == |lpir|::OP_CONST_INT
         && bi.op == |lpir|::OP_CONST_INT && ai.imm_u64 == bi.imm_u64);
-    let same_fr: bool8 = ai.op == |lpir|::OP_FIELD_READ && bi.op == |lpir|::OP_FIELD_READ && ai.imm_u64 == bi.imm_u64 && ai.arg_b == bi.arg_b
-        && (ai.arg_a == bi.arg_a || (|branch_bounds|::stable_local(program, ai.arg_a) != 0u32 && |branch_bounds|::stable_local(program, ai.arg_a) == |branch_bounds|::stable_local(
-        program,
-        bi.arg_a
-    )));
+    // Projection identity alone cannot establish that two reads agree.
+    // The history-aware path comparison below accounts for intervening writes.
     let same_cl: bool8 = ai.op == |lpir|::OP_COLLECTION_LENGTH && bi.op == |lpir|::OP_COLLECTION_LENGTH && (ai.arg_a == bi.arg_a || (|branch_bounds|::stable_collection_local(
         program,
         facts,
         ai.arg_a
     ) != 0u32 && |branch_bounds|::stable_collection_local(program, facts, ai.arg_a) == |branch_bounds|::stable_collection_local(program, facts, bi.arg_a)));
-    a != 0u32 && b != 0u32 && (ap == bp || (al != 0u32 && al == bl) || same_const || same_fr || same_cl || |projection_bounds|::same_path(
+    a != 0u32 && b != 0u32 && (ap == bp || (al != 0u32 && al == bl) || same_const || same_cl || |projection_bounds|::same_path_with_types(
         program,
+        facts,
         @workspace.history,
         ap,
         bp,
@@ -5986,22 +5985,8 @@ machine cp_same_scalar(
 ) -> bool8 {
     let ap: u32 = cp_peel_widening(program, facts, left);
     let bp: u32 = cp_peel_widening(program, facts, right);
-    let al: u32 = |branch_bounds|::stable_local(program, ap);
-    let bl: u32 = |branch_bounds|::stable_local(program, bp);
     let ai: |lpir|::LoweredInst = cp_inst(program, ap);
     let bi: |lpir|::LoweredInst = cp_inst(program, bp);
-    let same_fr: bool8 = ai.op == |lpir|::OP_FIELD_READ && bi.op == |lpir|::OP_FIELD_READ && ai.imm_u64 == bi.imm_u64 && ai.arg_b == bi.arg_b
-        && (ai.arg_a == bi.arg_a || (|branch_bounds|::stable_local(program, ai.arg_a) != 0u32 && |branch_bounds|::stable_local(program, ai.arg_a) == |branch_bounds|::stable_local(
-        program,
-        bi.arg_a
-    )));
-    let same_const: bool8 = (ai.op == |lpir|::OP_CONST_UINT && bi.op == |lpir|::OP_CONST_UINT && ai.imm_u64 == bi.imm_u64) || (ai.op == |lpir|::OP_CONST_INT
-        && bi.op == |lpir|::OP_CONST_INT && ai.imm_u64 == bi.imm_u64);
-    let same_col_len: bool8 = ai.op == |lpir|::OP_COLLECTION_LENGTH && bi.op == |lpir|::OP_COLLECTION_LENGTH && (ai.arg_a == bi.arg_a || (|branch_bounds|::stable_collection_local(
-        program,
-        facts,
-        ai.arg_a
-    ) != 0u32 && |branch_bounds|::stable_collection_local(program, facts, ai.arg_a) == |branch_bounds|::stable_collection_local(program, facts, bi.arg_a)));
     let same_bin: bool8 = (ai.op == |lpir|::OP_ADD || ai.op == |lpir|::OP_SUB) && ai.op == bi.op && ai.imm_u64 == bi.imm_u64 && ((cp_same_leaf(
         program,
         facts,
@@ -6010,14 +5995,7 @@ machine cp_same_scalar(
         bi.arg_a
     ) && cp_same_leaf(program, facts, workspace, ai.arg_b, bi.arg_b)) || (ai.op == |lpir|::OP_ADD && cp_same_leaf(program, facts, workspace, ai.arg_a, bi.arg_b)
         && cp_same_leaf(program, facts, workspace, ai.arg_b, bi.arg_a)));
-    left != 0u32 && right != 0u32 && (ap == bp || (al != 0u32 && al == bl) || same_const || same_col_len || same_fr || same_bin || |projection_bounds|::same_path(
-        program,
-        @workspace.history,
-        ap,
-        bp,
-        0u64,
-        program.insts.length
-    ))
+    cp_same_leaf(program, facts, workspace, left, right) || (left != 0u32 && right != 0u32 && same_bin)
 }
 
 machine cp_const_i128(
@@ -6057,7 +6035,9 @@ machine scalar_range_extra_holds(
     maximum: i128
 ) -> bool8 {
     let slot: u64 = actual as u64;
-    transition slot == 0u64 || slot > program.insts.length {
+    // These integer guard rules use complementary order on the false edge.
+    // Floating point ranges must come from the NaN-aware branch analysis.
+    transition |scalar_facts|::float_carrier_interval(param_ty).known || slot == 0u64 || slot > program.insts.length {
         true -> false,
         false -> {
             let actual_ty: u32 = program.insts[slot - 1u64].type_id as u32;

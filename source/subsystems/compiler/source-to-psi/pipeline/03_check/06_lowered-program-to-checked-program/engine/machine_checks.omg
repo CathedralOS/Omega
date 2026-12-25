@@ -449,6 +449,7 @@ machine loop_machines_with_prior(
                                                                         entry_local_slot,
                                                                         0u64,
                                                                         ordered_len,
+                                                                        false,
                                                                         lowered_machine.return_type,
                                                                         lowered_machine.local_start,
                                                                         lowered_machine.local_count,
@@ -505,6 +506,37 @@ machine loop_machines_with_prior(
     }
 }
 
+// The live local table is already the complete entry state for an
+// immediately following block reached solely by this unconditional jump.
+// No other block can consume this exit row. Branches still need edge
+// refinement, and joins still need every predecessor snapshot.
+machine forwards_locals(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block: |lpir|::LoweredBlock,
+    block_start: u64,
+    entry: u64,
+    current: u64,
+    next_index: u64,
+    ordered_len: u64
+) -> bool8
+    requires current < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires ordered_len <= |check_workspace|::MAX_MACHINE_BLOCKS {
+    transition {
+        next_index >= ordered_len || block.terminator_kind != |lpir|::TERM_JUMP || !workspace.normal_exit[current] -> false,
+        _ -> {
+            let next: u64 = workspace.ordered[next_index];
+            transition {
+                next >= |check_workspace|::MAX_MACHINE_BLOCKS || next == entry || next == current -> false,
+                !workspace.normal_entry[next] || workspace.block_checked[next] || (block.term_target_true as u64) != block_start +| next +| 1u64 -> false,
+                _ -> {
+                    let first: u64 = workspace.pred_offsets[next];
+                    first < |check_workspace|::MAX_MACHINE_EDGES && workspace.pred_offsets[next + 1] == first + 1 && workspace.pred_sources[first] == current
+                }
+            }
+        }
+    }
+}
+
 machine loop_rpo_blocks(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -514,6 +546,7 @@ machine loop_rpo_blocks(
     entry_local_slot: u64,
     order_index: u64,
     ordered_len: u64,
+    carried: bool8,
     return_type: u32,
     local_start: u32,
     local_count: u32,
@@ -529,18 +562,20 @@ machine loop_rpo_blocks(
     transition order_index < ordered_len && |cverdict|::is_ok(verdict) {
         true -> {
             let block_local_slot: u64 = workspace.ordered[order_index];
+            mutable forward: bool8 = false;
             match block_local_slot < block_count {
                 true -> {
                     let row_base: u64 = block_local_slot *| (local_count as u64);
-                    let entry: |local_states|::BlockEntry = match block_local_slot == entry_local_slot {
-                        true -> {
+                    let entry: |local_states|::BlockEntry = match {
+                        carried -> |local_states|::BlockEntry::Reached,
+                        block_local_slot == entry_local_slot -> {
                             workspace.normal_entry[block_local_slot] = true;
                             states.local_base = local_start as u64;
                             |local_states|::init_local_states(program, facts, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
                             |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_idx, states);
                             |local_states|::BlockEntry::Reached
                         },
-                        false ->
+                        _ ->
                             |local_states|::merge_predecessor_local_states(
                                 program,
                                 facts,
@@ -598,7 +633,11 @@ machine loop_rpo_blocks(
                                     let block: |lpir|::LoweredBlock = program.blocks[block_start + block_local_slot];
                                     workspace.branches[block_local_slot] = |branch_bounds|::read(program, facts, verdict, block, block_start);
                                     workspace.dominators[block_local_slot].effect = workspace.history.latest;
-                                    |local_states|::snapshot_block_exit_states(local_start as u64, local_count as u64, row_base, states, workspace);
+                                    forward = forwards_locals(workspace, block, block_start, entry_local_slot, block_local_slot, order_index + 1, ordered_len);
+                                    match forward {
+                                        true -> {},
+                                        false -> |local_states|::snapshot_block_exit_states(local_start as u64, local_count as u64, row_base, states, workspace)
+                                    };
                                     workspace.block_checked[block_local_slot] = true;
                                     verdict.checked_block_count = verdict.checked_block_count +| 1u32;
                                 },
@@ -618,6 +657,7 @@ machine loop_rpo_blocks(
                 entry_local_slot,
                 order_index + 1u64,
                 ordered_len,
+                forward,
                 return_type,
                 local_start,
                 local_count,
