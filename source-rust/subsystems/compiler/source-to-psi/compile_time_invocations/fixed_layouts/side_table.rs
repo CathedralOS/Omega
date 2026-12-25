@@ -29,7 +29,7 @@ use typed_trees::side_table::TypedSideTable;
 /// Validated layout entry of one field from a returned layout plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableFieldLayoutEntry {
-    pub field_name: String,
+    pub field_name: std::sync::Arc<str>,
     pub key: u64,
     pub placement: LayoutPlacementReport,
 }
@@ -168,7 +168,7 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
                 .cloned()
                 .unwrap_or_else(|| format!("field_{schema_idx}"));
             entries.push(SideTableFieldLayoutEntry {
-                field_name,
+                field_name: field_name.into(),
                 key: source_field.key,
                 placement: LayoutPlacementReport::At {
                     offset: placed.common[decl_idx].offset,
@@ -269,19 +269,19 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
     let mut fe_cursor = 0usize;
     for (field_index, source_field) in fields.iter().enumerate() {
         let group = groups.get(field_index).copied().flatten();
-        let field_name = field_names
+        let field_name: std::sync::Arc<str> = field_names
             .get(field_index)
-            .cloned()
-            .unwrap_or_else(|| format!("field_{field_index}"));
+            .map(|name| std::sync::Arc::from(name.as_str()))
+            .unwrap_or_else(|| std::sync::Arc::from(format!("field_{field_index}")));
         while fe_cursor < field_entries.len() && field_entries[fe_cursor].0 == field_index {
             let placement = field_entries[fe_cursor].1;
             report.entries.push(layout_plans::LayoutFieldEntryReport {
-                field: field_name.clone(),
+                field: std::sync::Arc::clone(&field_name),
                 member_identity: source_field.identity,
                 placement,
             });
             placements_out.push(SideTableFieldLayoutEntry {
-                field_name: field_name.clone(),
+                field_name: std::sync::Arc::clone(&field_name),
                 key: source_field.key,
                 placement,
             });
@@ -369,7 +369,7 @@ fn side_table_type_geometry_and_source(
     String,
 > {
     if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
-        entry.layout_storage_type == type_id.raw() && entry.target_name == target.profile
+        entry.layout_storage_type == type_id.raw() && entry.target_name == target.profile.as_ref()
     }) {
         return Ok((
             StorageGeometry {
@@ -708,7 +708,8 @@ fn side_table_type_geometry_inner(
         }
         TypeKind::GenericInstance => {
             if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
-                entry.layout_storage_type == type_id.raw() && entry.target_name == target.profile
+                entry.layout_storage_type == type_id.raw()
+                    && entry.target_name == target.profile.as_ref()
             }) {
                 return Ok((
                     StorageGeometry {
@@ -1054,7 +1055,7 @@ fn validate_to_prepared_entry(
                 .find(|field| field.key == entry.key)
                 .and_then(|field| field.identity);
             layout_plans::LayoutFieldEntryReport {
-                field: entry.field_name.clone(),
+                field: std::sync::Arc::clone(&entry.field_name),
                 member_identity,
                 placement: entry.placement,
             }
@@ -1083,7 +1084,7 @@ fn validate_to_prepared_entry(
         value_symbol_id,
         policy_symbol_id,
         policy_const_args,
-        target_name: target.profile.clone(),
+        target_name: target.profile.to_string(),
         pointer_size: target.pointer_size,
         pointer_alignment: target.pointer_alignment,
         case_tag_size: target.case_tag_size,
@@ -1815,7 +1816,8 @@ fn settle_one_layout_storage_type(
 ) -> Result<(), Vec<Diagnostic>> {
     if policy_const_overrides.is_empty()
         && prepared.fixed_layouts.iter().any(|entry| {
-            entry.layout_storage_type == layout_type_id.raw() && entry.target_name == target.profile
+            entry.layout_storage_type == layout_type_id.raw()
+                && entry.target_name == target.profile.as_ref()
         })
     {
         return Ok(());
@@ -1998,7 +2000,7 @@ fn settle_one_layout_storage_type(
         entry.value_symbol_id == value_symbol_id
             && entry.policy_symbol_id == policy_symbol_id
             && entry.policy_const_args == policy_const_args
-            && entry.target_name == target.profile
+            && entry.target_name == target.profile.as_ref()
     }) {
         visiting.pop();
         return Ok(());

@@ -113,7 +113,7 @@ fn record_layout(
         align: alignment,
     };
     for field in fields {
-        let name = format!("field:{:?}", field.id);
+        let name: std::sync::Arc<str> = format!("field:{:?}", field.id).into();
         match (storage, &field.storage) {
             (StructuralRecordStorage::Packed, _) => {
                 let region = geometry
@@ -133,7 +133,7 @@ fn record_layout(
             ) => {
                 for fragment in fragments.fragments() {
                     layout.entries.push(LayoutFieldEntryReport {
-                        field: name.clone(),
+                        field: std::sync::Arc::clone(&name),
                         member_identity: None,
                         placement: LayoutPlacementReport::Bits {
                             container: fragment.container_byte_offset,
@@ -169,7 +169,7 @@ fn record_layout(
                         .checked_add(index.checked_mul(*element_stride).ok_or(malformed())?)
                         .ok_or(malformed())?;
                     layout.entries.push(LayoutFieldEntryReport {
-                        field: name.clone(),
+                        field: std::sync::Arc::clone(&name),
                         member_identity: None,
                         placement: LayoutPlacementReport::At { offset },
                     });

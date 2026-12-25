@@ -853,7 +853,7 @@ impl<'ctx> Plan<'ctx> {
             };
             offsets.push(offset);
             entries.push(LayoutFieldEntryReport {
-                field: field.name.as_str(syntax).to_owned(),
+                field: field.name.as_str(syntax).into(),
                 member_identity: None,
                 placement: LayoutPlacementReport::At { offset },
             });

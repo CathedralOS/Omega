@@ -339,7 +339,7 @@ fn execute_produced(
         .map(|input| {
             let machines = psi_target_layouts::terminal_target_context(view, &input.target);
             let facts = layout_plans::LayoutTargetFacts {
-                profile: input.target.to_string(),
+                profile: std::sync::Arc::clone(&input.target),
                 pointer_size: input.pointer_size,
                 pointer_alignment: input.pointer_alignment,
                 case_tag_size: input.case_tag_size,

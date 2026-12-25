@@ -63,9 +63,6 @@
 1 source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/framing.rs
 1 source-rust/subsystems/compiler/psi/identities/table.rs
 8 source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs
-1 source-rust/subsystems/compiler/psi/layouts/geometry/layout.rs
-6 source-rust/subsystems/compiler/psi/layouts/geometry/layout_reports.rs
-6 source-rust/subsystems/compiler/psi/layouts/geometry/materialization_records.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/mismatch.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs
@@ -76,7 +73,6 @@
 1 source-rust/subsystems/compiler/runtime_consent.rs
 4 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/side_table.rs
-1 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/side_table.rs
 1 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/side_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/analysis/declaration_usage.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/analysis/rewrite_analysis.rs

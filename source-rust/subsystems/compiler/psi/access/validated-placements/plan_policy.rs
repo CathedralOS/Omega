@@ -96,7 +96,7 @@ pub(crate) mod access_fields_validation {
                 let mut placements = layout
                     .entries
                     .iter()
-                    .filter(|row| row.field.as_str() == entry.field.as_ref());
+                    .filter(|row| row.field.as_ref() == entry.field.as_ref());
                 let (Some(row), None) = (placements.next(), placements.next()) else {
                     return Err(AccessPlanDiagnostic(format!(
                         "structural field `{}` requires one complete At placement",
@@ -493,7 +493,7 @@ pub(crate) mod access_fields_validation {
         let mut placements = layout
             .entries
             .iter()
-            .filter(|entry| entry.field == field)
+            .filter(|entry| entry.field.as_ref() == field)
             .map(|entry| entry.placement);
         let Some(first) = placements.next() else {
             return Err(AccessPlanDiagnostic(format!(

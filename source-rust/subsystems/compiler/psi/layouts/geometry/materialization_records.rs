@@ -9,7 +9,7 @@ pub mod field_identities {
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
     pub enum MaterializationFieldKey {
         Numbered(u64),
-        Positional(String),
+        Positional(std::sync::Arc<str>),
     }
 
     pub fn materialization_field_key(
@@ -18,7 +18,7 @@ pub mod field_identities {
     ) -> MaterializationFieldKey {
         match member_identity {
             Some(identity) => MaterializationFieldKey::Numbered(identity),
-            None => MaterializationFieldKey::Positional(field.to_owned()),
+            None => MaterializationFieldKey::Positional(std::sync::Arc::from(field)),
         }
     }
 
@@ -31,7 +31,7 @@ pub mod field_identities {
             (MaterializationFieldKey::Numbered(lhs), Some(rhs)) => lhs.cmp(&rhs),
             (MaterializationFieldKey::Numbered(_), None) => Ordering::Less,
             (MaterializationFieldKey::Positional(_), Some(_)) => Ordering::Greater,
-            (MaterializationFieldKey::Positional(lhs), None) => lhs.as_str().cmp(field),
+            (MaterializationFieldKey::Positional(lhs), None) => lhs.as_ref().cmp(field),
         }
     }
 
@@ -236,9 +236,10 @@ pub mod field_identities {
                 for pair in indexed.by_name.windows(2) {
                     if pair[0].0 == pair[1].0 {
                         let name = pair[1].0;
-                        return Err(MaterializationDiagnostic(format!(
-                            "{kind} field `{name}` is {duplicate_verb} more than once"
-                        )));
+                        return Err(MaterializationDiagnostic(
+                            format!("{kind} field `{name}` is {duplicate_verb} more than once")
+                                .into(),
+                        ));
                     }
                 }
             }
@@ -249,13 +250,16 @@ pub mod field_identities {
                 for pair in indexed.by_key.windows(2) {
                     if pair[0].0 == pair[1].0 {
                         let field = &pair[1].1;
-                        return Err(MaterializationDiagnostic(format!(
-                            "{kind} field `{}` repeats stable member identity #{}",
-                            field.name,
-                            field
-                                .member_identity
-                                .expect("only numbered fields can collide after name validation")
-                        )));
+                        return Err(MaterializationDiagnostic(
+                            format!(
+                                "{kind} field `{}` repeats stable member identity #{}",
+                                field.name,
+                                field.member_identity.expect(
+                                    "only numbered fields can collide after name validation"
+                                )
+                            )
+                            .into(),
+                        ));
                     }
                 }
             }
@@ -314,10 +318,13 @@ pub mod field_identities {
                     entry.member_identity,
                 ) else {
                     let suffix = stable_identity_suffix(entry.member_identity);
-                    return Err(MaterializationDiagnostic(format!(
-                        "layout field `{}` has no {missing_noun}{suffix}",
-                        entry.field
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "layout field `{}` has no {missing_noun}{suffix}",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 };
                 covered_mask |= 1u64 << field_index;
             }
@@ -331,10 +338,13 @@ pub mod field_identities {
                 let first_uncovered_index = uncovered_mask.trailing_zeros() as usize;
                 let field = &supplied.by_key[first_uncovered_index].1;
                 let suffix = stable_identity_suffix(field.member_identity);
-                return Err(MaterializationDiagnostic(format!(
-                    "{extra_noun} `{}` has no entry in the validated layout plan{suffix}",
-                    field.name
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "{extra_noun} `{}` has no entry in the validated layout plan{suffix}",
+                        field.name
+                    )
+                    .into(),
+                ));
             }
             return Ok(());
         }
@@ -347,10 +357,13 @@ pub mod field_identities {
                 entry.member_identity,
             ) else {
                 let suffix = stable_identity_suffix(entry.member_identity);
-                return Err(MaterializationDiagnostic(format!(
-                    "layout field `{}` has no {missing_noun}{suffix}",
-                    entry.field
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "layout field `{}` has no {missing_noun}{suffix}",
+                        entry.field
+                    )
+                    .into(),
+                ));
             };
             covered[field_index] = true;
         }
@@ -360,10 +373,13 @@ pub mod field_identities {
             .find(|&(&is_covered, _)| !is_covered)
         {
             let suffix = stable_identity_suffix(field.member_identity);
-            return Err(MaterializationDiagnostic(format!(
-                "{extra_noun} `{}` has no entry in the validated layout plan{suffix}",
-                field.name
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "{extra_noun} `{}` has no entry in the validated layout plan{suffix}",
+                    field.name
+                )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -386,10 +402,13 @@ pub mod field_identities {
                         if prior.member_identity == Some(member_identity)
                             && prior.field != entry.field
                         {
-                            return Err(MaterializationDiagnostic(format!(
-                                "layout field identity names both `{}` and `{}`",
-                                prior.field, entry.field
-                            )));
+                            return Err(MaterializationDiagnostic(
+                                format!(
+                                    "layout field identity names both `{}` and `{}`",
+                                    prior.field, entry.field
+                                )
+                                .into(),
+                            ));
                         }
                     }
                 }
@@ -398,10 +417,13 @@ pub mod field_identities {
                 for prior in &entries[..entry_index] {
                     if prior.field == entry.field && prior.member_identity != entry.member_identity
                     {
-                        return Err(MaterializationDiagnostic(format!(
-                            "layout field `{}` fragments do not retain the same stable identity",
-                            entry.field
-                        )));
+                        return Err(MaterializationDiagnostic(
+                            format!(
+                                "layout field `{}` fragments do not retain the same stable identity",
+                                entry.field
+                            )
+                            .into(),
+                        ));
                     }
                 }
             }
@@ -416,10 +438,13 @@ pub mod field_identities {
                     && pair[0].member_identity == pair[1].member_identity
                     && pair[0].field != pair[1].field
                 {
-                    return Err(MaterializationDiagnostic(format!(
-                        "layout field identity names both `{}` and `{}`",
-                        pair[0].field, pair[1].field
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "layout field identity names both `{}` and `{}`",
+                            pair[0].field, pair[1].field
+                        )
+                        .into(),
+                    ));
                 }
             }
         }
@@ -431,26 +456,32 @@ pub mod field_identities {
                 if pair[0].field == pair[1].field
                     && pair[0].member_identity != pair[1].member_identity
                 {
-                    return Err(MaterializationDiagnostic(format!(
-                        "layout field `{}` fragments do not retain the same stable identity",
-                        pair[1].field
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "layout field `{}` fragments do not retain the same stable identity",
+                            pair[1].field
+                        )
+                        .into(),
+                    ));
                 }
             }
             return Ok(());
         }
         let mut members: Vec<(&str, Option<u64>)> = entries
             .iter()
-            .map(|entry| (entry.field.as_str(), entry.member_identity))
+            .map(|entry| (entry.field.as_ref(), entry.member_identity))
             .collect();
         if !identities_sorted {
             members.sort_by_key(|member| member.1);
             for pair in members.windows(2) {
                 if pair[0].1.is_some() && pair[0].1 == pair[1].1 && pair[0].0 != pair[1].0 {
-                    return Err(MaterializationDiagnostic(format!(
-                        "layout field identity names both `{}` and `{}`",
-                        pair[0].0, pair[1].0
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "layout field identity names both `{}` and `{}`",
+                            pair[0].0, pair[1].0
+                        )
+                        .into(),
+                    ));
                 }
             }
         }
@@ -460,10 +491,13 @@ pub mod field_identities {
             }
             for pair in members.windows(2) {
                 if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
-                    return Err(MaterializationDiagnostic(format!(
-                        "layout field `{}` fragments do not retain the same stable identity",
-                        pair[1].0
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "layout field `{}` fragments do not retain the same stable identity",
+                            pair[1].0
+                        )
+                        .into(),
+                    ));
                 }
             }
         } else {
@@ -471,10 +505,13 @@ pub mod field_identities {
                 if pair[0].field == pair[1].field
                     && pair[0].member_identity != pair[1].member_identity
                 {
-                    return Err(MaterializationDiagnostic(format!(
-                        "layout field `{}` fragments do not retain the same stable identity",
-                        pair[1].field
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "layout field `{}` fragments do not retain the same stable identity",
+                            pair[1].field
+                        )
+                        .into(),
+                    ));
                 }
             }
         }
@@ -499,16 +536,16 @@ pub mod field_values {
         width_bits: u16,
     ) -> Result<(), MaterializationDiagnostic> {
         if width_bits == 0 || width_bits > 64 {
-            return Err(MaterializationDiagnostic(format!(
-                "{kind} field width {width_bits} is outside 1..=64 bits"
-            )));
+            return Err(MaterializationDiagnostic(
+                format!("{kind} field width {width_bits} is outside 1..=64 bits").into(),
+            ));
         }
         Ok(())
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct ScalarFieldValue {
-        pub field: String,
+        pub field: std::sync::Arc<str>,
         pub member_identity: Option<u64>,
         pub width_bits: u16,
         pub value: u64,
@@ -516,15 +553,16 @@ pub mod field_values {
 
     impl ScalarFieldValue {
         pub fn new(
-            field: impl Into<String>,
+            field: impl Into<std::sync::Arc<str>>,
             width_bits: u16,
             value: u64,
         ) -> Result<Self, MaterializationDiagnostic> {
             validate_authored_width("scalar", width_bits)?;
             if width_bits < 64 && value > low_mask(width_bits) {
-                return Err(MaterializationDiagnostic(format!(
-                    "scalar value {value:#x} does not fit its {width_bits}-bit field"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!("scalar value {value:#x} does not fit its {width_bits}-bit field")
+                        .into(),
+                ));
             }
             Ok(Self {
                 field: field.into(),
@@ -539,13 +577,13 @@ pub mod field_values {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct AggregateFieldValue<Bytes = Vec<u8>> {
-        pub field: String,
+        pub field: std::sync::Arc<str>,
         pub bytes: Bytes,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct AggregateFieldSchema {
-        pub field: String,
+        pub field: std::sync::Arc<str>,
         pub member_identity: Option<u64>,
         pub byte_size: u64,
         pub shape: AggregateFieldShape,
@@ -563,7 +601,7 @@ pub mod field_values {
 
     impl AggregateFieldSchema {
         pub fn new(
-            field: impl Into<String>,
+            field: impl Into<std::sync::Arc<str>>,
             byte_size: u64,
         ) -> Result<Self, MaterializationDiagnostic> {
             if byte_size == 0 {
@@ -582,7 +620,7 @@ pub mod field_values {
         numbered_constructor!(new_numbered(field, byte_size: u64) -> new);
 
         pub fn new_repeated(
-            field: impl Into<String>,
+            field: impl Into<std::sync::Arc<str>>,
             element_byte_size: u64,
             element_align: u64,
             element_count: u64,
@@ -593,9 +631,12 @@ pub mod field_values {
                 ));
             }
             if element_align == 0 || !element_align.is_power_of_two() {
-                return Err(MaterializationDiagnostic(format!(
-                    "repeated aggregate element alignment {element_align} is not a positive power of two"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "repeated aggregate element alignment {element_align} is not a positive power of two"
+                    )
+                    .into(),
+                ));
             }
             let byte_size = element_byte_size
                 .checked_mul(element_count)
@@ -628,7 +669,7 @@ pub mod field_values {
 
     impl AggregateFieldValue {
         pub fn new(
-            field: impl Into<String>,
+            field: impl Into<std::sync::Arc<str>>,
             bytes: impl Into<Vec<u8>>,
         ) -> Result<Self, MaterializationDiagnostic> {
             Self::from_storage(field, bytes.into())
@@ -637,7 +678,7 @@ pub mod field_values {
 
     impl<Bytes: AsRef<[u8]>> AggregateFieldValue<Bytes> {
         pub fn from_storage(
-            field: impl Into<String>,
+            field: impl Into<std::sync::Arc<str>>,
             bytes: Bytes,
         ) -> Result<Self, MaterializationDiagnostic> {
             if bytes.as_ref().is_empty() {
@@ -654,14 +695,14 @@ pub mod field_values {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct ScalarFieldSchema {
-        pub field: String,
+        pub field: std::sync::Arc<str>,
         pub member_identity: Option<u64>,
         pub width_bits: u16,
     }
 
     impl ScalarFieldSchema {
         pub fn new(
-            field: impl Into<String>,
+            field: impl Into<std::sync::Arc<str>>,
             width_bits: u16,
         ) -> Result<Self, MaterializationDiagnostic> {
             validate_authored_width("scalar", width_bits)?;
@@ -737,25 +778,36 @@ pub mod scalar_fragments {
             || !container_width.is_multiple_of(8)
             || width == 0
         {
-            return Err(MaterializationDiagnostic(format!(
-                "{field_kind} field `{field_display}` uses a materializer-incompatible placement"
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "{field_kind} field `{field_display}` uses a materializer-incompatible placement"
+                )
+                .into(),
+            ));
         }
         let source_end = source_lsb.checked_add(width).ok_or_else(|| {
-            MaterializationDiagnostic(format!("{field_kind} source bit range overflows"))
+            MaterializationDiagnostic(format!("{field_kind} source bit range overflows").into())
         })?;
         if source_end > u64::from(access_width_bits) {
-            return Err(MaterializationDiagnostic(format!(
-                "{field_kind} field `{field_display}` placement reads through bit {source_end}, past its {access_width_bits}-bit source"
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "{field_kind} field `{field_display}` placement reads through bit {source_end}, past its {access_width_bits}-bit source"
+                )
+                .into(),
+            ));
         }
         let destination_end = destination_lsb.checked_add(width).ok_or_else(|| {
-            MaterializationDiagnostic(format!("{field_kind} destination bit range overflows"))
+            MaterializationDiagnostic(
+                format!("{field_kind} destination bit range overflows").into(),
+            )
         })?;
         if destination_end > container_width {
-            return Err(MaterializationDiagnostic(format!(
-                "{field_kind} field `{field_display}` placement writes through bit {destination_end}, past its {container_width}-bit container"
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "{field_kind} field `{field_display}` placement writes through bit {destination_end}, past its {container_width}-bit container"
+                )
+                .into(),
+            ));
         }
         Ok((
             container,
@@ -763,9 +815,12 @@ pub mod scalar_fragments {
             u16::try_from(destination_lsb).expect("validated destination bit index"),
             u16::try_from(source_lsb).expect("validated source bit index"),
             u16::try_from(width).map_err(|_| {
-                MaterializationDiagnostic(format!(
-                    "{field_kind} field `{field_display}` fragment width {width} is too large"
-                ))
+                MaterializationDiagnostic(
+                    format!(
+                        "{field_kind} field `{field_display}` fragment width {width} is too large"
+                    )
+                    .into(),
+                )
             })?,
         ))
     }
@@ -783,10 +838,13 @@ pub mod scalar_fragments {
             || container_width_bits > 64
             || !container_width_bits.is_multiple_of(8)
         {
-            return Err(MaterializationDiagnostic(format!(
-                "symbolic field `{}` has invalid {}-bit container",
-                field, container_width_bits
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "symbolic field `{}` has invalid {}-bit container",
+                    field, container_width_bits
+                )
+                .into(),
+            ));
         }
         if width == 0
             || width > 64
@@ -795,10 +853,13 @@ pub mod scalar_fragments {
                 .checked_add(width)
                 .is_none_or(|end| end > container_width_bits)
         {
-            return Err(MaterializationDiagnostic(format!(
-                "symbolic field `{}` has an invalid source or destination bit range",
-                field
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "symbolic field `{}` has an invalid source or destination bit range",
+                    field
+                )
+                .into(),
+            ));
         }
         let start = usize::try_from(container_byte_offset).map_err(|_| {
             MaterializationDiagnostic("container offset cannot be represented on this host".into())
@@ -807,10 +868,13 @@ pub mod scalar_fragments {
             .checked_add(usize::from(container_width_bits / 8))
             .ok_or_else(|| MaterializationDiagnostic("container byte range overflows".into()))?;
         if end > materialization_len {
-            return Err(MaterializationDiagnostic(format!(
-                "symbolic field `{}` writes outside the {}-byte materialization",
-                field, materialization_len
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "symbolic field `{}` writes outside the {}-byte materialization",
+                    field, materialization_len
+                )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -826,7 +890,7 @@ pub mod scalar_fragments {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MaterializationDiagnostic(pub String);
+pub struct MaterializationDiagnostic(pub std::sync::Arc<str>);
 
 impl std::fmt::Display for MaterializationDiagnostic {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -848,7 +912,7 @@ mod tests {
 
     fn entry(field: &str, member_identity: Option<u64>) -> LayoutFieldEntryReport {
         LayoutFieldEntryReport {
-            field: field.to_owned(),
+            field: field.into(),
             member_identity,
             placement: LayoutPlacementReport::At { offset: 0 },
         }
@@ -880,7 +944,7 @@ mod tests {
             vec![
                 MaterializationFieldKey::Numbered(1),
                 MaterializationFieldKey::Numbered(2),
-                MaterializationFieldKey::Positional("pos".to_owned()),
+                MaterializationFieldKey::Positional("pos".into()),
             ]
         );
 
@@ -1007,7 +1071,7 @@ mod tests {
     fn large_field_identities_and_wide_coverage_validate_cleanly() {
         let entries: Vec<_> = (0u64..70)
             .map(|field_index| LayoutFieldEntryReport {
-                field: format!("field_{field_index:02}"),
+                field: format!("field_{field_index:02}").into(),
                 member_identity: Some(field_index + 1),
                 placement: LayoutPlacementReport::At {
                     offset: field_index * 8,
@@ -1023,13 +1087,13 @@ mod tests {
         };
         validate_materialization_field_identities(&plan).unwrap();
 
-        let supplied_rows: Vec<(String, Option<u64>)> = plan
+        let supplied_rows: Vec<(std::sync::Arc<str>, Option<u64>)> = plan
             .entries
             .iter()
-            .map(|entry| (entry.field.clone(), entry.member_identity))
+            .map(|entry| (std::sync::Arc::clone(&entry.field), entry.member_identity))
             .collect();
         let indexed = index_supplied_fields(&supplied_rows, "record", "supplied", |row| {
-            (row.0.as_str(), row.1)
+            (row.0.as_ref(), row.1)
         })
         .unwrap();
         validate_supplied_field_coverage(&plan, &indexed, "value", "field").unwrap();

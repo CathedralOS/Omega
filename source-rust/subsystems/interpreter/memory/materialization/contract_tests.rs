@@ -824,7 +824,7 @@ mod conventional_materializations {
         let field = |name: &str| {
             decoded
                 .iter()
-                .find(|value| value.field == name)
+                .find(|value| value.field.as_ref() == name)
                 .map(|value| (value.member_identity, value.value))
                 .expect("decoded field present")
         };
@@ -894,7 +894,7 @@ mod conventional_materializations {
         let field = |name: &str| {
             decoded
                 .iter()
-                .find(|field| field.field == name)
+                .find(|field| field.field.as_ref() == name)
                 .expect("decoded field present")
                 .value
         };

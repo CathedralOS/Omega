@@ -10,11 +10,13 @@ pub(crate) fn container_range(
 ) -> Result<std::ops::Range<usize>, MaterializationDiagnostic> {
     let container_bytes = usize::from(container_width_bits / 8);
     let start = usize::try_from(container_byte_offset).map_err(|_| {
-        MaterializationDiagnostic(format!("{label} offset cannot be represented on this host"))
+        MaterializationDiagnostic(
+            format!("{label} offset cannot be represented on this host").into(),
+        )
     })?;
     let end = start
         .checked_add(container_bytes)
-        .ok_or_else(|| MaterializationDiagnostic(format!("{label} byte range overflows")))?;
+        .ok_or_else(|| MaterializationDiagnostic(format!("{label} byte range overflows").into()))?;
     Ok(start..end)
 }
 
@@ -32,9 +34,12 @@ pub(crate) fn apply_fragment(
     let range = container_range(container_byte_offset, container_width_bits, "container")?;
     let materialization_len = bytes.len();
     let container_slice = bytes.get_mut(range).ok_or_else(|| {
-        MaterializationDiagnostic(format!(
-            "symbolic field `{field}` writes outside the {materialization_len}-byte materialization"
-        ))
+        MaterializationDiagnostic(
+            format!(
+                "symbolic field `{field}` writes outside the {materialization_len}-byte materialization"
+            )
+            .into(),
+        )
     })?;
     // Read-modify-write only the destination bit span so sibling fields sharing the same container stay intact.
     let mut container_value = read_container(container_slice, byte_order);

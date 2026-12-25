@@ -22,9 +22,11 @@ impl Default for LayoutPlacementReport {
     }
 }
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct LayoutFieldEntryReport {
-    pub field: String,
+    pub field: Arc<str>,
     pub member_identity: Option<u64>,
     pub placement: LayoutPlacementReport,
 }
@@ -40,7 +42,7 @@ pub struct LayoutPlanReport {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConventionalSumPayloadFieldLayoutReport {
-    pub field: String,
+    pub field: Arc<str>,
     pub member_identity: Option<u64>,
     pub offset: u64,
     pub size: u64,
@@ -49,7 +51,7 @@ pub struct ConventionalSumPayloadFieldLayoutReport {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConventionalSumCaseLayoutReport {
-    pub case: String,
+    pub case: Arc<str>,
     pub member_identity: Option<u64>,
     pub ordinal: u32,
     pub payload_fields: Vec<ConventionalSumPayloadFieldLayoutReport>,
@@ -72,9 +74,9 @@ pub const CONVENTIONAL_RECORD_PATH_DEPTH_LIMIT: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PrivateCallbackLayoutDemandReport<SlotApplication> {
     pub slot_application: SlotApplication,
-    pub slot_identity: String,
-    pub layout_subject_identity: String,
-    pub callback_requirement_identity: String,
+    pub slot_identity: Arc<str>,
+    pub layout_subject_identity: Arc<str>,
+    pub callback_requirement_identity: Arc<str>,
     pub placements: Vec<LayoutPlacementReport>,
 }
 
@@ -246,11 +248,11 @@ fn conventional_sum_member_identities_are_unambiguous(
 /// member repeats only another unidentified member with the same name.
 fn has_repeated_member<Member>(
     members: &[Member],
-    member: impl Fn(&Member) -> (Option<u64>, &String),
+    member: impl Fn(&Member) -> (Option<u64>, &str),
 ) -> bool {
     let key = |item| {
         let (identity, name) = member(item);
-        (identity, identity.is_none().then_some(name.as_str()))
+        (identity, identity.is_none().then_some(name))
     };
     // Small member lists (<= 16) avoid heap allocation via pairwise scan; larger lists
     // first check for strictly ascending keys before allocating and sorting.
@@ -479,7 +481,7 @@ pub fn layout_plan_reports_match_for_replay(
 fn member_sort_key(entry: &LayoutFieldEntryReport) -> (u8, u64, &str) {
     match entry.member_identity {
         Some(identity) => (0, identity, ""),
-        None => (1, 0, entry.field.as_str()),
+        None => (1, 0, entry.field.as_ref()),
     }
 }
 
@@ -525,7 +527,7 @@ mod tests {
                         i as u64
                     };
                     ConventionalSumCaseLayoutReport {
-                        case: format!("c{i}"),
+                        case: format!("c{i}").into(),
                         member_identity: Some(id),
                         ordinal: i as u32,
                         payload_fields: vec![],
@@ -670,7 +672,7 @@ mod tests {
         let make_sum = |reverse_cases: bool, duplicate_last: bool| {
             let mut cases: Vec<_> = (0u32..20)
                 .map(|ordinal| ConventionalSumCaseLayoutReport {
-                    case: format!("case_{ordinal:02}"),
+                    case: format!("case_{ordinal:02}").into(),
                     member_identity: Some(u64::from(ordinal + 1)),
                     ordinal,
                     payload_fields: vec![],

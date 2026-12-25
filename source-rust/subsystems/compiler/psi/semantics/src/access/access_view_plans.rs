@@ -494,13 +494,14 @@ pub(crate) fn validate_access_view_catalog(
                 .layout()
                 .entries
                 .iter()
-                .find(|entry| entry.field == access.field())
+                .find(|entry| entry.field.as_ref() == access.field())
                 .ok_or(AccessViewPlanError::FieldSlotMismatch)?;
-            let canonical_member = layout_entry.member_identity.map_or_else(
-                || layout_entry.field.clone(),
-                |identity| format!("#{identity}"),
-            );
-            if text(field.schema_field)? != canonical_member {
+            let canonical_member: std::borrow::Cow<'_, str> =
+                layout_entry.member_identity.map_or_else(
+                    || std::borrow::Cow::Borrowed(layout_entry.field.as_ref()),
+                    |identity| std::borrow::Cow::Owned(format!("#{identity}")),
+                );
+            if text(field.schema_field)? != canonical_member.as_ref() {
                 return Err(AccessViewPlanError::SchemaFieldMismatch);
             }
             let (value_leaf, accessor_leaf) =
