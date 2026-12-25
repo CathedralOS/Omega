@@ -164,7 +164,7 @@ fn selected_method<'schema>(
     })?;
     let mut methods = methods
         .iter()
-        .filter(|method| method.requirement_owner == owner && method.name == name);
+        .filter(|method| &*method.requirement_owner == owner && &*method.name == name);
     let method = methods
         .next()
         .ok_or_else(|| format!("selected ProgramEntry schema lost requirement `{spelling}`"))?;

@@ -8441,7 +8441,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
     assert_eq!(
         schema.surface.methods[0].synchronous_invocations,
         vec![service_surface::ServiceSynchronousInvocation::Service(
-            "SelectedBodyCheck".to_owned()
+            "SelectedBodyCheck".into()
         )]
     );
 
@@ -8465,7 +8465,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         mixed.module.interfaces.service_schemas[0].surface.methods[0].synchronous_invocations,
         [
             service_surface::ServiceSynchronousInvocation::Parameter(0),
-            service_surface::ServiceSynchronousInvocation::Service("SelectedBodyCheck".to_owned()),
+            service_surface::ServiceSynchronousInvocation::Service("SelectedBodyCheck".into()),
         ]
     );
 
@@ -9628,17 +9628,17 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
         ServiceDomainMembership {
             subject: ServiceMembershipSubject::Input(0),
             path: Vec::new(),
-            domain: "Ticket::Issued".to_owned(),
+            domain: "Ticket::Issued".into(),
         },
         ServiceDomainMembership {
             subject: ServiceMembershipSubject::NormalInput(1),
             path: Vec::new(),
-            domain: "Ticket::Issued".to_owned(),
+            domain: "Ticket::Issued".into(),
         },
         ServiceDomainMembership {
             subject: ServiceMembershipSubject::NormalResult,
             path: vec![ServiceMembershipProjection::Field("inner".into())],
-            domain: "Ticket::Issued".to_owned(),
+            domain: "Ticket::Issued".into(),
         },
     ];
     expected.sort_unstable();
@@ -10273,16 +10273,16 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
     assert_eq!(
         published,
         &[
-            service_surface::ServiceSynchronousInvocation::Service("AlphaService".to_owned()),
-            service_surface::ServiceSynchronousInvocation::Service("ZetaService".to_owned()),
+            service_surface::ServiceSynchronousInvocation::Service("AlphaService".into()),
+            service_surface::ServiceSynchronousInvocation::Service("ZetaService".into()),
         ]
     );
     assert!(service_surface::ServiceSynchronousInvocation::validate_entries(published, 0).is_ok());
 
     // Negative twin: unsorted service names are rejected by ServiceSynchronousInvocation::validate_entries.
     let unsorted = [
-        service_surface::ServiceSynchronousInvocation::Service("ZetaService".to_owned()),
-        service_surface::ServiceSynchronousInvocation::Service("AlphaService".to_owned()),
+        service_surface::ServiceSynchronousInvocation::Service("ZetaService".into()),
+        service_surface::ServiceSynchronousInvocation::Service("AlphaService".into()),
     ];
     assert_eq!(
         service_surface::ServiceSynchronousInvocation::validate_entries(&unsorted, 0),

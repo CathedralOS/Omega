@@ -386,19 +386,19 @@ mod digest_tests {
             let open_req = declaration.identities.intern("Fs::open()");
             let close_req = declaration.identities.intern("Fs::close()");
             declaration.methods.push(ServiceMethod {
-                name: "open".to_string(),
+                name: "open".into(),
                 requirement_identity: open_req,
                 parameter_count: 2,
                 has_result: true,
-                service_reach: vec!["Clock".to_string(), "Fs".to_string()],
+                service_reach: vec!["Clock".into(), "Fs".into()],
                 result_claims: vec![ServiceResultClaim {
-                    domain: "OpenHandle".to_string(),
+                    domain: "OpenHandle".into(),
                     effective_carry: language_core::CarryPolicy::STRICT,
                 }],
                 ..ServiceMethod::default()
             });
             declaration.methods.push(ServiceMethod {
-                name: "close".to_string(),
+                name: "close".into(),
                 requirement_identity: close_req,
                 parameter_count: 1,
                 has_result: false,

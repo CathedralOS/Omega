@@ -141,7 +141,7 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
         self.len(value.len());
         self.output.service_contract_bytes(value.as_bytes());
     }
-    fn strings(&mut self, values: &[String]) {
+    fn strings(&mut self, values: &[Box<str>]) {
         self.len(values.len());
         for value in values {
             self.string(value);
@@ -418,7 +418,7 @@ mod declared_type_tests {
         let membership = |path, domain: &str| ServiceDomainMembership {
             subject: crate::ServiceMembershipSubject::NormalResult,
             path,
-            domain: domain.to_owned(),
+            domain: domain.into(),
         };
         let field = Member::Field("z".into());
         let case = Member::Case("a".into());
@@ -512,14 +512,14 @@ mod declared_type_tests {
         let route_b = sorted.identities.intern("Route::b");
 
         let method_alpha = ServiceMethod {
-            name: "alpha".to_owned(),
-            requirement_owner: "Service::Io".to_owned(),
+            name: "alpha".into(),
+            requirement_owner: "Service::Io".into(),
             requirement_identity: req_alpha,
             entry_claims: vec![
                 ServiceEntryClaim {
                     parameter_index: 0,
                     carrier_identity: carrier_a,
-                    domain: "Dom::A".to_owned(),
+                    domain: "Dom::A".into(),
                     predicate_presence: language_core::DomainPredicatePresence::Present,
                     effective_carry: language_core::CarryPolicy::default(),
                     authority_flow: ServiceEntryAuthorityFlow::Accepts,
@@ -527,7 +527,7 @@ mod declared_type_tests {
                 ServiceEntryClaim {
                     parameter_index: 1,
                     carrier_identity: carrier_b,
-                    domain: "Dom::B".to_owned(),
+                    domain: "Dom::B".into(),
                     predicate_presence: language_core::DomainPredicatePresence::Absent,
                     effective_carry: language_core::CarryPolicy::default(),
                     authority_flow: ServiceEntryAuthorityFlow::Accepts,
@@ -535,17 +535,17 @@ mod declared_type_tests {
             ],
             result_claims: vec![
                 ServiceResultClaim {
-                    domain: "Res::A".to_owned(),
+                    domain: "Res::A".into(),
                     effective_carry: language_core::CarryPolicy::default(),
                 },
                 ServiceResultClaim {
-                    domain: "Res::B".to_owned(),
+                    domain: "Res::B".into(),
                     effective_carry: language_core::CarryPolicy::default(),
                 },
             ],
             termination_premises: vec![
                 ServiceProgressPremise {
-                    profile: "a".to_owned(),
+                    profile: "a".into(),
                     subject: ServiceProgressSubject::Parameter(0),
                     subject_projections: vec![],
                     establishment_routes: vec![
@@ -560,7 +560,7 @@ mod declared_type_tests {
                     ],
                 },
                 ServiceProgressPremise {
-                    profile: "b".to_owned(),
+                    profile: "b".into(),
                     subject: ServiceProgressSubject::Parameter(1),
                     subject_projections: vec![],
                     establishment_routes: vec![],
@@ -569,8 +569,8 @@ mod declared_type_tests {
             ..ServiceMethod::default()
         };
         let method_beta = ServiceMethod {
-            name: "beta".to_owned(),
-            requirement_owner: "Service::Io".to_owned(),
+            name: "beta".into(),
+            requirement_owner: "Service::Io".into(),
             requirement_identity: req_beta,
             ..ServiceMethod::default()
         };

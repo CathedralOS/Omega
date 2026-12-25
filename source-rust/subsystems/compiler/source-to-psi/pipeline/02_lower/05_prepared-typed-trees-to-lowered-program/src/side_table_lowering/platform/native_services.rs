@@ -790,7 +790,7 @@ fn service_surface_for_declaration(
         {
             let path = declared_type(syntax, reference)?;
             if path != "none" {
-                service_reach.push(path);
+                service_reach.push(path.into_boxed_str());
             }
         }
         service_reach.sort_unstable();
@@ -806,8 +806,8 @@ fn service_surface_for_declaration(
             semantic_vocabulary::BoundaryCompletion::NormalReturn
         };
         surface.methods.push(ServiceMethod {
-            name: name.as_ref().to_owned(),
-            requirement_owner: surface_owner_text.to_owned(),
+            name: Box::from(name.as_ref()),
+            requirement_owner: Box::from(surface_owner_text),
             requirement_identity,
             parameter_count: parameters.len(),
             parameter_type_identities: parameters
@@ -933,7 +933,7 @@ fn collect_method_domain_memberships(
             memberships.push(ServiceDomainMembership {
                 subject,
                 path,
-                domain: domain_definition.name.as_str(syntax).to_owned(),
+                domain: Box::from(domain_definition.name.as_str(syntax)),
             });
         }
     }
@@ -1107,10 +1107,10 @@ pub fn complete_receiver(mut surface: ServiceSurface) -> Result<ServiceSurface, 
             lifetime_argument_identities: Vec::new(),
             requirement_identities,
         });
-    let mut parent_owners: Vec<String> = surface
+    let mut parent_owners: Vec<Box<str>> = surface
         .methods
         .iter()
-        .filter(|method| method.requirement_owner != trait_name_text)
+        .filter(|method| *method.requirement_owner != *trait_name_text)
         .map(|method| method.requirement_owner.clone())
         .collect();
     parent_owners.sort_unstable();
@@ -2426,12 +2426,12 @@ fn qualify_service_references(
 ) -> Result<(), &'static str> {
     use semantic_vocabulary::SynchronousInvocation::Service;
     let references_method = |method: &ServiceMethod| {
-        method.requirement_owner == previous
-            || method.service_reach.iter().any(|name| name == previous)
+        &*method.requirement_owner == previous
+            || method.service_reach.iter().any(|name| &**name == previous)
             || method
                 .synchronous_invocations
                 .iter()
-                .any(|entry| matches!(entry, Service(name) if name == previous))
+                .any(|entry| matches!(entry, Service(name) if &**name == previous))
     };
     let references_owner = surface.identity_text(surface.trait_name) == previous;
     let references_receiver = surface.receiver_applications.iter().any(|application| {
@@ -2481,19 +2481,19 @@ fn qualify_service_references(
         .iter_mut()
         .filter(|method| references_method(method))
     {
-        if method.requirement_owner == previous {
-            qualified.clone_into(&mut method.requirement_owner);
+        if &*method.requirement_owner == previous {
+            method.requirement_owner = Box::from(qualified);
         }
         for name in &mut method.service_reach {
-            if name == previous {
-                qualified.clone_into(name);
+            if &**name == previous {
+                *name = Box::from(qualified);
             }
         }
         for entry in &mut method.synchronous_invocations {
             if let Service(name) = entry
-                && name == previous
+                && &**name == previous
             {
-                qualified.clone_into(name);
+                *name = Box::from(qualified);
             }
         }
         method.service_reach.sort_unstable();
@@ -2586,14 +2586,17 @@ mod tests {
             "package::Bytes"
         );
         let method = &surface.methods[0];
-        assert_eq!(method.requirement_owner, "package::Bytes");
-        assert_eq!(method.service_reach, ["Other::Bytes", "package::Bytes"]);
+        assert_eq!(&*method.requirement_owner, "package::Bytes");
+        assert_eq!(
+            method.service_reach,
+            [Box::from("Other::Bytes"), Box::from("package::Bytes")]
+        );
         assert_eq!(
             method.synchronous_invocations,
             [Parameter(0), Service("package::Bytes".into())]
         );
         assert_eq!(original.identity_text(original.trait_name), "Bytes");
-        assert_eq!(original.methods[0].service_reach[0], "Bytes");
+        assert_eq!(&*original.methods[0].service_reach[0], "Bytes");
         assert!(
             qualify_service_references(&mut surface, "package::Bytes", "Other::Bytes").is_err()
         );

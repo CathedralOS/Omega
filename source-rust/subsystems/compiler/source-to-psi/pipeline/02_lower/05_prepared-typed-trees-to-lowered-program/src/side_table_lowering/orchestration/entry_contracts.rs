@@ -866,8 +866,8 @@ pub fn attach_side_table_program_entry_contracts(
                     .map(|name| surface.identities.intern(name))
                     .unwrap_or_default();
                 surface.methods.push(service_surface::ServiceMethod {
-                    name: name.to_owned(),
-                    requirement_owner: owner.to_owned(),
+                    name: name.into(),
+                    requirement_owner: owner.into(),
                     requirement_identity: req_id,
                     parameter_count: params.len(),
                     has_result: result.is_some(),

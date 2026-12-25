@@ -31,8 +31,8 @@ impl RequirementPlanIdentity<'_> {
                 .schema
                 .identity_text(plan.schema.declaration.trait_name)
                 == self.schema
-            && method.name == self.method
-            && method.requirement_owner == self.owner
+            && &*method.name == self.method
+            && &*method.requirement_owner == self.owner
     }
 }
 

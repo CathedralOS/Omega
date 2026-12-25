@@ -583,8 +583,8 @@ pub(in crate::side_table_lowering) fn attach_side_table_fixed_image_providers(
                 service_surface::declared_type_signature(std::iter::empty::<&str>(), &res_text)
             {
                 surface.methods.push(service_surface::ServiceMethod {
-                    name: name.to_owned(),
-                    requirement_owner: service.to_owned(),
+                    name: name.into(),
+                    requirement_owner: service.into(),
                     requirement_identity: req_id,
                     parameter_count: 0,
                     has_result: true,

@@ -650,7 +650,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                         .declaration
                         .methods
                         .iter()
-                        .find(|candidate| candidate.name == row.method)
+                        .find(|candidate| *candidate.name == *row.method)
                 })
                 .ok_or_else(|| {
                     unavailable(format!(
@@ -901,7 +901,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                             .services
                             .iter()
                             .find(|service| {
-                                module.identities.text(service.identity) == Some(name.as_str())
+                                module.identities.text(service.identity) == Some(name.as_ref())
                             })
                             .and_then(|service| {
                                 reviewed_services
@@ -935,7 +935,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
 
             methods.push(PackagePolicyServiceMethod {
                 completion: surface_method.completion,
-                name: surface_method.name.clone(),
+                name: surface_method.name.to_string(),
                 requirement_owner: schema_declaration.clone(),
                 requirement: requirement.clone(),
                 signature: PackagePolicyServiceSignature {
@@ -962,7 +962,11 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 result_type_identity,
                 domain_memberships: surface_method.domain_memberships.clone(),
                 result_claims: surface_method.result_claims.clone(),
-                service_reach: surface_method.service_reach.clone(),
+                service_reach: surface_method
+                    .service_reach
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
                 synchronous_invocations: surface_method.synchronous_invocations.clone(),
                 may_suspend: surface_method.may_suspend,
                 may_block: surface_method.may_block,

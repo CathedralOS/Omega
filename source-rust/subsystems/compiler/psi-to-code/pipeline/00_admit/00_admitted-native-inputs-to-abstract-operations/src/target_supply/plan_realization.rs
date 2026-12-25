@@ -298,7 +298,7 @@ fn checked_plan(
             }
         };
         rows.push(ProviderPlanRow {
-            method: method.name.clone(),
+            method: method.name.to_string(),
             requirement_identity: identities.intern(&row.requirement),
             declared_requirement_identity: identities.intern(&row.requirement),
             calling_signature: None,
@@ -599,7 +599,7 @@ fn direct_leaves(
                 schema: schema_value,
                 identities,
                 rows: vec![ProviderPlanRow {
-                    method: method.name.clone(),
+                    method: method.name.to_string(),
                     requirement_identity: requirement_id,
                     declared_requirement_identity: requirement_id,
                     calling_signature: None,
@@ -698,7 +698,7 @@ fn direct_leaves(
             schema: schema_value,
             identities,
             rows: vec![ProviderPlanRow {
-                method: method.name.clone(),
+                method: method.name.to_string(),
                 requirement_identity: requirement_id,
                 declared_requirement_identity: declared_requirement_id,
                 calling_signature: Some(signature.id),

@@ -84,11 +84,11 @@ pub fn reviewed_darwin_clock_symbol(
     method: &ServiceMethod,
 ) -> Option<ReviewedDarwinClockSymbol> {
     if schema.identity_text(schema.declaration.trait_name) != DARWIN_CLOCK_TRAIT
-        || method.requirement_owner != schema.identity_text(schema.declaration.trait_name)
+        || &*method.requirement_owner != schema.identity_text(schema.declaration.trait_name)
     {
         return None;
     }
-    match method.name.as_str() {
+    match &*method.name {
         "clock_ns" => Some(ReviewedDarwinClockSymbol::ClockGettimeNsecNp),
         "mach_absolute_time" => Some(ReviewedDarwinClockSymbol::MachAbsoluteTime),
         _ => None,

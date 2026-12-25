@@ -86,7 +86,7 @@ impl SelectedProgramStorageEntryPlan {
                 .into(),
             ));
         };
-        if method.requirement_owner != expected_owner || method.name != expected_method {
+        if &*method.requirement_owner != expected_owner || &*method.name != expected_method {
             return Err(ProgramStorageEntryDiagnostic(
                 format!(
                     "target program-storage arrival requirement `{requirement_identity}` drifted from `{expected_owner}::{expected_method}`",
