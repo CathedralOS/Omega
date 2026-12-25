@@ -1775,9 +1775,13 @@ public machine clear_expressions(
 public machine begin_page(
     prepared: @mutable PreparedSyntaxSideTable,
     expressions: u64
-) {
+)
+    reaches |vm|::OsPageMemory {
     prepared.expression_extent = match expressions <= MAX_PREPARED_EXPRS {
-        true -> PreparedExtent::Rows { count: expressions },
+        true -> {
+            _ = ensure_expr_len(prepared, expressions);
+            PreparedExtent::Rows { count: expressions }
+        },
         false -> PreparedExtent::Unknown
     };
 }
@@ -2099,7 +2103,11 @@ machine init_prepared_side_table_with_extent(
     prepared.expression_extent = PreparedExtent::Unknown;
     prepared.exposed_symbols = match next_extent {
         PreparedExtent::Unknown -> PreparedExtent::Unknown,
-        PreparedExtent::Rows { count } -> PreparedExtent::Rows { count: clamp_prepared_u64(count, MAX_PREPARED_SYMS) }
+        PreparedExtent::Rows { count } -> {
+            let clamped: u64 = clamp_prepared_u64(count, MAX_PREPARED_SYMS);
+            _ = ensure_sym_len(prepared, clamped);
+            PreparedExtent::Rows { count: clamped }
+        }
     };
     match reused {
         false -> {},

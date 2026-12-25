@@ -1925,40 +1925,79 @@ public machine save_page(
     match saved_fast {
         true -> {},
         false -> {
+            clear_page_fixed_columns(page);
+            clear_page_expr_types(page);
+            clear_page_member_fields(page);
+            clear_page_selection_ids(page);
+            clear_page_call_targets(page);
+            clear_page_inferred_calls(page);
+            clear_page_default_trait_applications(page);
+            clear_page_membership_domains(page);
+            clear_page_expr_meaning_kinds(page);
+            clear_page_expr_result_routes(page);
             page.expr_count = page.expr_types.length;
             page.syntax_extent = |rside|::SyntaxExtent::Unknown;
-            let static_len: u64 = page.static_types.length;
-            let type_ref_len: u64 = page.type_ref_types.length;
-            let expr_len: u64 = page.expr_types.length;
-            let member_len: u64 = page.member_fields.length;
-            let init_len: u64 = page.initializer_fields.length;
-            let call_len: u64 = page.call_targets.length;
-            let sel_len: u64 = page.selection_ids.length;
-            let inf_len: u64 = page.inferred_calls.length;
-            let def_len: u64 = page.default_trait_applications.length;
-            let mem_len: u64 = page.membership_domains.length;
-            let fact_idx_len: u64 = page.fact_indices.length;
-            let fact_val_len: u64 = page.fact_values.length;
-            let fact_tgt_len: u64 = page.fact_targets.length;
-            let kind_len: u64 = page.expr_meaning_kinds.length;
-            let route_len: u64 = page.expr_result_routes.length;
-            _ = |slice|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, static_len);
-            _ = |slice|::copy_range::<u32>(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..], 0, 0, type_ref_len);
-            _ = |slice|::copy_range::<u32>(|tside|::expr_types_slice(typed), @mutable page.expr_types[..], 0, 0, expr_len);
-            _ = |slice|::copy_range::<u32>(|tside|::member_fields_slice(typed), @mutable page.member_fields[..], 0, 0, member_len);
-            _ = |slice|::copy_range::<u32>(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..], 0, 0, init_len);
-            _ = |slice|::copy_range::<u32>(|tside|::call_targets_slice(typed), @mutable page.call_targets[..], 0, 0, call_len);
-            _ = |slice|::copy_range::<u32>(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..], 0, 0, sel_len);
-            _ = |slice|::copy_range::<u32>(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..], 0, 0, inf_len);
-            _ = |slice|::copy_range::<u32>(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..], 0, 0, def_len);
-            _ = |slice|::copy_range::<u32>(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..], 0, 0, mem_len);
-            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, fact_idx_len);
-            _ = |slice|::copy_range::<|rel|::PageHandle>(|tside|::fact_values_slice(typed), @mutable page.fact_values[..], 0, 0, fact_val_len);
-            _ = |slice|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, fact_tgt_len);
-            _ = |slice|::copy_range::<u8>(|tside|::expr_meaning_kinds_slice(typed), @mutable page.expr_meaning_kinds[..], 0, 0, kind_len);
-            _ = |slice|::copy_range::<u8>(|tside|::expr_result_routes_slice(typed), @mutable page.expr_result_routes[..], 0, 0, route_len);
+            copy_min_u32(|tside|::static_types_slice(typed), @mutable page.static_types[..]);
+            copy_min_u32(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..]);
+            copy_min_u32(|tside|::expr_types_slice(typed), @mutable page.expr_types[..]);
+            copy_min_u32(|tside|::member_fields_slice(typed), @mutable page.member_fields[..]);
+            copy_min_u32(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..]);
+            copy_min_u32(|tside|::call_targets_slice(typed), @mutable page.call_targets[..]);
+            copy_min_u32(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..]);
+            copy_min_u32(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..]);
+            copy_min_u32(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..]);
+            copy_min_u32(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..]);
+            copy_min_handle_span(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..]);
+            copy_min_handle(|tside|::fact_values_slice(typed), @mutable page.fact_values[..]);
+            copy_min_u32(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..]);
+            copy_min_u8(|tside|::expr_meaning_kinds_slice(typed), @mutable page.expr_meaning_kinds[..]);
+            copy_min_u8(|tside|::expr_result_routes_slice(typed), @mutable page.expr_result_routes[..]);
         }
     };
+}
+
+machine copy_min_u32(
+    src: @[u32],
+    dst: @mutable [u32]
+) {
+    let count: u64 = match src.length <= dst.length {
+        true -> src.length,
+        false -> dst.length
+    };
+    _ = |slice|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
+}
+
+machine copy_min_u8(
+    src: @[u8],
+    dst: @mutable [u8]
+) {
+    let count: u64 = match src.length <= dst.length {
+        true -> src.length,
+        false -> dst.length
+    };
+    _ = |slice|::copy_range::<u8>(src, dst, 0u64, 0u64, count);
+}
+
+machine copy_min_handle_span(
+    src: @[|rel|::PageHandleSpan],
+    dst: @mutable [|rel|::PageHandleSpan]
+) {
+    let count: u64 = match src.length <= dst.length {
+        true -> src.length,
+        false -> dst.length
+    };
+    _ = |slice|::copy_range::<|rel|::PageHandleSpan>(src, dst, 0u64, 0u64, count);
+}
+
+machine copy_min_handle(
+    src: @[|rel|::PageHandle],
+    dst: @mutable [|rel|::PageHandle]
+) {
+    let count: u64 = match src.length <= dst.length {
+        true -> src.length,
+        false -> dst.length
+    };
+    _ = |slice|::copy_range::<|rel|::PageHandle>(src, dst, 0u64, 0u64, count);
 }
 
 // These short columns fit together in a small frame.
@@ -2151,9 +2190,9 @@ public machine load_page(
                         true -> clear_expression_tail_in_typed(typed, count, prev_count),
                         false -> {}
                     };
+                    |tside|::begin_page(typed, count, page.syntax_extent);
                     load_fixed_rows(page, typed);
                     copy_expression_prefix_to_typed(page, typed, count);
-                    |tside|::begin_page(typed, count, page.syntax_extent);
                     true
                 }
             }
@@ -2165,6 +2204,10 @@ public machine load_page(
         true -> {},
         false -> {
             |tside|::forget_page(typed);
+            _ = |tside|::ensure_static_len(typed, page.static_types.length);
+            _ = |tside|::ensure_type_ref_len(typed, page.type_ref_types.length);
+            _ = |tside|::ensure_fact_len(typed, page.fact_targets.length);
+            _ = |tside|::ensure_expr_len(typed, page.expr_types.length);
             _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
             _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
             _ = |slice|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, page.expr_types.length);
@@ -2201,7 +2244,10 @@ machine load_fixed_rows(
 ) {
     let copied: bool8 = match page.syntax_extent {
         |rside|::SyntaxExtent::Unknown -> false,
-        |rside|::SyntaxExtent::Rows { rows } ->
+        |rside|::SyntaxExtent::Rows { rows } -> {
+            _ = |tside|::ensure_static_len(typed, rows.static_arguments);
+            _ = |tside|::ensure_type_ref_len(typed, rows.type_references);
+            _ = |tside|::ensure_fact_len(typed, rows.facts);
             |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
                 @page.type_ref_types[..],
                 |tside|::type_ref_types_mut_slice(typed),
@@ -2216,10 +2262,14 @@ machine load_fixed_rows(
                 0,
                 rows.facts
             )
+        }
     };
     match copied {
         true -> {},
         false -> {
+            _ = |tside|::ensure_static_len(typed, page.static_types.length);
+            _ = |tside|::ensure_type_ref_len(typed, page.type_ref_types.length);
+            _ = |tside|::ensure_fact_len(typed, page.fact_targets.length);
             _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
             _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
             _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
@@ -2424,6 +2474,7 @@ public machine load_expressions(
     requires count <= |tside|::MAX_EXPR_TYPES {
     |tside|::forget_page(typed);
     |tside|::mark_expressions_loaded(typed);
+    _ = |tside|::ensure_expr_len(typed, count);
     load_fixed_rows(page, typed);
     copy_expression_prefix_to_typed(page, typed, count);
 }
@@ -2461,16 +2512,12 @@ machine publish_fixed_rows(
     match copied {
         true -> {},
         false -> {
-            let static_len: u64 = page.static_types.length;
-            let type_ref_len: u64 = page.type_ref_types.length;
-            let fact_idx_len: u64 = page.fact_indices.length;
-            let fact_val_len: u64 = page.fact_values.length;
-            let fact_tgt_len: u64 = page.fact_targets.length;
-            _ = |slice|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, static_len);
-            _ = |slice|::copy_range::<u32>(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..], 0, 0, type_ref_len);
-            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, fact_idx_len);
-            _ = |slice|::copy_range::<|rel|::PageHandle>(|tside|::fact_values_slice(typed), @mutable page.fact_values[..], 0, 0, fact_val_len);
-            _ = |slice|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, fact_tgt_len);
+            clear_page_fixed_columns(page);
+            copy_min_u32(|tside|::static_types_slice(typed), @mutable page.static_types[..]);
+            copy_min_u32(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..]);
+            copy_min_handle_span(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..]);
+            copy_min_handle(|tside|::fact_values_slice(typed), @mutable page.fact_values[..]);
+            copy_min_u32(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..]);
         }
     };
 }
@@ -2590,8 +2637,10 @@ machine visit(
                 true -> {
                     // The first pass publishes this page without reading it.
                     let fresh_page: bool8 = page.generation == 0 && page.expr_count == 0;
+                    let extent: |rside|::SyntaxExtent = |resolve_batch|::syntax_extent(roots);
                     resize_page(page, expressions);
-                    reset_fixed_rows(page, |resolve_batch|::syntax_extent(roots), fresh_page);
+                    reset_fixed_rows(page, extent, fresh_page);
+                    |tside|::begin_page(typed, expressions, extent);
                 },
                 false -> load_expressions(page, typed, expressions)
             };

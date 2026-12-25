@@ -870,11 +870,21 @@ public machine save_page(
     prepared: @|pside|::PreparedSyntaxSideTable,
     page: @mutable PreparedPage
 ) {
-    page.expr_count = prepared.expr_const.length;
-    let ec_len: u64 = page.expr_const.length;
-    let calls_len: u64 = page.calls.length;
-    _ = |slice|::copy_range::<|pside|::ConstValue>(|pside|::expr_const_slice(prepared), @mutable page.expr_const[..], 0, 0, ec_len);
-    _ = |slice|::copy_range::<|pside|::PreparedCall>(|pside|::calls_slice(prepared), @mutable page.calls[..], 0, 0, calls_len);
+    clear_page_expr_const(page);
+    clear_page_calls(page);
+    let ec_src: @[|pside|::ConstValue] = |pside|::expr_const_slice(prepared);
+    let calls_src: @[|pside|::PreparedCall] = |pside|::calls_slice(prepared);
+    let ec_len: u64 = match ec_src.length <= page.expr_const.length {
+        true -> ec_src.length,
+        false -> page.expr_const.length
+    };
+    let calls_len: u64 = match calls_src.length <= page.calls.length {
+        true -> calls_src.length,
+        false -> page.calls.length
+    };
+    page.expr_count = ec_len;
+    _ = |slice|::copy_range::<|pside|::ConstValue>(ec_src, @mutable page.expr_const[..], 0, 0, ec_len);
+    _ = |slice|::copy_range::<|pside|::PreparedCall>(calls_src, @mutable page.calls[..], 0, 0, calls_len);
 }
 
 public machine load_page(
@@ -885,6 +895,7 @@ public machine load_page(
     prepared.expression_extent = |pside|::PreparedExtent::Unknown;
     let ec_len: u64 = page.expr_const.length;
     let calls_len: u64 = page.calls.length;
+    _ = |pside|::ensure_expr_len(prepared, ec_len);
     _ = |slice|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0, 0, ec_len);
     _ = |slice|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0, 0, calls_len);
 }
@@ -898,6 +909,7 @@ public machine load_expressions(
     count: u64
 )
     requires count <= |pside|::MAX_PREPARED_EXPRS {
+    _ = |pside|::ensure_expr_len(prepared, count);
     _ = |slice|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0u64, 0u64, count);
     _ = |slice|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0u64, 0u64, count);
 }
@@ -995,7 +1007,7 @@ machine visit(
                     |typing|::load_binding(binding, resolved);
                     |typing|::load_expressions(types, typed, count);
                     match fresh {
-                        true -> {},
+                        true -> |pside|::begin_page(prepared, count),
                         false -> load_expressions(page, prepared, count)
                     };
                     match phase in Pass::Bodies && coverage.remaining != 0 {
@@ -1880,15 +1892,23 @@ machine commit_string_const_row(
         false -> {
             let byte_length: u64 = end - start;
             let first: u64 = prepared.aggregate_operand_count;
-            transition byte_length > 4294967295u64 || first > prepared.aggregate_operands.length || byte_length > prepared.aggregate_operands.length - first
-                    || first > 18446744073709551615u64 - byte_length {
+            transition byte_length > 4294967295u64 || first > 18446744073709551615u64 - byte_length {
                 true -> false,
                 false -> {
                     let next_count: u64 = first + byte_length;
-                    copy_string_const_bytes(decoded, start, first, 0u64, byte_length, prepared);
-                    prepared.aggregate_operand_count = next_count;
-                    |pside|::sym_const_set(prepared, sym_slot, |pside|::const_row(cv.source_expression, cv.source_module, 0u32, first, byte_length as u32));
-                    true
+                    transition !|pside|::ensure_aggregate_operands_len(prepared, next_count) || first > prepared.aggregate_operands.length || byte_length > prepared.aggregate_operands.length - first {
+                        true -> false,
+                        false -> {
+                            copy_string_const_bytes(decoded, start, first, 0u64, byte_length, prepared);
+                            prepared.aggregate_operand_count = next_count;
+                            |pside|::sym_const_set(
+                                prepared,
+                                sym_slot,
+                                |pside|::const_row(cv.source_expression, cv.source_module, 0u32, first, byte_length as u32)
+                            );
+                            true
+                        }
+                    }
                 }
             }
         }

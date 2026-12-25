@@ -1220,6 +1220,7 @@ machine load_syntax_rows(
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } -> {
             |rside|::clear_syntax(resolved);
+            |rside|::cover_syntax(resolved, binding.syntax_extent);
             |slice|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
                 @binding.type_syms[..],
                 |rside|::type_syms_mut_slice(resolved),
@@ -1238,6 +1239,10 @@ machine load_syntax_rows(
     match copied {
         true -> {},
         false -> {
+            _ = |rside|::ensure_static_sym_len(resolved, binding.static_syms.length);
+            _ = |rside|::ensure_type_sym_len(resolved, binding.type_syms.length);
+            _ = |rside|::ensure_local_sym_len(resolved, binding.local_syms.length);
+            _ = |rside|::ensure_fact_len(resolved, binding.fact_syms.length);
             _ = |slice|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, binding.static_syms.length);
             _ = |slice|::copy_range::<u32>(@binding.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, binding.type_syms.length);
             _ = |slice|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, binding.local_syms.length);
@@ -1281,19 +1286,29 @@ machine save_syntax_rows(
     match copied {
         true -> {},
         false -> {
-            let static_len: u64 = binding.static_syms.length;
-            let type_len: u64 = binding.type_syms.length;
-            let local_len: u64 = binding.local_syms.length;
-            let sgo_len: u64 = binding.scalar_guarantee_owner.length;
-            let fact_len: u64 = binding.fact_syms.length;
-            _ = |slice|::copy_range::<u32>(|rside|::static_syms_slice(resolved), @mutable binding.static_syms[..], 0, 0, static_len);
-            _ = |slice|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..], 0, 0, type_len);
-            _ = |slice|::copy_range::<u32>(|rside|::local_syms_slice(resolved), @mutable binding.local_syms[..], 0, 0, local_len);
-            _ = |slice|::copy_range::<u32>(|rside|::scalar_guarantee_owner_slice(resolved), @mutable binding.scalar_guarantee_owner[..], 0, 0, sgo_len);
-            _ = |slice|::copy_range::<u32>(|rside|::fact_syms_slice(resolved), @mutable binding.fact_syms[..], 0, 0, fact_len);
+            replace_u32_column(|rside|::static_syms_slice(resolved), @mutable binding.static_syms[..]);
+            replace_u32_column(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..]);
+            replace_u32_column(|rside|::local_syms_slice(resolved), @mutable binding.local_syms[..]);
+            replace_u32_column(|rside|::scalar_guarantee_owner_slice(resolved), @mutable binding.scalar_guarantee_owner[..]);
+            replace_u32_column(|rside|::fact_syms_slice(resolved), @mutable binding.fact_syms[..]);
         }
     };
     binding.syntax_extent = resolved.syntax_extent;
+
+    machine replace_u32_column(
+        src: @[u32],
+        dst: @mutable [u32]
+    ) {
+        let count: u64 = match src.length <= dst.length {
+            true -> src.length,
+            false -> dst.length
+        };
+        _ = |slice|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
+        match count < dst.length {
+            true -> |rside|::clear_u32_rows(@mutable dst[count..dst.length], dst.length - count),
+            false -> {}
+        };
+    }
 
     machine clear_ids_tail(
         ids: @mutable [u32],
@@ -1814,8 +1829,9 @@ machine resolve_exact(
 ) -> ModuleResult {
     let entry_id: u64 = entry_file.source_id.index;
     |stage02_resolve|::init_side_table(resolved);
+    let aliases_ready: bool8 = imports.length <= |rside|::MAX_FILE_ALIASES && |rside|::ensure_file_alias_len(resolved, imports.length);
     transition {
-        imports.length > resolved.file_aliases.length -> ModuleResult::Capacity,
+        !aliases_ready || imports.length > resolved.file_aliases.length -> ModuleResult::Capacity,
         bindings.length > |selected|::SRC_MAX_FILES -> ModuleResult::Capacity,
         selection.shared_count > bindings.length -> ModuleResult::InvalidPage { index: selection.shared_count },
         selection.private_count > bindings.length - selection.shared_count -> ModuleResult::InvalidPage { index: selection.private_count },
@@ -2292,7 +2308,7 @@ machine resolve_exact(
                 let slot: u64 = (id as u64) -| 1;
                 transition {
                     id == 0 || slot >= seen.length -> ModuleResult::Capacity,
-                    !local && resolved.imported_file_count >= resolved.imported_files.length -> ModuleResult::Capacity,
+                    !local && resolved.imported_file_count >= |rside|::MAX_IMPORTED_FILES -> ModuleResult::Capacity,
                     !local && !file.has_package_identity ->
                         retain_toolchain_small(bytes, file, owner, id, resolved, index, @mutable starts[..], @mutable lengths[..], seen, local),
                     !local ->
@@ -2380,7 +2396,7 @@ machine resolve_exact(
                         let slot: u64 = (id as u64) -| 1;
                         transition {
                             id == 0 || slot >= seen.length -> ModuleResult::Capacity,
-                            !local && resolved.imported_file_count >= resolved.imported_files.length -> ModuleResult::Capacity,
+                            !local && resolved.imported_file_count >= |rside|::MAX_IMPORTED_FILES -> ModuleResult::Capacity,
                             !local && !file.has_package_identity -> {
                                 mutable encoder: |digest|::DomainDigestEncoder;
                                 mutable unit: [u8; 65536];
