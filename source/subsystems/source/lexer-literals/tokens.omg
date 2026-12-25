@@ -1,0 +1,432 @@
+// Shared by the scalar compiler cursor and the bounded token window.
+// Keep this vocabulary independent of the hosted window scanner.
+// --- Token kind vocabulary (0 = ZII sentinel / EOF) ---
+
+public const TOK_EOF: u16 = 0;
+public const TOK_IDENT: u16 = 1;
+public const TOK_INT: u16 = 2;
+public const TOK_STRING: u16 = 3;
+public const TOK_TICK_IDENT: u16 = 4; // 'a lifetime identifier
+public const TOK_FLOAT: u16 = 5; // IEEE 754 decimal/scientific float literal (M15)
+
+public const TOK_MACHINE: u16 = 10;
+public const TOK_DATA: u16 = 11;
+public const TOK_USE: u16 = 12;
+public const TOK_AS: u16 = 13;
+public const TOK_PUBLIC: u16 = 14;
+public const TOK_LET: u16 = 15;
+public const TOK_MUTABLE: u16 = 16;
+public const TOK_TRANSITION: u16 = 17;
+public const TOK_REQUIRES: u16 = 18;
+public const TOK_ENSURES: u16 = 19;
+public const TOK_REACHES: u16 = 20;
+public const TOK_CRASHES: u16 = 21;
+public const TOK_TRUE: u16 = 22;
+public const TOK_FALSE: u16 = 23;
+public const TOK_IN: u16 = 24;
+public const TOK_CASE: u16 = 25;
+public const TOK_TRAIT: u16 = 26;
+public const TOK_SATISFIES: u16 = 27;
+public const TOK_CONST: u16 = 28;
+public const TOK_BOUNDARY: u16 = 29;
+public const TOK_MATCH: u16 = 30;
+public const TOK_WRITE: u16 = 31;
+public const TOK_MOVE: u16 = 32;
+public const TOK_SUSPENDS: u16 = 33; // `suspends` (clause)
+public const TOK_BLOCKS: u16 = 34; // `blocks`   (clause)
+public const TOK_INVOKES: u16 = 35; // `invokes`  (clause)
+public const TOK_SUSPEND: u16 = 36; // `suspend`  (call-site ack)
+public const TOK_BLOCK: u16 = 37; // `block`    (call-site ack)
+public const TOK_CRASH: u16 = 38; // `crash`    (explicit crash op)
+public const TOK_DOMAIN: u16 = 39; // `domain`   (domain declaration)
+
+public const TOK_LBRACE: u16 = 40; // {
+public const TOK_RBRACE: u16 = 41; // }
+public const TOK_LPAREN: u16 = 42; // (
+public const TOK_RPAREN: u16 = 43; // )
+public const TOK_LBRACKET: u16 = 44; // [
+public const TOK_RBRACKET: u16 = 45; // ]
+public const TOK_SEMI: u16 = 46; //;
+public const TOK_COLON: u16 = 47; // :
+public const TOK_COMMA: u16 = 48; // ,
+public const TOK_DOT: u16 = 49; // .
+public const TOK_AT: u16 = 50; // @
+public const TOK_PIPE: u16 = 51; // |
+public const TOK_PLUS: u16 = 52; // +
+public const TOK_MINUS: u16 = 53; // -
+public const TOK_STAR: u16 = 54; // *
+public const TOK_SLASH: u16 = 55; // /
+public const TOK_PERCENT: u16 = 56; // %
+public const TOK_EQ: u16 = 57; // =
+public const TOK_LT: u16 = 58; // <
+public const TOK_GT: u16 = 59; // >
+public const TOK_BANG: u16 = 60; // !
+public const TOK_AMP: u16 = 61; // &
+public const TOK_TILDE: u16 = 62; // ~
+public const TOK_CARET: u16 = 63; // ^
+public const TOK_DOLLAR: u16 = 64; // $
+public const TOK_HASH: u16 = 65; // #
+public const TOK_QUESTION: u16 = 66; // ?
+
+public const TOK_ARROW: u16 = 70; // ->
+public const TOK_COLON2: u16 = 71; // ::
+public const TOK_EQ2: u16 = 72; // ==
+public const TOK_NEQ: u16 = 73; // !=
+public const TOK_LE: u16 = 74; // <=
+public const TOK_GE: u16 = 75; // >=
+public const TOK_AMP2: u16 = 76; // &&
+public const TOK_PIPE2: u16 = 77; // ||
+public const TOK_DOT2: u16 = 78; // ..
+public const TOK_DOT2EQ: u16 = 79; // ..=
+public const TOK_SHL: u16 = 80; // <<
+public const TOK_SHR: u16 = 81; // >>
+// Suffixed numeric policy operators (M9):
+public const TOK_PLUS_PCT: u16 = 82; // +%
+public const TOK_MINUS_PCT: u16 = 83; // -%
+public const TOK_STAR_PCT: u16 = 84; // *%
+public const TOK_SLASH_PCT: u16 = 85; // /%
+public const TOK_PCT_PCT: u16 = 86; // %%
+public const TOK_SHL_PCT: u16 = 87; // <<%
+public const TOK_SHR_PCT: u16 = 88; // >>%
+public const TOK_PLUS_PIPE: u16 = 89; // +|
+public const TOK_MINUS_PIPE: u16 = 90; // -|
+public const TOK_STAR_PIPE: u16 = 91; // *|
+public const TOK_SLASH_PIPE: u16 = 92; // /|
+public const TOK_PCT_PIPE: u16 = 93; // %|
+public const TOK_SHL_PIPE: u16 = 94; // <<|
+public const TOK_SHR_PIPE: u16 = 95; // >>|
+public const TOK_PLUS_BANG: u16 = 96; // +!
+public const TOK_MINUS_BANG: u16 = 97; // -!
+public const TOK_STAR_BANG: u16 = 98; // *!
+public const TOK_SLASH_BANG: u16 = 99; // /!
+public const TOK_PCT_BANG: u16 = 100; // %!
+public const TOK_SHL_BANG: u16 = 101; // <<!
+public const TOK_SHR_BANG: u16 = 102; // >>!
+public const TOK_TERMINATES: u16 = 103; // `terminates` (clause)
+public const TOK_SOME: u16 = 104; // `some` (existential package witness binder, M16)
+public const TOK_ASM: u16 = 105; // `asm` (checked asm machine / inline asm block, M18)
+public const TOK_CLOBBERS: u16 = 106; // `clobbers` (asm clobber specification clause, M18)
+
+// File paths can contain words that are keywords in declarations.
+public machine is_word_token(
+    kind: u16
+) -> bool8 {
+    kind == TOK_IDENT || (kind >= TOK_MACHINE && kind <= TOK_DOMAIN) || (kind >= TOK_TERMINATES && kind <= TOK_CLOBBERS)
+}
+
+// --- Primary data structures ---
+
+public data Token [copy] {
+    kind: u16; // TOK_* constant; 0 = TOK_EOF (ZII sentinel).
+    start: u64; // Byte offset into the source slice passed to lex_slice.
+    len: u64; // Byte length; guaranteed start + len <= src.length when ok == true.
+}
+
+public machine classify_keyword(
+    source: @[u8],
+    start: u64,
+    len: u64
+) -> u16
+    requires len >= 2, len <= 10, start < 1000000000, start + 2 <= source.length, start + len <= source.length {
+    let first_byte: u8 = source[start];
+    let second_byte: u8 = source[start + 1];
+    transition len {
+        2 -> classify_len2_keyword(first_byte, second_byte),
+        3 -> classify_len3_keyword(source, start, first_byte, second_byte),
+        4 -> classify_len4_keyword(source, start, first_byte, second_byte),
+        5 -> classify_len5_keyword(source, start, first_byte, second_byte),
+        6 -> classify_len6_keyword(source, start, first_byte, second_byte),
+        7 -> classify_len7_keyword(source, start, first_byte, second_byte),
+        8 -> classify_len8_keyword(source, start, first_byte, second_byte),
+        9 -> classify_len9_keyword(source, start, first_byte, second_byte),
+        _ -> classify_len10_keyword(source, start, first_byte, second_byte)
+    }
+
+    machine classify_len2_keyword(
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16 {
+        transition first_byte {
+            97 ->
+                match second_byte == 115 {
+                    true -> TOK_AS,
+                    _ -> TOK_IDENT
+                },
+            105 ->
+                match second_byte == 110 {
+                    true -> TOK_IN,
+                    _ -> TOK_IDENT
+                },
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len3_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        transition first_byte {
+            97 ->
+                match second_byte == 115 && start + 3 <= source.length && source[start + 2] == 109 {
+                    true -> TOK_ASM,
+                    _ -> TOK_IDENT
+                },
+            108 ->
+                match second_byte == 101 && start + 3 <= source.length && source[start + 2] == 116 {
+                    true -> TOK_LET,
+                    _ -> TOK_IDENT
+                },
+            117 ->
+                match second_byte == 115 && start + 3 <= source.length && source[start + 2] == 101 {
+                    true -> TOK_USE,
+                    _ -> TOK_IDENT
+                },
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len4_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        transition first_byte {
+            100 ->
+                match second_byte == 97 && start + 4 <= source.length && source[start + 2] == 116 && source[start + 3] == 97 {
+                    true -> TOK_DATA,
+                    _ -> TOK_IDENT
+                },
+            116 ->
+                match second_byte == 114 && start + 4 <= source.length && source[start + 2] == 117 && source[start + 3] == 101 {
+                    true -> TOK_TRUE,
+                    _ -> TOK_IDENT
+                },
+            99 ->
+                match second_byte == 97 && start + 4 <= source.length && source[start + 2] == 115 && source[start + 3] == 101 {
+                    true -> TOK_CASE,
+                    _ -> TOK_IDENT
+                },
+            109 ->
+                match second_byte == 111 && start + 4 <= source.length && source[start + 2] == 118 && source[start + 3] == 101 {
+                    true -> TOK_MOVE,
+                    _ -> TOK_IDENT
+                },
+            115 ->
+                match second_byte == 111 && start + 4 <= source.length && source[start + 2] == 109 && source[start + 3] == 101 {
+                    true -> TOK_SOME,
+                    _ -> TOK_IDENT
+                },
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len5_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        transition first_byte {
+            102 ->
+                match second_byte == 97 && start + 5 <= source.length && source[start + 2] == 108 && source[start + 3] == 115 && source[start + 4] == 101 {
+                    true -> TOK_FALSE,
+                    _ -> TOK_IDENT
+                },
+            116 ->
+                match second_byte == 114 && start + 5 <= source.length && source[start + 2] == 97 && source[start + 3] == 105 && source[start + 4] == 116 {
+                    true -> TOK_TRAIT,
+                    _ -> TOK_IDENT
+                },
+            99 -> classify_len5_c_keyword(source, start, second_byte),
+            109 ->
+                match second_byte == 97 && start + 5 <= source.length && source[start + 2] == 116 && source[start + 3] == 99 && source[start + 4] == 104 {
+                    true -> TOK_MATCH,
+                    _ -> TOK_IDENT
+                },
+            119 ->
+                match second_byte == 114 && start + 5 <= source.length && source[start + 2] == 105 && source[start + 3] == 116 && source[start + 4] == 101 {
+                    true -> TOK_WRITE,
+                    _ -> TOK_IDENT
+                },
+            98 ->
+                match second_byte == 108 && start + 5 <= source.length && source[start + 2] == 111 && source[start + 3] == 99 && source[start + 4] == 107 {
+                    true -> TOK_BLOCK,
+                    _ -> TOK_IDENT
+                },
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len5_c_keyword(
+        source: @[u8],
+        start: u64,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000 {
+        transition {
+            second_byte == 111 && start + 5 <= source.length && source[start + 2] == 110 && source[start + 3] == 115 && source[start + 4] == 116 -> TOK_CONST,
+            second_byte == 114 && start + 5 <= source.length && source[start + 2] == 97 && source[start + 3] == 115 && source[start + 4] == 104 -> TOK_CRASH,
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len6_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        transition first_byte {
+            112 ->
+                match second_byte == 117 && start + 6 <= source.length && source[start + 2] == 98 && source[start + 3] == 108 && source[start + 4] == 105
+                        && source[start + 5] == 99 {
+                    true -> TOK_PUBLIC,
+                    _ -> TOK_IDENT
+                },
+            98 ->
+                match second_byte == 108 && start + 6 <= source.length && source[start + 2] == 111 && source[start + 3] == 99 && source[start + 4] == 107
+                        && source[start + 5] == 115 {
+                    true -> TOK_BLOCKS,
+                    _ -> TOK_IDENT
+                },
+            100 ->
+                match second_byte == 111 && start + 6 <= source.length && source[start + 2] == 109 && source[start + 3] == 97 && source[start + 4] == 105
+                        && source[start + 5] == 110 {
+                    true -> TOK_DOMAIN,
+                    _ -> TOK_IDENT
+                },
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len7_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        transition first_byte {
+            109 -> classify_len7_m_keyword(source, start, second_byte),
+            101 ->
+                match second_byte == 110 && start + 7 <= source.length && source[start + 2] == 115 && source[start + 3] == 117 && source[start + 4] == 114
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
+                    true -> TOK_ENSURES,
+                    _ -> TOK_IDENT
+                },
+            114 ->
+                match second_byte == 101 && start + 7 <= source.length && source[start + 2] == 97 && source[start + 3] == 99 && source[start + 4] == 104
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
+                    true -> TOK_REACHES,
+                    _ -> TOK_IDENT
+                },
+            99 ->
+                match second_byte == 114 && start + 7 <= source.length && source[start + 2] == 97 && source[start + 3] == 115 && source[start + 4] == 104
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
+                    true -> TOK_CRASHES,
+                    _ -> TOK_IDENT
+                },
+            105 ->
+                match second_byte == 110 && start + 7 <= source.length && source[start + 2] == 118 && source[start + 3] == 111 && source[start + 4] == 107
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
+                    true -> TOK_INVOKES,
+                    _ -> TOK_IDENT
+                },
+            115 ->
+                match second_byte == 117 && start + 7 <= source.length && source[start + 2] == 115 && source[start + 3] == 112 && source[start + 4] == 101
+                        && source[start + 5] == 110 && source[start + 6] == 100 {
+                    true -> TOK_SUSPEND,
+                    _ -> TOK_IDENT
+                },
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len7_m_keyword(
+        source: @[u8],
+        start: u64,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000 {
+        transition {
+            second_byte == 97 && start + 7 <= source.length && source[start + 2] == 99 && source[start + 3] == 104 && source[start + 4] == 105 && source[start + 5] == 110 && source[start + 6] == 101 ->
+                TOK_MACHINE,
+            second_byte == 117 && start + 7 <= source.length && source[start + 2] == 116 && source[start + 3] == 97 && source[start + 4] == 98 && source[start + 5] == 108 && source[start + 6] == 101 ->
+                TOK_MUTABLE,
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len8_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        transition first_byte {
+            99 ->
+                match second_byte == 108 && start + 8 <= source.length && source[start + 2] == 111 && source[start + 3] == 98 && source[start + 4] == 98
+                        && source[start + 5] == 101 && source[start + 6] == 114 && source[start + 7] == 115 {
+                    true -> TOK_CLOBBERS,
+                    _ -> TOK_IDENT
+                },
+            114 ->
+                match second_byte == 101 && start + 8 <= source.length && source[start + 2] == 113 && source[start + 3] == 117 && source[start + 4] == 105
+                        && source[start + 5] == 114 && source[start + 6] == 101 && source[start + 7] == 115 {
+                    true -> TOK_REQUIRES,
+                    _ -> TOK_IDENT
+                },
+            98 ->
+                match second_byte == 111 && start + 8 <= source.length && source[start + 2] == 117 && source[start + 3] == 110 && source[start + 4] == 100
+                        && source[start + 5] == 97 && source[start + 6] == 114 && source[start + 7] == 121 {
+                    true -> TOK_BOUNDARY,
+                    _ -> TOK_IDENT
+                },
+            115 ->
+                match second_byte == 117 && start + 8 <= source.length && source[start + 2] == 115 && source[start + 3] == 112 && source[start + 4] == 101
+                        && source[start + 5] == 110 && source[start + 6] == 100 && source[start + 7] == 115 {
+                    true -> TOK_SUSPENDS,
+                    _ -> TOK_IDENT
+                },
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len9_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        match first_byte == 115 && second_byte == 97 && start + 9 <= source.length && source[start + 2] == 116 && source[start + 3] == 105 && source[start + 4] == 115
+                && source[start + 5] == 102 && source[start + 6] == 105 && source[start + 7] == 101 && source[start + 8] == 115 {
+            true -> TOK_SATISFIES,
+            _ -> TOK_IDENT
+        }
+    }
+
+    machine classify_len10_keyword(
+        source: @[u8],
+        start: u64,
+        first_byte: u8,
+        second_byte: u8
+    ) -> u16
+        requires start < 1000000000, start + 2 <= source.length {
+        transition {
+            first_byte == 116 && second_byte == 114 && start + 10 <= source.length && source[start + 2] == 97 && source[start + 3] == 110 && source[start + 4] == 115 && source[start + 5] == 105 && source[start + 6] == 116 && source[start + 7] == 105 && source[start + 8] == 111 && source[start + 9] == 110 ->
+                TOK_TRANSITION,
+            first_byte == 116 && second_byte == 101 && start + 10 <= source.length && source[start + 2] == 114 && source[start + 3] == 109 && source[start + 4] == 105 && source[start + 5] == 110 && source[start + 6] == 97 && source[start + 7] == 116 && source[start + 8] == 101 && source[start + 9] == 115 ->
+                TOK_TERMINATES,
+            _ -> TOK_IDENT
+        }
+    }
+}

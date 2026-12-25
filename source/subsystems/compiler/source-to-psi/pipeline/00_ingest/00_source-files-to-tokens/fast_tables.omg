@@ -3,7 +3,7 @@
 // compact stream uses psi_tokens codes and compact_prefixes.omg instead.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_lexer_literals}/identifiers.omg;
-use {source_lexer_literals}/lexer.omg as lex;
+use {source_lexer_literals}/tokens.omg as lex;
 
 // Materialized literal matching build_single_kinds() (verified by LexerTests).
 public const SINGLE_TOK_KIND: [u8; 256] = [
