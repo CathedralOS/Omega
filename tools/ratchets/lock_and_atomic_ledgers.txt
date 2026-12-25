@@ -71,7 +71,7 @@
 6 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/reports/slow_check.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/affine.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
-3 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs.rs
+3 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs/source_inputs.rs
 4 source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/clock.rs
 2 source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/timespec.rs
 1 source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/windows.rs

@@ -3,7 +3,7 @@
 
 use bytes.omg as byte_buffer;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const RUNTIME_PURE: u8 = 0u8;
@@ -268,7 +268,7 @@ public machine pack_manifest(
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
             },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_manifest_path } -> {
-                let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_manifest_path.run);
+                let p_raw: @[u8] = |pages|::as_slice::<u8>(@full_manifest_path.run);
                 let p_len: u64 = |byte_buffer|::min_u64(full_manifest_path.length, p_raw.length);
                 let read_m: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@p_raw[0..p_len], move manifest_buf);
                 match read_m {
@@ -290,7 +290,7 @@ public machine pack_manifest(
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as prefix_path } -> {
-                                        let px_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prefix_path.run);
+                                        let px_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_path.run);
                                         let px_len: u64 = |byte_buffer|::min_u64(prefix_path.length, px_raw.length);
                                         match blocks? |byte_buffer|::read_file_exact(@px_raw[0..px_len], move scratch) {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
@@ -300,7 +300,7 @@ public machine pack_manifest(
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as prefix_bytes } -> {
-                                                let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prefix_bytes.run);
+                                                let s_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_bytes.run);
                                                 let s_len: u64 = |byte_buffer|::min_u64(prefix_bytes.length, s_raw.length);
                                                 match |byte_buffer|::buffer_push_slice(move output, @s_raw[0..s_len]) {
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
@@ -342,7 +342,7 @@ public machine pack_manifest(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_m.run);
+        let m_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_m.run);
         let m_len: u64 = |byte_buffer|::min_u64(loaded_m.length, m_raw.length);
         let m_slice: @[u8] = @m_raw[0..m_len];
         let header_end: u64 = line_end_offset(m_slice, 0u64);
@@ -404,7 +404,7 @@ public machine pack_manifest(
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as member_path } -> {
-                                        let mp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@member_path.run);
+                                        let mp_raw: @[u8] = |pages|::as_slice::<u8>(@member_path.run);
                                         let mp_len: u64 = |byte_buffer|::min_u64(member_path.length, mp_raw.length);
                                         match blocks? |byte_buffer|::read_file_exact(@mp_raw[0..mp_len], move scratch) {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
@@ -413,7 +413,7 @@ public machine pack_manifest(
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_member } -> {
-                                                let mem_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_member.run);
+                                                let mem_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_member.run);
                                                 let mem_len: u64 = |byte_buffer|::min_u64(loaded_member.length, mem_raw.length);
                                                 let mem_slice: @[u8] = @mem_raw[0..mem_len];
                                                 match verify_member_bytes(mem_slice, row.size, digest_hex) {
@@ -496,7 +496,7 @@ machine join_three_paths(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as first_two } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@first_two.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@first_two.run);
                     let joined_length: u64 = |byte_buffer|::min_u64(first_two.length, raw.length);
                     let final_outcome: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::join_path(@raw[0..joined_length], third, move output);
                     |byte_buffer|::buffer_close(move first_two);
@@ -658,7 +658,7 @@ public machine compose(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as parts_path } -> {
-                        let pp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@parts_path.run);
+                        let pp_raw: @[u8] = |pages|::as_slice::<u8>(@parts_path.run);
                         let pp_len: u64 = |byte_buffer|::min_u64(parts_path.length, pp_raw.length);
                         match blocks? |byte_buffer|::read_file_exact(@pp_raw[0..pp_len], move parts_buf) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_parts } -> {
@@ -669,9 +669,9 @@ public machine compose(
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_parts } -> {
-                                let parts_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_parts.run);
+                                let parts_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_parts.run);
                                 let parts_len: u64 = |byte_buffer|::min_u64(loaded_parts.length, parts_raw.length);
-                                let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_man.run);
+                                let man_raw: @[u8] = |pages|::as_slice::<u8>(@ready_man.run);
                                 let man_len: u64 = |byte_buffer|::min_u64(ready_man.length, man_raw.length);
                                 let res: |byte_buffer|::BufferGrowOutcome = blocks? step_parts(
                                     repo_root,
@@ -723,7 +723,7 @@ public machine compose(
                     path_buf: move kept_p
                 },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_p } -> {
-                let rp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_p.run);
+                let rp_raw: @[u8] = |pages|::as_slice::<u8>(@ready_p.run);
                 let rp_len: u64 = |byte_buffer|::min_u64(ready_p.length, rp_raw.length);
                 let read_res: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@rp_raw[0..rp_len], move manifest_buf);
                 match read_res {
@@ -733,7 +733,7 @@ public machine compose(
                         let valid_ok: bool8 = match has_packed {
                             false -> true,
                             true -> {
-                                let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_m.run);
+                                let m_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_m.run);
                                 let m_len: u64 = |byte_buffer|::min_u64(loaded_m.length, m_raw.length);
                                 verify_packed_manifest(@m_raw[0..m_len], packed_evaluator)
                             }
@@ -949,7 +949,7 @@ public machine compose(
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                                                        let fp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                                                        let fp_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                                                         let fp_len: u64 = |byte_buffer|::min_u64(full_path.length, fp_raw.length);
                                                         match blocks? |byte_buffer|::read_file_exact(@fp_raw[0..fp_len], move scratch) {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
@@ -958,7 +958,7 @@ public machine compose(
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                                             },
                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_file } -> {
-                                                                let lf_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_file.run);
+                                                                let lf_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_file.run);
                                                                 let lf_len: u64 = |byte_buffer|::min_u64(loaded_file.length, lf_raw.length);
                                                                 match |byte_buffer|::buffer_push_slice(move output, @lf_raw[0..lf_len]) {
                                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
@@ -1176,7 +1176,7 @@ public machine compose(
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as mem_path } -> {
-                                                        let mp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@mem_path.run);
+                                                        let mp_raw: @[u8] = |pages|::as_slice::<u8>(@mem_path.run);
                                                         let mp_len: u64 = |byte_buffer|::min_u64(mem_path.length, mp_raw.length);
                                                         match blocks? |byte_buffer|::read_file_exact(@mp_raw[0..mp_len], move scratch) {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
@@ -1185,7 +1185,7 @@ public machine compose(
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                                             },
                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_mem } -> {
-                                                                let lm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_mem.run);
+                                                                let lm_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_mem.run);
                                                                 let lm_len: u64 = |byte_buffer|::min_u64(loaded_mem.length, lm_raw.length);
                                                                 let lm_slice: @[u8] = @lm_raw[0..lm_len];
                                                                 match verify_member_bytes(lm_slice, row.size, digest_hex) {

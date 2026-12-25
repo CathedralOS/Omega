@@ -1,3 +1,4 @@
+use {build_evaluation_host_results}/group_streams.omg;
 use {application_test_groups}/admission/product_pages.omg;
 // The command has admitted, discovered and reported the test plan.
 // Own only the captures and the lifetime of their storage here.
@@ -19,6 +20,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 data PsiStreams {
     stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
     stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+    dec_scratch: [u8; 1048576];
 }
 
 public machine execute<'a>(
@@ -26,13 +28,15 @@ public machine execute<'a>(
     roster: @|roster|::Plan,
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
+    pages_pool: @[u8],
     product: @|bound|::Workspace,
     parsed_scratch: @mutable [|syntax|::ParsedText],
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
+    execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
     reaches |vm|::OsPageMemory
     terminates?
@@ -50,13 +54,15 @@ public machine execute<'a>(
                 roster,
                 input,
                 pages,
+                pages_pool,
                 product,
                 parsed_scratch,
                 target,
                 publication,
                 artifact,
                 work_budget,
-                execution
+                execution,
+                groups_streams
             );
             |vm_pages|::release_plain::<PsiStreams>(move storage);
             result
@@ -71,13 +77,15 @@ machine execute_with_streams<'a>(
     roster: @|roster|::Plan,
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
+    pages_pool: @[u8],
     product: @|bound|::Workspace,
     parsed_scratch: @mutable [|syntax|::ParsedText],
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
+    execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
     reaches |vm|::OsPageMemory
     terminates?
@@ -85,7 +93,7 @@ machine execute_with_streams<'a>(
     let start: u64 = pages.files[0].source.start;
     let len: u64 = pages.files[0].source.len;
     transition {
-        slots.length == 0 || start > pages.pool.length || len > pages.pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        slots.length == 0 || start > pages_pool.length || len > pages_pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
         _ -> {
             transition |storage|::create_interpreter_state() {
                 |storage|::CreateStateOutcome::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
@@ -94,9 +102,10 @@ machine execute_with_streams<'a>(
                     let outcome: |test_entries|::GroupRunResult = |test_entries|::execute_plan(
                         report,
                         @execution.dependencies,
+                        groups_streams,
                         roster,
                         input,
-                        @pages.pool[start..start + len],
+                        @pages_pool[start..start + len],
                         @product.checked,
                         parsed_scratch,
                         @pages.entry_binding,
@@ -105,7 +114,7 @@ machine execute_with_streams<'a>(
                         artifact,
                         work_budget,
                         @mutable execution.identities[..],
-                        @mutable execution.dec_scratch[..],
+                        @mutable slots[0].dec_scratch[..],
                         @mutable execution.metadata,
                         @mutable execution.tables,
                         @mutable slots[0].stdout[..],

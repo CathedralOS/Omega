@@ -84,6 +84,7 @@ public machine select(
     host: @|requests|::Host,
     batch: @|children|::Workspace,
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     profile: u8,
     entry: |entered|::Evidence,
     seed: |consumed|::Seed,
@@ -92,20 +93,24 @@ public machine select(
     inventory: @[|member|::Entry]
 ) -> Selection {
     let used: u64 = plan.normalized_pool_len;
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     transition {
-        slot >= batch.pending || slot >= host.issued.length || slot >= host.dependencies.length || slot >= plan.resolved_dependencies.length ->
-            Selection::Refused,
-        used > plan.normalized_pool.length || !|leaf|::current(record, slot, batch, profile, entry, seed) -> Selection::Refused,
+        slot >= batch.pending || slot >= host.issued.length || slot >= host.dependencies.length || slot >= plan_deps.length -> Selection::Refused,
+        used > plan_text.length || !|leaf|::current(record, slot, batch, profile, entry, seed) -> Selection::Refused,
         _ -> {
             let request: |requests|::Dependency = host.dependencies[slot];
-            let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
+            let row: |planner|::ResolvedDependencyPlan = plan_deps[slot];
             let alias: |planner|::ManifestTextSpan = row.alias;
-            let pool: @[u8] = @plan.normalized_pool[..used];
+            let pool: @[u8] = @plan_text[..used];
+            let alias_start: u64 = alias.offset;
+            let alias_len: u64 = alias.length;
+            let alias_end: u64 = alias_start +| alias_len;
             transition {
                 request.service_count != 0 || request.deferred_count != 0 || row.service_count != 0 -> Selection::Pending,
-                !|registered|::matches_closed_bundles(plan, host, batch, digest, bytes, inventory) -> Selection::Refused,
-                alias.offset > pool.length || alias.length > pool.length - alias.offset -> Selection::Refused,
-                _ -> supply(record, host.issued[slot].marker.opaque_identity, alias, @pool[alias.offset..alias.offset + alias.length], profile)
+                !|registered|::matches_closed_bundles(plan, plan_buffers, host, batch, digest, bytes, inventory) -> Selection::Refused,
+                alias_start > pool.length || alias_len > pool.length - alias_start || alias_start > alias_end || alias_end > pool.length -> Selection::Refused,
+                _ -> supply(record, host.issued[slot].marker.opaque_identity, alias, @pool[alias_start..alias_end], profile)
             }
         }
     }
@@ -127,6 +132,7 @@ public machine current(
     issuer: u64,
     batch: @|children|::Workspace,
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     profile: u8,
     entry: |entered|::Evidence,
     seed: |consumed|::Seed,
@@ -137,6 +143,8 @@ public machine current(
     let record: |leaf|::Record = value.record;
     let slot: u64 = record.slot;
     let used: u64 = plan.normalized_pool_len;
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     let found: |handles|::DecodedSlot = |handles|::decode_activation_slot(
         |handles|::ActivationHandles { activation_id: issuer },
         |handles|::HANDLE_KIND_REGISTRATION,
@@ -144,23 +152,23 @@ public machine current(
     );
     transition {
         !found.found || found.slot != slot || plan.status != |planner|::PLAN_OK || plan.dependency_count != batch.pending -> false,
-        slot >= plan.dependency_count || slot >= plan.resolved_dependencies.length || record.directory >= inventory.length || used > plan.normalized_pool.length ->
-            false,
+        slot >= plan.dependency_count || slot >= plan_deps.length || record.directory >= inventory.length || used > plan_text.length -> false,
         !|leaf|::current(record, slot, batch, profile, entry, seed) -> false,
         _ -> {
-            let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
-            let pool: @[u8] = @plan.normalized_pool[..used];
+            let row: |planner|::ResolvedDependencyPlan = plan_deps[slot];
+            let pool: @[u8] = @plan_text[..used];
             let start: u64 = row.normalized_locator.offset;
             let size: u64 = row.normalized_locator.length;
+            let start_end: u64 = start +| size;
             let first: u64 = row.alias.offset;
             let length: u64 = row.alias.length;
+            let first_end: u64 = first +| length;
             transition {
                 first != value.alias.offset || length != value.alias.length -> false,
-                first > pool.length || length > pool.length - first -> false,
-                !same_alias(value, @pool[first..first + length]) -> false,
-                start > pool.length || size > pool.length - start -> false,
-                _ ->
-                    |identity|::matches(@record.key, digest, inventory[record.directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, @pool[start..start + size])
+                first > pool.length || length > pool.length - first || first > first_end || first_end > pool.length -> false,
+                !same_alias(value, @pool[first..first_end]) -> false,
+                start > pool.length || size > pool.length - start || start > start_end || start_end > pool.length -> false,
+                _ -> |identity|::matches(@record.key, digest, inventory[record.directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, @pool[start..start_end])
             }
         }
     }

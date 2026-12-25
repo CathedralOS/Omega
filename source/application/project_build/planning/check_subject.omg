@@ -89,9 +89,13 @@ public machine select(
     text: @[u8],
     path: @[u8],
     request: |planner|::BuildPlanRequest,
-    target: u8
-) -> bool8 {
+    target: u8,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory {
     |planner|::manifest_init(@mutable subject.manifest);
+    |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     subject.manifest.free_build_machine_count = entries.free_build_machine_count;
     subject.manifest.free_main_machine_count = entries.free_main_machine_count;
     subject.manifest.declares_build_plan = entries.declares_build_plan;
@@ -101,13 +105,21 @@ public machine select(
         request.run_tests || request.compare_tests || entries.free_main_machine_count != 0 -> false,
         subject.absent && subject.path_len != 0 -> false,
         !subject.absent && (subject.path_len == 0 || subject.path_len > subject.path.length) -> false,
-        !|returned|::apply(result, text, @mutable subject.manifest) -> false,
+        !|returned|::apply(result, text, @mutable subject.manifest, manifest_buffers) -> false,
         !request.check_only && subject.manifest.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> false,
         (subject.absent || request.is_successor) && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> false,
         subject.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE && subject.manifest.product_kind != |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
             false,
         _ -> {
-            |planner|::plan_build_manifest(@subject.manifest, path, |targets|::profile_target_name(target), request, @mutable subject.plan);
+            |planner|::plan_build_manifest(
+                @subject.manifest,
+                manifest_buffers,
+                path,
+                |targets|::profile_target_name(target),
+                request,
+                @mutable subject.plan,
+                plan_buffers
+            );
             subject.plan.status == |planner|::PLAN_OK && |returned|::uses_default_proof_limit(@subject.plan) && subject.plan.selected_target_profile == target
                 && !subject.plan.default_main_slot.exists && subject.plan.binding_count == 0 && subject.plan.product_kind == subject.manifest.product_kind
         }

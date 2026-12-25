@@ -1,7 +1,7 @@
 // Verify shared OCREQ V1 structured package lineage and Phase 3 vectors
 // (1:1 conversion of `tests/bootstrap/test_lineage_phase3.py`).
 
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {vectors}/byte_arena.omg;
 use {vectors}/case_table.omg;
@@ -48,7 +48,7 @@ machine find_case_by_label(
             true -> empty_meta(),
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.data_buffer.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
                 let bounds_ok: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start;
                 transition bounds_ok {
                     false -> empty_meta(),
@@ -104,7 +104,7 @@ machine requests_equal(
     right_meta: |case_table|::OcreqCaseMeta
 ) -> bool8
     reaches none {
-    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.data_buffer.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
     let bounds_ok: bool8 = left_meta.ok && right_meta.ok && left_meta.request_start <= raw.length && left_meta.request_length <= raw.length - left_meta.request_start
         && right_meta.request_start <= raw.length && right_meta.request_length <= raw.length - right_meta.request_start;
     transition bounds_ok {

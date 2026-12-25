@@ -6,7 +6,9 @@
 
 use semantic-records/scalars/integer_types.omg;
 use semantic-records/scalars/scalar_terms.omg;
-use semantic-records/scalars/expression_ops.omg;
+use semantic-records/scalars/expression_ops/expression_ops.omg;
+use semantic-records/scalars/expression_ops/scalar_ord.omg as expr_scalar_ord;
+use semantic-records/scalars/expression_ops/integer_math.omg as expr_int_math;
 
 // All 27 Proposition variants numbered to match Rust `proposition_rank` 1:1 (0..=26).
 public const FULL_PROP_TRUTH: u8 = 0u8;
@@ -514,6 +516,161 @@ machine value_set_union_wide(
     requires $target_len <= target_ids.length && target_ids.length <= VID_PROBE_WIDE_CAP && other_len <= other_ids.length {
     mutable slots: [u16; 4096];
     value_set_union_with_slots(target_ids, target_len, other_ids, other_len, @mutable slots[..], VID_PROBE_WIDE_MASK)
+}
+
+public machine value_set_union_slice_into_with_slots(
+    target_ids: @mutable [u64],
+    target_len: @mutable u64,
+    other_ids: @[u64],
+    other_len: u64,
+    slots: @mutable [u16]
+) -> bool8 {
+    match other_len > other_ids.length || $target_len > target_ids.length {
+        true -> false,
+        false ->
+            match slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && target_ids.length <= 65534u64 && target_ids.length <= slots.length {
+                true -> {
+                    let mask: u64 = slots.length - 1u64;
+                    clear_u16_slots(slots, 0u64);
+                    vid_probe_seed_unbounded(@target_ids[..], $target_len, 0u64, slots, mask);
+                    step_unbounded(target_ids, target_len, other_ids, 0u64, other_len, slots, mask)
+                },
+                false -> scan_unbounded(target_ids, target_len, other_ids, 0u64, other_len)
+            }
+    }
+
+    machine clear_u16_slots(
+        slots: @mutable [u16],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 0u16;
+                clear_u16_slots(slots, index + 1u64)
+            }
+        }
+    }
+
+    machine vid_probe_insert_unbounded(
+        ids: @[u64],
+        idx: u64,
+        val: u64,
+        slots: @mutable [u16],
+        mask: u64
+    )
+        requires idx < ids.length && idx <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
+        let start: u64 = hash_vid_u64_slot(val, mask);
+        place_step(ids, idx, val, slots, mask, start, 0u64);
+
+        machine place_step(
+            ids: @[u64],
+            idx: u64,
+            val: u64,
+            slots: @mutable [u16],
+            mask: u64,
+            slot: u64,
+            probes: u64
+        )
+            requires idx < ids.length && idx <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            terminates by slots.length - probes {
+            transition probes < slots.length {
+                false -> {},
+                true -> {
+                    let enc: u16 = slots[slot];
+                    match enc > 0u16 {
+                        false -> {
+                            slots[slot] = (idx as u16) + 1u16;
+                        },
+                        true -> {
+                            let stored: u64 = (enc - 1u16) as u64;
+                            match stored < idx && ids[stored] == val {
+                                true -> {},
+                                false -> place_step(ids, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine vid_probe_seed_unbounded(
+        ids: @[u64],
+        len: u64,
+        cursor: u64,
+        slots: @mutable [u16],
+        mask: u64
+    )
+        requires cursor <= len && len <= ids.length && len <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by len - cursor {
+        transition cursor < len {
+            false -> {},
+            true -> {
+                vid_probe_insert_unbounded(ids, cursor, ids[cursor], slots, mask);
+                vid_probe_seed_unbounded(ids, len, cursor + 1u64, slots, mask)
+            }
+        }
+    }
+
+    machine step_unbounded(
+        target_ids: @mutable [u64],
+        target_len: @mutable u64,
+        other_ids: @[u64],
+        entry_index: u64,
+        limit: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> bool8
+        requires entry_index <= limit && limit <= other_ids.length && target_ids.length <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by limit - entry_index {
+        match entry_index < limit {
+            false -> true,
+            true -> {
+                let cur: u64 = $target_len;
+                match cur > target_ids.length {
+                    true -> false,
+                    false -> {
+                        let candidate: u64 = other_ids[entry_index];
+                        match vid_probe_contains(@target_ids[..], cur, @slots[..], mask, candidate) {
+                            true -> step_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask),
+                            false ->
+                                match cur >= target_ids.length {
+                                    true -> false,
+                                    false -> {
+                                        target_ids[cur] = candidate;
+                                        vid_probe_insert_unbounded(@target_ids[..], cur, candidate, slots, mask);
+                                        $target_len = cur + 1u64;
+                                        step_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_unbounded(
+        target_ids: @mutable [u64],
+        target_len: @mutable u64,
+        other_ids: @[u64],
+        entry_index: u64,
+        limit: u64
+    ) -> bool8
+        requires entry_index <= limit && limit <= other_ids.length
+        terminates by limit - entry_index {
+        match entry_index < limit {
+            false -> true,
+            true ->
+                match value_set_insert_into(target_ids, target_len, other_ids[entry_index]) {
+                    true -> scan_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit),
+                    false -> false
+                }
+        }
+    }
 }
 
 public machine value_set_union_slice_into(
@@ -3146,7 +3303,7 @@ public machine remap_prop_nodes_value_ids_into(
                                 let left_node: u16 = prop_nodes[prop_index].left_node;
                                 let right_node: u16 = prop_nodes[prop_index].right_node;
                                 mutable cmp_ovf: bool8 = false;
-                                let ord: u8 = |expression_ops|::scalar_term_cmp_into(
+                                let ord: u8 = |expr_scalar_ord|::scalar_term_cmp_into(
                                     scalar_nodes,
                                     scalar_projections,
                                     scalar_path_segments,
@@ -3185,7 +3342,7 @@ public machine remap_prop_nodes_value_ids_into(
                                 let left_node: u16 = prop_nodes[prop_index].left_node;
                                 let right_node: u16 = prop_nodes[prop_index].right_node;
                                 mutable cmp_ovf: bool8 = false;
-                                let ord: u8 = |expression_ops|::integer_math_cmp_into(
+                                let ord: u8 = |expr_int_math|::integer_math_cmp_into(
                                     math_nodes,
                                     scalar_nodes,
                                     scalar_projections,

@@ -353,7 +353,7 @@ public machine read_operands(
             false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (|scalar|::local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
-        |local_records|::has_open_views(locals) && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD && !|scalar|::local_constructor(op.kind) && op.kind != |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY && |scalar|::local_record_operation(op.kind) ->
+        |local_records|::has_open_views(locals) && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD && op.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && !|scalar|::local_constructor(op.kind) && op.kind != |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY && |scalar|::local_record_operation(op.kind) ->
             false,
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
@@ -528,8 +528,9 @@ public machine read_operands(
                             let fields: |inputs|::RecordResult = |field_layout|::record_result(layout, op.left, op.left, home);
                             op.constant = fields.count;
                             op.constant_high = member.first;
-                            home.live && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && fields.storage != 0 && fields.storage == member.storage
-                                && fields.count == member.width && (home.case_count == 0 || |local_records|::bind_sum(locals, op.left))
+                            home.live && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && fields.storage != 0 && (fields.storage == member.storage
+                                || (home.byte_view && member.byte_view && member.storage == 0)) && fields.count == member.width && (home.case_count == 0
+                                || |local_records|::bind_sum(locals, op.left))
                         }
                     }
                 }

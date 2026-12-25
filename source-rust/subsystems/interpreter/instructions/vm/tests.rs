@@ -1494,3 +1494,313 @@ fn fast_scalar_record_lifecycle_and_structural_call_match_semantics() {
         ))
     );
 }
+
+#[test]
+fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_array() {
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, ScalarCaseField, StructuralArgument,
+        StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralOperationResult, StructuralPathSegment,
+        StructuralPlaceDeclaration, StructuralRecordStorage, StructuralStoreDisposition,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityTableBuilder,
+    };
+
+    let mut table = TerminalIdentityTableBuilder::for_invocation();
+    let sum_name = table.intern("Choice");
+    let array_name = table.intern("ChoiceArray");
+    let rec_name = table.intern("Holder");
+    let val_field_ident = table.intern("val");
+    let items_field_ident = table.intern("items");
+    let tag_field_ident = table.intern("tag");
+    let case_empty_ident = table.intern("Empty");
+    let case_full_ident = table.intern("Full");
+
+    let sum_ty = StructuralTypeId::new(1).unwrap();
+    let array_ty = StructuralTypeId::new(2).unwrap();
+    let holder_ty = StructuralTypeId::new(3).unwrap();
+    let case_empty = StructuralCaseId::new(1).unwrap();
+    let case_full = StructuralCaseId::new(2).unwrap();
+    let payload_field_id = StructuralFieldId::new(1).unwrap();
+    let items_field_id = StructuralFieldId::new(1).unwrap();
+    let tag_field_id = StructuralFieldId::new(2).unwrap();
+
+    let mut module = (**empty_program().catalogs).clone();
+    module.identities = table.build();
+    module.types.structural_types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: sum_name,
+            quotient_carrier: None,
+            id: sum_ty,
+            identity: sum_name,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Sum {
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        id: case_empty,
+                        identity: case_empty_ident,
+                        declaration_identity: case_empty_ident,
+                        fields: Vec::new(),
+                    },
+                    StructuralCaseDeclaration {
+                        id: case_full,
+                        identity: case_full_ident,
+                        declaration_identity: case_full_ident,
+                        fields: vec![StructuralFieldDeclaration {
+                            declaration_identity: val_field_ident,
+                            inline_carrier: None,
+                            id: payload_field_id,
+                            identity: val_field_ident,
+                            relevance: BindingRelevance::Relevant,
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(u64_ty())),
+                            storage: None,
+                        }],
+                    },
+                ],
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: array_name,
+            quotient_carrier: None,
+            id: array_ty,
+            identity: array_name,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: sum_ty,
+                length: ArrayExtent::Literal(2),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: rec_name,
+            quotient_carrier: None,
+            id: holder_ty,
+            identity: rec_name,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: items_field_ident,
+                        inline_carrier: None,
+                        id: items_field_id,
+                        identity: items_field_ident,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(array_ty),
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: tag_field_ident,
+                        inline_carrier: None,
+                        id: tag_field_id,
+                        identity: tag_field_ident,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(u64_ty())),
+                        storage: None,
+                    },
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ];
+
+    let val_decl = |id: u64| ValueDeclaration {
+        id: ValueId::new(id).unwrap(),
+        scalar_type: ScalarType::Integer(u64_ty()),
+        qualifications: Default::default(),
+    };
+    let v_val = val_decl(1);
+    let v_tag = val_decl(2);
+    let v_out = val_decl(3);
+    let p_holder = PlaceId::new(1).unwrap();
+    let p_choice = PlaceId::new(2).unwrap();
+
+    let main = &mut module.machines[0];
+    main.result = TerminalMachineResult::Scalar(v_out);
+    main.structural_places = vec![
+        StructuralPlaceDeclaration {
+            id: p_holder,
+            kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                producer: OperationId::new(1).unwrap(),
+                structural_type: holder_ty,
+            },
+        },
+        StructuralPlaceDeclaration {
+            id: p_choice,
+            kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                producer: OperationId::new(3).unwrap(),
+                structural_type: sum_ty,
+            },
+        },
+    ];
+    main.blocks[0].operations = vec![
+        Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: p_holder,
+                structural_type: holder_ty,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::EstablishZeroedStructural {},
+        ),
+        Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Scalar(v_val),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(99),
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(3).unwrap(),
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: p_choice,
+                structural_type: sum_ty,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::EstablishScalarCase {
+                result_case: case_full,
+                fields: vec![ScalarCaseField {
+                    field: payload_field_id,
+                    value: v_val.id,
+                    range_obligation: None,
+                }],
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(4).unwrap(),
+            OperationResult::Unit,
+            OperationKind::StoreStructuralField {
+                destination: p_holder,
+                path: vec![
+                    StructuralPathSegment::Field(items_field_ident),
+                    StructuralPathSegment::FixedIndex(1),
+                ],
+                field: None,
+                value: StructuralArgument {
+                    place: p_choice,
+                    path: Vec::new(),
+                    access: StructuralAccess::Owned,
+                },
+                disposition: StructuralStoreDisposition::ReplaceDiscardable,
+                streaming: false,
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(5).unwrap(),
+            OperationResult::Scalar(v_tag),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(7),
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(6).unwrap(),
+            OperationResult::Unit,
+            OperationKind::StructuralScalarFieldStore {
+                destination: p_holder,
+                path: Vec::new(),
+                field: tag_field_id,
+                value: v_tag.id,
+                range_obligation: None,
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(7).unwrap(),
+            OperationResult::Scalar(v_out),
+            OperationKind::PrimitiveScalarRead {
+                source: p_holder,
+                path: vec![
+                    StructuralPathSegment::Field(items_field_ident),
+                    StructuralPathSegment::FixedIndex(1),
+                    StructuralPathSegment::Case(case_full),
+                    StructuralPathSegment::Field(val_field_ident),
+                ],
+            },
+        ),
+    ];
+    main.blocks[0].terminator = Terminator::Return {
+        edge: EdgeId::new(1).unwrap(),
+        value: v_out.id,
+        cleanup_actions: vec![terminal_psi::TerminalAffineCleanupAction::DiscardRoot(
+            p_holder,
+        )],
+    };
+
+    let program = Arc::new(AdmittedTerminalProgram::new(
+        terminal_codec::TerminalExecutionIdentity::portable(
+            terminal_codec::terminal_psi_identity(&module).unwrap(),
+        ),
+        Arc::new(crate::embedding::program::ProgramStorage::Fixture(module)),
+        None,
+        None,
+    ));
+    let compiled = CompiledProgram::compile(&program);
+    let main_compiled = compiled.machine(&program, 0).unwrap();
+    assert!(matches!(
+        main_compiled.blocks[0].ops[2],
+        CompiledOp::FastEstablishScalarCase {
+            is_affine: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        main_compiled.blocks[0].ops[3],
+        CompiledOp::FastStorePlainInline {
+            source_is_affine: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        main_compiled.blocks[0].ops[5],
+        CompiledOp::FastRecordFieldStore { .. }
+    ));
+
+    let mut execution = TerminalExecution::start_with_program(
+        program,
+        &[],
+        crate::TerminalStructuralInputs::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut meter = WorkMeter::with_budget(10_000);
+    let mut handler = RejectingHandler;
+    let status = execution.resume(&mut meter, &mut handler).unwrap();
+    assert_eq!(
+        status,
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+            TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(99),
+            }
+        ))
+    );
+}

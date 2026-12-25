@@ -170,7 +170,7 @@ public machine pass_argument(
                         source.access == |tags|::ACCESS_SHARED_BORROW && home.record_element != 0 && home.fields_per_element > 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && home.requirements.end == 0 && home.live && index < home.extent -> {
                             input.projection = |inputs|::Projection {
                                 position: index *| home.fields_per_element +| 1,
-                                owner_width: home.count,
+                                owner_width: home.extent *| home.fields_per_element,
                                 ..
                             };
                             input.count = home.fields_per_element;

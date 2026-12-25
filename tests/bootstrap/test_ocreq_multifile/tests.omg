@@ -1,7 +1,7 @@
 // Verify shared multi-file and cross-package OCREQ V1 vectors for Omega D
 // (1:1 conversion of `tests/bootstrap/test_ocreq_multifile.py`).
 
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {vectors}/byte_arena.omg;
 use {vectors}/case_table.omg;
@@ -76,7 +76,7 @@ machine verify_framing_and_collect_summary(
             true -> positive_cursor == expected_positives.length && refusal_count >= min_refusals,
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(cases, case_index);
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cases.data_buffer.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@cases.data_buffer.run);
                 let bounds_ok: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
                     && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
                 transition bounds_ok {

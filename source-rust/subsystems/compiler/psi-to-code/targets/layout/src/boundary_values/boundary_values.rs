@@ -587,8 +587,8 @@ where
         {
             let carrier = self.value(selected.carrier)?;
             return Ok(self.recipes.values.insert(BoundaryValueRecipe::Opaque {
-                name: selected.application.opaque_identity.clone(),
-                carrier_name: selected.application.carrier_identity.clone(),
+                name: std::sync::Arc::from(selected.application.opaque_identity.as_str()),
+                carrier_name: std::sync::Arc::from(selected.application.carrier_identity.as_str()),
                 selection_ordinal,
                 carrier,
             }));
@@ -740,7 +740,7 @@ where
                 .identities
                 .text(identity)
                 .ok_or("boundary record lost its declaration identity")?
-                .to_owned(),
+                .into(),
             fields: self.recipes.fields.insert_many(recipes),
             storage: selected.storage.map(|storage| BoundaryRecordStorage {
                 byte_size: storage.byte_size,

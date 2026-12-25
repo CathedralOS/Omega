@@ -49,6 +49,7 @@ pub(crate) struct ClosedSynchronization {
     pub report: SynchronizationReport,
     pub native: Option<(u64, u8)>,
     preparation: Option<(u64, u8)>,
+    publication: Option<(u64, u8)>,
 }
 
 impl ClosedSynchronization {
@@ -68,6 +69,8 @@ impl ClosedSynchronization {
         };
         let native_providers =
             BoundaryProviderIndex::new(module, Admission::Native, inventory.interrupts);
+        let pub_providers =
+            BoundaryProviderIndex::new(module, Admission::Publication, inventory.interrupts);
         let prep_providers = (!same_root).then(|| {
             BoundaryProviderIndex::new(module, Admission::Preparation, inventory.interrupts)
         });
@@ -130,6 +133,23 @@ impl ClosedSynchronization {
             {
                 result.preparation = Some((0, tag));
             }
+            if result.publication.is_none()
+                && !review_sync_row(
+                    module,
+                    caller,
+                    None,
+                    row,
+                    inventory.interrupts,
+                    CallbackReview::Inventory(false),
+                    true,
+                    Admission::Publication,
+                    &pub_providers,
+                    get_portable,
+                    get_dormant,
+                )
+            {
+                result.publication = Some((0, tag));
+            }
         };
         emit_global_rows(
             module,
@@ -147,6 +167,7 @@ impl ClosedSynchronization {
             Option<(usize, u8)>,
             Option<(u64, u8)>,
             Option<(u64, u8)>,
+            Option<(u64, u8)>,
         )> = ranges
             .into_iter()
             .map(|range| {
@@ -155,6 +176,7 @@ impl ClosedSynchronization {
                 let mut first: Option<(usize, u8)> = None;
                 let mut native_reject: Option<(u64, u8)> = None;
                 let mut prep_reject: Option<(u64, u8)> = None;
+                let mut pub_reject: Option<(u64, u8)> = None;
                 for machine in &module.machines[range] {
                     emit_machine_rows(
                         module,
@@ -208,14 +230,38 @@ impl ClosedSynchronization {
                             {
                                 prep_reject = Some((owner.id.get(), tag));
                             }
+                            if pub_reject.is_none()
+                                && !review_sync_row(
+                                    module,
+                                    caller,
+                                    Some(owner),
+                                    row,
+                                    inventory.interrupts,
+                                    CallbackReview::Inventory(false),
+                                    true,
+                                    Admission::Publication,
+                                    &pub_providers,
+                                    get_portable,
+                                    get_dormant,
+                                )
+                            {
+                                pub_reject = Some((owner.id.get(), tag));
+                            }
                         },
                     );
                 }
-                (rows, obligations, first, native_reject, prep_reject)
+                (
+                    rows,
+                    obligations,
+                    first,
+                    native_reject,
+                    prep_reject,
+                    pub_reject,
+                )
             })
             .collect();
 
-        for (rows, obligations, first, native_reject, prep_reject) in chunks {
+        for (rows, obligations, first, native_reject, prep_reject, pub_reject) in chunks {
             let offset = result.report.rows;
             result.report.rows += rows;
             result.report.obligations += obligations;
@@ -229,6 +275,9 @@ impl ClosedSynchronization {
             }
             if same_root && result.preparation.is_none() {
                 result.preparation = prep_reject;
+            }
+            if result.publication.is_none() {
+                result.publication = pub_reject;
             }
         }
         if !same_root {
@@ -267,6 +316,10 @@ impl ClosedSynchronization {
 
     pub fn admit_preparation(&self) -> Result<(), String> {
         admission_result(self.preparation)
+    }
+
+    pub fn admit_publication(&self) -> Result<(), String> {
+        admission_result(self.publication)
     }
 }
 
@@ -1398,13 +1451,12 @@ fn declared_policies(
 
 // A program may still have local provider choices when the compiler
 // computes an ABI plan. No such choice is available to the policy itself.
-pub(crate) fn admits_published_policy(
+pub(crate) fn admits_published_policy_entry(
     module: &TerminalModule,
     entry: semantic_vocabulary::MachineId,
 ) -> bool {
     module.entry.is_some()
         && declared_policies(module).any(|id| id == entry)
-        && admit_psi_publication(module).is_ok()
         && review_policy_bodies(module, &[entry]).is_ok()
 }
 
@@ -1514,6 +1566,7 @@ fn policy_operation(kind: &OperationKind) -> bool {
                 | StoreStructuralField { .. }
                 | StructuralLeafCopy { .. }
                 | StructuralScalarFieldStore { .. }
+                | WriteOnlyPrimitiveStore { .. }
         )
 }
 
@@ -2497,10 +2550,10 @@ mod tests {
         published.interfaces.callback_applications.clear();
         published.interfaces.calling_abi_signatures.clear();
         published.machines[0].blocks[0].operations.clear();
-        assert!(admits_published_policy(&published, root));
-        assert!(!admits_published_policy(&published, leaf));
-        assert!(!admits_published_policy(&published, registrar));
-        assert!(!admits_published_policy(&module, root));
+        assert!(admits_published_policy_entry(&published, root));
+        assert!(!admits_published_policy_entry(&published, leaf));
+        assert!(!admits_published_policy_entry(&published, registrar));
+        assert!(!admits_published_policy_entry(&module, root));
         let mut operation = module.machines[2].blocks[0].operations[0].clone();
         operation.kind = OperationKind::RegisterAccess {
             service: None,
@@ -2508,7 +2561,7 @@ mod tests {
         };
         published.machines[3].blocks[0].operations = vec![operation];
         assert!(admit_psi_publication(&published).is_ok());
-        assert!(!admits_published_policy(&published, root));
+        assert!(!admits_published_policy_entry(&published, root));
 
         // Raw access can be a pending declaration even without a callback.
         // Only the disjoint policy closure may run during package review.
@@ -2537,6 +2590,14 @@ mod tests {
             module.machines[3].blocks[0].operations = vec![operation.clone()];
             assert!(package_policies(&module).is_err());
         }
+        operation.kind = OperationKind::WriteOnlyPrimitiveStore {
+            destination: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            path: Vec::new(),
+            value: semantic_vocabulary::ValueId::new(1).unwrap(),
+            range_obligation: None,
+        };
+        module.machines[3].blocks[0].operations = vec![operation.clone()];
+        assert_eq!(package_policies(&module).unwrap(), vec![root]);
         operation.kind = OperationKind::RegisterAccess {
             service: None,
             event: terminal_psi::RegisterAccessEvent::CpuPause,
@@ -2908,5 +2969,31 @@ mod tests {
         module.machines[0].blocks[0].operations.clear();
         module.machines[1].declared_must_suspend = true;
         assert!(!dormant_portable_provider_calls(&module, module.entry));
+    }
+
+    #[test]
+    fn closed_synchronization_admit_publication_matches_admit_psi_publication() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let closed = artifact.closed_module();
+        let module = closed.module();
+        let summary = ClosedSynchronization::inspect(module);
+        assert_eq!(
+            summary.admit_publication().is_ok(),
+            admit_psi_publication(module).is_ok()
+        );
+        assert_eq!(
+            closed.admit_psi_preparation().is_ok(),
+            admit_psi_publication(module).is_ok()
+        );
+
+        // Fail-closed twin: suspension plan mismatch must refuse publication.
+        let mut tampered = module.clone();
+        tampered.execution.suspension_call_plan_count = 1;
+        let tampered_summary = ClosedSynchronization::inspect(&tampered);
+        assert!(tampered_summary.admit_publication().is_err());
+        assert!(admit_psi_publication(&tampered).is_err());
     }
 }

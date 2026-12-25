@@ -140,7 +140,6 @@
 52 source/subsystems/compiler/foundation/semantic-records/proofs/proof_terms_ops.omg
 76 source/subsystems/compiler/foundation/semantic-records/proofs/propositions.omg
 84 source/subsystems/compiler/foundation/semantic-records/scalars/byte_predicates.omg
-52 source/subsystems/compiler/foundation/semantic-records/scalars/expression_ops.omg
 68 source/subsystems/compiler/foundation/semantic-records/scalars/float_integer_conversions.omg
 52 source/subsystems/compiler/foundation/semantic-records/scalars/scalar_terms.omg
 52 source/subsystems/compiler/foundation/semantic-records/scalars/value_operations.omg
@@ -162,12 +161,10 @@
 56 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/calling-policy-selection/calling_policy_selection.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/plans/calling_policies.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/plans/plan_computation.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/signatures/boundary_signatures.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/signatures/build_time_decoding.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/signatures/policy_signature.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/assembly/assembly_returns.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/assembly/assembly_versions.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/execution_scope.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/loop_fusion.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/native_bindings/plans.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/native_execution/native_execution_and_exports.omg
@@ -216,7 +213,6 @@
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/subslice_and_concat/subslice_and_concat_lowering.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/views_literals_and_writes/byte_and_element_views_lowering.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/views_literals_and_writes/views_literals_and_writes_lowering.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/zero_fill_and_tags/zero_fill_and_tags_lowering.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/auto_vectorize/auto_vectorize.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/backings_and_params/transport_backings_and_params.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/boolean_branch_fusion/boolean_branch_fusion.omg
@@ -233,7 +229,6 @@
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/view_descriptor_loads/hoist/float_constant_hoist.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/view_descriptor_loads/hoist/hoist_and_pure_cse.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/view_descriptor_loads/model/descriptor_model.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/select_pipeline.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls/lowering/call_routing.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls/lowering/roster_and_borrowed_calls.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls/model/control_flow_model.omg
@@ -253,7 +248,6 @@
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/target_lowering_pipeline_orchestration.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/algebra_values.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/flow_dominance.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/shared_literal_group.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/shift_catalog_and_call_literal.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/visibility.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/audit/replay_audit.omg
@@ -328,7 +322,6 @@
 72 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/fixed-view-copy-recovery/fixed_view_copy.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/constraints/physical_requirement_and_two_address.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/constraints/prepared_conflicts.omg
-72 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/placement.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/solver/chordal_structure.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/solver/exact_home_solver.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/solver/recolor.omg
@@ -436,7 +429,6 @@
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/shared_component/shared_component.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/emit_pe.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/sections.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/shared_component.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/unwind/records.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/unwind/unwind.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/final_image/exports_and_layout.omg
@@ -445,7 +437,6 @@
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/imports_and_thunks.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/relocations.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/artifact_emission_and_identity/artifact_emission_and_identity.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/layout_and_identity/component_description.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/native_artifact.omg
 104 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/hosted_builtins_and_settlement_identity.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/native_artifact_replay.omg
@@ -576,7 +567,6 @@
 64 source/subsystems/compiler/psi-to-code/targets/target_abi_driver/target_abi_driver.omg
 84 source/subsystems/compiler/psi-to-code/targets/wasm/binary/leb128.omg
 60 source/subsystems/compiler/psi-to-code/targets/wasm/binary/memory_arena_and_validator.omg
-112 source/subsystems/compiler/psi-to-code/targets/wasm/binary/module_codec.omg
 68 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_binary.omg
 76 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_body.omg
 96 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_sections.omg
@@ -693,7 +683,6 @@
 64 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
 104 source/subsystems/compiler/psi/artifact/wire/codecs/calls/boundary_application_wire/boundary_application_wire.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/layout/native_record_places.omg
-112 source/subsystems/compiler/psi/artifact/wire/codecs/layout/target_layouts.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/assembly_exit/assembly_exit.omg
 56 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/rows/scalar_operation_rows.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/suspension_wire/suspension_wire.omg
@@ -701,7 +690,6 @@
 76 source/subsystems/compiler/psi/artifact/wire/codecs/machines/terminator_wire/terminator_wire.omg
 80 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/math_proof_slots.omg
 56 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_params_and_borrows/proof_params_and_borrows.omg
-112 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope_wire/proof_scope_wire.omg
 64 source/subsystems/compiler/psi/artifact/wire/codecs/providers/installed_interrupts.omg
 92 source/subsystems/compiler/psi/artifact/wire/codecs/providers/service_schema_wire/service_schema_wire.omg
@@ -789,7 +777,6 @@
 88 source/subsystems/compiler/psi/semantics/descriptors/membership-presentations/membership_presentations.omg
 80 source/subsystems/compiler/psi/semantics/descriptors/primitive-store-memberships/primitive_store_memberships.omg
 56 source/subsystems/compiler/psi/semantics/execution/fixed-image/fixed_image.omg
-112 source/subsystems/compiler/psi/semantics/execution/operational-dependencies/operational_dependencies.omg
 68 source/subsystems/compiler/psi/semantics/execution/payload/contracts/predicates.omg
 56 source/subsystems/compiler/psi/semantics/execution/payload/entry/entry.omg
 52 source/subsystems/compiler/psi/semantics/execution/payload/premises/payload_premises.omg
@@ -911,7 +898,6 @@
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/sufficient_goal.omg
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/terms.omg
 96 source/subsystems/compiler/psi/semantics/structural/substitution/substitution.omg
-112 source/subsystems/compiler/psi/semantics/supply/contracts/external_completions.omg
 56 source/subsystems/compiler/psi/semantics/supply/module-analyses/machine_slots.omg
 60 source/subsystems/compiler/psi/semantics/supply/packages-and-issuance/package_requirements_and_owned.omg
 72 source/subsystems/compiler/psi/semantics/supply/packages/construction/owned.omg
@@ -951,7 +937,6 @@
 60 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/types/domain_classification.omg
 56 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/types/type_domains.omg
 84 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/recasts/recasts.omg
-112 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection/reflection.omg
 88 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema/schema.omg
 96 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/tagged/tagged.omg
 72 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/validation/validation.omg
@@ -1183,7 +1168,6 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/control_flow/joins/inference.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/control_flow/joins/scope.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/dataflow/local_states.omg
-104 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/ceilings_and_crashes.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/fx_control.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/gs_regime.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/operational.omg
@@ -1207,7 +1191,6 @@
 52 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/known/value_rows.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/laws/citations.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/laws/judgment.omg
-112 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/laws/proving_and_family.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/ordering/counterexample.omg
 112 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/ordering/premise_order.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/search/fact_tables.omg

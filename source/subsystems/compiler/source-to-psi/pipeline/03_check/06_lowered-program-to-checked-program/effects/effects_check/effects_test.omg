@@ -4,7 +4,7 @@
 use gs_regime.omg as gs;
 use fx_control.omg as fx;
 use operational.omg as op;
-use ceilings_and_crashes.omg as cc;
+use ceilings.omg as cc;
 use effects_check.omg as ece;
 
 public trait Stage06EffectsCheckTests {
@@ -752,7 +752,7 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
 public machine test_wired_all_effects_check_entrypoints()
     satisfies Stage06EffectsCheckTests::run
     crashes? Trap {
-    // 1. ceilings_and_crashes.omg
+    // 1. ceilings.omg
     let ok_ref: |cc|::CeilingRefusal = |ece|::ec_make_ok_refusal();
     require_true(ok_ref.reason == 0u8);
 

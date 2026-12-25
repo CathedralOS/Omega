@@ -183,6 +183,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         qualifications,
         structural_types,
         structural_type_index,
+        Some(default_observations),
     )?;
     lowering.tables.realized_guarantees = realized_guarantees.to_vec();
     lowering.frame_types = Some(frame_types);
@@ -283,6 +284,7 @@ fn callable_header(
         qualifications,
         &[],
         None,
+        None,
     )?;
     let routes = match &signature.crashes {
         crate::body::CrashCeiling::DeclaredNone => Vec::new(),
@@ -327,6 +329,7 @@ fn begin<'a>(
     structural_type_index: Option<
         &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     >,
+    default_observations: Option<&'a crate::lower::places::contents::DefaultObservationTable>,
 ) -> Checked<(Lowering<'a>, BlockId, Formals, TerminalMachineResult)> {
     let mut lowering = Lowering::new(
         id,
@@ -341,6 +344,7 @@ fn begin<'a>(
     );
     lowering.structural_types = structural_types;
     lowering.structural_type_index = structural_type_index;
+    lowering.default_observations = default_observations;
     let entry = lowering.block(SourceOrigin::Unpositioned(Unpositioned::MachineEntry));
     let (formals, result) = lowering.formals()?;
     lowering.machine_structural_parameters = formals.records.clone();
@@ -448,6 +452,7 @@ impl<'a> Lowering<'a> {
             records,
             structural_types: &[],
             structural_type_index: None,
+            default_observations: None,
             callables,
             boundaries,
             roots: IdTable::default(),
@@ -850,6 +855,7 @@ struct Lowering<'a> {
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
     structural_type_index:
         Option<&'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
+    default_observations: Option<&'a crate::lower::places::contents::DefaultObservationTable>,
     callables: &'a crate::callables::CallableNamespace,
     boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
     qualifications: &'a crate::qualifications::Qualifications,

@@ -30,6 +30,7 @@
 
 mod compile;
 mod control;
+#[path = "vm/dispatch/dispatch.rs"]
 mod dispatch;
 
 #[cfg(test)]
@@ -84,6 +85,13 @@ pub(crate) enum FastIntCmpOp {
     Eq,
     Lt,
     Le,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FastStorePathStep {
+    Field(terminal_psi::TerminalIdentityIndex),
+    FixedIndex(u64),
+    RuntimeIndex { index_slot: usize, array_len: u64 },
 }
 
 #[derive(Debug)]
@@ -251,10 +259,12 @@ pub(crate) enum CompiledOp {
         field: StructuralFieldId,
         scalar_type: ScalarType,
     },
-    /// Pre-validated write of a scalar field on a mutable/owned record parameter.
+    /// Pre-validated write of a scalar field on a mutable/owned record place
+    /// along an optional static field-only path.
     FastRecordFieldStore {
         destination: PlaceId,
         expected_type: StructuralTypeId,
+        path: std::sync::Arc<[StructuralPathSegment]>,
         field: StructuralFieldId,
         value_slot: usize,
         scalar_type: ScalarType,
@@ -280,6 +290,30 @@ pub(crate) enum CompiledOp {
         value_slot: usize,
         array_len: u64,
         scalar_type: ScalarType,
+    },
+    /// Pre-validated establishment of a plain non-linear scalar sum case.
+    FastEstablishScalarCase {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        result_case: semantic_vocabulary::StructuralCaseId,
+        is_affine: bool,
+        fields: std::sync::Arc<
+            [(
+                crate::boundary::values::StructuralFieldNamespace,
+                StructuralFieldId,
+                usize,
+                ScalarType,
+            )],
+        >,
+    },
+    /// Pre-validated store of a plain inline record/sum into an inline field/array path.
+    FastStorePlainInline {
+        destination: PlaceId,
+        expected_destination_type: StructuralTypeId,
+        steps: std::sync::Arc<[FastStorePathStep]>,
+        source: PlaceId,
+        expected_source_type: StructuralTypeId,
+        source_is_affine: bool,
     },
     /// Fallback to the general operation dispatcher.
     Generic,

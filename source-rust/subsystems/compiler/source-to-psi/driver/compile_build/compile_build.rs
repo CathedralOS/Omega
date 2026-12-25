@@ -623,13 +623,19 @@ impl SideTableBuildInterval {
                     };
                     let prelude_reuse = frontend
                         .as_ref()
-                        .and_then(|shared| shared.build.get())
-                        .and_then(Option::as_ref)
-                        .map(|prefix| {
-                            if appended_prefix {
-                                prefix.prelude_lowering_reuse()
+                        .map(|shared| {
+                            let declarations = if appended_prefix {
+                                shared
+                                    .build
+                                    .get()
+                                    .and_then(Option::as_ref)
+                                    .and_then(|prefix| prefix.lowered_declarations())
                             } else {
-                                prefix.prelude_content_lowering_reuse()
+                                None
+                            };
+                            prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
+                                declarations,
+                                finished_storage: Some(shared.finished_prelude_storage()),
                             }
                         })
                         .unwrap_or_default();
@@ -668,12 +674,7 @@ impl SideTableBuildInterval {
             &build_file_aliases,
         )?;
 
-        let prelude_source_mask: Option<Vec<bool>> = if frontend
-            .as_ref()
-            .and_then(|shared| shared.build.get())
-            .and_then(Option::as_ref)
-            .is_some()
-        {
+        let prelude_source_mask: Option<Vec<bool>> = if frontend.is_some() {
             let is_toolchain_source = |source_id: source_text::SourceId| {
                 files
                     .get(source_id)
@@ -747,14 +748,13 @@ impl SideTableBuildInterval {
                 || {
                     artifacts::compile_timings::counters::record_compile_time_judgment();
                     if let Some(shared) = frontend.as_ref()
-                        && let Some(Some(prefix)) = shared.build.get()
                         && let Some(mask) = prelude_source_mask.as_deref()
                     {
                         judge_publication_with_verified_prelude(
                             lowered,
                             Default::default(),
                             ProofWorkPolicy::default(),
-                            prefix.verified_preludes(),
+                            shared.verified_preludes(),
                             mask,
                         )
                     } else {
@@ -1866,6 +1866,30 @@ pub(super) fn resolve_and_type_declarations(
         &member.references,
     );
     require_typed(typed.declarations())?;
+    Ok(typed)
+}
+
+pub(super) fn resolve_and_type_declarations_with_base(
+    base: &mut syntax_trees_to_symbol_resolved_trees::MemberQueryBase,
+    member: &syntax_trees_to_symbol_resolved_trees::MemberTypes,
+) -> Result<symbol_resolved_trees_to_typed_trees::TypedMemberTypes, Vec<Diagnostic>> {
+    let resolved =
+        syntax_trees_to_symbol_resolved_trees::resolve_member_types_with_base(base, member);
+    if !resolved.program.is_ok() {
+        let diagnostics =
+            imports::DeferredBuildImports::default().resolution_diagnostics(&resolved.program);
+        base.restore(resolved.program.ast, resolved.program.dense_index);
+        return Err(diagnostics);
+    }
+    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_member_types(
+        resolved,
+        &member.references,
+    );
+    if let Err(diagnostics) = require_typed(typed.declarations()) {
+        let program = typed.into_declarations();
+        base.restore(program.ast, program.dense_index);
+        return Err(diagnostics);
+    }
     Ok(typed)
 }
 

@@ -787,7 +787,8 @@ machine prepare_product(
     ws: @mutable RewriteWorkspace,
     library_bytes: @mutable [u8],
     frontend_workspace: @|frontend|::Stage06Workspace,
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    build_buffers: @mutable |project|::BuildBuffers
 ) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -801,7 +802,7 @@ machine prepare_product(
         plan_request,
         build_res,
         @ws.build_inputs,
-        @slabs.root,
+        @mutable slabs.root,
         @frontend_workspace.parsed,
         @mutable ws.runtime,
         @ws.publication_workspace,
@@ -814,7 +815,8 @@ machine prepare_product(
         @mutable ws.child,
         @mutable slabs.child,
         @mutable slabs.query,
-        @mutable ws.bound
+        @mutable ws.bound,
+        build_buffers
     )
 }
 
@@ -828,6 +830,7 @@ machine stage_product(
     prefix: @[u8],
     request: |args|::RewriteRequest,
     ws: @mutable RewriteWorkspace,
+    bound_pool: @mutable [u8],
     original_bytes: @mutable [u8],
     updated_bytes: @mutable [u8],
     path: @mutable [u8]
@@ -838,12 +841,12 @@ machine stage_product(
     let body: |custody|::TextSpan = file.source;
     let used: u64 = ws.bound.files.used;
     transition {
-        primary >= ws.bound.files.files.length || used > ws.bound.pool.length || body.start >= used || body.len > used - body.start ->
+        primary >= ws.bound.files.files.length || used > bound_pool.length || body.start >= used || body.len > used - body.start ->
             StagedProduct::Finished {
                 exit_code: report_analysis_failure(display_path, |analysis|::Refusal::Application)
             },
         _ -> {
-            let selected: |product_source|::Target = |product_source|::select(file, @ws.bound.pool[..used], prefix, path);
+            let selected: |product_source|::Target = |product_source|::select(file, @bound_pool[..used], prefix, path);
             transition selected {
                 |product_source|::Target::Invalid ->
                     StagedProduct::Finished {
@@ -858,7 +861,7 @@ machine stage_product(
                             let product_path: @[u8] = @path[..end];
                             let plan: RewritePlan = plan_rewrite(
                                 product_path,
-                                @ws.bound.pool[body.start..body.start + body.len],
+                                @bound_pool[body.start..body.start + body.len],
                                 request,
                                 @ws.bound.checked,
                                 @mutable ws.analysis,
@@ -873,7 +876,7 @@ machine stage_product(
                                             StagedProduct::Finished {
                                                 exit_code: report_analysis_failure(product_path, |analysis|::Refusal::Application)
                                             },
-                                        !|product_source|::stage(@mutable ws.bound.files.files[primary], @mutable ws.bound.pool[..used], @updated_bytes[..written_length], original_bytes) ->
+                                        !|product_source|::stage(@mutable ws.bound.files.files[primary], @mutable bound_pool[..used], @updated_bytes[..written_length], original_bytes) ->
                                             StagedProduct::Finished {
                                                 exit_code: report_analysis_failure(product_path, |analysis|::Refusal::Application)
                                             },
@@ -992,6 +995,61 @@ machine build_and_rewrite_with_library_bytes(
     terminates?
     crashes? Trap
     crashes? Abort {
+    transition |project|::allocate_build_buffers() {
+        |project|::BuildBuffersOutcome::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+        |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
+            mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            let code: i32 = blocks? rewrite_with_build_buffers(
+                command,
+                display_path,
+                logical_path,
+                prefix,
+                root,
+                plan,
+                plan_request,
+                inventory,
+                target,
+                request,
+                ws,
+                artifact_bytes,
+                original_bytes,
+                updated_bytes,
+                frontend_workspace,
+                slabs,
+                library_bytes,
+                @mutable build_buffers
+            );
+            |project|::release_build_buffers(move build_buffers);
+            code
+        }
+    }
+}
+
+machine rewrite_with_build_buffers(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace,
+    artifact_bytes: @mutable [u8],
+    original_bytes: @mutable [u8],
+    updated_bytes: @mutable [u8],
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    library_bytes: @mutable [u8],
+    build_buffers: @mutable |project|::BuildBuffers
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
         plan,
         logical_path,
@@ -1009,7 +1067,8 @@ machine build_and_rewrite_with_library_bytes(
         library_bytes,
         @mutable ws.child,
         @mutable slabs.child,
-        @mutable slabs.query
+        @mutable slabs.query,
+        build_buffers
     );
     transition !blocks? prepare_product(
             command,
@@ -1024,13 +1083,23 @@ machine build_and_rewrite_with_library_bytes(
             ws,
             library_bytes,
             frontend_workspace,
-            slabs
+            slabs,
+            build_buffers
         ) {
         true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         false -> {
             let primary: u64 = ws.bound.primary;
             mutable path: [u8; 12288];
-            let staged: StagedProduct = stage_product(display_path, prefix, request, ws, original_bytes, updated_bytes, @mutable path[..]);
+            let staged: StagedProduct = stage_product(
+                display_path,
+                prefix,
+                request,
+                ws,
+                @mutable slabs.root.bound_pool[..],
+                original_bytes,
+                updated_bytes,
+                @mutable path[..]
+            );
             transition staged {
                 StagedProduct::Finished { exit_code } -> exit_code,
                 StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
@@ -1047,7 +1116,8 @@ machine build_and_rewrite_with_library_bytes(
                         ws,
                         library_bytes,
                         frontend_workspace,
-                        slabs
+                        slabs,
+                        build_buffers
                     );
                     transition {
                         !ready || ws.bound.primary != primary -> recheck_failed(),

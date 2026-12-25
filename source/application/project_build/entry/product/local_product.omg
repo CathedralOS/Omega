@@ -5,6 +5,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // The interpreter never supplies a file, a symbol or a machine index.
 use {wire}/codec_bytes.omg as wire;
 use activation/returned_plan.omg as returned;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_planning_product}/checked_product.omg as checked;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -611,23 +612,29 @@ public machine plan_test_package(
     text: @[u8],
     host: @|requests|::Host,
     candidates: @mutable |children|::Workspace,
-    planning: @mutable Planning
-) -> PlanResult {
+    planning: @mutable Planning,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
+) -> PlanResult
+    reaches |vm|::OsPageMemory {
     begin_plan(entries, planning);
+    |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     transition {
         request.is_successor || host.roots.committed != 0 || host.registrations.count == 0 -> PlanResult::Refused,
-        !|returned|::apply(invocation, text, @mutable planning.manifest) -> PlanResult::Refused,
+        !|returned|::apply(invocation, text, @mutable planning.manifest, manifest_buffers) -> PlanResult::Refused,
         planning.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> PlanResult::Refused,
         _ -> {
-            let joined: |children|::Result = |planned|::apply(host, candidates, @mutable planning.manifest);
+            let joined: |children|::Result = |planned|::apply(host, candidates, @mutable planning.manifest, manifest_buffers);
             match joined {
                 |children|::Result::Checked { count } -> {
                     |planner|::plan_build_manifest(
                         @planning.manifest,
+                        manifest_buffers,
                         logical_path,
                         |targets|::profile_target_name(target),
                         request,
-                        @mutable planning.validated
+                        @mutable planning.validated,
+                        plan_buffers
                     );
                     transition {
                         planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
@@ -655,22 +662,27 @@ public machine plan(
     expressions: @|values|::ExpressionTable,
     host: @|requests|::Host,
     candidates: @mutable |children|::Workspace,
-    planning: @mutable Planning
-) -> PlanResult {
+    planning: @mutable Planning,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
+) -> PlanResult
+    reaches |vm|::OsPageMemory {
     begin_plan(entries, planning);
+    |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     transition {
         request.run_tests || request.compare_tests -> PlanResult::Refused,
-        !|returned|::apply(invocation, text, @mutable planning.manifest) -> PlanResult::Refused,
+        !|returned|::apply(invocation, text, @mutable planning.manifest, manifest_buffers) -> PlanResult::Refused,
         planning.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> PlanResult::Refused,
-        roots.count == 0 || roots.count > roots.rows.length || roots.count > planning.manifest.authored_bindings.length -> PlanResult::Refused,
-        !bind(roots, expressions, @mutable planning.manifest, 0) -> PlanResult::Refused,
+        roots.count == 0 || roots.count > roots.rows.length -> PlanResult::Refused,
+        !bind(roots, expressions, @mutable planning.manifest, manifest_buffers, 0) -> PlanResult::Refused,
         _ -> {
             let joined: |children|::Result = match host.registrations.count == 0 {
                 true -> |children|::Result::Checked { count: 0 },
-                false -> |planned|::apply(host, candidates, @mutable planning.manifest)
+                false -> |planned|::apply(host, candidates, @mutable planning.manifest, manifest_buffers)
             };
             transition joined {
-                |children|::Result::Checked { count } -> validate_application(logical_path, request, target, roots, count, host.roots.provider_count, planning),
+                |children|::Result::Checked { count } ->
+                    validate_application(logical_path, request, target, roots, count, host.roots.provider_count, planning, manifest_buffers, plan_buffers),
                 _ -> PlanResult::InvalidDependencies { reason: joined }
             }
         }
@@ -684,11 +696,24 @@ machine validate_application(
     roots: @|executed|::Executed,
     count: u64,
     provider_count: u64,
-    planning: @mutable Planning
-) -> PlanResult {
-    |planner|::plan_build_manifest(@planning.manifest, logical_path, |targets|::profile_target_name(target), request, @mutable planning.validated);
+    planning: @mutable Planning,
+    manifest_buffers: @|planner|::DynamicManifestBuffers,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
+) -> PlanResult
+    reaches |vm|::OsPageMemory {
+    |planner|::plan_build_manifest(
+        @planning.manifest,
+        manifest_buffers,
+        logical_path,
+        |targets|::profile_target_name(target),
+        request,
+        @mutable planning.validated,
+        plan_buffers
+    );
     let bit: u16 = |checked|::target_profile_bit(target);
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
+    let plan_indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
+    let manifest_bindings: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(manifest_buffers);
     transition {
         planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
         planning.validated.product_kind != |planner|::PRODUCT_KIND_APPLICATION || planning.validated.dependency_count != count -> PlanResult::Refused,
@@ -696,16 +721,16 @@ machine validate_application(
         planning.validated.evaluated_settings.proof_index_expansion_terms == 0u64 -> PlanResult::Refused,
         planning.validated.target_check_plan.status != |checked|::CHECKED_OK || bit == 0 || planning.validated.target_check_plan.realization_targets_mask != bit ->
             PlanResult::Refused,
-        planning.validated.binding_count != 1 -> PlanResult::InvalidCount { selected: planning.validated.binding_count },
+        planning.validated.binding_count != 1 || plan_indices.length < 1u64 -> PlanResult::InvalidCount { selected: planning.validated.binding_count },
         !primary.exists || planning.manifest.authored_binding_count != roots.count -> PlanResult::Refused,
         _ -> {
-            let index: u64 = planning.validated.binding_indices[0];
+            let index: u64 = plan_indices[0];
             // Checking and publication both retain the selected
             // contract. The caller separately checks launch support.
             let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(target);
             transition {
-                index >= roots.count || index >= planning.manifest.authored_bindings.length -> PlanResult::Refused,
-                !|targets|::entry_slot_eq(planning.manifest.authored_bindings[index].slot, primary) && !(alternate.exists && |targets|::entry_slot_eq(planning.manifest.authored_bindings[index].slot, alternate)) ->
+                index >= roots.count || index >= manifest_bindings.length -> PlanResult::Refused,
+                !|targets|::entry_slot_eq(manifest_bindings[index].slot, primary) && !(alternate.exists && |targets|::entry_slot_eq(manifest_bindings[index].slot, alternate)) ->
                     PlanResult::Refused,
                 // A normalized dependency is not yet a checked package.
                 count != 0 -> PlanResult::NeedsPackages,
@@ -725,9 +750,11 @@ machine bind(
     roots: @|executed|::Executed,
     expressions: @|values|::ExpressionTable,
     manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     index: u64
 ) -> bool8
     requires index <= roots.count
+    reaches |vm|::OsPageMemory
     terminates by roots.count - index {
     transition {
         index == roots.count -> true,
@@ -739,9 +766,9 @@ machine bind(
             transition {
                 row.source_id != 0 || row.start >= row.end || handle.arena_index == 0 -> false,
                 resolved.error != |targets|::SLOT_RESOLVE_OK || !resolved.slot.exists -> false,
-                !|planner|::manifest_bind_target(manifest, |targets|::profile_root_slot_owner_name(resolved.slot.owner), |targets|::entry_slot_name(resolved.slot), handle.arena_index, handle.generation) ->
+                !|planner|::manifest_bind_target(manifest, manifest_buffers, |targets|::profile_root_slot_owner_name(resolved.slot.owner), |targets|::entry_slot_name(resolved.slot), handle.arena_index, handle.generation) ->
                     false,
-                _ -> bind(roots, expressions, manifest, index + 1)
+                _ -> bind(roots, expressions, manifest, manifest_buffers, index + 1)
             }
         }
     }
@@ -793,6 +820,8 @@ machine operand(
 // Only a repeated slot has a single responsible call in the Build file.
 public machine slot_error(
     planning: @Planning,
+    manifest_buffers: @|planner|::DynamicManifestBuffers,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     roots: @|executed|::Executed,
     output: @mutable [u8],
     repeated: @mutable |rel|::SyntaxSpan
@@ -802,9 +831,11 @@ public machine slot_error(
     let target: u8 = planning.validated.selected_target_profile;
     let count: u64 = planning.validated.binding_count;
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
+    let plan_indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
+    let manifest_bindings: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(manifest_buffers);
     transition {
         roots.count != planning.manifest.authored_binding_count || roots.count > roots.rows.length -> 0,
-        planning.validated.status != |planner|::PLAN_OK || !primary.exists || count == 1 || count > planning.validated.binding_indices.length -> 0,
+        planning.validated.status != |planner|::PLAN_OK || !primary.exists || count == 1 || count > plan_indices.length -> 0,
         _ -> {
             let a: |wire|::WriteResult = |wire|::write_bytes(output, 0, "selected target `");
             let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, |targets|::profile_target_name(target));
@@ -812,11 +843,11 @@ public machine slot_error(
                 !a.ok || !b.ok -> 0,
                 count == 0 -> write_slot(output, b.next_pos, "` has no bound required root slot `", primary),
                 _ -> {
-                    let indices: @[u64] = @planning.validated.binding_indices[..count];
+                    let indices: @[u64] = @plan_indices[..count];
                     let start: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, "` binds mutually exclusive entry root slots (");
                     transition start.ok {
                         false -> 0,
-                        true -> write_conflicts(@planning.manifest, roots, indices, 0, output, start.next_pos, repeated)
+                        true -> write_conflicts(@planning.manifest, manifest_bindings, roots, indices, 0, output, start.next_pos, repeated)
                     }
                 }
             }
@@ -843,6 +874,7 @@ machine write_slot(
 
 machine write_conflicts(
     manifest: @|planner|::ParsedBuildManifest,
+    manifest_bindings: @[|planner|::AuthoredBinding],
     roots: @|executed|::Executed,
     indices: @[u64],
     index: u64,
@@ -860,10 +892,10 @@ machine write_conflicts(
                 false -> 0
             }
         },
-        indices[index] >= manifest.authored_binding_count || indices[index] >= manifest.authored_bindings.length -> 0,
+        indices[index] >= manifest.authored_binding_count || indices[index] >= manifest_bindings.length -> 0,
         _ -> {
-            let slot: |targets|::EntrySlotInfo = manifest.authored_bindings[indices[index]].slot;
-            let prior: u64 = previous_slot(manifest, @indices[..index], slot, 0);
+            let slot: |targets|::EntrySlotInfo = manifest_bindings[indices[index]].slot;
+            let prior: u64 = previous_slot(manifest, manifest_bindings, @indices[..index], slot, 0);
             transition {
                 prior < index -> duplicate(roots, indices[prior], indices[index], slot, output, repeated),
                 _ -> {
@@ -874,7 +906,7 @@ machine write_conflicts(
                     let next: u64 = write_slot(output, cursor, separator, slot);
                     transition next == 0 {
                         true -> 0,
-                        false -> write_conflicts(manifest, roots, indices, index + 1, output, next, repeated)
+                        false -> write_conflicts(manifest, manifest_bindings, roots, indices, index + 1, output, next, repeated)
                     }
                 }
             }
@@ -884,6 +916,7 @@ machine write_conflicts(
 
 machine previous_slot(
     manifest: @|planner|::ParsedBuildManifest,
+    manifest_bindings: @[|planner|::AuthoredBinding],
     indices: @[u64],
     slot: |targets|::EntrySlotInfo,
     index: u64
@@ -892,9 +925,9 @@ machine previous_slot(
     terminates by indices.length - index {
     transition {
         index == indices.length -> index,
-        indices[index] >= manifest.authored_binding_count || indices[index] >= manifest.authored_bindings.length -> indices.length,
-        |targets|::entry_slot_eq(manifest.authored_bindings[indices[index]].slot, slot) -> index,
-        _ -> previous_slot(manifest, indices, slot, index + 1)
+        indices[index] >= manifest.authored_binding_count || indices[index] >= manifest_bindings.length -> indices.length,
+        |targets|::entry_slot_eq(manifest_bindings[indices[index]].slot, slot) -> index,
+        _ -> previous_slot(manifest, manifest_bindings, indices, slot, index + 1)
     }
 }
 

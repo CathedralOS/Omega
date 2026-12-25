@@ -6,7 +6,7 @@ use case_table.omg;
 use ocreq.omg;
 use ocreq_cases.omg;
 use ocreq_multifile_helpers.omg as helpers;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public machine append_ocreq_multifile_group_8(
@@ -222,8 +222,8 @@ public machine append_ocreq_multifile_group_8(
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as sup_lin } -> {
-                                        let al_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_lin.run);
-                                        let sl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_lin.run);
+                                        let al_raw: @[u8] = |pages|::as_slice::<u8>(@app_lin.run);
+                                        let sl_raw: @[u8] = |pages|::as_slice::<u8>(@sup_lin.run);
                                         let step: |case_table|::OcreqCaseListStepOutcome = build_snaps_and_emit(
                                             move list,
                                             label,
@@ -301,8 +301,8 @@ public machine append_ocreq_multifile_group_8(
                                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                 },
                                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as sup_snaps } -> {
-                                                    let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_snaps.run);
-                                                    let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_snaps.run);
+                                                    let a_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps.run);
+                                                    let s_raw: @[u8] = |pages|::as_slice::<u8>(@sup_snaps.run);
                                                     let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_two_pkg_sorted_case(
                                                         move list,
                                                         label_arg,
@@ -511,7 +511,7 @@ public machine append_ocreq_multifile_group_9(
         match |helpers|::push_indexed_padding(providers_src) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as pad_buffer } -> {
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pad_buffer.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@pad_buffer.run);
                 let res: |case_table|::OcreqCaseListStepOutcome = emit_supplier_prov(
                     move list,
                     "supplier-provider-indexed",
@@ -584,8 +584,8 @@ public machine append_ocreq_multifile_group_9(
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as sup_lin } -> {
-                                        let al_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_lin.run);
-                                        let sl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_lin.run);
+                                        let al_raw: @[u8] = |pages|::as_slice::<u8>(@app_lin.run);
+                                        let sl_raw: @[u8] = |pages|::as_slice::<u8>(@sup_lin.run);
                                         let step: |case_table|::OcreqCaseListStepOutcome = build_and_push_sup(
                                             move list,
                                             label,
@@ -636,7 +636,7 @@ public machine append_ocreq_multifile_group_9(
                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                         },
                         |byte_arena|::BufferGrowOutcome::Ok { buffer as cfg_buffer } -> {
-                            let cfg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cfg_buffer.run);
+                            let cfg_raw: @[u8] = |pages|::as_slice::<u8>(@cfg_buffer.run);
                             let step: |case_table|::OcreqCaseListStepOutcome = pack_two_pkgs(
                                 move list,
                                 label_in,
@@ -724,8 +724,8 @@ public machine append_ocreq_multifile_group_9(
                                                                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                                             },
                                                                             |byte_arena|::BufferGrowOutcome::Ok { buffer as sup_snaps } -> {
-                                                                                let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_snaps.run);
-                                                                                let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_snaps.run);
+                                                                                let a_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps.run);
+                                                                                let s_raw: @[u8] = |pages|::as_slice::<u8>(@sup_snaps.run);
                                                                                 let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_two_pkg_sorted_case(
                                                                                     move list,
                                                                                     label_arg,
@@ -810,9 +810,9 @@ public machine append_ocreq_multifile_group_9(
                                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                             },
                                             |byte_arena|::BufferGrowOutcome::Ok { buffer as sup_lin } -> {
-                                                let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@calls_buffer.run);
-                                                let al_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_lin.run);
-                                                let sl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_lin.run);
+                                                let c_raw: @[u8] = |pages|::as_slice::<u8>(@calls_buffer.run);
+                                                let al_raw: @[u8] = |pages|::as_slice::<u8>(@app_lin.run);
+                                                let sl_raw: @[u8] = |pages|::as_slice::<u8>(@sup_lin.run);
                                                 let step: |case_table|::OcreqCaseListStepOutcome = pack_demand_snaps(
                                                     move list,
                                                     label,
@@ -1036,8 +1036,8 @@ public machine append_ocreq_multifile_group_9(
                                                                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                                                 },
                                                                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as sup_snaps } -> {
-                                                                                    let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_snaps.run);
-                                                                                    let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_snaps.run);
+                                                                                    let a_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps.run);
+                                                                                    let s_raw: @[u8] = |pages|::as_slice::<u8>(@sup_snaps.run);
                                                                                     let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_two_pkg_sorted_case(
                                                                                         move list,
                                                                                         label_arg,
@@ -1173,9 +1173,9 @@ public machine append_ocreq_multifile_group_9(
                                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                     },
                                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as cfg_lin } -> {
-                                                        let al_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_lin.run);
-                                                        let sl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_lin.run);
-                                                        let cl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cfg_lin.run);
+                                                        let al_raw: @[u8] = |pages|::as_slice::<u8>(@app_lin.run);
+                                                        let sl_raw: @[u8] = |pages|::as_slice::<u8>(@sup_lin.run);
+                                                        let cl_raw: @[u8] = |pages|::as_slice::<u8>(@cfg_lin.run);
                                                         let step: |case_table|::OcreqCaseListStepOutcome = build_3pkg_split(
                                                             move list,
                                                             @al_raw[0..|byte_arena|::min_u64(app_lin.length, al_raw.length)],
@@ -1333,9 +1333,9 @@ public machine append_ocreq_multifile_group_9(
                                                                                                 }
                                                                                             },
                                                                                             |byte_arena|::BufferGrowOutcome::Ok { buffer as cfg_snaps } -> {
-                                                                                                let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_snaps.run);
-                                                                                                let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sup_snaps.run);
-                                                                                                let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cfg_snaps.run);
+                                                                                                let a_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps.run);
+                                                                                                let s_raw: @[u8] = |pages|::as_slice::<u8>(@sup_snaps.run);
+                                                                                                let c_raw: @[u8] = |pages|::as_slice::<u8>(@cfg_snaps.run);
                                                                                                 let app_slice: @[u8] = @a_raw[0..|byte_arena|::min_u64(app_snaps.length, a_raw.length)];
                                                                                                 let sup_slice: @[u8] = @s_raw[0..|byte_arena|::min_u64(sup_snaps.length, s_raw.length)];
                                                                                                 let cfg_slice: @[u8] = @c_raw[0..|byte_arena|::min_u64(cfg_snaps.length, c_raw.length)];
@@ -1683,8 +1683,8 @@ public machine append_ocreq_multifile_group_11(
                                                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                             },
                                                             |byte_arena|::BufferGrowOutcome::Ok { buffer as root_snaps } -> {
-                                                                let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_snaps.run);
-                                                                let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_snaps.run);
+                                                                let p_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps.run);
+                                                                let r_raw: @[u8] = |pages|::as_slice::<u8>(@root_snaps.run);
                                                                 let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_pkg_with_anon_root_case(
                                                                     move list,
                                                                     label,
@@ -1755,8 +1755,8 @@ public machine append_ocreq_multifile_group_11(
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as codec_buffer } -> {
-                                        let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@build_buffer.run);
-                                        let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@codec_buffer.run);
+                                        let b_raw: @[u8] = |pages|::as_slice::<u8>(@build_buffer.run);
+                                        let c_raw: @[u8] = |pages|::as_slice::<u8>(@codec_buffer.run);
                                         let step: |case_table|::OcreqCaseListStepOutcome = pack_and_push_codec2(
                                             move list,
                                             label,
@@ -1814,8 +1814,8 @@ public machine append_ocreq_multifile_group_11(
                                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                 },
                                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as root_snaps } -> {
-                                                    let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_snaps.run);
-                                                    let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_snaps.run);
+                                                    let p_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps.run);
+                                                    let r_raw: @[u8] = |pages|::as_slice::<u8>(@root_snaps.run);
                                                     let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_pkg_with_anon_root_case(
                                                         move list,
                                                         label_in,
@@ -1872,7 +1872,7 @@ public machine append_ocreq_multifile_group_11(
                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                             },
                             |byte_arena|::BufferGrowOutcome::Ok { buffer as snaps_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@snaps_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@snaps_buffer.run);
                                 let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_anonymous_root_case(
                                     move list,
                                     label,
@@ -2014,7 +2014,7 @@ public machine append_ocreq_multifile_group_11(
         match |helpers|::push_indexed_padding(src_to_pad) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as pad_buffer } -> {
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pad_buffer.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@pad_buffer.run);
                 let res: |case_table|::OcreqCaseListStepOutcome = emit_anon_values_case(
                     move list,
                     label,
@@ -2098,9 +2098,9 @@ machine push_dep_app_group_pair(
                                                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                         },
                                                         |byte_arena|::BufferGrowOutcome::Ok { buffer as checks_buffer } -> {
-                                                            let db_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@dep_build_buffer.run);
-                                                            let ab_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_build_buffer.run);
-                                                            let ch_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@checks_buffer.run);
+                                                            let db_raw: @[u8] = |pages|::as_slice::<u8>(@dep_build_buffer.run);
+                                                            let ab_raw: @[u8] = |pages|::as_slice::<u8>(@app_build_buffer.run);
+                                                            let ch_raw: @[u8] = |pages|::as_slice::<u8>(@checks_buffer.run);
                                                             let step: |case_table|::OcreqCaseListStepOutcome = emit_both(
                                                                 move list,
                                                                 dep_label,
@@ -2194,8 +2194,8 @@ machine push_dep_app_group_pair(
                                                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move target_list }
                                                         },
                                                         |byte_arena|::BufferGrowOutcome::Ok { buffer as root_snaps } -> {
-                                                            let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_snaps.run);
-                                                            let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_snaps.run);
+                                                            let p_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps.run);
+                                                            let r_raw: @[u8] = |pages|::as_slice::<u8>(@root_snaps.run);
                                                             let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_pkg_with_anon_root_case(
                                                                 move target_list,
                                                                 dep_label_arg,
@@ -2258,7 +2258,7 @@ machine push_dep_app_group_pair(
                                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move target_list }
                                         },
                                         |byte_arena|::BufferGrowOutcome::Ok { buffer as app_snaps } -> {
-                                            let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_snaps.run);
+                                            let a_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps.run);
                                             let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_single_named_app_case(
                                                 move target_list,
                                                 app_label_arg,
@@ -2787,7 +2787,7 @@ public machine append_ocreq_multifile_group_14(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as chk_buffer } -> {
-                        let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@chk_buffer.run);
+                        let chk_raw: @[u8] = |pages|::as_slice::<u8>(@chk_buffer.run);
                         let step: |case_table|::OcreqCaseListStepOutcome = pack_host_snaps(
                             move list,
                             label,
@@ -2848,8 +2848,8 @@ public machine append_ocreq_multifile_group_14(
                                                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                         },
                                                         |byte_arena|::BufferGrowOutcome::Ok { buffer as root_snaps } -> {
-                                                            let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_snaps.run);
-                                                            let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_snaps.run);
+                                                            let p_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps.run);
+                                                            let r_raw: @[u8] = |pages|::as_slice::<u8>(@root_snaps.run);
                                                             let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_pkg_with_anon_root_case(
                                                                 move list,
                                                                 label_in,
@@ -2920,8 +2920,8 @@ public machine append_ocreq_multifile_group_14(
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as pkg_lin } -> {
-                                        let io_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@io_lin.run);
-                                        let pkg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_lin.run);
+                                        let io_raw: @[u8] = |pages|::as_slice::<u8>(@io_lin.run);
+                                        let pkg_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_lin.run);
                                         let step: |case_table|::OcreqCaseListStepOutcome = build_indirect_3pkg(
                                             move list,
                                             label,
@@ -2995,7 +2995,7 @@ public machine append_ocreq_multifile_group_14(
                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                 },
                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as chk_buffer } -> {
-                                    let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@chk_buffer.run);
+                                    let chk_raw: @[u8] = |pages|::as_slice::<u8>(@chk_buffer.run);
                                     let step: |case_table|::OcreqCaseListStepOutcome = pack_indirect_snaps(
                                         move list,
                                         label_in,
@@ -3101,9 +3101,9 @@ public machine append_ocreq_multifile_group_14(
                                                                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                                             },
                                                                             |byte_arena|::BufferGrowOutcome::Ok { buffer as root_snaps } -> {
-                                                                                let io_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@io_snaps.run);
-                                                                                let pkg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_snaps.run);
-                                                                                let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_snaps.run);
+                                                                                let io_raw: @[u8] = |pages|::as_slice::<u8>(@io_snaps.run);
+                                                                                let pkg_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps.run);
+                                                                                let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_snaps.run);
                                                                                 let step: |case_table|::OcreqCaseListStepOutcome = assemble_indirect(
                                                                                     move list,
                                                                                     label_arg,
@@ -3386,7 +3386,7 @@ public machine append_ocreq_multifile_group_14(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as bld_buffer } -> {
-                        let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@bld_buffer.run);
+                        let b_raw: @[u8] = |pages|::as_slice::<u8>(@bld_buffer.run);
                         let step: |case_table|::OcreqCaseListStepOutcome = pack_local_demand_snaps(
                             move list,
                             label,
@@ -3448,8 +3448,8 @@ public machine append_ocreq_multifile_group_14(
                                                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                         },
                                                         |byte_arena|::BufferGrowOutcome::Ok { buffer as root_snaps } -> {
-                                                            let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_snaps.run);
-                                                            let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_snaps.run);
+                                                            let p_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps.run);
+                                                            let r_raw: @[u8] = |pages|::as_slice::<u8>(@root_snaps.run);
                                                             let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_pkg_with_anon_root_case(
                                                                 move list,
                                                                 label_in,
@@ -3695,8 +3695,8 @@ public machine append_ocreq_multifile_group_14(
                                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move target_list }
                                         },
                                         |byte_arena|::BufferGrowOutcome::Ok { buffer as root_snaps } -> {
-                                            let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@pkg_snaps.run);
-                                            let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_snaps.run);
+                                            let p_raw: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps.run);
+                                            let r_raw: @[u8] = |pages|::as_slice::<u8>(@root_snaps.run);
                                             let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_pkg_with_anon_root_case(
                                                 move target_list,
                                                 label,
@@ -3746,7 +3746,7 @@ public machine append_ocreq_multifile_group_14(
                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move target_list }
                                 },
                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as snaps_buffer } -> {
-                                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@snaps_buffer.run);
+                                    let raw: @[u8] = |pages|::as_slice::<u8>(@snaps_buffer.run);
                                     let step: |case_table|::OcreqCaseListStepOutcome = |helpers|::push_anonymous_root_case(
                                         move target_list,
                                         "refuse-multifile-root-without-main-omg",

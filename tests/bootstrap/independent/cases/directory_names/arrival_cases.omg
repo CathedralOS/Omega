@@ -5,7 +5,7 @@ use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Nested parameter tables, 64-unit nested state chains, private arrivals, and slice successors.
@@ -239,8 +239,8 @@ machine populate_nested_parameters(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@s_buf.run);
-                let pr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+                let sr: @[u8] = |pages|::as_slice::<u8>(@s_buf.run);
+                let pr: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
                 transition s_buf.length <= sr.length && p_buf.length <= pr.length {
                     false -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                     true ->
@@ -555,8 +555,8 @@ machine populate_nested_state(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@s_buf.run);
-                let pr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+                let sr: @[u8] = |pages|::as_slice::<u8>(@s_buf.run);
+                let pr: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
                 transition s_buf.length <= sr.length && p_buf.length <= pr.length {
                     false -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                     true ->
@@ -797,7 +797,7 @@ machine populate_private_arrivals(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let opr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ops_buf.run);
+            let opr: @[u8] = |pages|::as_slice::<u8>(@ops_buf.run);
             transition ops_buf.length <= opr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -845,8 +845,8 @@ machine populate_private_arrivals(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let syn_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@syn_buf.run);
-            let src_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+            let syn_r: @[u8] = |pages|::as_slice::<u8>(@syn_buf.run);
+            let src_r: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
             transition syn_buf.length <= syn_r.length && src_buf.length <= src_r.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -963,7 +963,7 @@ machine populate_slice_successors(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
         transition p_buf.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
@@ -1046,7 +1046,7 @@ machine populate_slice_successors(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+            let source_slice: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
             transition src_buf.length <= source_slice.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->

@@ -234,6 +234,65 @@ public data RenderDocumentResult [copy] {
     written_bytes: u64;
 }
 
+public data ReviewEmitterSlice [copy] {
+    mode: u8;
+    status: u8;
+    written_bytes: u64;
+    maximum_bytes: u64;
+    line_len: u64;
+}
+
+public machine emitter_slice_emit_byte(
+    emitter: @mutable ReviewEmitterSlice,
+    line_buf: @mutable [u8],
+    out_buf: @mutable [u8],
+    byte: u8
+)
+    reaches none {
+    transition emitter.status != |doc|::DOC_OK {
+        true -> {},
+        false -> {
+            transition {
+                emitter.mode == EMIT_MODE_BUFFER -> {
+                    let pos: u64 = emitter.written_bytes;
+                    transition pos < emitter.maximum_bytes && pos < out_buf.length {
+                        true -> {
+                            out_buf[pos] = byte;
+                            emitter.written_bytes = pos + 1u64;
+                        },
+                        false -> {
+                            emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
+                        }
+                    }
+                },
+                emitter.mode == EMIT_MODE_MEASURE -> {
+                    let pos: u64 = emitter.written_bytes;
+                    transition pos < emitter.maximum_bytes && pos < out_buf.length {
+                        true -> {
+                            emitter.written_bytes = pos + 1u64;
+                        },
+                        false -> {
+                            emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
+                        }
+                    }
+                },
+                _ -> {
+                    let line_pos: u64 = emitter.line_len;
+                    transition line_pos < line_buf.length {
+                        true -> {
+                            line_buf[line_pos] = byte;
+                            emitter.line_len = line_pos + 1u64;
+                        },
+                        false -> {
+                            emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 data ReviewEmitter [copy] {
     mode: u8;
     status: u8;

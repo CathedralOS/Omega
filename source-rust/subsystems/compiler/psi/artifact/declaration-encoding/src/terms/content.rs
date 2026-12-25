@@ -210,7 +210,7 @@ pub fn decode_content_algebra(reader: &mut Reader<'_>) -> Result<ContentAlgebra,
     };
     Ok(ContentAlgebra {
         kind,
-        parameter: reader.string("content algebra parameter")?,
+        parameter: reader.arc_str("content algebra parameter")?,
     })
 }
 

@@ -201,9 +201,13 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
     for (index, slot) in x_units.iter_mut().enumerate() {
         let x = format!("x{index}");
         let w = format!("w{index}");
-        let unit = builder.unit(format!("{x}.storage"), 64, RegisterUnitKind::IntegerLane);
+        let unit = builder.unit(
+            format!("{x}.storage").into(),
+            64,
+            RegisterUnitKind::IntegerLane,
+        );
         builder.view(
-            x,
+            x.into(),
             GPR64,
             vec![unit],
             vec![unit],
@@ -212,7 +216,7 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             true,
         );
         builder.view(
-            w,
+            w.into(),
             GPR32,
             vec![unit],
             vec![unit],
@@ -268,17 +272,17 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
     let mut vector_units = [(RegisterUnitId(0), RegisterUnitId(0)); 32];
     for (index, slot) in vector_units.iter_mut().enumerate() {
         let low = builder.unit(
-            format!("v{index}.bits0_63"),
+            format!("v{index}.bits0_63").into(),
             64,
             RegisterUnitKind::VectorLane,
         );
         let high = builder.unit(
-            format!("v{index}.bits64_127"),
+            format!("v{index}.bits64_127").into(),
             64,
             RegisterUnitKind::VectorLane,
         );
         builder.view(
-            format!("q{index}"),
+            format!("q{index}").into(),
             VECTOR128,
             vec![low, high],
             vec![low, high],
@@ -287,7 +291,7 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             true,
         );
         builder.view(
-            format!("d{index}"),
+            format!("d{index}").into(),
             FLOAT64,
             vec![low],
             vec![low, high],
@@ -296,7 +300,7 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             true,
         );
         builder.view(
-            format!("s{index}"),
+            format!("s{index}").into(),
             FLOAT32,
             vec![low],
             vec![low],

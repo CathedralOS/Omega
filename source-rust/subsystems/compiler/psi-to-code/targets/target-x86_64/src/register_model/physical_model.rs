@@ -314,10 +314,10 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterUnitKind::IntegerLane
         };
         let lanes = [
-            builder.unit(format!("{full}.bits0_7"), 8, kind),
-            builder.unit(format!("{full}.bits8_15"), 8, kind),
-            builder.unit(format!("{full}.bits16_31"), 16, kind),
-            builder.unit(format!("{full}.bits32_63"), 32, kind),
+            builder.unit(format!("{full}.bits0_7").into(), 8, kind),
+            builder.unit(format!("{full}.bits8_15").into(), 8, kind),
+            builder.unit(format!("{full}.bits16_31").into(), 16, kind),
+            builder.unit(format!("{full}.bits32_63").into(), 32, kind),
         ];
         let allocatable = slot != GPR_RSP;
         builder.view(
@@ -381,14 +381,14 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             ("zmm", "256_511", 256),
         ]) {
             *unit = builder.unit(
-                format!("{prefix}{index}.bits{range}"),
+                format!("{prefix}{index}.bits{range}").into(),
                 bits,
                 RegisterUnitKind::VectorLane,
             );
         }
         if index < 16 {
             builder.view(
-                format!("xmm{index}"),
+                format!("xmm{index}").into(),
                 VECTOR128,
                 units[..1].to_vec(),
                 units[..1].to_vec(),
@@ -447,7 +447,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
     );
     for (index, units) in lanes[..16].iter().enumerate() {
         builder.view(
-            format!("ymm{index}"),
+            format!("ymm{index}").into(),
             VECTOR256,
             units[..2].to_vec(),
             units[..2].to_vec(),
@@ -458,7 +458,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
     }
     for index in (16..32).chain(0..16) {
         builder.view(
-            format!("zmm{index}"),
+            format!("zmm{index}").into(),
             VECTOR512,
             lanes[index].to_vec(),
             lanes[index].to_vec(),
@@ -471,7 +471,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
     for (prefix, class, count, bits) in [("xmm", VECTOR128, 1, 128), ("ymm", VECTOR256, 2, 256)] {
         for (index, units) in lanes.iter().enumerate().skip(16) {
             builder.view(
-                format!("{prefix}{index}"),
+                format!("{prefix}{index}").into(),
                 class,
                 units[..count].to_vec(),
                 units.to_vec(),

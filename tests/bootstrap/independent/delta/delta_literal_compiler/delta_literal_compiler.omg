@@ -13,7 +13,7 @@ use {epsilon_wide_output}/wide_output.omg as wide_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -92,7 +92,7 @@ machine read_delta_member(
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready_path.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                     let path_length: u64 = |bytes_mod|::min_u64(ready_path.length, path_raw.length);
                     let loaded: |bytes_mod|::BufferGrowOutcome = blocks? |bytes_mod|::read_file_exact(@path_raw[0..path_length], move output);
                     |bytes_mod|::buffer_close(move ready_path);
@@ -206,11 +206,11 @@ public machine select_source(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@src_buf.run);
+        let src_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let src_length: u64 = |bytes_mod|::min_u64(src_buf.length, src_raw.length);
-        let lit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lit_buf.run);
+        let lit_raw: @[u8] = |pages|::as_slice::<u8>(@lit_buf.run);
         let lit_length: u64 = |bytes_mod|::min_u64(lit_buf.length, lit_raw.length);
-        let low_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@low_buf.run);
+        let low_raw: @[u8] = |pages|::as_slice::<u8>(@low_buf.run);
         let low_length: u64 = |bytes_mod|::min_u64(low_buf.length, low_raw.length);
         let lit_slice: @[u8] = @lit_raw[0..lit_length];
         let replacement: @[u8] = "(if (eq (compilation_profile) 2) (lowering_literal_packed_tree (first decoded) (second decoded)) (lowering_literal_tree (first decoded) (second decoded)))";
@@ -225,7 +225,7 @@ public machine select_source(
                         match |bytes_mod|::buffer_push_slice(move sel_half, @low_raw[0..low_length]) {
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as sel_full } -> {
-                                let sf_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sel_full.run);
+                                let sf_raw: @[u8] = |pages|::as_slice::<u8>(@sel_full.run);
                                 let sf_length: u64 = |bytes_mod|::min_u64(sel_full.length, sf_raw.length);
                                 match |bytes_mod|::buffer_open(src_length +| sf_length +| 64u64) {
                                     |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move sel_full },
@@ -293,9 +293,9 @@ public machine select_source(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@src_buf.run);
+        let src_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let src_length: u64 = |bytes_mod|::min_u64(src_buf.length, src_raw.length);
-        let atoms_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@atoms_buf.run);
+        let atoms_raw: @[u8] = |pages|::as_slice::<u8>(@atoms_buf.run);
         let atoms_length: u64 = |bytes_mod|::min_u64(atoms_buf.length, atoms_raw.length);
         let atoms_slice: @[u8] = @atoms_raw[0..atoms_length];
         let dispatch: @[u8] = "(if (eq kind 9) (emit_literal_word payload publish written) (fail))";
@@ -307,7 +307,7 @@ public machine select_source(
                 match |wide_mod|::replace_member(atoms_slice, "(fail)", dispatch, move atoms_rep_init) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as atoms_new } -> {
-                        let an_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@atoms_new.run);
+                        let an_raw: @[u8] = |pages|::as_slice::<u8>(@atoms_new.run);
                         let an_length: u64 = |bytes_mod|::min_u64(atoms_new.length, an_raw.length);
                         match |bytes_mod|::buffer_open(src_length +| 256u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move atoms_new },
@@ -451,7 +451,7 @@ public machine select_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let tail_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@tail_buf.run);
+        let tail_raw: @[u8] = |pages|::as_slice::<u8>(@tail_buf.run);
         let tail_length: u64 = |bytes_mod|::min_u64(tail_buf.length, tail_raw.length);
         let tail_slice: @[u8] = @tail_raw[0..tail_length];
         transition |bytes_mod|::bytes_ends_with(support, tail_slice) && support.length >= tail_length {
@@ -475,7 +475,7 @@ public machine select_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@src_buf.run);
+        let src_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let src_length: u64 = |bytes_mod|::min_u64(src_buf.length, src_raw.length);
         let src_slice: @[u8] = @src_raw[0..src_length];
         transition compact_ropes {
@@ -522,7 +522,7 @@ public machine select_source(
                         SelectOutcome::Failed
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as dir_buf } -> {
-                        let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dir_buf.run);
+                        let d_raw: @[u8] = |pages|::as_slice::<u8>(@dir_buf.run);
                         let d_length: u64 = |bytes_mod|::min_u64(dir_buf.length, d_raw.length);
                         transition |bytes_mod|::buffer_open(tail_slice.length +| 4096u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -575,9 +575,9 @@ public machine select_source(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let ad_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@adapter_buf.run);
+        let ad_raw: @[u8] = |pages|::as_slice::<u8>(@adapter_buf.run);
         let ad_length: u64 = |bytes_mod|::min_u64(adapter_buf.length, ad_raw.length);
-        let dec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dec_buf.run);
+        let dec_raw: @[u8] = |pages|::as_slice::<u8>(@dec_buf.run);
         let dec_length: u64 = |bytes_mod|::min_u64(dec_buf.length, dec_raw.length);
         let dec_slice: @[u8] = @dec_raw[0..dec_length];
         let dec_start: u64 = match compact_ropes {
@@ -630,7 +630,7 @@ public machine select_source(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let fin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@final_buf.run);
+        let fin_raw: @[u8] = |pages|::as_slice::<u8>(@final_buf.run);
         let fin_length: u64 = |bytes_mod|::min_u64(final_buf.length, fin_raw.length);
         let final_slice: @[u8] = @fin_raw[0..fin_length];
         let prefix_len: u64 = support.length - tail_slice.length;
@@ -685,7 +685,7 @@ public machine select_source(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let tbl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@tbl_buf.run);
+        let tbl_raw: @[u8] = |pages|::as_slice::<u8>(@tbl_buf.run);
         let tbl_length: u64 = |bytes_mod|::min_u64(tbl_buf.length, tbl_raw.length);
         let tbl_slice: @[u8] = @tbl_raw[0..tbl_length];
         transition |bytes_mod|::buffer_open(src_slice.length +| 4096u64) {
@@ -720,7 +720,7 @@ public machine select_source(
                     ) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } -> {
-                        let s1_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@s1.run);
+                        let s1_raw: @[u8] = |pages|::as_slice::<u8>(@s1.run);
                         let s1_length: u64 = |bytes_mod|::min_u64(s1.length, s1_raw.length);
                         match |bytes_mod|::buffer_open(s1_length +| 256u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move s1 },
@@ -771,9 +771,9 @@ public machine select_source(
                                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as n_buf } -> {
-                                        let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@o_buf.run);
+                                        let o_raw: @[u8] = |pages|::as_slice::<u8>(@o_buf.run);
                                         let o_length: u64 = |bytes_mod|::min_u64(o_buf.length, o_raw.length);
-                                        let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@n_buf.run);
+                                        let n_raw: @[u8] = |pages|::as_slice::<u8>(@n_buf.run);
                                         let n_length: u64 = |bytes_mod|::min_u64(n_buf.length, n_raw.length);
                                         let res: |bytes_mod|::BufferGrowOutcome = |wide_mod|::replace_member(
                                             haystack,
@@ -813,7 +813,7 @@ public machine select_source(
                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move s_calls }
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as t1_buf } -> {
-                        let t1_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@t1_buf.run);
+                        let t1_raw: @[u8] = |pages|::as_slice::<u8>(@t1_buf.run);
                         let t1_length: u64 = |bytes_mod|::min_u64(t1_buf.length, t1_raw.length);
                         match |bytes_mod|::buffer_open(t1_length +| 256u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -834,7 +834,7 @@ public machine select_source(
                                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move s_calls }
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as t2_buf } -> {
-                                        let t2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@t2_buf.run);
+                                        let t2_raw: @[u8] = |pages|::as_slice::<u8>(@t2_buf.run);
                                         let t2_length: u64 = |bytes_mod|::min_u64(t2_buf.length, t2_raw.length);
                                         match |bytes_mod|::buffer_open(t2_length +| 256u64) {
                                             |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -880,9 +880,9 @@ public machine select_source(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let sc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@s_calls.run);
+        let sc_raw: @[u8] = |pages|::as_slice::<u8>(@s_calls.run);
         let sc_length: u64 = |bytes_mod|::min_u64(s_calls.length, sc_raw.length);
-        let t3_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@t3_buf.run);
+        let t3_raw: @[u8] = |pages|::as_slice::<u8>(@t3_buf.run);
         let t3_length: u64 = |bytes_mod|::min_u64(t3_buf.length, t3_raw.length);
         transition |bytes_mod|::buffer_open(sc_length +| t3_length +| 256u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -966,7 +966,7 @@ public machine check_source_limit(
                 let expected_frame: [u8; 40] = |wide_mod|::encode_dcout_frame(expected_status, 4u8, 1u32, expected_coord, expected_cap, expected_req);
                 let no_args: [@[u8]; 0] = [];
                 let res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(compiler_exe, @no_args[..], @header[..], 0u64);
-                let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@res.stdout.run);
+                let out_raw: @[u8] = |pages|::as_slice::<u8>(@res.stdout.run);
                 let out_length: u64 = |bytes_mod|::min_u64(res.stdout.length, out_raw.length);
                 let matched: bool8 = res.ok && res.exit_code == (expected_status as u32) && |bytes_mod|::bytes_equal(
                     @out_raw[0..out_length],
@@ -997,7 +997,7 @@ public machine patch_full_deployment_limits(
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer: move active }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1_buf } -> {
-                    let s1_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@s1_buf.run);
+                    let s1_raw: @[u8] = |pages|::as_slice::<u8>(@s1_buf.run);
                     let s1_len: u64 = |bytes_mod|::min_u64(s1_buf.length, s1_raw.length);
                     let final_res: |bytes_mod|::BufferGrowOutcome = |wide_mod|::replace_member(
                         @s1_raw[0..s1_len],
@@ -1068,7 +1068,7 @@ public machine run_delta_literal_compiler(
                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@full_path.run);
+                        let p_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                         let p_len: u64 = |bytes_mod|::min_u64(full_path.length, p_raw.length);
                         let loaded: |bytes_mod|::BufferGrowOutcome = blocks? |bytes_mod|::read_file_exact(@p_raw[0..p_len], move output);
                         |bytes_mod|::buffer_close(move full_path);
@@ -1097,7 +1097,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
-                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready.run);
+                        let p_raw: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                         let p_length: u64 = |bytes_mod|::min_u64(ready.length, p_raw.length);
                         let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], contents);
                         |bytes_mod|::buffer_close(move ready);
@@ -1132,7 +1132,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as support_buf } -> {
-                        let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@support_buf.run);
+                        let sr: @[u8] = |pages|::as_slice::<u8>(@support_buf.run);
                         let sl: u64 = |bytes_mod|::min_u64(support_buf.length, sr.length);
                         let support: @[u8] = @sr[0..sl];
                         let wrote_sup: bool8 = blocks? write_output_artifact(output_dir, "support.bin", support);
@@ -1263,11 +1263,11 @@ public machine run_delta_literal_compiler(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as tail_buf } -> {
                                         let tail_size: u64 = tail_buf.length;
                                         |bytes_mod|::buffer_close(move tail_buf);
-                                        let gr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@gamma_bytes_buf.run);
+                                        let gr: @[u8] = |pages|::as_slice::<u8>(@gamma_bytes_buf.run);
                                         let gl: u64 = |bytes_mod|::min_u64(gamma_bytes_buf.length, gr.length);
-                                        let or_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@orig_bytes_buf.run);
+                                        let or_raw: @[u8] = |pages|::as_slice::<u8>(@orig_bytes_buf.run);
                                         let ol: u64 = |bytes_mod|::min_u64(orig_bytes_buf.length, or_raw.length);
-                                        let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@source_buf.run);
+                                        let sr: @[u8] = |pages|::as_slice::<u8>(@source_buf.run);
                                         let sl: u64 = |bytes_mod|::min_u64(source_buf.length, sr.length);
                                         let ok: bool8 = blocks? reproduce_and_select(
                                             repo_root,
@@ -1324,7 +1324,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as gamma_path_buf } -> {
-                        let gpr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@gamma_path_buf.run);
+                        let gpr: @[u8] = |pages|::as_slice::<u8>(@gamma_path_buf.run);
                         let gpl: u64 = |bytes_mod|::min_u64(gamma_path_buf.length, gpr.length);
                         let gamma_exe: @[u8] = @gpr[0..gpl];
                         let reproduced_ok: bool8 = match |bytes_mod|::buffer_open(original_delta_bytes.length +| 4096u64) {
@@ -1343,7 +1343,7 @@ public machine run_delta_literal_compiler(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as rep_buf } -> {
-                                        let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@rep_buf.run);
+                                        let rr: @[u8] = |pages|::as_slice::<u8>(@rep_buf.run);
                                         let rl: u64 = |bytes_mod|::min_u64(rep_buf.length, rr.length);
                                         let matches_orig: bool8 = |bytes_mod|::bytes_equal(@rr[0..rl], original_delta_bytes);
                                         |bytes_mod|::buffer_close(move rep_buf);
@@ -1357,9 +1357,9 @@ public machine run_delta_literal_compiler(
                                 match blocks? select_source(repo_root, stock_source, support, compact_ropes) {
                                     SelectOutcome::Failed -> false,
                                     SelectOutcome::Ok { source as sel_src, trailer as sel_trailer } -> {
-                                        let tr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sel_trailer.run);
+                                        let tr: @[u8] = |pages|::as_slice::<u8>(@sel_trailer.run);
                                         let tl: u64 = |bytes_mod|::min_u64(sel_trailer.length, tr.length);
-                                        let ssr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sel_src.run);
+                                        let ssr: @[u8] = |pages|::as_slice::<u8>(@sel_src.run);
                                         let ssl: u64 = |bytes_mod|::min_u64(sel_src.length, ssr.length);
                                         let built_ok: bool8 = blocks? apply_deployment_and_build(
                                             repo_root,
@@ -1513,7 +1513,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as live_src_buf } -> {
-                        let lsr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@live_src_buf.run);
+                        let lsr: @[u8] = |pages|::as_slice::<u8>(@live_src_buf.run);
                         let lsl: u64 = |bytes_mod|::min_u64(live_src_buf.length, lsr.length);
                         match |bytes_mod|::buffer_open(lsl +| 128u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -1529,7 +1529,7 @@ public machine run_delta_literal_compiler(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as pub_src_buf } -> {
-                                        let psr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pub_src_buf.run);
+                                        let psr: @[u8] = |pages|::as_slice::<u8>(@pub_src_buf.run);
                                         let psl: u64 = |bytes_mod|::min_u64(pub_src_buf.length, psr.length);
                                         match |bytes_mod|::buffer_open(65536u64) {
                                             |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -1619,11 +1619,11 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as pub_path } -> {
-                        let ppr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pub_path.run);
+                        let ppr: @[u8] = |pages|::as_slice::<u8>(@pub_path.run);
                         let ppl: u64 = |bytes_mod|::min_u64(pub_path.length, ppr.length);
-                        let pbr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pub_bin_buf.run);
+                        let pbr: @[u8] = |pages|::as_slice::<u8>(@pub_bin_buf.run);
                         let pbl: u64 = |bytes_mod|::min_u64(pub_bin_buf.length, pbr.length);
-                        let psr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@patched_buf.run);
+                        let psr: @[u8] = |pages|::as_slice::<u8>(@patched_buf.run);
                         let psl: u64 = |bytes_mod|::min_u64(patched_buf.length, psr.length);
                         let ok: bool8 = blocks? compile_packed_with_producer(
                             repo_root,
@@ -1690,7 +1690,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as packed_bin_buf } -> {
-                        let pbr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@packed_bin_buf.run);
+                        let pbr: @[u8] = |pages|::as_slice::<u8>(@packed_bin_buf.run);
                         let pbl: u64 = |bytes_mod|::min_u64(packed_bin_buf.length, pbr.length);
                         let ok: bool8 = blocks? finish_checks_and_report(
                             repo_root,
@@ -1757,7 +1757,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as packed_path_buf } -> {
-                        let ppr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@packed_path_buf.run);
+                        let ppr: @[u8] = |pages|::as_slice::<u8>(@packed_path_buf.run);
                         let ppl: u64 = |bytes_mod|::min_u64(packed_path_buf.length, ppr.length);
                         let packed_exe: @[u8] = @ppr[0..ppl];
                         let source_limit: u64 = match full_deployment {
@@ -1974,7 +1974,7 @@ public machine run_delta_literal_compiler(
                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move controls_out }
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as orig_path } -> {
-                        let opr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@orig_path.run);
+                        let opr: @[u8] = |pages|::as_slice::<u8>(@orig_path.run);
                         let opl: u64 = |bytes_mod|::min_u64(orig_path.length, opr.length);
                         let res: |bytes_mod|::BufferGrowOutcome = blocks? |controls_mod|::run_full_controls(
                             repo_root,
@@ -2014,7 +2014,7 @@ public machine run_delta_literal_compiler(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as orig_path } -> {
-                        let op_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@orig_path.run);
+                        let op_raw: @[u8] = |pages|::as_slice::<u8>(@orig_path.run);
                         let op_length: u64 = |bytes_mod|::min_u64(orig_path.length, op_raw.length);
                         let orig_ok: bool8 = blocks? check_source_limit(@op_raw[0..op_length], 2u32, CONSTRUCTION_SOURCE_LIMIT);
                         |bytes_mod|::buffer_close(move orig_path);
@@ -2145,9 +2145,9 @@ public machine run_delta_literal_compiler(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let cr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@controls_buf.run);
+        let cr: @[u8] = |pages|::as_slice::<u8>(@controls_buf.run);
         let cl: u64 = |bytes_mod|::min_u64(controls_buf.length, cr.length);
-        let ctr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@cust_buf.run);
+        let ctr: @[u8] = |pages|::as_slice::<u8>(@cust_buf.run);
         let ctl: u64 = |bytes_mod|::min_u64(cust_buf.length, ctr.length);
         let wrote_json: bool8 = blocks? write_full_report_json(
             output_dir,
@@ -2233,7 +2233,7 @@ public machine run_delta_literal_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let pkr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pkt_buf.run);
+        let pkr: @[u8] = |pages|::as_slice::<u8>(@pkt_buf.run);
         let pkl: u64 = |bytes_mod|::min_u64(pkt_buf.length, pkr.length);
         let packet: @[u8] = @pkr[0..pkl];
         match packet.length >= 16u64 {
@@ -2278,7 +2278,7 @@ public machine run_delta_literal_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let fr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@framed_buf.run);
+        let fr: @[u8] = |pages|::as_slice::<u8>(@framed_buf.run);
         let fl: u64 = |bytes_mod|::min_u64(framed_buf.length, fr.length);
         let src_len: u64 = |bytes_mod|::read_u32_le(packet, 12u64) as u64;
         transition src_len <= packet.length - 16u64 {
@@ -2313,9 +2313,9 @@ public machine run_delta_literal_compiler(
                     stdout as out_buf,
                     stderr as err_buf
                 } = move res;
-                let out_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@out_buf.run);
+                let out_r: @[u8] = |pages|::as_slice::<u8>(@out_buf.run);
                 let out_l: u64 = |bytes_mod|::min_u64(out_buf.length, out_r.length);
-                let err_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@err_buf.run);
+                let err_r: @[u8] = |pages|::as_slice::<u8>(@err_buf.run);
                 let err_l: u64 = |bytes_mod|::min_u64(err_buf.length, err_r.length);
                 let valid: bool8 = proc_ok && !did_timeout && exit_u32 == 0u32 && out_l > 0u64 && err_l == 0u64;
                 $customer_valid_out = valid;
@@ -2696,7 +2696,7 @@ public machine run_delta_literal_compiler(
                 false
             },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
-                let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready.run);
+                let rr: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                 let rl: u64 = |bytes_mod|::min_u64(ready.length, rr.length);
                 let wrote: bool8 = blocks? write_output_artifact(output_dir, "result.json", @rr[0..rl]);
                 |bytes_mod|::buffer_close(move ready);

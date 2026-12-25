@@ -739,61 +739,70 @@ machine inspect_build_with_library_bytes(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-        plan,
-        logical_path,
-        inventory,
-        @mutable scratch.build_inputs,
-        @mutable slabs.root,
-        frontend_workspace,
-        @mutable scratch.publication_workspace,
-        artifact_bytes,
-        @mutable scratch.runtime,
-        command,
-        display_path,
-        root,
-        @mutable scratch.children,
-        library_bytes,
-        @mutable scratch.child,
-        @mutable slabs.child,
-        @mutable slabs.query
-    );
-    let ready: bool8 = blocks? |project|::prepare_application(
-        command,
-        display_path,
-        logical_path,
-        plan_request,
-        outcome,
-        @scratch.build_inputs,
-        @slabs.root,
-        @frontend_workspace.parsed,
-        @mutable scratch.runtime,
-        @scratch.publication_workspace,
-        inventory,
-        prefix,
-        target,
-        @mutable scratch.children,
-        library_bytes,
-        root,
-        @mutable scratch.child,
-        @mutable slabs.child,
-        @mutable slabs.query,
-        @mutable scratch.bound
-    );
-    transition ready {
-        false -> false,
-        true ->
-            blocks? publish_and_inspect_checked(
-                @scratch.bound.checked,
-                |publication_api|::bound_request(@scratch.bound.checked, target),
-                machine_name,
-                request,
+    transition |project|::allocate_build_buffers() {
+        |project|::BuildBuffersOutcome::Failed -> false,
+        |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
+            mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                plan,
+                logical_path,
+                inventory,
+                @mutable scratch.build_inputs,
+                @mutable slabs.root,
+                frontend_workspace,
                 @mutable scratch.publication_workspace,
                 artifact_bytes,
-                @mutable scratch.inspect,
-                obs_buf,
-                report_buf
-            )
+                @mutable scratch.runtime,
+                command,
+                display_path,
+                root,
+                @mutable scratch.children,
+                library_bytes,
+                @mutable scratch.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable build_buffers
+            );
+            let ready: bool8 = blocks? |project|::prepare_application(
+                command,
+                display_path,
+                logical_path,
+                plan_request,
+                outcome,
+                @scratch.build_inputs,
+                @mutable slabs.root,
+                @frontend_workspace.parsed,
+                @mutable scratch.runtime,
+                @scratch.publication_workspace,
+                inventory,
+                prefix,
+                target,
+                @mutable scratch.children,
+                library_bytes,
+                root,
+                @mutable scratch.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable scratch.bound,
+                @mutable build_buffers
+            );
+            |project|::release_build_buffers(move build_buffers);
+            transition ready {
+                false -> false,
+                true ->
+                    blocks? publish_and_inspect_checked(
+                        @scratch.bound.checked,
+                        |publication_api|::bound_request(@scratch.bound.checked, target),
+                        machine_name,
+                        request,
+                        @mutable scratch.publication_workspace,
+                        artifact_bytes,
+                        @mutable scratch.inspect,
+                        obs_buf,
+                        report_buf
+                    )
+            }
+        }
     }
 }
 
@@ -956,16 +965,16 @@ machine compile_and_inspect_source(
                                 @mutable slabs,
                                 frontend_workspace
                             );
-                            |page_slabs|::release(move owned_pages);
-                            transition |project|::accepted(check) {
+                            let ok: bool8 = match |project|::accepted(check) {
                                 false -> {
                                     |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                                     false
                                 },
                                 true -> {
-                                    transition blocks? |source_owner|::direct(
+                                    match blocks? |source_owner|::direct(
                                             executable,
                                             @scratch.build_inputs,
+                                            @slabs.product_pool[..],
                                             @mutable scratch.children,
                                             @mutable scratch.owner,
                                             request.verbose
@@ -985,7 +994,9 @@ machine compile_and_inspect_source(
                                             )
                                     }
                                 }
-                            }
+                            };
+                            |page_slabs|::release(move owned_pages);
+                            ok
                         }
                     }
                 }

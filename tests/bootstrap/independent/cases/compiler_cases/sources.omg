@@ -2,7 +2,7 @@ use buffer.omg as buffer_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -278,7 +278,7 @@ public machine find_repo_root(
         target_buffer: @mutable |buffer_lib|::ByteBuffer
     ) -> |args_svc|::EnvironmentRead
         reaches |proc_auth|::ProcessArguments {
-        let active_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable target_buffer.run);
+        let active_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable target_buffer.run);
         |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_REPO_ROOT", active_slice)
     }
 
@@ -362,7 +362,7 @@ public machine find_repo_root(
                         RootOutcome::Failed { buffer: move kept }
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as marker_path } -> {
-                        let marker_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@marker_path.run);
+                        let marker_storage: @[u8] = |pages|::as_slice::<u8>(@marker_path.run);
                         let found: bool8 = match marker_path.length <= marker_storage.length {
                             true -> blocks? host_path_exists(@marker_storage[0..marker_path.length]),
                             false -> false
@@ -407,7 +407,7 @@ public machine find_repo_root(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        let cand_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@candidate.run);
+        let cand_storage: @[u8] = |pages|::as_slice::<u8>(@candidate.run);
         let cand_len: u64 = candidate.length;
         transition cand_len <= cand_storage.length {
             false -> empty_read_failed(),
@@ -447,8 +447,8 @@ public machine find_repo_root(
         second_buffer: @|buffer_lib|::ByteBuffer
     ) -> bool8
         reaches none {
-        let first_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@first_buffer.run);
-        let second_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@second_buffer.run);
+        let first_storage: @[u8] = |pages|::as_slice::<u8>(@first_buffer.run);
+        let second_storage: @[u8] = |pages|::as_slice::<u8>(@second_buffer.run);
         first_buffer.length <= first_storage.length && second_buffer.length <= second_storage.length && |buffer_lib|::bytes_equal(
             @first_storage[0..first_buffer.length],
             @second_storage[0..second_buffer.length]
@@ -508,7 +508,7 @@ public machine find_repo_root(
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch } -> {
                 mutable active: |buffer_lib|::ByteBuffer = move scratch;
                 let cap_now: u64 = active.run.count;
-                let out_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable active.run);
+                let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable active.run);
                 let canon_res: |fs|::UnitResult = blocks? |fs|::Filesystem::canonicalize(cand_path as + |paths|::Path, out_slice);
                 match canon_res {
                     |fs|::UnitResult::Ok -> {
@@ -636,7 +636,7 @@ public machine numeric_policy_domains(
                             ReadFileOutcome::Failed { buffer: move output }
                         },
                         |buffer_lib|::BufferOpenOutcome::Ok { buffer as policy_buffer } -> {
-                            let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                            let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                             transition full_path.length <= full_raw.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move policy_buffer);
@@ -654,7 +654,7 @@ public machine numeric_policy_domains(
                                         ReadFileOutcome::Ok { buffer as loaded_p } -> {
                                             mutable next_out: |buffer_lib|::ByteBuffer = move output;
                                             |buffer_lib|::buffer_clear(@mutable next_out);
-                                            let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@loaded_p.run);
+                                            let p_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_p.run);
                                             transition loaded_p.length <= p_raw.length {
                                                 false -> {
                                                     |buffer_lib|::buffer_close(move loaded_p);
@@ -745,7 +745,7 @@ public machine numeric_policy_carriers(
                             ReadFileOutcome::Failed { buffer: move output }
                         },
                         |buffer_lib|::BufferOpenOutcome::Ok { buffer as integer_buffer } -> {
-                            let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                            let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                             transition full_path.length <= full_raw.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move integer_buffer);
@@ -761,7 +761,7 @@ public machine numeric_policy_carriers(
                                             ReadFileOutcome::Failed { buffer: move output }
                                         },
                                         ReadFileOutcome::Ok { buffer as loaded_i } -> {
-                                            let i_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@loaded_i.run);
+                                            let i_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_i.run);
                                             transition loaded_i.length <= i_raw.length {
                                                 false -> {
                                                     |buffer_lib|::buffer_close(move loaded_i);
@@ -858,7 +858,7 @@ public machine read_repo_file(
                     ReadFileOutcome::Failed { buffer: move output }
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                    let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                    let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     transition full_path.length <= full_raw.length {
                         false -> {
                             |buffer_lib|::buffer_close(move full_path);

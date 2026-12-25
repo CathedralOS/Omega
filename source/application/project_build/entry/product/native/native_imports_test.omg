@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {lowered_program_names}/publication_facts.omg as published;
 use activation/receiver_inputs_test.omg as fixtures;
@@ -27,6 +28,7 @@ public trait NativeImportSelectionTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -75,6 +77,7 @@ machine author(
     name: @[u8],
     position: |syntax|::SyntaxSourceSpan
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let key: u32 = |symbols|::intern_name(@mutable input.resolved.names, name);
     let id: u32 = |symbols|::insert_symbol_raw(
@@ -98,6 +101,7 @@ machine install(
     written: |syntax|::SyntaxSourceSpan,
     path: @[u8]
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable operand: |published_types|::ProductOperands;
     operand.source_span = |published|::Origin {
@@ -122,14 +126,14 @@ machine install(
     };
     b.companion.entry_id = 1;
     let fingerprint: [u8; 32] = b.companion.fingerprint;
-    |pages|::check(|installed|::install(@b.companion, 1, @fingerprint, @mutable b.session));
+    |pages|::check(|installed|::install(@b.companion, 1, @fingerprint, @mutable b.session, @mutable b.session_buffers));
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: b.session.last_activation,
         fingerprint: fingerprint
     };
-    |tickets|::begin(@mutable b.session.host.roots, owner, |tickets|::Receiver { root: 2, record_type: 7 });
-    |pages|::check(|sites|::install(@mutable b.session.host.native_bindings, @mutable b.session.host.roots, @b.companion));
-    |fields|::prepare(@mutable b.session.host.roots);
+    |tickets|::begin(@mutable b.session.host.roots, @mutable b.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
+    |pages|::check(|sites|::install(@mutable b.session.host.native_bindings, @mutable b.session.host.roots, @mutable b.session_buffers.activation, @b.companion));
+    |fields|::prepare(@mutable b.session.host.roots, @mutable b.session_buffers.activation);
 }
 
 machine selects(
@@ -139,6 +143,7 @@ machine selects(
     index: u64,
     expected: @[u8]
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable output: |authored|::EntryImports;
     output.count = 1;
@@ -147,6 +152,7 @@ machine selects(
     output.used = 13;
     let result: |deferred|::Selection = |native|::select(
         @b.session,
+        @b.session_buffers.activation,
         index,
         @input.file,
         text,
@@ -172,6 +178,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     b: @mutable |fixtures|::Buffers
 )
     satisfies NativeImportSelectionTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     // The Linux poll binding from source/library/system/build.omg.
@@ -193,7 +200,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     author(@mutable input, "configure_time_host", other);
     author(@mutable input, "configure_clock", original);
     mutable fixture: |calls|::Fixture;
-    |calls|::stage(@mutable fixture, @mutable b.vm);
+    |calls|::stage(@mutable fixture, @mutable b.session_buffers.activation, @mutable b.vm);
     |calls|::declaration(@mutable fixture, |places|::INT_WIRE_UNSIGNED);
     |calls|::store(@mutable b.vm, |values|::u64_val(7));
     |calls|::publish(@mutable b.companion, 5, 1, 0);
@@ -202,17 +209,18 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     |pages|::check(|sites|::commit(
         @mutable b.session.host.native_bindings,
         @mutable b.session.host.roots,
+        @mutable b.session_buffers.activation,
         b.session.last_activation,
         @fixture.semantic[..],
         @fixture.identities[..],
         @fixture.records[..],
         @b.vm
     ) in |sites|::Outcome::Committed);
-    |returned|::finish(@mutable b.session.host.roots);
+    |returned|::finish(@mutable b.session.host.roots, @mutable b.session_buffers.activation);
     |pages|::check(|returned|::retain(b, 2, 7));
     b.companion.native_names.count = 0;
     selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
-    |declarations|::verify(@b.session, @input.file, @input.resolved, @input.items[..], @input.members[..]);
+    |declarations|::verify(@b.session, @b.session_buffers.activation, @input.file, @input.resolved, @input.items[..], @input.members[..]);
     selects(b, @input, text, 1, "");
     b.session.native.rows[0].declaration.selecting_machine = other;
     selects(b, @input, text, 0, "");
@@ -235,6 +243,7 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     b: @mutable |fixtures|::Buffers
 )
     satisfies NativeImportSelectionTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     // The UEFI binding, reduced to take its reflected locator as an argument.
@@ -256,15 +265,23 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     |fields|::stage(@mutable fixture, b);
     install(b, position, |pages|::span(274, 292), |pages|::span(295, 343), "|uefi_handoff|::UefiBootServices::allocate_pages");
     |pages|::check(|fields|::commit(@fixture, b));
-    |fields|::prepare(@mutable b.session.host.roots);
+    |fields|::prepare(@mutable b.session.host.roots, @mutable b.session_buffers.activation);
     |fixtures|::set_tmp_scalar(@mutable b.vm, 0, |values|::u64_val(1));
     |pages|::check(|fields|::commit(@fixture, b));
-    |returned|::finish(@mutable b.session.host.roots);
+    |returned|::finish(@mutable b.session.host.roots, @mutable b.session_buffers.activation);
     |pages|::check(|returned|::retain(b, 2, 7));
     selects(b, @input, text, 0, "firmware/platforms/uefi/x86_64/handoff.omg");
     selects(b, @input, text, 1, "firmware/platforms/uefi/x86_64/handoff.omg");
-    b.session.host.roots.native_rows[1].locator_id = 1;
+    let native_rows: @mutable [|tickets|::Native] = |tickets|::native_mut(@mutable b.session_buffers.activation);
+    match native_rows.length >= 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            native_rows[1].locator_id = 1;
+        }
+    };
     selects(b, @input, text, 1, "");
-    |installed|::clear(@mutable b.session);
+    |installed|::clear(@mutable b.session, @mutable b.session_buffers);
     selects(b, @input, text, 0, "");
 }

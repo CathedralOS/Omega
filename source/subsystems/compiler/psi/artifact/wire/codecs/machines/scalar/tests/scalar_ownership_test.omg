@@ -1184,3 +1184,152 @@ public machine test_copy_member_local_affine_sum_and_pass_record_element_twins()
     locals.slots[0].record_element = 0;
     |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
 }
+
+public machine test_nested_sum_field_position_and_refine_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.closed = true;
+    locals.total = 4;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 1, bit: 1, place_start: 2, count: 1, width: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 2, bit: 2, place_start: 3, count: 1, width: 1, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 4,
+        storage: 1,
+        nested_case_mask: 3,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    locals.first_member[0] = 0;
+    locals.first_member[2] = 2;
+    locals.first_member[3] = 3;
+    locals.member_count = 4;
+    locals.members[0] = |homes|::Member { id: 3, identity: 8, first: 0, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member {
+        id: 4,
+        identity: 9,
+        first: 1,
+        width: 3,
+        storage: 2,
+        child: 1024,
+        nested: true,
+        next: 4,
+        first_case: 0,
+        case_count: 2,
+        ..
+    };
+    locals.members[2] = |homes|::Member { id: 1, identity: 11, first: 2, width: 1, next: 3, .. };
+    locals.members[3] = |homes|::Member { id: 2, identity: 12, first: 3, width: 1, next: 4, .. };
+
+    mutable path: |homes|::FieldPath;
+    path.len = 2;
+    path.segments[0] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: 4 };
+    path.segments[1] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_CASE, value: 1 };
+
+    let invalid: u64 = locals.scalars.length;
+    // Negative twin 1: reading a nested sum payload without proving its active case fails closed.
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 1, false) == invalid);
+    // Negative twin 2: excluding case 1 leaves the payload unreadable.
+    |homes|::refine_nested_cases(@mutable locals, 1, 1, 1, false);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 1, false) == invalid);
+    // Positive twin: proving case 1 selects slot 2 for payload field 1 while keeping case 2 unreadable.
+    locals.excluded = 0;
+    |homes|::refine_nested_cases(@mutable locals, 1, 1, 1, true);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 1, false) == 2);
+    path.segments[1].value = 2;
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 2, false) == invalid);
+    // Negative twin 3: copying a field-projected sum member accepts byte_view only when marked byte_view.
+    locals.members[0].storage = 0;
+    locals.members[0].byte_view = true;
+    mutable bv_path: |places|::StructuralPathList;
+    bv_path.len = 1;
+    bv_path.segments[0].tag = |places|::SEG_FIELD;
+    bv_path.segments[0].field_index = 8;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @bv_path).byte_view);
+    locals.members[0].byte_view = false;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @bv_path).width == 0);
+}
+
+public machine test_replace_record_field_affine_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.closed = true;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 3,
+        storage: 1,
+        nested_case_mask: 3,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        first: 3,
+        count: 2,
+        storage: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.first_member[0] = 0;
+    locals.member_count = 1;
+    locals.members[0] = |homes|::Member {
+        id: 4,
+        identity: 9,
+        first: 1,
+        width: 2,
+        storage: 2,
+        next: 1,
+        first_case: 0,
+        case_count: 2,
+        ..
+    };
+    locals.excluded = 2;
+
+    mutable path: |places|::StructuralPathList;
+    path.len = 1;
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 9;
+    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+
+    // Negative twin: mismatched source width fails closed even with matching storage id.
+    locals.slots[1].count = 1;
+    |fixtures|::require_true(!|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(locals.excluded == 2);
+    // Positive twin: affine source with matching width replaces the field and clears nested case narrowing.
+    locals.slots[1].count = 2;
+    |fixtures|::require_true(|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(locals.excluded == 0);
+    // Positive twin: fixed scalar array source carries width in extent (count == 0).
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        first: 3,
+        count: 0,
+        extent: 2,
+        element: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 8,
+            ..
+        },
+        storage: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.excluded = 2;
+    |fixtures|::require_true(|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(locals.excluded == 0);
+    // Negative twin: fixed scalar array source with mismatched extent fails closed.
+    locals.slots[1].extent = 3;
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    |fixtures|::require_true(!|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+}

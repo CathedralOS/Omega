@@ -37,8 +37,8 @@ impl<'a> Scope<'a> {
             root = field.receiver;
         }
         let receiver = name(root).ok_or_else(|| unavailable("a checked predicate operand"))?;
-        match self {
-            Scope::Data(identity, data, _, files) => {
+        match self.kind {
+            ScopeKind::Data(identity, data, _, files) => {
                 let first_field = if receiver == "self" {
                     fields
                         .pop()
@@ -46,6 +46,7 @@ impl<'a> Scope<'a> {
                 } else {
                     receiver
                 };
+                let active_case = self.active_case_for(&Expression::DomainSubject);
                 let mut matching = ast
                     .items
                     .data_members(data.members)
@@ -53,10 +54,21 @@ impl<'a> Scope<'a> {
                     .flat_map(|declaration| {
                         let (case, members) = match declaration {
                             DataMember::Field(field) => (None, std::slice::from_ref(field)),
-                            DataMember::Variant(variant) => (
-                                Some(variant.name.as_str(ast)),
-                                ast.items.data_payload_fields(variant.payload),
-                            ),
+                            DataMember::Variant(variant) => {
+                                let name = variant.name.as_str(ast);
+                                if let Some(expected) = active_case {
+                                    let mut variant_identity = identity.clone();
+                                    variant_identity.path.push_str("::");
+                                    variant_identity.path.push_str(name);
+                                    if variant_identity != *expected {
+                                        (None, &[][..])
+                                    } else {
+                                        (Some(name), ast.items.data_payload_fields(variant.payload))
+                                    }
+                                } else {
+                                    (Some(name), ast.items.data_payload_fields(variant.payload))
+                                }
+                            }
                             DataMember::Retired(_) => (None, &[][..]),
                         };
                         members.iter().map(move |field| (case, field))
@@ -66,7 +78,7 @@ impl<'a> Scope<'a> {
                     return Err(unavailable("the invariant field on its exact owner"));
                 };
                 let case_variant = case.map(|name| {
-                    let mut variant = (*identity).clone();
+                    let mut variant = identity.clone();
                     variant.path.push_str("::");
                     variant.path.push_str(name);
                     variant
@@ -81,8 +93,13 @@ impl<'a> Scope<'a> {
                 };
                 let mut reference = field.type_reference;
                 while let Some(next_field) = fields.pop() {
-                    let (field_identity, case_variant, child) =
-                        comparison_field(declarations, files, reference, next_field)?;
+                    let (field_identity, case_variant, child) = comparison_field(
+                        declarations,
+                        files,
+                        reference,
+                        next_field,
+                        self.active_case_for(&current),
+                    )?;
                     current = Expression::Member {
                         receiver: Box::new(current),
                         member: field_identity,
@@ -92,15 +109,20 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, reference))
             }
-            Scope::Domain(domain, files) => {
+            ScopeKind::Domain(domain, files) => {
                 if receiver != "self" {
                     return Err(unavailable("the domain predicate receiver"));
                 }
                 let mut current = Expression::DomainSubject;
                 let mut reference = domain.target_type;
                 while let Some(next_field) = fields.pop() {
-                    let (field_identity, case_variant, child) =
-                        comparison_field(declarations, files, reference, next_field)?;
+                    let (field_identity, case_variant, child) = comparison_field(
+                        declarations,
+                        files,
+                        reference,
+                        next_field,
+                        self.active_case_for(&current),
+                    )?;
                     current = Expression::Member {
                         receiver: Box::new(current),
                         member: field_identity,
@@ -110,9 +132,9 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, reference))
             }
-            Scope::Callable(state, kind, files, _, _, _, _arm_bindings, _) => {
+            ScopeKind::Callable(state, kind, files, _, _, _, _arm_bindings, _) => {
                 let (mut current, mut reference) =
-                    comparison_binding(declarations, state, *kind, receiver)?;
+                    comparison_binding(declarations, state, kind, receiver)?;
                 while let Some(next_field) = fields.pop() {
                     if syntax.type_reference_type(reference).is_none() {
                         return Err(unavailable("a checked field receiver"));
@@ -143,8 +165,13 @@ impl<'a> Scope<'a> {
                             | TypeReferenceNode::Unit => break,
                         }
                     }
-                    let (field_identity, case_variant, child) =
-                        comparison_field(declarations, files, owner, next_field)?;
+                    let (field_identity, case_variant, child) = comparison_field(
+                        declarations,
+                        files,
+                        owner,
+                        next_field,
+                        self.active_case_for(&current),
+                    )?;
                     current = Expression::Member {
                         receiver: Box::new(current),
                         member: field_identity,
@@ -154,15 +181,20 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, reference))
             }
-            Scope::MathematicalDefinition(definition, _, files) => {
+            ScopeKind::MathematicalDefinition(definition, _, files) => {
                 let (mut current, mut reference) =
                     mathematical_binding(declarations, definition, receiver)?;
                 while let Some(next_field) = fields.pop() {
                     if syntax.type_reference_type(reference).is_none() {
                         return Err(unavailable("a checked field receiver"));
                     }
-                    let (field_identity, case_variant, child) =
-                        comparison_field(declarations, files, reference, next_field)?;
+                    let (field_identity, case_variant, child) = comparison_field(
+                        declarations,
+                        files,
+                        reference,
+                        next_field,
+                        self.active_case_for(&current),
+                    )?;
                     current = Expression::Member {
                         receiver: Box::new(current),
                         member: field_identity,
@@ -424,14 +456,14 @@ impl<'a> Scope<'a> {
             let cast = ast.expressions.cast(*cast_handle);
             use language_core::cast_form::{CastEntryKind, CastForm};
             if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove)
-                && let Scope::Callable(state, kind, files, public_owner, _, _, _, _) = self
+                && let ScopeKind::Callable(state, kind, files, public_owner, _, _, _, _) = self.kind
                 && let Some(subject) = name(cast.value)
             {
-                let (value, reference) = comparison_binding(declarations, state, *kind, subject)?;
+                let (value, reference) = comparison_binding(declarations, state, kind, subject)?;
                 return domain_removal(
                     declarations,
                     files,
-                    *public_owner,
+                    public_owner,
                     handle,
                     cast,
                     value,
@@ -455,7 +487,19 @@ impl<'a> Scope<'a> {
                         OperandType::Integer(_) | OperandType::Literal(_) | OperandType::Float(_)
                     )
                 };
-                if !is_numeric(value_carrier) || !is_numeric(target_carrier) {
+                let is_address_integer_cast = matches!(
+                    (value_carrier, target_carrier),
+                    (
+                        OperandType::Address,
+                        OperandType::Integer(_) | OperandType::Literal(_) | OperandType::Address
+                    ) | (
+                        OperandType::Integer(_) | OperandType::Literal(_),
+                        OperandType::Address
+                    )
+                );
+                if (!is_numeric(value_carrier) || !is_numeric(target_carrier))
+                    && !is_address_integer_cast
+                {
                     return Err(unavailable("a checked predicate operand"));
                 }
                 let canonical = super::super::callables::declared_type(
@@ -497,7 +541,7 @@ impl<'a> Scope<'a> {
         let dereferenced = match ast.expressions.expression(handle) {
             ExpressionNode::Unary(unary)
                 if unary.operator == UnaryOperator::Dereference
-                    && matches!(self, Scope::Callable(..))
+                    && matches!(self.kind, ScopeKind::Callable(..))
                     && name(unary.operand).is_some() =>
             {
                 Some(unary.operand)
@@ -561,13 +605,19 @@ impl<'a> Scope<'a> {
                 Some((name(member.receiver), member.member.as_str(ast)))
             }
             ExpressionNode::Indexed(indexed)
-                if dereferenced.is_none() && matches!(self, Scope::Callable(..)) =>
+                if dereferenced.is_none() && matches!(self.kind, ScopeKind::Callable(..)) =>
             {
-                let Scope::Callable(state, kind, files, _, _, _, _, _) = self else {
+                let ScopeKind::Callable(state, kind, files, _, _, _, _, _) = self.kind else {
                     unreachable!();
                 };
-                let (collection, collection_ref) =
-                    callable_place(declarations, state, *kind, files, indexed.collection)?;
+                let (collection, collection_ref) = callable_place(
+                    declarations,
+                    state,
+                    kind,
+                    files,
+                    self.case_guards,
+                    indexed.collection,
+                )?;
                 let target = match ast.type_references.type_reference(collection_ref) {
                     TypeReferenceNode::Reference {
                         referee, access, ..
@@ -647,8 +697,8 @@ impl<'a> Scope<'a> {
                 return Err(unavailable("a checked predicate operand"));
             }
         };
-        match self {
-            Scope::Data(_, data, _, files) => {
+        match self.kind {
+            ScopeKind::Data(_, data, _, files) => {
                 if member.is_none() && dereferenced.is_none() {
                     if let Some(constant) =
                         constant_operand(declarations, files, self.public_owner(), handle)?
@@ -691,7 +741,7 @@ impl<'a> Scope<'a> {
                 let (expression, reference) = self.place_expression(declarations, handle)?;
                 Ok((expression, comparison_scalar(declarations, reference)?))
             }
-            Scope::MathematicalDefinition(definition, owner, files) => {
+            ScopeKind::MathematicalDefinition(definition, owner, files) => {
                 let mut root = handle;
                 let mut fields = Vec::new();
                 while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
@@ -708,7 +758,7 @@ impl<'a> Scope<'a> {
                 }
                 if fields.is_empty()
                     && let Some(constant) =
-                        constant_operand(declarations, files, Some(*owner), root)?
+                        constant_operand(declarations, files, Some(owner), root)?
                 {
                     return Ok(constant);
                 }
@@ -720,8 +770,13 @@ impl<'a> Scope<'a> {
                     if syntax.type_reference_type(reference).is_none() {
                         return Err(unavailable("a checked field receiver"));
                     }
-                    let (field_identity, case_variant, child) =
-                        comparison_field(declarations, files, reference, next_field)?;
+                    let (field_identity, case_variant, child) = comparison_field(
+                        declarations,
+                        files,
+                        reference,
+                        next_field,
+                        self.active_case_for(&current),
+                    )?;
                     current = Expression::Member {
                         receiver: Box::new(current),
                         member: field_identity,
@@ -731,7 +786,7 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, comparison_scalar(declarations, reference)?))
             }
-            Scope::Domain(domain, files) => {
+            ScopeKind::Domain(domain, files) => {
                 if member.is_none()
                     && dereferenced.is_none()
                     && let Some(constant) = constant_operand(
@@ -749,8 +804,13 @@ impl<'a> Scope<'a> {
                         comparison_scalar(declarations, domain.target_type)?,
                     )),
                     Some((Some("self"), field_name)) => {
-                        let (field_identity, case_variant, field_type) =
-                            comparison_field(declarations, files, domain.target_type, field_name)?;
+                        let (field_identity, case_variant, field_type) = comparison_field(
+                            declarations,
+                            files,
+                            domain.target_type,
+                            field_name,
+                            self.active_case_for(&Expression::DomainSubject),
+                        )?;
                         Ok((
                             Expression::Member {
                                 receiver: Box::new(Expression::DomainSubject),
@@ -763,7 +823,7 @@ impl<'a> Scope<'a> {
                     _ => Err(unavailable("the domain predicate receiver")),
                 }
             }
-            Scope::Callable(
+            ScopeKind::Callable(
                 state,
                 kind,
                 files,
@@ -790,7 +850,7 @@ impl<'a> Scope<'a> {
                 if fields.is_empty()
                     && dereferenced.is_none()
                     && let Some(constant) =
-                        constant_operand(declarations, files, *public_owner, root)?
+                        constant_operand(declarations, files, public_owner, root)?
                 {
                     return Ok(constant);
                 }
@@ -941,16 +1001,16 @@ impl<'a> Scope<'a> {
                                         "a concrete owner const argument for inherited requirement",
                                     ));
                                 };
-                                let witness_scope = Scope::Callable(
+                                let witness_scope = Scope::new(ScopeKind::Callable(
                                     state,
-                                    *kind,
+                                    kind,
                                     files,
-                                    *public_owner,
+                                    public_owner,
                                     &[],
                                     &[],
                                     &[],
                                     &[],
-                                );
+                                ));
                                 let (expr, _carrier) = witness_scope.arithmetic_operand(
                                     declarations,
                                     *expr_handle,
@@ -966,7 +1026,7 @@ impl<'a> Scope<'a> {
                                 comparison_scalar(declarations, type_reference)?,
                             ));
                         }
-                        comparison_binding(declarations, state, *kind, receiver)?
+                        comparison_binding(declarations, state, kind, receiver)?
                     }
                 };
                 if dereferenced.is_some() {
@@ -1031,8 +1091,13 @@ impl<'a> Scope<'a> {
                             OperandType::Integer(LandedIntegerType::U64),
                         ));
                     }
-                    let (identity, case_variant, child) =
-                        comparison_field(declarations, files, owner, field)?;
+                    let (identity, case_variant, child) = comparison_field(
+                        declarations,
+                        files,
+                        owner,
+                        field,
+                        self.active_case_for(&parameter),
+                    )?;
                     parameter = Expression::Member {
                         receiver: Box::new(parameter),
                         member: identity,
@@ -1051,6 +1116,7 @@ pub(super) fn callable_place(
     state: &State,
     kind: PackageReviewContractKind,
     files: &SourceMap,
+    case_guards: &[CaseGuard],
     handle: ExpressionHandle,
 ) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
     let ast = &declarations.syntax.ast;
@@ -1102,7 +1168,12 @@ pub(super) fn callable_place(
             | TypeReferenceNode::SomeOpening(_)
             | TypeReferenceNode::Unit => reference,
         };
-        let (identity, case_variant, child) = comparison_field(declarations, files, owner, field)?;
+        let active_case = case_guards
+            .iter()
+            .rev()
+            .find_map(|guard| (guard.subject == expression).then_some(&guard.case));
+        let (identity, case_variant, child) =
+            comparison_field(declarations, files, owner, field, active_case)?;
         expression = Expression::Member {
             receiver: Box::new(expression),
             member: identity,
@@ -1447,6 +1518,7 @@ pub(super) fn comparison_field(
     files: &SourceMap,
     mut owner: TypeReferenceHandle,
     field: &str,
+    active_case: Option<&PackageReviewNominalIdentity>,
 ) -> Result<
     (
         PackageReviewNominalIdentity,
@@ -1532,25 +1604,6 @@ pub(super) fn comparison_field(
     if data.generic_instance.is_some() {
         return Err(incomplete());
     }
-    let mut fields = ast
-        .items
-        .data_members(data.members)
-        .iter()
-        .flat_map(|member| {
-            let (case_name, members) = match member {
-                DataMember::Field(value) => (None, std::slice::from_ref(value)),
-                DataMember::Variant(variant) => (
-                    Some(variant.name.as_str(ast)),
-                    ast.items.data_payload_fields(variant.payload),
-                ),
-                DataMember::Retired(_) => (None, &[][..]),
-            };
-            members.iter().map(move |value| (case_name, value))
-        })
-        .filter(|(_, value)| value.name.as_str(ast) == field && value.mathematical_type.is_none());
-    let (Some((case_name, value)), None) = (fields.next(), fields.next()) else {
-        return Err(incomplete());
-    };
     let file = files
         .file_at(data.name.source_span())
         .filter(|file| files.source_is_selected(file.source_id))
@@ -1565,6 +1618,42 @@ pub(super) fn comparison_field(
         &data_path,
         files.toolchain_source_identities().map_err(unavailable)?,
     )?;
+    let mut fields = ast
+        .items
+        .data_members(data.members)
+        .iter()
+        .flat_map(|member| {
+            let (case_name, members) = match member {
+                DataMember::Field(value) => (None, std::slice::from_ref(value)),
+                DataMember::Variant(variant) => {
+                    let variant_name = variant.name.as_str(ast);
+                    if let Some(expected) = active_case {
+                        let mut variant_identity = data_identity.clone();
+                        variant_identity.path.push_str("::");
+                        variant_identity.path.push_str(variant_name);
+                        if variant_identity != *expected {
+                            (None, &[][..])
+                        } else {
+                            (
+                                Some(variant_name),
+                                ast.items.data_payload_fields(variant.payload),
+                            )
+                        }
+                    } else {
+                        (
+                            Some(variant_name),
+                            ast.items.data_payload_fields(variant.payload),
+                        )
+                    }
+                }
+                DataMember::Retired(_) => (None, &[][..]),
+            };
+            members.iter().map(move |value| (case_name, value))
+        })
+        .filter(|(_, value)| value.name.as_str(ast) == field && value.mathematical_type.is_none());
+    let (Some((case_name, value)), None) = (fields.next(), fields.next()) else {
+        return Err(incomplete());
+    };
     let case_variant = case_name.map(|variant_name| {
         let mut variant = data_identity.clone();
         variant.path.push_str("::");

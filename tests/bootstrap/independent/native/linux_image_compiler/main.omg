@@ -6,7 +6,7 @@ use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -271,7 +271,7 @@ machine parse_image_options(
                 bad_image_options(move stages_directory, move output_directory, "failed to read argument")
             },
             |process_lib|::DynamicArgumentOutcome::Ok { buffer as argument_buffer } -> {
-                let argument_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
+                let argument_storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
                 transition argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move argument_buffer);
@@ -353,7 +353,7 @@ machine join_and_read_exact(
             |source_lib|::ReadFileOutcome::Failed { buffer: move output }
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-            let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+            let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
             transition full_path.length <= raw_bytes.length {
                 false -> {
                     |buffer_lib|::buffer_close(move full_path);
@@ -384,7 +384,7 @@ machine digest_file_hex(
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as contents } -> {
-            let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@contents.run);
+            let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@contents.run);
             transition contents.length <= raw_bytes.length {
                 false -> {
                     |buffer_lib|::buffer_close(move contents);
@@ -422,8 +422,8 @@ machine files_byte_equal(
                     false
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as second_bytes } -> {
-                    let first_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@first_bytes.run);
-                    let second_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@second_bytes.run);
+                    let first_storage: @[u8] = |pages|::as_slice::<u8>(@first_bytes.run);
+                    let second_storage: @[u8] = |pages|::as_slice::<u8>(@second_bytes.run);
                     let matched: bool8 = first_bytes.length == second_bytes.length && first_bytes.length <= first_storage.length && second_bytes.length <= second_storage.length
                         && |buffer_lib|::bytes_equal(@first_storage[0..first_bytes.length], @second_storage[0..second_bytes.length]);
                     |buffer_lib|::buffer_close(move second_bytes);
@@ -452,7 +452,7 @@ machine compile_variant_executable(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as executable_path } -> {
-            let executable_raw_init: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@executable_path.run);
+            let executable_raw_init: @[u8] = |pages|::as_slice::<u8>(@executable_path.run);
             transition executable_path.length <= executable_raw_init.length {
                 false -> {
                     |buffer_lib|::buffer_close(move executable_path);
@@ -470,8 +470,8 @@ machine compile_variant_executable(
                             false
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as source_path } -> {
-                            let executable_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@executable_path.run);
-                            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_path.run);
+                            let executable_storage: @[u8] = |pages|::as_slice::<u8>(@executable_path.run);
+                            let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_path.run);
                             transition executable_path.length <= executable_storage.length && source_path.length <= source_storage.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move source_path);
@@ -531,7 +531,7 @@ machine compile_variant_executable(
         reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compile_run.stdout_buffer.run);
+        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@compile_run.stdout_buffer.run);
         let compiled_ok: bool8 = compile_run.ok && compile_run.exited && compile_run.exit_code == 0u32 && compile_run.stderr_buffer.length == 0u64
             && compile_run.stdout_buffer.length >= 4u64 && compile_run.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
             @stdout_storage[0..4],
@@ -565,7 +565,7 @@ machine selected_source_variant(
                     |source_lib|::ReadFileOutcome::Failed { buffer: move output }
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as directory_buffer } -> {
-                    let directory_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@directory_buffer.run);
+                    let directory_storage: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
                     transition directory_buffer.length <= directory_storage.length {
                         false -> {
                             |buffer_lib|::buffer_close(move directory_buffer);
@@ -584,7 +584,7 @@ machine selected_source_variant(
                                     |source_lib|::ReadFileOutcome::Failed { buffer: move output }
                                 },
                                 |source_lib|::ReadFileOutcome::Ok { buffer as member_bytes } -> {
-                                    let member_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@member_bytes.run);
+                                    let member_storage: @[u8] = |pages|::as_slice::<u8>(@member_bytes.run);
                                     transition member_bytes.length <= member_storage.length {
                                         false -> {
                                             |buffer_lib|::buffer_close(move member_bytes);
@@ -693,8 +693,8 @@ machine run_input_boundaries(
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move report_buffer }
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as deployment_runner } -> {
-                            let ordinary_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ordinary_runner.run);
-                            let deployment_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deployment_runner.run);
+                            let ordinary_storage: @[u8] = |pages|::as_slice::<u8>(@ordinary_runner.run);
+                            let deployment_storage: @[u8] = |pages|::as_slice::<u8>(@deployment_runner.run);
                             transition ordinary_runner.length <= ordinary_storage.length && deployment_runner.length <= deployment_storage.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move deployment_runner);
@@ -746,7 +746,7 @@ machine run_input_boundaries(
             "*",
             PROBE_TIMEOUT_SECONDS
         );
-        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
         let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == expected_status && run_result.stderr_buffer.length == 0u64
             && run_result.stdout_buffer.length == expected_output.length && run_result.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
             @stdout_storage[0..run_result.stdout_buffer.length],
@@ -836,7 +836,7 @@ machine run_input_boundaries(
                 }
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as expected_bytes } -> {
-                let expected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expected_bytes.run);
+                let expected_storage: @[u8] = |pages|::as_slice::<u8>(@expected_bytes.run);
                 transition expected_bytes.length <= expected_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move expected_bytes);
@@ -914,7 +914,7 @@ machine run_input_boundaries(
             suffix_slice,
             COMPILER_TIMEOUT_SECONDS
         );
-        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
         let matched_body: bool8 = match compare_expected {
             true ->
                 run_result.stdout_buffer.length == expected_output.length && run_result.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
@@ -1048,10 +1048,10 @@ machine run_output_and_image_boundaries(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ordinary_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ordinary_runner_buffer.run);
-        let stock_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stock_runner_buffer.run);
-        let publisher_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@publisher_runner_buffer.run);
-        let scratch_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@scratch_path_buffer.run);
+        let ordinary_storage: @[u8] = |pages|::as_slice::<u8>(@ordinary_runner_buffer.run);
+        let stock_storage: @[u8] = |pages|::as_slice::<u8>(@stock_runner_buffer.run);
+        let publisher_storage: @[u8] = |pages|::as_slice::<u8>(@publisher_runner_buffer.run);
+        let scratch_storage: @[u8] = |pages|::as_slice::<u8>(@scratch_path_buffer.run);
         transition ordinary_runner_buffer.length <= ordinary_storage.length && stock_runner_buffer.length <= stock_storage.length && publisher_runner_buffer.length <= publisher_storage.length
                 && scratch_path_buffer.length <= scratch_storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move report_buffer },
@@ -1283,8 +1283,8 @@ machine run_output_and_image_boundaries(
                                 }
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as runner_name_buffer } -> {
-                                let field_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@padded_field.run);
-                                let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@runner_name_buffer.run);
+                                let field_storage: @[u8] = |pages|::as_slice::<u8>(@padded_field.run);
+                                let name_storage: @[u8] = |pages|::as_slice::<u8>(@runner_name_buffer.run);
                                 let slices_valid: bool8 = padded_field.length <= field_storage.length && runner_name_buffer.length <= name_storage.length;
                                 let passed: bool8 = match slices_valid {
                                     false -> false,
@@ -1383,7 +1383,7 @@ machine run_output_and_image_boundaries(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as runner_source_buffer } -> {
-                let runner_source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@runner_source_buffer.run);
+                let runner_source_storage: @[u8] = |pages|::as_slice::<u8>(@runner_source_buffer.run);
                 let built: bool8 = match runner_source_buffer.length <= runner_source_storage.length {
                     false -> false,
                     true ->
@@ -1404,7 +1404,7 @@ machine run_output_and_image_boundaries(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as runner_path_buffer } -> {
-                                let runner_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@runner_path_buffer.run);
+                                let runner_storage: @[u8] = |pages|::as_slice::<u8>(@runner_path_buffer.run);
                                 let probed: bool8 = match runner_path_buffer.length <= runner_storage.length {
                                     false -> false,
                                     true ->
@@ -1514,7 +1514,7 @@ machine run_output_and_image_boundaries(
                                             "",
                                             PROBE_TIMEOUT_SECONDS
                                         );
-                                        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_run.stdout_buffer.run);
+                                        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@program_run.stdout_buffer.run);
                                         let scalar_ok: bool8 = program_run.ok && program_run.exited && program_run.exit_code == 0u32 && program_run.stderr_buffer.length == 0u64
                                             && program_run.stdout_buffer.length == 1u64 && program_run.stdout_buffer.length <= stdout_storage.length
                                             && |buffer_lib|::bytes_equal(@stdout_storage[0..1], "*");
@@ -1546,9 +1546,9 @@ machine run_linux_image_compiler(
             1
         },
         |source_lib|::RootOutcome::Ok { buffer as repository_buffer } -> {
-            let repository_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repository_buffer.run);
-            let stages_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.stages_directory.run);
-            let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_directory.run);
+            let repository_storage: @[u8] = |pages|::as_slice::<u8>(@repository_buffer.run);
+            let stages_storage: @[u8] = |pages|::as_slice::<u8>(@options.stages_directory.run);
+            let output_storage: @[u8] = |pages|::as_slice::<u8>(@options.output_directory.run);
             transition repository_buffer.length <= repository_storage.length && options.stages_directory.length <= stages_storage.length && options.output_directory.length <= output_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move repository_buffer);
@@ -1617,7 +1617,7 @@ machine run_linux_image_compiler(
                                         false
                                     },
                                     false -> {
-                                        let stage_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stage_source_buffer.run);
+                                        let stage_storage: @[u8] = |pages|::as_slice::<u8>(@stage_source_buffer.run);
                                         let ok: bool8 = stage_source_buffer.length <= stage_storage.length && blocks? build_all_compilers(
                                             repository_root,
                                             stages_directory,
@@ -1644,9 +1644,9 @@ machine run_linux_image_compiler(
         live_source: @|buffer_lib|::ByteBuffer
     ) -> bool8
         reaches none {
-        let stage_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stage_source_buffer.run);
-        let standard_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@standard_source.run);
-        let live_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@live_source.run);
+        let stage_storage: @[u8] = |pages|::as_slice::<u8>(@stage_source_buffer.run);
+        let standard_storage: @[u8] = |pages|::as_slice::<u8>(@standard_source.run);
+        let live_storage: @[u8] = |pages|::as_slice::<u8>(@live_source.run);
         let valid_lengths: bool8 = stage_source_buffer.length <= stage_storage.length && standard_source.length <= standard_storage.length && live_source.length <= live_storage.length;
         valid_lengths && ((stage_source_buffer.length == standard_source.length && |buffer_lib|::bytes_equal(
             @stage_storage[0..stage_source_buffer.length],
@@ -1702,7 +1702,7 @@ machine run_linux_image_compiler(
                                     false -> {
                                         let output_exists: bool8 = blocks? |source_lib|::host_path_exists(output_directory);
                                         let created_output: bool8 = !output_exists && blocks? |source_lib|::host_ensure_dir_all(output_directory);
-                                        let stock_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stock_path.run);
+                                        let stock_storage: @[u8] = |pages|::as_slice::<u8>(@stock_path.run);
                                         let ok: bool8 = match created_output && stock_path.length <= stock_storage.length {
                                             false -> false,
                                             true ->
@@ -1737,9 +1737,9 @@ machine run_linux_image_compiler(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let stock_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stock_path.run);
-        let zero_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_zero_path.run);
-        let one_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_one_path.run);
+        let stock_storage: @[u8] = |pages|::as_slice::<u8>(@stock_path.run);
+        let zero_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_zero_path.run);
+        let one_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_one_path.run);
         let paths_valid: bool8 = stock_path.length <= stock_storage.length && gamma_zero_path.length <= zero_storage.length && gamma_one_path.length <= one_storage.length;
         paths_valid && blocks? files_byte_equal(@stock_storage[0..stock_path.length], @zero_storage[0..gamma_zero_path.length]) && blocks? files_byte_equal(
             @stock_storage[0..stock_path.length],
@@ -1770,7 +1770,7 @@ machine run_linux_image_compiler(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as reproduced_path } -> {
-                        let reproduced_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reproduced_path.run);
+                        let reproduced_storage: @[u8] = |pages|::as_slice::<u8>(@reproduced_path.run);
                         let self_equal: bool8 = reproduced_path.length <= reproduced_storage.length && blocks? files_byte_equal(
                             @reproduced_storage[0..reproduced_path.length],
                             stock_compiler
@@ -1839,8 +1839,8 @@ machine run_linux_image_compiler(
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as image_source_buffer } -> {
-                                let maker_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@maker_source_buffer.run);
-                                let image_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@image_source_buffer.run);
+                                let maker_storage: @[u8] = |pages|::as_slice::<u8>(@maker_source_buffer.run);
+                                let image_storage: @[u8] = |pages|::as_slice::<u8>(@image_source_buffer.run);
                                 transition maker_source_buffer.length <= maker_storage.length && image_source_buffer.length <= image_storage.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move image_source_buffer);
@@ -1899,8 +1899,8 @@ machine run_linux_image_compiler(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as deployment_image_source } -> {
-                        let deploy_builder_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deployment_builder_source.run);
-                        let deploy_image_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deployment_image_source.run);
+                        let deploy_builder_storage: @[u8] = |pages|::as_slice::<u8>(@deployment_builder_source.run);
+                        let deploy_image_storage: @[u8] = |pages|::as_slice::<u8>(@deployment_image_source.run);
                         transition deployment_builder_source.length <= deploy_builder_storage.length && deployment_image_source.length <= deploy_image_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move deployment_image_source);
@@ -1968,8 +1968,8 @@ machine run_linux_image_compiler(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as builder_path } -> {
-                                let maker_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@maker_path.run);
-                                let builder_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@builder_path.run);
+                                let maker_storage: @[u8] = |pages|::as_slice::<u8>(@maker_path.run);
+                                let builder_storage: @[u8] = |pages|::as_slice::<u8>(@builder_path.run);
                                 transition maker_path.length <= maker_storage.length && builder_path.length <= builder_storage.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move builder_path);
@@ -2072,11 +2072,11 @@ machine run_linux_image_compiler(
                                                         false
                                                     },
                                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as deployment_path } -> {
-                                                        let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_path.run);
-                                                        let repeat_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repeat_path.run);
-                                                        let original_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@original_path.run);
-                                                        let candidate_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@candidate_path.run);
-                                                        let deployment_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deployment_path.run);
+                                                        let compiler_storage: @[u8] = |pages|::as_slice::<u8>(@compiler_path.run);
+                                                        let repeat_storage: @[u8] = |pages|::as_slice::<u8>(@repeat_path.run);
+                                                        let original_storage: @[u8] = |pages|::as_slice::<u8>(@original_path.run);
+                                                        let candidate_storage: @[u8] = |pages|::as_slice::<u8>(@candidate_path.run);
+                                                        let deployment_storage: @[u8] = |pages|::as_slice::<u8>(@deployment_path.run);
                                                         let valid: bool8 = compiler_path.length <= compiler_storage.length && repeat_path.length <= repeat_storage.length
                                                             && original_path.length <= original_storage.length && candidate_path.length <= candidate_storage.length
                                                             && deployment_path.length <= deployment_storage.length;
@@ -2151,7 +2151,7 @@ machine run_linux_image_compiler(
             true -> false,
             false -> {
                 let candidate_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(candidate_path, "", PROBE_TIMEOUT_SECONDS);
-                let candidate_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@candidate_run.stdout_buffer.run);
+                let candidate_storage: @[u8] = |pages|::as_slice::<u8>(@candidate_run.stdout_buffer.run);
                 let scalar_ok: bool8 = candidate_run.ok && candidate_run.exited && candidate_run.exit_code == 0u32 && candidate_run.stderr_buffer.length == 0u64
                     && candidate_run.stdout_buffer.length == 1u64 && candidate_run.stdout_buffer.length <= candidate_storage.length && |buffer_lib|::bytes_equal(
                     @candidate_storage[0..1],
@@ -2346,7 +2346,7 @@ machine run_linux_image_compiler(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let json_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_buffer.run);
+        let json_storage: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
         transition json_buffer.length > 0u64 && json_buffer.length <= json_storage.length {
             false -> false,
             true -> {
@@ -2357,7 +2357,7 @@ machine run_linux_image_compiler(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as profile_path } -> {
-                        let profile_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@profile_path.run);
+                        let profile_storage: @[u8] = |pages|::as_slice::<u8>(@profile_path.run);
                         let wrote: bool8 = match profile_path.length <= profile_storage.length {
                             false -> false,
                             true -> blocks? |source_lib|::write_host_file(@profile_storage[0..profile_path.length], json_slice)

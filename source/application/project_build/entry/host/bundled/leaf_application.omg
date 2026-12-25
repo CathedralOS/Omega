@@ -23,49 +23,64 @@ public machine validate(
     target: u8,
     profile: u8,
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     incoming: @|supplied|::Library
 ) -> bool8 {
     let used: u64 = plan.normalized_pool_len;
+    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     transition {
         !|profiles|::profile_is_valid(target) || !|profiles|::profile_is_valid(profile) || plan.selected_target_profile != target -> false,
         !|paths|::canonical_host_root(root) || !|declarations|::project_name_is_valid(name) -> false,
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
         plan.dependency_count != 1 || plan.bundled_dependency_count != 1 || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
-        used > plan.normalized_pool.length || incoming.record.slot != 0 || !sealed(incoming, profile) -> false,
+        used > plan_text.length || plan_deps.length < 1u64 || incoming.record.slot != 0 || !sealed(incoming, profile) -> false,
         _ -> {
-            let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[0];
+            let row: |planner|::ResolvedDependencyPlan = plan_deps[0];
             let alias: |planner|::ManifestTextSpan = row.alias;
             let locator: |planner|::ManifestTextSpan = row.normalized_locator;
-            let pool: @[u8] = @plan.normalized_pool[..used];
+            let pool: @[u8] = @plan_text[..used];
             transition {
                 row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |graph|::PURPOSE_PRODUCT || row.service_count != 0 -> false,
                 alias.offset != incoming.alias.offset || alias.length != incoming.alias.length -> false,
                 alias.offset > pool.length || alias.length > pool.length - alias.offset || locator.offset > pool.length || locator.length > pool.length - locator.offset ->
                     false,
                 _ -> {
-                    let binding: @[u8] = @pool[alias.offset..alias.offset + alias.length];
-                    let source: @[u8] = @pool[locator.offset..locator.offset + locator.length];
-                    transition {
-                        !|declarations|::project_name_is_valid(binding) || !|declarations|::project_name_is_valid(source) -> false,
-                        _ -> {
-                            let app: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
-                                bytes: |identity|::package_key_identity_local_project(name, root)
-                            };
-                            let child: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: incoming.record.key };
-                            let order: i8 = |graph|::digest_cmp(@app, @child);
-                            let packages: [|graph|::PackageKeyDigest; 2] = match order < 0i8 {
-                                true -> [app, child],
-                                false -> [child, app]
-                            };
-                            let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
-                                requester: app,
-                                target: child,
-                                purpose: |graph|::PURPOSE_BUILD,
-                                alias_offset: alias.offset,
-                                alias_len: alias.length
-                            };
-                            order != 0i8 && singleton(app, |graph|::DECL_APPLICATION) && sources(name, binding, source, @packages[..], edge, incoming)
-                                && handoff(@packages[..], edge, incoming, target, profile)
+                    let alias_start: u64 = alias.offset;
+                    let alias_len: u64 = alias.length;
+                    let alias_end: u64 = alias_start +| alias_len;
+                    let loc_start: u64 = locator.offset;
+                    let loc_len: u64 = locator.length;
+                    let loc_end: u64 = loc_start +| loc_len;
+                    transition alias_start <= alias_end && alias_end <= pool.length && alias_end - alias_start == alias_len && loc_start <= loc_end
+                            && loc_end <= pool.length && loc_end - loc_start == loc_len {
+                        false -> false,
+                        true -> {
+                            let binding: @[u8] = @pool[alias_start..alias_end];
+                            let source: @[u8] = @pool[loc_start..loc_end];
+                            transition {
+                                !|declarations|::project_name_is_valid(binding) || !|declarations|::project_name_is_valid(source) -> false,
+                                _ -> {
+                                    let app: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
+                                        bytes: |identity|::package_key_identity_local_project(name, root)
+                                    };
+                                    let child: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: incoming.record.key };
+                                    let order: i8 = |graph|::digest_cmp(@app, @child);
+                                    let packages: [|graph|::PackageKeyDigest; 2] = match order < 0i8 {
+                                        true -> [app, child],
+                                        false -> [child, app]
+                                    };
+                                    let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
+                                        requester: app,
+                                        target: child,
+                                        purpose: |graph|::PURPOSE_BUILD,
+                                        alias_offset: alias_start,
+                                        alias_len: alias_len
+                                    };
+                                    order != 0i8 && singleton(app, |graph|::DECL_APPLICATION) && sources(name, binding, source, @packages[..], edge, incoming)
+                                        && handoff(@packages[..], edge, incoming, target, profile)
+                                }
+                            }
                         }
                     }
                 }

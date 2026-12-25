@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -95,7 +95,7 @@ machine parse_seed_options(
                 bad_seed_options("failed to read argument")
             },
             |process_lib|::DynamicArgumentOutcome::Ok { buffer as argument_buffer } -> {
-                let argument_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
+                let argument_storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
                 transition argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move argument_buffer);
@@ -186,7 +186,7 @@ machine join_and_read_exact(
             |source_lib|::ReadFileOutcome::Failed { buffer: move output }
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             transition path_buffer.length <= path_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
@@ -218,7 +218,7 @@ machine join_and_write_bytes(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             transition path_buffer.length <= path_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
@@ -249,7 +249,7 @@ machine join_and_exists(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             transition path_buffer.length <= path_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
@@ -281,7 +281,7 @@ machine file_equals_bytes(
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as file_bytes } -> {
-            let file_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_bytes.run);
+            let file_storage: @[u8] = |pages|::as_slice::<u8>(@file_bytes.run);
             let equal: bool8 = file_bytes.length == expected_bytes.length && file_bytes.length <= file_storage.length && |buffer_lib|::bytes_equal(
                 @file_storage[0..file_bytes.length],
                 expected_bytes
@@ -309,7 +309,7 @@ machine two_files_equal(
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as first_bytes } -> {
-            let first_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@first_bytes.run);
+            let first_storage: @[u8] = |pages|::as_slice::<u8>(@first_bytes.run);
             let matched: bool8 = match first_bytes.length <= first_storage.length {
                 false -> false,
                 true -> blocks? file_equals_bytes(second_directory, second_name, @first_storage[0..first_bytes.length])
@@ -363,7 +363,7 @@ machine check_native_elf(
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as image } -> {
-            let image_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@image.run);
+            let image_storage: @[u8] = |pages|::as_slice::<u8>(@image.run);
             let ok: bool8 = image.length <= image_storage.length && validate_elf_bytes(@image_storage[0..image.length]);
             |buffer_lib|::buffer_close(move image);
             ok
@@ -470,7 +470,7 @@ machine check_stamped_executable(
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as expected_buffer } -> {
-                                    let expected_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expected_buffer.run);
+                                    let expected_view: @[u8] = |pages|::as_slice::<u8>(@expected_buffer.run);
                                     let matched: bool8 = expected_buffer.length <= expected_view.length && blocks? file_equals_bytes(
                                         out_directory,
                                         executable_name,
@@ -505,7 +505,7 @@ machine check_stamped_from_file(
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as tape_bytes } -> {
-            let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+            let tape_storage: @[u8] = |pages|::as_slice::<u8>(@tape_bytes.run);
             let matched: bool8 = tape_bytes.length <= tape_storage.length && blocks? check_stamped_executable(
                 seed_bytes,
                 out_directory,
@@ -551,9 +551,9 @@ machine check_construction(
                             false
                         },
                         |source_lib|::ReadFileOutcome::Ok { buffer as seed_bytes } -> {
-                            let beta_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@beta_bytes.run);
-                            let gamma_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_bytes.run);
-                            let seed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@seed_bytes.run);
+                            let beta_storage: @[u8] = |pages|::as_slice::<u8>(@beta_bytes.run);
+                            let gamma_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_bytes.run);
+                            let seed_storage: @[u8] = |pages|::as_slice::<u8>(@seed_bytes.run);
                             let valid: bool8 = beta_bytes.length <= beta_storage.length && gamma_bytes.length <= gamma_storage.length && seed_bytes.length <= seed_storage.length;
                             let ok: bool8 = match valid {
                                 false -> false,
@@ -627,7 +627,7 @@ machine check_construction(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                                let request_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                                let request_slice: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                                 let request_matches: bool8 = request_buffer.length <= request_slice.length && blocks? file_equals_bytes(
                                     out_directory,
                                     "compiler.request",
@@ -691,7 +691,7 @@ machine check_construction(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                 let ok: bool8 = path_buffer.length <= path_storage.length && blocks? check_native_elf(@path_storage[0..path_buffer.length]);
                 |buffer_lib|::buffer_close(move path_buffer);
                 ok
@@ -715,7 +715,7 @@ machine compile_and_run_isolated(
     crashes? Abort {
     let args: [@[u8]; 0] = [];
     let compiled: |process_lib|::ProcessRunResult = blocks? invoke_isolated(compiler_path, @args[..], source_bytes);
-    let compiled_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiled.stdout_buffer.run);
+    let compiled_storage: @[u8] = |pages|::as_slice::<u8>(@compiled.stdout_buffer.run);
     let compiled_ok: bool8 = compiled.ok && compiled.exited && compiled.exit_code == 0u32 && compiled.stderr_buffer.length == 0u64 && compiled.stdout_buffer.length > 0u64
         && compiled.stdout_buffer.length <= compiled_storage.length;
     transition !compiled_ok {
@@ -739,7 +739,7 @@ machine compile_and_run_isolated(
                             false
                         },
                         false -> {
-                            let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_path.run);
+                            let path_storage: @[u8] = |pages|::as_slice::<u8>(@program_path.run);
                             let invoked_ok: bool8 = program_path.length <= path_storage.length && blocks? run_compiled_program_path(
                                 @path_storage[0..program_path.length],
                                 @args[..],
@@ -765,7 +765,7 @@ machine write_compiled_program_path(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_path.run);
+    let path_storage: @[u8] = |pages|::as_slice::<u8>(@program_path.run);
     program_path.length <= path_storage.length && blocks? write_executable_0700(@path_storage[0..program_path.length], binary_bytes)
 }
 
@@ -781,7 +781,7 @@ machine run_compiled_program_path(
     crashes? Trap
     crashes? Abort {
     let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(executable_path, args, payload);
-    let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+    let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
     let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length == expected_stdout.length
         && run_result.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
         @stdout_storage[0..run_result.stdout_buffer.length],
@@ -878,7 +878,7 @@ machine check_pair_capacity(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one_source } -> {
-            let step_one_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@step_one_source.run);
+            let step_one_storage: @[u8] = |pages|::as_slice::<u8>(@step_one_source.run);
             transition step_one_source.length <= step_one_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move step_one_source);
@@ -900,7 +900,7 @@ machine check_pair_capacity(
                             false
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as modified_source } -> {
-                            let modified_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@modified_source.run);
+                            let modified_storage: @[u8] = |pages|::as_slice::<u8>(@modified_source.run);
                             let ok: bool8 = modified_source.length <= modified_storage.length && blocks? run_capacity_probes(
                                 work_directory,
                                 compiler_path,
@@ -940,8 +940,8 @@ machine check_pair_capacity(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as guest_path } -> {
-                        let small_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@small_path.run);
-                        let guest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@guest_path.run);
+                        let small_storage: @[u8] = |pages|::as_slice::<u8>(@small_path.run);
+                        let guest_storage: @[u8] = |pages|::as_slice::<u8>(@guest_path.run);
                         let ok: bool8 = small_path.length <= small_storage.length && guest_path.length <= guest_storage.length && blocks? exercise_small_heap(
                             compiler_path,
                             modified_compiler_source,
@@ -970,7 +970,7 @@ machine check_pair_capacity(
         crashes? Abort {
         let args: [@[u8]; 0] = [];
         let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(producer_path, @args[..], source_bytes);
-        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
         let built_ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length > 0u64
             && run_result.stdout_buffer.length <= stdout_storage.length;
         transition !built_ok {
@@ -1027,7 +1027,7 @@ machine check_pair_capacity(
                                     false -> {
                                         let args: [@[u8]; 0] = [];
                                         let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(guest_path, @args[..], "");
-                                        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+                                        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
                                         let matched: bool8 = match live_pairs {
                                             true ->
                                                 run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64
@@ -1079,7 +1079,7 @@ machine check_pair_capacity(
                 let fits: bool8 = count_byte < threshold;
                 let args: [@[u8]; 0] = [];
                 let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(guest_path, @args[..], @payload[..]);
-                let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+                let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
                 let count_u64: u64 = count_byte as u64;
                 let expected_sum: u8 = (((count_u64 * (count_u64 + 1u64)) / 2u64) % 256u64) as u8;
                 let expected_out: [u8; 2] = [42u8, expected_sum];
@@ -1116,7 +1116,7 @@ machine check_pair_capacity(
                     |error_console|::ErrorConsole::write("?");
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as number_buffer } -> {
-                    let number_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@number_buffer.run);
+                    let number_storage: @[u8] = |pages|::as_slice::<u8>(@number_buffer.run);
                     let _printed: bool8 = match number_buffer.length <= number_storage.length {
                         true -> {
                             |error_console|::ErrorConsole::write(@number_storage[0..number_buffer.length]);
@@ -1249,12 +1249,12 @@ machine check_source_producer(
                                                             false
                                                         },
                                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as absent_path } -> {
-                                                            let producer_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@producer_path.run);
-                                                            let request_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_path.run);
-                                                            let out_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_path.run);
-                                                            let rejected_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rejected_path.run);
-                                                            let missing_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@missing_path.run);
-                                                            let absent_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@absent_path.run);
+                                                            let producer_slice: @[u8] = |pages|::as_slice::<u8>(@producer_path.run);
+                                                            let request_slice: @[u8] = |pages|::as_slice::<u8>(@request_path.run);
+                                                            let out_slice: @[u8] = |pages|::as_slice::<u8>(@out_path.run);
+                                                            let rejected_slice: @[u8] = |pages|::as_slice::<u8>(@rejected_path.run);
+                                                            let missing_slice: @[u8] = |pages|::as_slice::<u8>(@missing_path.run);
+                                                            let absent_slice: @[u8] = |pages|::as_slice::<u8>(@absent_path.run);
                                                             let ok: bool8 = producer_path.length <= producer_slice.length && request_path.length <= request_slice.length
                                                                 && out_path.length <= out_slice.length && rejected_path.length <= rejected_slice.length
                                                                 && missing_path.length <= missing_slice.length && absent_path.length <= absent_slice.length
@@ -1452,8 +1452,8 @@ machine check_source_producer(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as successor_path } -> {
-                        let out_compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_compiler.run);
-                        let successor_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@successor_path.run);
+                        let out_compiler_storage: @[u8] = |pages|::as_slice::<u8>(@out_compiler.run);
+                        let successor_storage: @[u8] = |pages|::as_slice::<u8>(@successor_path.run);
                         let ok: bool8 = blocks? verify_with_lengths(
                             alpha,
                             out_directory,
@@ -1522,7 +1522,7 @@ machine check_source_producer(
         crashes? Abort {
         let empty_args: [@[u8]; 0] = [];
         let direct_run: |process_lib|::ProcessRunResult = blocks? invoke_isolated(active_compiler, @empty_args[..], program);
-        let direct_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@direct_run.stdout_buffer.run);
+        let direct_storage: @[u8] = |pages|::as_slice::<u8>(@direct_run.stdout_buffer.run);
         let direct_ok: bool8 = direct_run.ok && direct_run.exited && direct_run.exit_code == 0u32 && direct_run.stderr_buffer.length == 0u64 && direct_run.stdout_buffer.length <= direct_storage.length
             && blocks? file_equals_bytes(out_directory, direct_name, @direct_storage[0..direct_run.stdout_buffer.length]);
         |process_lib|::process_run_result_close(move direct_run);
@@ -1545,7 +1545,7 @@ machine check_source_producer(
         let empty_args: [@[u8]; 0] = [];
         let payload: [u8; 1] = [input_byte];
         let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(successor_path, @empty_args[..], @payload[..]);
-        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
         let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length == 1u64
             && run_result.stdout_buffer.length <= stdout_storage.length && stdout_storage[0] == expected_byte;
         |process_lib|::process_run_result_close(move run_result);
@@ -1616,7 +1616,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as edited_buffer } -> {
-                let edited_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@edited_buffer.run);
+                let edited_storage: @[u8] = |pages|::as_slice::<u8>(@edited_buffer.run);
                 let ok: bool8 = edited_buffer.length <= edited_storage.length && blocks? setup_and_run_manifest_edits(
                     bootstrap_path,
                     work_directory,
@@ -1644,7 +1644,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as members_buffer } -> {
-                let members_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@members_buffer.run);
+                let members_storage: @[u8] = |pages|::as_slice::<u8>(@members_buffer.run);
                 let ok: bool8 = members_buffer.length <= members_storage.length && blocks? populate_edited_tree_and_test(
                     bootstrap_path,
                     work_directory,
@@ -1690,8 +1690,8 @@ machine run_all_seed_construction_checks(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as linked_dir_buffer } -> {
-                                        let link_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@link_buffer.run);
-                                        let linked_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@linked_dir_buffer.run);
+                                        let link_storage: @[u8] = |pages|::as_slice::<u8>(@link_buffer.run);
+                                        let linked_storage: @[u8] = |pages|::as_slice::<u8>(@linked_dir_buffer.run);
                                         let symlinks_ok: bool8 = link_buffer.length <= link_storage.length && linked_dir_buffer.length <= linked_storage.length
                                             && blocks? create_symlink_checked("a.gamma", @link_storage[0..link_buffer.length]) && blocks? create_symlink_checked(
                                             members_directory,
@@ -1790,7 +1790,7 @@ machine run_all_seed_construction_checks(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as out_buffer } -> {
-                        let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_buffer.run);
+                        let output_storage: @[u8] = |pages|::as_slice::<u8>(@out_buffer.run);
                         let matched: bool8 = out_buffer.length <= output_storage.length && blocks? execute_and_check_manifest(
                             bootstrap_path,
                             edited_directory,
@@ -1843,7 +1843,7 @@ machine run_all_seed_construction_checks(
             expected_stderr_substring: @[u8]
         ) -> bool8
             reaches none {
-            let stderr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stderr_buffer.run);
+            let stderr_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stderr_buffer.run);
             run_result.ok && run_result.exited && run_result.exit_code != 0u32 && run_result.stdout_buffer.length == 0u64 && run_result.stderr_buffer.length <= stderr_storage.length
                 && contains_bytes(@stderr_storage[0..run_result.stderr_buffer.length], expected_stderr_substring)
         }
@@ -1853,7 +1853,7 @@ machine run_all_seed_construction_checks(
         )
             reaches |process_auth|::StandardError {
             |error_console|::ErrorConsole::write("linux_seed_construction: manifest stderr mismatch; got=");
-            let stderr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stderr_buffer.run);
+            let stderr_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stderr_buffer.run);
             let _logged: bool8 = match run_result.stderr_buffer.length <= stderr_storage.length {
                 true -> {
                     |error_console|::ErrorConsole::write_line(@stderr_storage[0..run_result.stderr_buffer.length]);
@@ -1908,8 +1908,8 @@ machine run_all_seed_construction_checks(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as second_row } -> {
-                        let first_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@first_row.run);
-                        let second_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@second_row.run);
+                        let first_storage: @[u8] = |pages|::as_slice::<u8>(@first_row.run);
+                        let second_storage: @[u8] = |pages|::as_slice::<u8>(@second_row.run);
                         let ok: bool8 = first_row.length <= first_storage.length && second_row.length <= second_storage.length && blocks? run_manifest_case_suite(
                             bootstrap_path,
                             work_directory,
@@ -1950,7 +1950,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as text_buffer } -> {
-                let text_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@text_buffer.run);
+                let text_storage: @[u8] = |pages|::as_slice::<u8>(@text_buffer.run);
                 let ok: bool8 = text_buffer.length <= text_storage.length && blocks? run_manifest_build(
                     bootstrap_path,
                     edited_directory,
@@ -2108,7 +2108,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as sub_buffer } -> {
-                let subject_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@sub_buffer.run);
+                let subject_storage: @[u8] = |pages|::as_slice::<u8>(@sub_buffer.run);
                 let exists: bool8 = sub_buffer.length <= subject_storage.length && blocks? join_and_exists(@subject_storage[0..sub_buffer.length], leaf);
                 |buffer_lib|::buffer_close(move sub_buffer);
                 exists
@@ -2172,7 +2172,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as payload_buffer } -> {
-                let payload_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@payload_buffer.run);
+                let payload_storage: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
                 let ok: bool8 = payload_buffer.length <= payload_storage.length && blocks? execute_boundary_manifest(
                     bootstrap_path,
                     work_directory,
@@ -2273,9 +2273,9 @@ machine run_all_seed_construction_checks(
                                                             false
                                                         },
                                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as case_name_buffer } -> {
-                                                            let row_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@row_buffer.run);
-                                                            let expected_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expected_program_buffer.run);
-                                                            let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@case_name_buffer.run);
+                                                            let row_storage: @[u8] = |pages|::as_slice::<u8>(@row_buffer.run);
+                                                            let expected_view: @[u8] = |pages|::as_slice::<u8>(@expected_program_buffer.run);
+                                                            let name_storage: @[u8] = |pages|::as_slice::<u8>(@case_name_buffer.run);
                                                             let ok: bool8 = row_buffer.length <= row_storage.length && expected_program_buffer.length <= expected_view.length
                                                                 && case_name_buffer.length <= name_storage.length && blocks? run_manifest_text_case(
                                                                 bootstrap_path,
@@ -2387,7 +2387,7 @@ machine run_all_seed_construction_checks(
         transition replace_single_exact(row, original, replacement, open_buffer_or_trap(row.length +% replacement.length +% 8u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as modified_row } -> {
-                let modified_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@modified_row.run);
+                let modified_storage: @[u8] = |pages|::as_slice::<u8>(@modified_row.run);
                 transition modified_row.length <= modified_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move modified_row);
@@ -2441,7 +2441,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as replaced_second } -> {
-                let replacement_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@replaced_second.run);
+                let replacement_storage: @[u8] = |pages|::as_slice::<u8>(@replaced_second.run);
                 let ok: bool8 = replaced_second.length <= replacement_storage.length && blocks? check_refused_text(
                     bootstrap_path,
                     work_directory,
@@ -2520,8 +2520,8 @@ machine run_all_seed_construction_checks(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as name_buffer } -> {
-                                let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@name_buffer.run);
-                                let text_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@text_buffer.run);
+                                let name_storage: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
+                                let text_storage: @[u8] = |pages|::as_slice::<u8>(@text_buffer.run);
                                 let ok: bool8 = name_buffer.length <= name_storage.length && text_buffer.length <= text_storage.length && blocks? run_manifest_build(
                                     bootstrap_path,
                                     edited_directory,
@@ -2561,7 +2561,7 @@ machine run_all_seed_construction_checks(
                 |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as manifest_buffer } -> {
-                let manifest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_buffer.run);
+                let manifest_storage: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
                 transition manifest_buffer.length <= manifest_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move manifest_buffer);
@@ -2778,7 +2778,7 @@ machine run_all_seed_construction_checks(
                                     |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as rel_path_buffer } -> {
-                                    let relative_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rel_path_buffer.run);
+                                    let relative_storage: @[u8] = |pages|::as_slice::<u8>(@rel_path_buffer.run);
                                     transition rel_path_buffer.length <= relative_storage.length {
                                         false -> {
                                             |buffer_lib|::buffer_close(move rel_path_buffer);
@@ -2857,7 +2857,7 @@ machine run_all_seed_construction_checks(
             expected_digest: @[u8]
         ) -> bool8
             reaches none {
-            let member_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@member_bytes.run);
+            let member_storage: @[u8] = |pages|::as_slice::<u8>(@member_bytes.run);
             mutable computed_hex: [u8; 64];
             member_bytes.length == expected_size && member_bytes.length <= member_storage.length && compute_checked_sha(
                 @member_storage[0..member_bytes.length],
@@ -2878,7 +2878,7 @@ machine run_all_seed_construction_checks(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let member_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@member_bytes.run);
+            let member_storage: @[u8] = |pages|::as_slice::<u8>(@member_bytes.run);
             transition member_bytes.length <= member_storage.length {
                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move expected_out },
                 true -> {
@@ -2926,7 +2926,7 @@ machine run_all_seed_construction_checks(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as parent_dir } -> {
-                        let parent_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@parent_dir.run);
+                        let parent_storage: @[u8] = |pages|::as_slice::<u8>(@parent_dir.run);
                         let created: bool8 = parent_dir.length <= parent_storage.length && blocks? |source_lib|::host_ensure_dir_all(@parent_storage[0..parent_dir.length]);
                         |buffer_lib|::buffer_close(move parent_dir);
                         transition created {
@@ -2978,7 +2978,7 @@ machine run_all_seed_construction_checks(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
-                        let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+                        let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
                         let ok: bool8 = source_buffer.length <= source_storage.length && blocks? run_delta_tree(
                             repository_root,
                             bootstrap_path,
@@ -3033,8 +3033,8 @@ machine run_all_seed_construction_checks(
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as manifest_bytes } -> {
-                                let entry_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_buffer.run);
-                                let manifest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_bytes.run);
+                                let entry_storage: @[u8] = |pages|::as_slice::<u8>(@entry_buffer.run);
+                                let manifest_storage: @[u8] = |pages|::as_slice::<u8>(@manifest_bytes.run);
                                 let copied_top: bool8 = entry_buffer.length <= entry_storage.length && manifest_bytes.length <= manifest_storage.length
                                     && blocks? copy_relative_file(
                                     source_directory,
@@ -3080,9 +3080,9 @@ machine run_all_seed_construction_checks(
                                                         false
                                                     },
                                                     |source_lib|::ReadFileOutcome::Ok { buffer as support_buffer } -> {
-                                                        let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_source_buffer.run);
-                                                        let expected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expected_gamma_buffer.run);
-                                                        let support_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_buffer.run);
+                                                        let compiler_storage: @[u8] = |pages|::as_slice::<u8>(@compiler_source_buffer.run);
+                                                        let expected_storage: @[u8] = |pages|::as_slice::<u8>(@expected_gamma_buffer.run);
+                                                        let support_storage: @[u8] = |pages|::as_slice::<u8>(@support_buffer.run);
                                                         let ok: bool8 = compiler_source_buffer.length <= compiler_storage.length && expected_gamma_buffer.length <= expected_storage.length
                                                             && support_buffer.length <= support_storage.length && blocks? execute_delta_dcreq(
                                                             repository_root,
@@ -3155,7 +3155,7 @@ machine run_all_seed_construction_checks(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                                        let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                                        let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                                         let request_ok: bool8 = request_buffer.length <= request_storage.length && blocks? join_and_write_bytes(
                                             work_directory,
                                             "double.dcreq",
@@ -3212,8 +3212,8 @@ machine run_all_seed_construction_checks(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as out_path } -> {
-                        let request_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_path.run);
-                        let out_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_path.run);
+                        let request_path_slice: @[u8] = |pages|::as_slice::<u8>(@request_path.run);
+                        let out_path_slice: @[u8] = |pages|::as_slice::<u8>(@out_path.run);
                         let ok: bool8 = request_path.length <= request_path_slice.length && out_path.length <= out_path_slice.length && blocks? run_delta_launcher_and_double(
                             repository_root,
                             bootstrap_path,
@@ -3282,8 +3282,8 @@ machine run_all_seed_construction_checks(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as successor_path } -> {
-                                        let gamma_compiler_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_compiler_path.run);
-                                        let successor_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@successor_path.run);
+                                        let gamma_compiler_slice: @[u8] = |pages|::as_slice::<u8>(@gamma_compiler_path.run);
+                                        let successor_slice: @[u8] = |pages|::as_slice::<u8>(@successor_path.run);
                                         let ok: bool8 = gamma_compiler_path.length <= gamma_compiler_slice.length && successor_path.length <= successor_slice.length
                                             && blocks? verify_delta_generated_programs(
                                             repository_root,
@@ -3372,7 +3372,7 @@ machine run_all_seed_construction_checks(
         crashes? Abort {
         let args: [@[u8]; 0] = [];
         let direct: |process_lib|::ProcessRunResult = blocks? invoke_isolated(gamma_compiler_path, @args[..], expected_gamma);
-        let direct_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@direct.stdout_buffer.run);
+        let direct_storage: @[u8] = |pages|::as_slice::<u8>(@direct.stdout_buffer.run);
         let artifact_name: @[u8] = match alpha {
             true -> "program.tape",
             false -> "program"
@@ -3446,7 +3446,7 @@ machine run_all_seed_construction_checks(
             crashes? Abort {
             let empty_args: [@[u8]; 0] = [];
             let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(successor_path, @empty_args[..], payload);
-            let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+            let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
             let ok: bool8 = payload.length <= 9223372036854775807u64 && run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64
                 && run_result.stdout_buffer.length == payload.length + payload.length && run_result.stdout_buffer.length <= stdout_storage.length
                 && |buffer_lib|::bytes_equal(@stdout_storage[0..payload.length], payload) && |buffer_lib|::bytes_equal(
@@ -3538,7 +3538,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as payload_buffer } -> {
-                let payload_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@payload_buffer.run);
+                let payload_storage: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
                 let copied: bool8 = payload_buffer.length <= payload_storage.length && blocks? copy_relative_file(
                     destination_root,
                     relative_path,
@@ -3630,7 +3630,7 @@ machine run_all_seed_construction_checks(
                 |source_lib|::ReadFileOutcome::Failed { buffer: move target_buffer }
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as loaded } -> {
-                let loaded_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@loaded.run);
+                let loaded_storage: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                 transition loaded.length <= loaded_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move loaded);
@@ -3667,7 +3667,7 @@ machine run_all_seed_construction_checks(
                 fail_seed_step("failed to join source directory path")
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
-                let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+                let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
                 let ok: bool8 = source_buffer.length <= source_storage.length && blocks? drive_staged_tree(
                     repository_root,
                     bootstrap_path,
@@ -3701,7 +3701,7 @@ machine run_all_seed_construction_checks(
                 fail_seed_step("populate_stage_sources failed")
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as compiler_source_buffer } -> {
-                let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_source_buffer.run);
+                let compiler_storage: @[u8] = |pages|::as_slice::<u8>(@compiler_source_buffer.run);
                 let ok: bool8 = compiler_source_buffer.length <= compiler_storage.length && blocks? execute_native_or_alpha(
                     repository_root,
                     bootstrap_path,
@@ -3767,8 +3767,8 @@ machine run_all_seed_construction_checks(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as caller_path } -> {
-                                let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_buffer.run);
-                                let caller_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@caller_path.run);
+                                let output_storage: @[u8] = |pages|::as_slice::<u8>(@out_buffer.run);
+                                let caller_storage: @[u8] = |pages|::as_slice::<u8>(@caller_path.run);
                                 let ok: bool8 = out_buffer.length <= output_storage.length && caller_path.length <= caller_storage.length && blocks? verify_built_cold_outputs(
                                     repository_root,
                                     bootstrap_path,
@@ -3863,8 +3863,8 @@ machine run_all_seed_construction_checks(
                                                 false
                                             },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
-                                                let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_buffer.run);
-                                                let program_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
+                                                let compiler_storage: @[u8] = |pages|::as_slice::<u8>(@compiler_buffer.run);
+                                                let program_storage: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
                                                 let ok: bool8 = compiler_buffer.length <= compiler_storage.length && program_buffer.length <= program_storage.length
                                                     && blocks? exercise_native_compiler_and_refusals(
                                                     repository_root,
@@ -3914,13 +3914,13 @@ machine run_all_seed_construction_checks(
         crashes? Abort {
         let empty_args: [@[u8]; 0] = [];
         let direct_run: |process_lib|::ProcessRunResult = blocks? invoke_isolated(compiler_path, @empty_args[..], caller_source);
-        let direct_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@direct_run.stdout_buffer.run);
+        let direct_storage: @[u8] = |pages|::as_slice::<u8>(@direct_run.stdout_buffer.run);
         let direct_ok: bool8 = direct_run.ok && direct_run.exited && direct_run.exit_code == 0u32 && direct_run.stderr_buffer.length == 0u64 && direct_run.stdout_buffer.length <= direct_storage.length
             && blocks? file_equals_bytes(out_directory, "program", @direct_storage[0..direct_run.stdout_buffer.length]);
         |process_lib|::process_run_result_close(move direct_run);
         let payload_35: [u8; 1] = [35u8];
         let prog_run: |process_lib|::ProcessRunResult = blocks? invoke_isolated(program_path, @empty_args[..], @payload_35[..]);
-        let program_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prog_run.stdout_buffer.run);
+        let program_storage: @[u8] = |pages|::as_slice::<u8>(@prog_run.stdout_buffer.run);
         let prog_ok: bool8 = prog_run.ok && prog_run.exited && prog_run.exit_code == 0u32 && prog_run.stderr_buffer.length == 0u64 && prog_run.stdout_buffer.length == 1u64
             && prog_run.stdout_buffer.length <= program_storage.length && |buffer_lib|::bytes_equal(@program_storage[0..1], "*");
         |process_lib|::process_run_result_close(move prog_run);
@@ -3947,7 +3947,7 @@ machine run_all_seed_construction_checks(
                                                 fail_seed_step("failed to read compiler.gamma")
                                             },
                                             |source_lib|::ReadFileOutcome::Ok { buffer as emitted_compiler_gamma } -> {
-                                                let emitted_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@emitted_compiler_gamma.run);
+                                                let emitted_storage: @[u8] = |pages|::as_slice::<u8>(@emitted_compiler_gamma.run);
                                                 let lifetimes_ok: bool8 = blocks? check_pair_lifetimes(work_directory, compiler_path);
                                                 let old_pairs_ok: bool8 = lifetimes_ok && blocks? check_old_pairs(work_directory, compiler_path);
                                                 let capacity_ok: bool8 = old_pairs_ok && emitted_compiler_gamma.length <= emitted_storage.length
@@ -4024,7 +4024,7 @@ machine run_all_seed_construction_checks(
         crashes? Abort {
         let args: [@[u8]; 0] = [];
         let compiled: |process_lib|::ProcessRunResult = blocks? invoke_isolated(compiler_path, @args[..], source_text);
-        let compiled_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiled.stdout_buffer.run);
+        let compiled_storage: @[u8] = |pages|::as_slice::<u8>(@compiled.stdout_buffer.run);
         let built: bool8 = compiled.ok && compiled.exited && compiled.exit_code == 0u32 && compiled.stderr_buffer.length == 0u64 && compiled.stdout_buffer.length > 0u64
             && compiled.stdout_buffer.length <= compiled_storage.length;
         transition !built {
@@ -4040,7 +4040,7 @@ machine run_all_seed_construction_checks(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as customer_path } -> {
-                        let customer_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@customer_path.run);
+                        let customer_storage: @[u8] = |pages|::as_slice::<u8>(@customer_path.run);
                         transition customer_path.length <= customer_storage.length {
                             false -> {
                                 |process_lib|::process_run_result_close(move compiled);
@@ -4076,7 +4076,7 @@ machine run_all_seed_construction_checks(
         let args: [@[u8]; 0] = [];
         let payload: [u8; 1] = [input_byte];
         let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(customer_path, @args[..], @payload[..]);
-        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
         let ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length == 1u64
             && run_result.stdout_buffer.length <= stdout_storage.length && stdout_storage[0] == input_byte +% increment;
         |process_lib|::process_run_result_close(move run_result);
@@ -4102,7 +4102,7 @@ machine run_all_seed_construction_checks(
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as original_image } -> {
-                let image_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@original_image.run);
+                let image_storage: @[u8] = |pages|::as_slice::<u8>(@original_image.run);
                 let ok: bool8 = original_image.length <= image_storage.length && blocks? execute_refusal_cases(
                     bootstrap_path,
                     work_directory,
@@ -4154,9 +4154,9 @@ machine run_all_seed_construction_checks(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as absent_gamma } -> {
-                                        let bad_customer_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bad_customer_dir.run);
-                                        let missing_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@missing_dir.run);
-                                        let absent_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@absent_gamma.run);
+                                        let bad_customer_slice: @[u8] = |pages|::as_slice::<u8>(@bad_customer_dir.run);
+                                        let missing_slice: @[u8] = |pages|::as_slice::<u8>(@missing_dir.run);
+                                        let absent_slice: @[u8] = |pages|::as_slice::<u8>(@absent_gamma.run);
                                         let ok: bool8 = bad_customer_dir.length <= bad_customer_slice.length && missing_dir.length <= missing_slice.length
                                             && absent_gamma.length <= absent_slice.length && blocks? run_bad_and_beta_refusals(
                                             bootstrap_path,
@@ -4286,7 +4286,7 @@ machine run_all_seed_construction_checks(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as rejected_buffer } -> {
-                        let rejected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rejected_buffer.run);
+                        let rejected_storage: @[u8] = |pages|::as_slice::<u8>(@rejected_buffer.run);
                         let ok: bool8 = rejected_buffer.length <= rejected_storage.length && blocks? run_tampered_check(
                             bootstrap_path,
                             source_directory,
@@ -4339,7 +4339,7 @@ machine resolve_work_directory(
             transition |buffer_lib|::buffer_push_u64_decimal(move prefixed, ticks) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                    let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                    let full_storage: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     transition full_path.length <= full_storage.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move full_path },
                         true -> {
@@ -4412,7 +4412,7 @@ machine canonicalize_repo_root_if_relative(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+    let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
     transition root_buffer.length > 0u64 && root_buffer.length <= root_storage.length {
         false -> |source_lib|::RootOutcome::Failed { buffer: move root_buffer },
         true -> {
@@ -4451,7 +4451,7 @@ machine canonicalize_repo_root_if_relative(
         transition |byte_observation|::no_nul(path) {
             false -> false,
             true -> {
-                let out_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable destination.run);
+                let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination.run);
                 zero_fill_slice(out_slice, 0u64);
                 transition blocks? |filesystem|::Filesystem::canonicalize(path as + |filesystem_paths|::Path, out_slice) {
                     |filesystem|::UnitResult::Error { .. } -> false,
@@ -4488,7 +4488,7 @@ machine run_seed_construction(
                     1
                 },
                 |source_lib|::RootOutcome::Ok { buffer as repository_buffer } -> {
-                    let repo_init_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repository_buffer.run);
+                    let repo_init_storage: @[u8] = |pages|::as_slice::<u8>(@repository_buffer.run);
                     transition repository_buffer.length <= repo_init_storage.length {
                         false -> {
                             |buffer_lib|::buffer_close(move repository_buffer);
@@ -4508,8 +4508,8 @@ machine run_seed_construction(
                                     1
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as bootstrap_buffer } -> {
-                                    let repository_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repository_buffer.run);
-                                    let bootstrap_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bootstrap_buffer.run);
+                                    let repository_storage: @[u8] = |pages|::as_slice::<u8>(@repository_buffer.run);
+                                    let bootstrap_storage: @[u8] = |pages|::as_slice::<u8>(@bootstrap_buffer.run);
                                     transition repository_buffer.length <= repository_storage.length && bootstrap_buffer.length <= bootstrap_storage.length {
                                         false -> {
                                             |buffer_lib|::buffer_close(move bootstrap_buffer);
@@ -4529,7 +4529,7 @@ machine run_seed_construction(
                                                     1
                                                 },
                                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as work_buffer } -> {
-                                                    let work_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@work_buffer.run);
+                                                    let work_storage: @[u8] = |pages|::as_slice::<u8>(@work_buffer.run);
                                                     transition work_buffer.length <= work_storage.length {
                                                         false -> {
                                                             |buffer_lib|::buffer_close(move work_buffer);

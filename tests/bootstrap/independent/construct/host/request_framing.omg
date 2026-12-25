@@ -3,7 +3,7 @@ use {compiler_cases}/sha256_stream.omg;
 use {compiler_cases}/sources.omg as source_lib;
 use {compiled_bootstrap}/process.omg as process_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Host source-closure packing, `.parts` composition, and `.eereq`/`.dcreq` request framing.
@@ -230,7 +230,7 @@ public machine pack_source_closure(
             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let path_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let path_backing: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             let path_len: u64 = path_buffer.length;
             transition path_len <= path_backing.length {
                 false -> {
@@ -250,7 +250,7 @@ public machine pack_source_closure(
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |source_lib|::ReadFileOutcome::Ok { buffer as manifest_buffer } -> {
-                            let manifest_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_buffer.run);
+                            let manifest_backing: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
                             let man_len: u64 = manifest_buffer.length;
                             transition man_len <= manifest_backing.length {
                                 false -> {
@@ -369,7 +369,7 @@ public machine pack_source_closure(
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_member_buffer } -> {
-                                        let framed_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_member_buffer.run);
+                                        let framed_backing: @[u8] = |pages|::as_slice::<u8>(@full_member_buffer.run);
                                         let fm_len: u64 = full_member_buffer.length;
                                         transition fm_len <= framed_backing.length {
                                             false -> {
@@ -389,7 +389,7 @@ public machine pack_source_closure(
                                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                                                     },
                                                     |source_lib|::ReadFileOutcome::Ok { buffer as data_buffer } -> {
-                                                        let data_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@data_buffer.run);
+                                                        let data_backing: @[u8] = |pages|::as_slice::<u8>(@data_buffer.run);
                                                         let data_len: u64 = data_buffer.length;
                                                         transition data_len == expected_len && data_len <= data_backing.length {
                                                             false -> {
@@ -449,7 +449,7 @@ public machine compose_compiler_parts(
             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let part_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let part_backing: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             let p_len: u64 = path_buffer.length;
             transition p_len <= part_backing.length {
                 false -> {
@@ -466,7 +466,7 @@ public machine compose_compiler_parts(
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |source_lib|::ReadFileOutcome::Ok { buffer as parts_buffer } -> {
-                            let parts_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@parts_buffer.run);
+                            let parts_backing: @[u8] = |pages|::as_slice::<u8>(@parts_buffer.run);
                             let pt_len: u64 = parts_buffer.length;
                             transition pt_len <= parts_backing.length {
                                 false -> {
@@ -610,7 +610,7 @@ public machine compose_compiler_parts(
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_relative_buffer } -> {
-                let frame_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_relative_buffer.run);
+                let frame_backing: @[u8] = |pages|::as_slice::<u8>(@full_relative_buffer.run);
                 let fr_len: u64 = full_relative_buffer.length;
                 transition fr_len <= frame_backing.length {
                     false -> {
@@ -648,7 +648,7 @@ public machine compose_compiler_parts(
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                let part_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                let part_backing: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                 let p_len: u64 = path_buffer.length;
                 transition p_len <= part_backing.length {
                     false -> {
@@ -665,7 +665,7 @@ public machine compose_compiler_parts(
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as file_buffer } -> {
-                                let file_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_buffer.run);
+                                let file_backing: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
                                 let f_len: u64 = file_buffer.length;
                                 transition f_len <= file_backing.length {
                                     false -> {

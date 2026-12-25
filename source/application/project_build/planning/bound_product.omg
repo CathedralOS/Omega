@@ -13,6 +13,7 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/planning/local_build_imports.omg as local;
 use {build_entry}/product/local_product.omg as product;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
@@ -43,7 +44,6 @@ public data Workspace {
     diagnostic: u64;
     capture_failed: bool8;
     frozen: bool8;
-    pool: [u8; 8388608];
     checked: |frontend|::Stage06Workspace;
     name: |custody|::TextSpan;
     slot: |targets|::EntrySlotInfo;
@@ -80,13 +80,14 @@ public machine begin(
 }
 
 public machine name(
-    workspace: @Workspace
+    workspace: @Workspace,
+    bound_pool: @[u8]
 ) -> @[u8] {
     let offset: u64 = workspace.name.start;
     let length: u64 = workspace.name.len;
     transition {
-        workspace.machine_id == 0 || offset > workspace.pool.length || length > workspace.pool.length - offset -> "",
-        _ -> @workspace.pool[offset..offset + length]
+        workspace.machine_id == 0 || offset > bound_pool.length || length > bound_pool.length - offset -> "",
+        _ -> @bound_pool[offset..offset + length]
     }
 }
 
@@ -95,6 +96,8 @@ public machine name(
 // An ordinary imported file cannot stand in for a successor.
 public machine author<'source>(
     inputs: @'source |build|::Workspace,
+    inputs_pool: @'source [u8],
+    inputs_successor_pool: @'source [u8],
     root: @[u8]
 ) -> @'source [u8] {
     let file: |custody|::SourceFile = inputs.files[0];
@@ -102,14 +105,14 @@ public machine author<'source>(
     let used: u64 = inputs.prepared.byte_count;
     let path: |custody|::TextSpan = file.path;
     transition {
-        inputs.prepared.file_count == 0 || length == 0 || length > inputs.pool.length || length > used || used > inputs.pool.length -> "",
+        inputs.prepared.file_count == 0 || length == 0 || length > inputs_pool.length || length > used || used > inputs_pool.length -> "",
         file.source.start != 0 || file.source.len != length || file.source_id.index != 0 -> "",
         path.len == 0 || path.start < length || path.start > used || path.len > used - path.start -> "",
         _ -> {
-            let name: @[u8] = @inputs.pool[path.start..path.start + path.len];
+            let name: @[u8] = @inputs_pool[path.start..path.start + path.len];
             transition {
                 |targets|::bytes_eq(name, root) -> name,
-                reserved_author(@inputs.successors, name, @inputs.pool[..length]) -> name,
+                reserved_author(@inputs.successors, inputs_successor_pool, name, @inputs_pool[..length]) -> name,
                 _ -> ""
             }
         }
@@ -118,6 +121,7 @@ public machine author<'source>(
 
 machine reserved_author(
     held: @|build|::Successors,
+    successor_pool: @[u8],
     path: @[u8],
     bytes: @[u8]
 ) -> bool8 {
@@ -125,12 +129,15 @@ machine reserved_author(
     let count: u64 = held.reservations.requests.local_count;
     let used: u64 = held.captured.used;
     transition {
-        slot >= count || count > held.captured.files.length || used > held.pool.length -> false,
+        slot >= count || count > held.captured.files.length || used > successor_pool.length -> false,
         slot >= held.reservations.entries.length || !held.reservations.entries[slot] -> false,
         _ ->
-            match |successor|::captured(path, slot, @held.captured.files[..count], @held.pool[..used]) {
+            match |successor|::captured(path, slot, @held.captured.files[..count], @successor_pool[..used]) {
                 |successor|::Selection::Selected { source } ->
-                    source.start <= used && source.len <= used - source.start && |targets|::bytes_eq(@held.pool[source.start..source.start + source.len], bytes),
+                    source.start <= used && source.len <= used - source.start && |targets|::bytes_eq(
+                        @successor_pool[source.start..source.start + source.len],
+                        bytes
+                    ),
                 _ -> false
             }
     }
@@ -215,8 +222,10 @@ data Imports [copy] {
 
 machine select_imports(
     inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Imports {
     workspace.machine_id = 0;
     workspace.mismatch = |product|::ArityMismatch { .. };
@@ -229,10 +238,10 @@ machine select_imports(
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
     transition {
-        length == 0 || length > inputs.pool.length || inputs.files[0].source.len != length -> Imports::Failed { reason: Preparation::InvalidBuild },
+        length == 0 || length > inputs_pool.length || inputs.files[0].source.len != length -> Imports::Failed { reason: Preparation::InvalidBuild },
         count > roots.imports.length || used > roots.members.length -> Imports::Failed { reason: Preparation::InvalidImports },
         _ -> {
-            let source: @[u8] = @inputs.pool[..length];
+            let source: @[u8] = @inputs_pool[..length];
             let selected: |deferred|::Selection = |deferred|::select_local(
                 source,
                 inputs.files[0].source_id.index,
@@ -246,8 +255,9 @@ machine select_imports(
                 |deferred|::Selection::Refused -> Imports::Failed { reason: Preparation::InvisibleBinding },
                 |deferred|::Selection::Local { ordinal } -> {
                     let size: u64 = workspace.imports.local_count;
-                    let index: u64 = match workspace.planning.validated.binding_count == 1 {
-                        true -> workspace.planning.validated.binding_indices[0],
+                    let indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
+                    let index: u64 = match workspace.planning.validated.binding_count == 1 && indices.length >= 1 {
+                        true -> indices[0],
                         false -> 0
                     };
                     let primary: u64 = capture_slot(@workspace.imports, index);
@@ -283,24 +293,28 @@ machine captured(
 public machine capture_entry(
     frozen: bool8,
     inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
+    inputs_successor_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    bound_pool: @mutable [u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Member
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition select_imports(inputs, roots, workspace) {
+    transition select_imports(inputs, inputs_pool, roots, workspace, plan_buffers) {
         Imports::Failed { reason } -> Member::Failed { reason: reason },
         Imports::Selected { primary, size } -> {
             transition {
                 workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
-                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, 0)) ->
+                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, bound_pool, 0)) ->
                     Member::Failed { reason: Preparation::PathChanged },
-                workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
+                workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, inputs_pool: inputs_pool, inputs_successor_pool: inputs_successor_pool, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, bound_pool, @mutable workspace.files, 0) -> {
                     workspace.capture_failed = true;
                     Member::Failed { reason: Preparation::ReadFailed }
                 },
@@ -314,21 +328,26 @@ public machine capture_entry(
 // Build. No path from the owner record is interpreted as a host path.
 public machine capture_snapshot(
     inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
+    inputs_successor_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     entries: @[|member|::Entry],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    bound_pool: @mutable [u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Member {
     begin(workspace);
-    transition select_imports(inputs, roots, workspace) {
+    transition select_imports(inputs, inputs_pool, roots, workspace, plan_buffers) {
         Imports::Failed { reason } -> Member::Failed { reason: reason },
         Imports::Selected { primary, size } -> {
             transition |build|::load_retained(
                     @workspace.imports,
                     @inputs.successors,
+                    inputs_successor_pool,
                     @inputs.packages,
                     |build|::Retained::Bundled { bytes: bytes, entries: entries },
-                    @mutable workspace.pool[..],
+                    bound_pool,
                     @mutable workspace.files,
                     0
                 ) {
@@ -358,6 +377,7 @@ machine capture_slot(
 
 machine same_members(
     workspace: @Workspace,
+    bound_pool: @[u8],
     i: u64
 ) -> bool8
     requires i <= workspace.file_count
@@ -365,10 +385,10 @@ machine same_members(
     transition {
         i == workspace.file_count -> true,
         i >= workspace.files.files.length || i >= workspace.imports.local_paths.length -> false,
-        workspace.files.used > workspace.pool.length || workspace.imports.used > workspace.imports.paths.length -> false,
-        !|custody|::text_span_eq(workspace.imports.local_paths[i], @workspace.imports.paths[..workspace.imports.used], workspace.files.files[i].path, @workspace.pool[..workspace.files.used]) ->
+        workspace.files.used > bound_pool.length || workspace.imports.used > workspace.imports.paths.length -> false,
+        !|custody|::text_span_eq(workspace.imports.local_paths[i], @workspace.imports.paths[..workspace.imports.used], workspace.files.files[i].path, @bound_pool[..workspace.files.used]) ->
             false,
-        _ -> same_members(workspace, i + 1)
+        _ -> same_members(workspace, bound_pool, i + 1)
     }
 }
 
@@ -468,11 +488,14 @@ machine binding_pages_loop(
 // source checks as a directly selected file. Recheck every target slot.
 public machine select_entry(
     inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     pages: @|build|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
     target: u8,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Preparation
     crashes? Trap {
     mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
@@ -485,26 +508,27 @@ public machine select_entry(
     let length: u64 = member.source.len;
     let used: u64 = workspace.files.used;
     transition {
-        used > workspace.pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
-        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(@page_slabs.additional[..]) ->
+        used > bound_pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
+        inputs.source_length > inputs_pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(@page_slabs.additional[..]) ->
             Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
         !binding_pages(@workspace.imports, roots, workspace.primary, pages, page_slabs, @mutable parameters[..], @mutable rows[..], 0) ->
             Preparation::InvalidImport,
         _ -> {
-            let source: @[u8] = @workspace.pool[start..start + length];
+            let source: @[u8] = @bound_pool[start..start + length];
             transition {
                 !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
                 !capture_modes(@workspace.checked.parsed.roots, @mutable parameters[0]) -> Preparation::InvalidParameters,
                 _ -> {
-                    let planned_index: u64 = match workspace.planning.validated.binding_count == 1 {
-                        true -> workspace.planning.validated.binding_indices[0],
+                    let indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
+                    let planned_index: u64 = match workspace.planning.validated.binding_count == 1 && indices.length >= 1 {
+                        true -> indices[0],
                         false -> workspace.selected.count
                     };
                     let choice: |product|::Selection = |product|::select(
                         @workspace.selected,
                         @author,
-                        @inputs.pool[..inputs.source_length],
+                        @inputs_pool[..inputs.source_length],
                         @rows[..workspace.imports.count],
                         @workspace.checked.resolved,
                         @parameters[..],

@@ -11,7 +11,7 @@ use {compiler_cases}/sources.omg as source_lib;
 use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -46,7 +46,7 @@ machine write_work_artifact(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             let ok: bool8 = match path_buffer.length <= path_bytes.length {
                 false -> false,
                 true -> blocks? |source_lib|::write_host_file(@path_bytes[0..path_buffer.length], contents)
@@ -73,7 +73,7 @@ machine read_work_artifact(
             |source_lib|::ReadFileOutcome::Failed { buffer: move output }
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             transition path_buffer.length <= path_bytes.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
@@ -159,7 +159,7 @@ machine load_bootstrap_closure(
             |source_lib|::ReadFileOutcome::Failed { buffer: move output }
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-            let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+            let path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
             transition path_buffer.length <= path_bytes.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
@@ -255,7 +255,7 @@ public machine execute_single_omega_fixture(
                         false
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as expected_buffer } -> {
-                        let expected_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expected_buffer.run);
+                        let expected_bytes: @[u8] = |pages|::as_slice::<u8>(@expected_buffer.run);
                         let parsed: |bytes_mod|::ParseU64Outcome = match expected_buffer.length <= expected_bytes.length {
                             false -> |bytes_mod|::ParseU64Outcome::Invalid,
                             true -> parse_trimmed_u64(@expected_bytes[0..expected_buffer.length])
@@ -303,8 +303,8 @@ public machine execute_single_omega_fixture(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let program_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
-        let source_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let program_bytes: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
+        let source_bytes: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         transition program_buffer.length <= program_bytes.length && source_buffer.length <= source_bytes.length {
             false -> false,
             true ->
@@ -344,7 +344,7 @@ public machine execute_single_omega_fixture(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let stdin_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdin_buffer.run);
+        let stdin_bytes: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
         transition stdin_buffer.length <= stdin_bytes.length {
             false -> false,
             true ->
@@ -354,7 +354,7 @@ public machine execute_single_omega_fixture(
                         false
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as eps_closure } -> {
-                        let epsilon_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eps_closure.run);
+                        let epsilon_bytes: @[u8] = |pages|::as_slice::<u8>(@eps_closure.run);
                         transition eps_closure.length <= epsilon_bytes.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move eps_closure);
@@ -406,7 +406,7 @@ public machine execute_single_omega_fixture(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let request_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+        let request_bytes: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
         transition request_buffer.length <= request_bytes.length {
             false -> false,
             true -> {
@@ -420,7 +420,7 @@ public machine execute_single_omega_fixture(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as eval_path } -> {
-                                let evaluator_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eval_path.run);
+                                let evaluator_bytes: @[u8] = |pages|::as_slice::<u8>(@eval_path.run);
                                 match eval_path.length <= evaluator_bytes.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move eval_path);
@@ -433,7 +433,7 @@ public machine execute_single_omega_fixture(
                                             timeout_seconds
                                         );
                                         |buffer_lib|::buffer_close(move eval_path);
-                                        let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
+                                        let observation_bytes: @[u8] = |pages|::as_slice::<u8>(@obs_run.stdout_buffer.run);
                                         let header_ok: bool8 = match obs_run.stdout_buffer.length > 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
                                             false -> false,
                                             true ->
@@ -495,7 +495,7 @@ public machine execute_single_omega_fixture(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as prog_path } -> {
-                let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prog_path.run);
+                let path_bytes: @[u8] = |pages|::as_slice::<u8>(@prog_path.run);
                 mutable passed: bool8 = false;
                 match prog_path.length <= path_bytes.length {
                     true ->
@@ -542,7 +542,7 @@ machine append_decl_range(
             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move target }
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as loaded_buffer } -> {
-            let loaded_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@loaded_buffer.run);
+            let loaded_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_buffer.run);
             transition loaded_buffer.length <= loaded_bytes.length {
                 false -> {
                     |buffer_lib|::buffer_close(move loaded_buffer);
@@ -691,7 +691,7 @@ machine verify_framed_multi_tapes(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as stem_buffer } -> {
-                        let stem_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stem_buffer.run);
+                        let stem_bytes: @[u8] = |pages|::as_slice::<u8>(@stem_buffer.run);
                         let ok: bool8 = match stem_buffer.length <= stem_bytes.length {
                             false -> false,
                             true -> {
@@ -733,8 +733,8 @@ machine verify_framed_multi_tapes(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path_buffer } -> {
-                        let tape_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_path_buffer.run);
-                        let exec_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path_buffer.run);
+                        let tape_path_bytes: @[u8] = |pages|::as_slice::<u8>(@tape_path_buffer.run);
+                        let exec_path_bytes: @[u8] = |pages|::as_slice::<u8>(@exec_path_buffer.run);
                         mutable ok: bool8 = false;
                         match tape_path_buffer.length <= tape_path_bytes.length && exec_path_buffer.length <= exec_path_bytes.length {
                             true -> {
@@ -946,7 +946,7 @@ public machine execute_omega_control_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let source_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let source_bytes: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         transition source_buffer.length <= source_bytes.length {
             false -> false,
             true -> {
@@ -988,7 +988,7 @@ public machine execute_omega_control_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let program_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
+        let program_bytes: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
         transition program_buffer.length <= program_bytes.length {
             false -> false,
             true -> {
@@ -1004,7 +1004,7 @@ public machine execute_omega_control_gate(
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as eps_closure } -> {
-                                let epsilon_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eps_closure.run);
+                                let epsilon_bytes: @[u8] = |pages|::as_slice::<u8>(@eps_closure.run);
                                 transition eps_closure.length <= epsilon_bytes.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move eps_closure);
@@ -1058,7 +1058,7 @@ public machine execute_omega_control_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let request_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+        let request_bytes: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
         transition request_buffer.length <= request_bytes.length {
             false -> false,
             true -> {
@@ -1072,7 +1072,7 @@ public machine execute_omega_control_gate(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as eval_path } -> {
-                                let evaluator_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eval_path.run);
+                                let evaluator_bytes: @[u8] = |pages|::as_slice::<u8>(@eval_path.run);
                                 match eval_path.length <= evaluator_bytes.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move eval_path);
@@ -1085,7 +1085,7 @@ public machine execute_omega_control_gate(
                                             timeout_seconds
                                         );
                                         |buffer_lib|::buffer_close(move eval_path);
-                                        let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
+                                        let observation_bytes: @[u8] = |pages|::as_slice::<u8>(@obs_run.stdout_buffer.run);
                                         let header_ok: bool8 = match obs_run.stdout_buffer.length >= 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
                                             false -> false,
                                             true ->
@@ -1401,7 +1401,7 @@ public machine execute_omega_utf8_gate(
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: move with_setup }
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as walk_buffer } -> {
-                                let walk_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@walk_buffer.run);
+                                let walk_bytes: @[u8] = |pages|::as_slice::<u8>(@walk_buffer.run);
                                 transition walk_buffer.length <= walk_bytes.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move walk_buffer);
@@ -1450,7 +1450,7 @@ public machine execute_omega_utf8_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let source_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let source_bytes: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         transition source_buffer.length <= source_bytes.length {
             false -> false,
             true -> {
@@ -1461,7 +1461,7 @@ public machine execute_omega_utf8_gate(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
-                        let program_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
+                        let program_bytes: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
                         mutable ok: bool8 = false;
                         match program_buffer.length <= program_bytes.length {
                             true -> {
@@ -1475,7 +1475,7 @@ public machine execute_omega_utf8_gate(
                                                 |buffer_lib|::buffer_close(move kept);
                                             },
                                             |source_lib|::ReadFileOutcome::Ok { buffer as eps_closure } -> {
-                                                let epsilon_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eps_closure.run);
+                                                let epsilon_bytes: @[u8] = |pages|::as_slice::<u8>(@eps_closure.run);
                                                 match eps_closure.length <= epsilon_bytes.length {
                                                     true -> {
                                                         ok = blocks? run_utf8_batches_loop(
@@ -1829,7 +1829,7 @@ public machine execute_omega_utf8_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let payload_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@payload_buffer.run);
+        let payload_bytes: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
         transition payload_buffer.length <= payload_bytes.length {
             false -> false,
             true ->
@@ -1871,7 +1871,7 @@ public machine execute_omega_utf8_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let request_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+        let request_bytes: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
         transition request_buffer.length <= request_bytes.length {
             false -> false,
             true -> {
@@ -1889,8 +1889,8 @@ public machine execute_omega_utf8_gate(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as obs_name } -> {
-                                let request_name_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@req_name.run);
-                                let observation_name_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_name.run);
+                                let request_name_bytes: @[u8] = |pages|::as_slice::<u8>(@req_name.run);
+                                let observation_name_bytes: @[u8] = |pages|::as_slice::<u8>(@obs_name.run);
                                 let ok: bool8 = match req_name.length <= request_name_bytes.length && obs_name.length <= observation_name_bytes.length {
                                     false -> false,
                                     true ->
@@ -1941,7 +1941,7 @@ public machine execute_omega_utf8_gate(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as eval_path } -> {
-                        let evaluator_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eval_path.run);
+                        let evaluator_bytes: @[u8] = |pages|::as_slice::<u8>(@eval_path.run);
                         match eval_path.length <= evaluator_bytes.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move eval_path);
@@ -1954,7 +1954,7 @@ public machine execute_omega_utf8_gate(
                                     timeout_seconds
                                 );
                                 |buffer_lib|::buffer_close(move eval_path);
-                                let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
+                                let observation_bytes: @[u8] = |pages|::as_slice::<u8>(@obs_run.stdout_buffer.run);
                                 let header_ok: bool8 = match obs_run.stdout_buffer.length >= 5u64 && obs_run.stdout_buffer.length <= observation_bytes.length {
                                     false -> false,
                                     true ->

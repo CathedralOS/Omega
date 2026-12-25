@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/publication_facts.omg as published;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl;
@@ -32,6 +33,7 @@ public trait GroupRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -40,6 +42,7 @@ machine check(
     condition: bool8
 )
     ensures condition
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition condition {
         true -> {},
@@ -162,6 +165,7 @@ machine prepare_plan(
     b: @mutable |fixtures|::Buffers,
     with_requests: bool8
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |publish|::reset_publish_input(@mutable b.input);
     b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
@@ -229,6 +233,7 @@ machine publish_plan(
     b: @mutable |fixtures|::Buffers,
     with_requests: bool8
 ) -> |publish|::CanonicalPublishResult
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     prepare_plan(b, with_requests);
     |publish|::publish_canonical_psiart_v4(@b.input, @mutable b.scratch, @mutable b.artifact[..])
@@ -239,6 +244,7 @@ machine invoke(
     published: |publish|::CanonicalPublishResult
 ) -> |receiver|::Invocation
     terminates?
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     check(published.ok && published.written > 0 && published.written <= b.artifact.length);
     mutable empty: [|views|::FieldSpan; 1];
@@ -251,6 +257,7 @@ public machine test_group_receiver_requires_sites_only_with_the_service(
     b: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let plain: |publish|::CanonicalPublishResult = publish_plan(b, false);
@@ -278,6 +285,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
     b: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_plan(b, true);
@@ -299,7 +307,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(summary.counts.structural_type_count == 5 && summary.counts.boundary_machine_count == 2);
             mutable host: |tickets|::Activation;
             let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, fingerprint: published.fingerprint };
-            |tickets|::begin(@mutable host, owner, |tickets|::Receiver { root: 41, record_type: 2 });
+            |tickets|::begin(@mutable host, @mutable b.session_buffers.activation, owner, |tickets|::Receiver { root: 41, record_type: 2 });
             let semantic: @[u8] = @artifact[start..start + size];
             let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
             b.companion.entry_id = 1;
@@ -308,54 +316,172 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
             b.companion.groups.rows[0].request.subject.name = |published|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
             b.companion.groups.count = 1;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], @b.tables.boundary_machines[..1]));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                @b.tables.boundary_machines[..1]
+            ));
             let declared: @[|calling|::BoundaryMachineRow] = @b.tables.boundary_machines[..2];
             host.owner.fingerprint[31] = owner.fingerprint[31] ^ 1u8;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             host.owner = owner;
             b.tables.structural_types[4].target_access = |tags|::ACCESS_SHARED_BORROW;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             b.tables.structural_types[4].target_access = |tags|::ACCESS_MUTABLE_BORROW;
             b.tables.structural_types[4].target_type = 1;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             b.tables.structural_types[4].target_type = 4;
             b.companion.entry_id = 2;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             b.companion.entry_id = 1;
             b.companion.fingerprint[31] = published.fingerprint[31] ^ 1u8;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             b.companion.fingerprint = published.fingerprint;
             b.companion.refused = true;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             b.companion.refused = false;
             b.companion.groups.rows[1] = b.companion.groups.rows[0];
             b.companion.groups.count = 2;
             // Reusing an earlier pair must roll back the successful first row.
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             check(host.count == 0 && host.group_sites == 0 && host.group_layout.settings_reference == 0);
             b.companion.groups.rows[1].prepare.operation_id = 15;
             b.companion.groups.rows[1].registration.operation_id = 14;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             b.companion.groups.rows[1].registration.operation_id = 16;
             b.companion.groups.rows[1].request.provider.name = 2;
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             b.companion.groups.rows[1].request.provider.name = |published|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
-            check(|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             check(host.group_sites == 2 && host.count == 2);
-            check(host.pairs[0].prepare.operation_id == 12 && host.pairs[1].commit.operation_id == 16);
-            match host.pairs[1].selection {
-                |tickets|::Selection::Group { index } -> check(index == 1),
-                _ -> {
+            let pv: @[|tickets|::Pair] = |tickets|::pairs_slice(@b.session_buffers.activation);
+            match pv.length >= 2u64 {
+                true -> {
+                    let first_pair: |tickets|::Pair = pv[0];
+                    let second_pair: |tickets|::Pair = pv[1];
+                    check(first_pair.prepare.operation_id == 12 && second_pair.commit.operation_id == 16);
+                    match second_pair.selection {
+                        |tickets|::Selection::Group { index } -> check(index == 1),
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+                },
+                false -> {
                     crash Trap;
                 }
             };
-            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                @b.companion,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                declared
+            ));
             check(host.group_layout.tests_field == b.scratch.structural_field_id_idx[1] && host.group_layout.tests_field != 71);
             b.vm.next_root_id = host.original.root;
             b.vm.field_map_count = 0;
             check(|storage|::register_field_map(@mutable b.vm, 2, 71, b.scratch.structural_field_id_idx[1], 1, |storage|::plain_layout()));
             b.vm.waiting.summary = summary;
-            exercise(@mutable b.vm, @mutable host, owner);
+            exercise(@mutable b.vm, @mutable host, @mutable b.session_buffers.activation, owner);
             let root: u64 = host.groups[0].settings_root;
             b.vm.next_root_id = root;
             b.vm.waiting.serial = 10;
@@ -388,7 +514,15 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                     ..
                 }
             );
-            check(!|adapter|::configure(@mutable host, owner.invocation + 1, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(!|adapter|::configure(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                owner.invocation + 1,
+                |adapter|::Setting::Tag,
+                "unit",
+                @b.tables.structural_types[..5],
+                @b.vm
+            ));
             match true {
                 true -> {
                     mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@b.vm, 0);
@@ -400,7 +534,15 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
 
                 false -> {}
             };
-            check(!|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(!|adapter|::configure(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                owner.invocation,
+                |adapter|::Setting::Tag,
+                "unit",
+                @b.tables.structural_types[..5],
+                @b.vm
+            ));
             match true {
                 true -> {
                     mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@b.vm, 0);
@@ -413,15 +555,47 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 false -> {}
             };
             let nul: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
-            check(!|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, @nul[..], @b.tables.structural_types[..5], @b.vm));
+            check(!|adapter|::configure(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                owner.invocation,
+                |adapter|::Setting::Tag,
+                @nul[..],
+                @b.tables.structural_types[..5],
+                @b.vm
+            ));
             check(host.tags.count == 0 && host.tags.used == 0);
-            check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
-            check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
-            check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "slow", @b.tables.structural_types[..5], @b.vm));
+            check(|adapter|::configure(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                owner.invocation,
+                |adapter|::Setting::Tag,
+                "unit",
+                @b.tables.structural_types[..5],
+                @b.vm
+            ));
+            check(|adapter|::configure(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                owner.invocation,
+                |adapter|::Setting::Tag,
+                "unit",
+                @b.tables.structural_types[..5],
+                @b.vm
+            ));
+            check(|adapter|::configure(
+                @mutable host,
+                @mutable b.session_buffers.activation,
+                owner.invocation,
+                |adapter|::Setting::Tag,
+                "slow",
+                @b.tables.structural_types[..5],
+                @b.vm
+            ));
             check(host.tags.count == 2 && host.tags.used == 8);
             check_full_tag_pool(@mutable b.vm);
-            exercise_engine(@mutable b.vm, @mutable host, @b.tables.structural_types[..5], owner.invocation);
-            exercise_expectations(@mutable b.vm, @mutable host, @b.tables.structural_types[..5], owner.invocation);
+            exercise_engine(@mutable b.vm, @mutable host, @mutable b.session_buffers.activation, @b.tables.structural_types[..5], owner.invocation);
+            exercise_expectations(@mutable b.vm, @mutable host, @mutable b.session_buffers.activation, @b.tables.structural_types[..5], owner.invocation);
             let empty: |storage|::PathKey = |storage|::empty_path();
             let disabled: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[3] as u64);
             let inputs: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[4] as u64);
@@ -433,8 +607,17 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(!|adapter|::capture(@mutable host, semantic, names, @b.tables.structural_types[..5], @b.vm));
             check(|storage|::cell_set(@mutable b.vm, root, filesystem, |values|::bool_val(true)));
             check(|adapter|::capture(@mutable host, semantic, names, @b.tables.structural_types[..5], @b.vm));
-            check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-            check(|returned|::retain(@b.companion, @host, owner.invocation, 41, 2, @mutable b.session.groups));
+            check(|tickets|::finish(@mutable host, @mutable b.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+            check(|returned|::retain(
+                @b.companion,
+                @host,
+                @b.session_buffers.activation.streams,
+                owner.invocation,
+                41,
+                2,
+                @mutable b.session.groups,
+                @mutable b.session_buffers.groups_streams
+            ));
             check(b.session.groups.count == 1 && b.session.groups.rows[0].request.provider.name == 0);
             check(b.session.groups.tags.count == 2 && b.session.groups.tags.rows[1].registration == 0);
             check(b.session.groups.tags.bytes[0] == 117u8 && b.session.groups.tags.bytes[4] == 115u8);
@@ -442,14 +625,32 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             let policies: |engines|::Policies = |engines|::for_profile(@b.session.groups.rows[0].engines, 2u8);
             check(policies.psi == 2u8 && policies.native == 0u8);
             let binary: [u8; 2] = [0u8, 255u8];
-            check(|streams|::matches(@b.session.groups.streams, 0, |streams|::STDOUT, @binary[..]));
-            check(!|streams|::matches(@b.session.groups.streams, 0, |streams|::STDOUT, ""));
-            check(|streams|::matches(@b.session.groups.streams, 0, |streams|::STDERR, ""));
-            check(!|streams|::matches(@b.session.groups.streams, 0, |streams|::STDERR, @binary[..]));
-            check(!|returned|::retain(@b.companion, @host, 10, 41, 2, @mutable b.session.groups));
+            check(|streams|::matches(@b.session_buffers.groups_streams, 0, |streams|::STDOUT, @binary[..]));
+            check(!|streams|::matches(@b.session_buffers.groups_streams, 0, |streams|::STDOUT, ""));
+            check(|streams|::matches(@b.session_buffers.groups_streams, 0, |streams|::STDERR, ""));
+            check(!|streams|::matches(@b.session_buffers.groups_streams, 0, |streams|::STDERR, @binary[..]));
+            check(!|returned|::retain(
+                @b.companion,
+                @host,
+                @b.session_buffers.activation.streams,
+                10,
+                41,
+                2,
+                @mutable b.session.groups,
+                @mutable b.session_buffers.groups_streams
+            ));
             check(b.session.groups.count == 0 && b.session.groups.names.count == 0 && b.session.groups.tags.count == 0);
             host.groups[0].index = 2;
-            check(!|returned|::retain(@b.companion, @host, owner.invocation, 41, 2, @mutable b.session.groups));
+            check(!|returned|::retain(
+                @b.companion,
+                @host,
+                @b.session_buffers.activation.streams,
+                owner.invocation,
+                41,
+                2,
+                @mutable b.session.groups,
+                @mutable b.session_buffers.groups_streams
+            ));
             check(b.session.groups.count == 0 && b.session.groups.names.count == 0);
         },
         _ -> {
@@ -463,6 +664,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
 machine check_full_tag_pool(
     vm: @mutable |storage|::InterpreterState
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable tags: |tickets|::GroupTags;
     tags.used = tags.bytes.length - 4;
@@ -502,9 +704,11 @@ machine check_full_tag_pool(
 machine exercise_engine(
     vm: @mutable |storage|::InterpreterState,
     host: @mutable |tickets|::Activation,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     rows: @[|records|::StructuralRow],
     invocation: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 16, boundary_id: 9, request: |source|::Request::ConfigureTestEngine }];
     vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 16, boundary_id: 10 };
@@ -513,7 +717,7 @@ machine exercise_engine(
     let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], vm.waiting.call.site, 0);
     check(setting in |adapter|::Setting::Engine);
     // The tag's byte view cannot substitute for the three integer selectors.
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     vm.waiting.call.structural_count = 1;
     vm.waiting.call.scalar_count = 3;
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(1));
@@ -530,7 +734,7 @@ machine exercise_engine(
 
         false -> {}
     };
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
@@ -553,7 +757,7 @@ machine exercise_engine(
 
         false -> {}
     };
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     match true {
         true -> {
             mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
@@ -576,7 +780,7 @@ machine exercise_engine(
 
         false -> {}
     };
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     match true {
         true -> {
             mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 1);
@@ -589,10 +793,10 @@ machine exercise_engine(
         false -> {}
     };
     |fixtures|::set_tmp_scalar(vm, 2, |values|::bool_val(true));
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 2, |values|::u64_val(2));
     check(|engines|::for_profile(@host.groups[0].engines, 2u8).psi == 0u8);
-    check(|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     check(host.tags.count == 2 && host.tags.used == 8);
 }
 
@@ -601,15 +805,17 @@ machine exercise_engine(
 machine exercise_expectations(
     vm: @mutable |storage|::InterpreterState,
     host: @mutable |tickets|::Activation,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     rows: @[|records|::StructuralRow],
     invocation: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 17, boundary_id: 10, request: |source|::Request::ConfigureTestFixture }];
     vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 17, boundary_id: 10 };
     let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], vm.waiting.call.site, 0);
     check(setting in |adapter|::Setting::Fixture);
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     vm.waiting.call.structural_count = 3;
     vm.waiting.call.scalar_count = 1;
     |fixtures|::set_tmp_place(vm, 1, |storage|::PlaceBinding { kind: |storage|::PLACE_BYTES_SEMANTIC, access: |tags|::ACCESS_SHARED_BORROW,.. });
@@ -618,9 +824,9 @@ machine exercise_expectations(
     |fixtures|::set_byte(vm, 1, 255u8);
     vm.byte_arena_used = 2;
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(3));
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(1));
     match true {
         true -> {
@@ -633,7 +839,7 @@ machine exercise_expectations(
 
         false -> {}
     };
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     match true {
         true -> {
             mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
@@ -656,7 +862,7 @@ machine exercise_expectations(
 
         false -> {}
     };
-    check(!|adapter|::configure(host, invocation, setting, "x", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "x", rows, vm));
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
@@ -668,10 +874,10 @@ machine exercise_expectations(
 
         false -> {}
     };
-    check(|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_byte(vm, 1, 65u8);
     vm.byte_arena_used = 1;
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(2));
     |fixtures|::set_tmp_place(vm, 2, |fixtures|::vm_tmp_place(vm, 1));
     match true {
@@ -685,7 +891,7 @@ machine exercise_expectations(
 
         false -> {}
     };
-    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
@@ -697,7 +903,7 @@ machine exercise_expectations(
 
         false -> {}
     };
-    check(|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
 }
 
 // Present explicit pending calls for the inspected fixture. Publication
@@ -705,8 +911,10 @@ machine exercise_expectations(
 machine exercise(
     vm: @mutable |storage|::InterpreterState,
     host: @mutable |tickets|::Activation,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     owner: |tickets|::Owner
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let root: u64 = host.original.root;
     vm.waiting.serial = 8;
@@ -733,7 +941,7 @@ machine exercise(
             ..
         }
     );
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
@@ -745,7 +953,7 @@ machine exercise(
 
         false -> {}
     };
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
@@ -768,7 +976,7 @@ machine exercise(
 
         false -> {}
     };
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
@@ -780,9 +988,9 @@ machine exercise(
 
         false -> {}
     };
-    check(|adapter|::dispatch(host, 10, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 10, vm) in |tickets|::Result::Refused);
     check(host.issued == 0);
-    match |adapter|::respond(host, 9, vm) {
+    match |adapter|::respond(host, act_bufs, 9, vm) {
         |requests|::Response::Unsigned { serial, value } -> check(serial == 8 && value == 0),
         _ -> {
             crash Trap;
@@ -801,7 +1009,7 @@ machine exercise(
         ..
     };
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     vm.waiting.serial = 9;
     match true {
         true -> {
@@ -814,7 +1022,7 @@ machine exercise(
 
         false -> {}
     };
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     match true {
         true -> {
             mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
@@ -827,16 +1035,16 @@ machine exercise(
         false -> {}
     };
     vm.waiting.call.scoped_reference = false;
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
     vm.waiting.call.scoped_reference = true;
     check(host.consumed == 0);
-    match |adapter|::respond(host, 9, vm) {
+    match |adapter|::respond(host, act_bufs, 9, vm) {
         |requests|::Response::ScopedReference { serial, result_type } -> check(serial == 9 && result_type == 5),
         _ -> {
             crash Trap;
         }
     };
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
 
     check(host.group_count == 1 && host.groups[0].index == 0);
 }
@@ -847,6 +1055,7 @@ machine exercise(
 machine publish_registration(
     b: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     prepare_plan(b, true);
     b.input.structural_fields[1].id = 2;
@@ -889,6 +1098,7 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     b: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_registration(b);
@@ -955,6 +1165,7 @@ public machine test_executed_group_selects_the_issuing_pages_requirement_and_fix
     b: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_registration(b);

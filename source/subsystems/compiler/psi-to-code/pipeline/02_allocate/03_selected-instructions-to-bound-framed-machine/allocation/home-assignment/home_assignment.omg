@@ -2,7 +2,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // Canonical entry point and facade for Stage 03 `home_assignment`.
 //
 // Directory map:
-// - Root modules: `domain`, `placement`, `production`
+// - Root modules: `domain`, `production`
+// - `placement/`: `placement`, `preference`, `tree`
 // - `constraints/`: `consecutive_tuples`,
 //   `physical_requirement_and_two_address`, `prepared_affinities`,
 //   `prepared_conflicts`, `preservation_preference`, `same_home`
@@ -15,7 +16,9 @@ use constraints/prepared_conflicts.omg as pc;
 use constraints/preservation_preference.omg as pp;
 use constraints/same_home.omg as sh;
 use domain.omg as dm;
-use placement.omg as pl;
+use placement/placement.omg as pl;
+use placement/preference.omg as pref;
+use placement/tree.omg as ptree;
 use production.omg as prod;
 use solver/chordal_structure.omg as cs;
 use solver/exact_home_solver.omg as es;
@@ -156,28 +159,28 @@ public machine ha_pack_selection_key(
     first_point: u32,
     domain_index: u16
 ) -> u64 {
-    |pl|::pack_selection_key(viable, degree, first_point, domain_index)
+    |ptree|::pack_selection_key(viable, degree, first_point, domain_index)
 }
 
 public machine ha_packed_key_domain_index(
     key: u64
 ) -> u64 {
-    |pl|::packed_key_domain_index(key)
+    |ptree|::packed_key_domain_index(key)
 }
 
 public machine ha_affinity_views_match(
-    views: @[|pl|::PhysicalViewUnit],
+    views: @[|pref|::PhysicalViewUnit],
     left_view: u16,
     right_view: u16
 ) -> bool8 {
-    |pl|::affinity_views_match(views, left_view, right_view)
+    |pref|::affinity_views_match(views, left_view, right_view)
 }
 
 public machine ha_assign_homes_packed_csr_with_entry_views_into(
     specs: @[|pl|::DomainSpec],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
-    views: @[|pl|::PhysicalViewUnit],
+    views: @[|pref|::PhysicalViewUnit],
     entry_masks: @[u64],
     callee_saved_mask: u64,
     tree_base: u64,
@@ -209,7 +212,7 @@ public machine ha_assign_homes_packed_csr_into(
     specs: @[|pl|::DomainSpec],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
-    views: @[|pl|::PhysicalViewUnit],
+    views: @[|pref|::PhysicalViewUnit],
     callee_saved_mask: u64,
     tree_base: u64,
     active_scratch: @mutable [bool8],
@@ -236,10 +239,10 @@ public machine ha_assign_homes_packed_csr_into(
 }
 
 public machine ha_collect_x86_64_two_address_preferences_csr(
-    insts: @[|pl|::TwoAddressInst],
+    insts: @[|pref|::TwoAddressInst],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
-    edges_out: @mutable [|pl|::TwoAddressPreferenceEdge]
+    edges_out: @mutable [|pref|::TwoAddressPreferenceEdge]
 ) -> u64
     ensures result <= edges_out.length {
     |pl|::collect_x86_64_two_address_preferences_csr(insts, conflict_offsets, conflict_neighbors, edges_out)

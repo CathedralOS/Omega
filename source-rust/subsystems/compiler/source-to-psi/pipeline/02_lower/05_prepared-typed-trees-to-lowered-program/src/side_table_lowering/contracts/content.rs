@@ -45,7 +45,7 @@ fn natural(
         ExpressionNode::Name { .. }
             if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::NaturalZero) =>
         {
-            Ok(Scalar::Natural("0".to_owned()))
+            Ok(Scalar::Natural("0".into()))
         }
         ExpressionNode::StructLiteral(literal_handle)
             if intrinsic_expression(context, value)
@@ -94,11 +94,11 @@ fn natural(
                     }
                     let member_name = field.member.as_str(syntax);
                     if value_params.contains(&member_name) {
-                        Ok(Scalar::RuntimeScalarEmbedding(vec![format!(
-                            "value_index::{member_name}"
-                        )]))
+                        Ok(Scalar::RuntimeScalarEmbedding(vec![
+                            format!("value_index::{member_name}").into(),
+                        ]))
                     } else {
-                        Ok(Scalar::RuntimeScalarEmbedding(vec![member_name.to_owned()]))
+                        Ok(Scalar::RuntimeScalarEmbedding(vec![member_name.into()]))
                     }
                 }
                 ExpressionNode::Name { members, .. } => {
@@ -107,9 +107,9 @@ fn natural(
                     };
                     let spelling = param_name.as_str(syntax);
                     if value_params.contains(&spelling) {
-                        Ok(Scalar::RuntimeScalarEmbedding(vec![format!(
-                            "value_index::{spelling}"
-                        )]))
+                        Ok(Scalar::RuntimeScalarEmbedding(vec![
+                            format!("value_index::{spelling}").into(),
+                        ]))
                     } else {
                         Err("content projection embed requires a subject field")
                     }
@@ -490,7 +490,7 @@ fn read_projection(
     Ok((
         ContentAlgebra {
             kind,
-            parameter: algebra_parameter,
+            parameter: algebra_parameter.into(),
         },
         expression,
     ))
@@ -661,7 +661,7 @@ fn term(
         else {
             return Ok(None);
         };
-        segments.push(ContentPlaceSegment::Field(name.as_ref().to_owned()));
+        segments.push(ContentPlaceSegment::Field(name));
     }
     let subject = ContentStructuralPlace {
         version,

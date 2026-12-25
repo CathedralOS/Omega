@@ -9529,7 +9529,7 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
         },
         ServiceDomainMembership {
             subject: ServiceMembershipSubject::NormalResult,
-            path: vec![ServiceMembershipProjection::Field("inner".to_owned())],
+            path: vec![ServiceMembershipProjection::Field("inner".into())],
             domain: "Ticket::Issued".to_owned(),
         },
     ];

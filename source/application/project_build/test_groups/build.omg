@@ -42,7 +42,11 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/results" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/results" }),
+        @memory_services[..]
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/test-groups" })
@@ -60,7 +64,11 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/planning/registered-tests" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/planning/registered-tests" }),
+        @memory_services[..]
+    );
     _ = builder.tests.group::<|comparison|::ComparisonDiagnosticTests::run>();
     _ = builder.tests.group::<|streams|::StreamExpectationTests::run>();
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();

@@ -1,0 +1,234 @@
+// Flat cached fixed-array element table for the fast VM interpreter.
+// Mirrors `source-rust/subsystems/interpreter/instructions/vm.rs::FastArrayTable`.
+
+use vm_dispatch.omg as vm;
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a > b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b {
+    transition (a < b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public data FastArraySlotDescriptor [copy] {
+    field_identity: u64;
+    element_start: u64;
+    element_length: u64;
+}
+
+public data FastArrayTableState [copy] {
+    version: u64;
+    opaque_identity: u64;
+    valid: bool8;
+    active_count: u64;
+    allocated_count: u64;
+    element_pool_used: u64;
+}
+
+public data FastArrayLookup [copy] {
+    found: bool8;
+    value: u64;
+}
+
+public machine empty_fast_array_table_state(
+) -> FastArrayTableState {
+    FastArrayTableState {
+        version: 0u64,
+        opaque_identity: 0u64,
+        valid: false,
+        active_count: 0u64,
+        allocated_count: 0u64,
+        element_pool_used: 0u64
+    }
+}
+
+machine find_fast_array_descriptor_slice(
+    descriptors: @[FastArraySlotDescriptor],
+    entry_position: u64,
+    active_count: u64,
+    field_identity: u64
+) -> u64
+    requires entry_position <= active_count
+    requires active_count <= descriptors.length
+    terminates by active_count - entry_position {
+    match entry_position < active_count {
+        false -> |vm|::MISSING_INDEX,
+        true ->
+            match descriptors[entry_position].field_identity == field_identity {
+                true -> entry_position,
+                false -> find_fast_array_descriptor_slice(descriptors, entry_position + 1u64, active_count, field_identity)
+            }
+    }
+}
+
+machine clear_present_range_slice(
+    present_pool: @mutable [bool8],
+    start: u64,
+    offset: u64,
+    length: u64
+)
+    requires start <= present_pool.length
+    requires length <= present_pool.length - start
+    requires offset <= length
+    terminates by length - offset {
+    match offset < length {
+        false -> {},
+        true -> {
+            present_pool[start + offset] = false;
+            clear_present_range_slice(present_pool, start, offset + 1u64, length)
+        }
+    }
+}
+
+public machine fast_array_table_get_slices(
+    state: FastArrayTableState,
+    descriptors: @[FastArraySlotDescriptor],
+    present_pool: @[bool8],
+    value_pool: @[u64],
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64
+) -> FastArrayLookup {
+    match !state.valid || state.version != version || state.opaque_identity != opaque_identity {
+        true -> FastArrayLookup { found: false, value: 0u64 },
+        false -> {
+            let active_count: u64 = min_u64(state.active_count, descriptors.length);
+            let slot_index: u64 = find_fast_array_descriptor_slice(descriptors, 0u64, active_count, field_identity);
+            match slot_index >= active_count {
+                true -> FastArrayLookup { found: false, value: 0u64 },
+                false -> {
+                    let descriptor: FastArraySlotDescriptor = descriptors[slot_index];
+                    match element_index < descriptor.element_length && descriptor.element_start <= present_pool.length && element_index < present_pool.length - descriptor.element_start
+                            && descriptor.element_start <= value_pool.length && element_index < value_pool.length - descriptor.element_start {
+                        false -> FastArrayLookup { found: false, value: 0u64 },
+                        true -> {
+                            let element_offset: u64 = descriptor.element_start + element_index;
+                            let is_present: bool8 = present_pool[element_offset];
+                            FastArrayLookup {
+                                found: is_present,
+                                value: match is_present {
+                                    true -> value_pool[element_offset],
+                                    false -> 0u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fast_array_table_set_slices(
+    state: FastArrayTableState,
+    descriptors: @mutable [FastArraySlotDescriptor],
+    present_pool: @mutable [bool8],
+    value_pool: @mutable [u64],
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64,
+    array_length: u64,
+    value: u64
+) -> FastArrayTableState {
+    match element_index >= array_length || array_length == 0u64 {
+        true -> state,
+        false -> {
+            let needs_reset: bool8 = !state.valid || state.version != version || state.opaque_identity != opaque_identity;
+            let active_now: u64 = match needs_reset {
+                true -> 0u64,
+                false -> min_u64(state.active_count, descriptors.length)
+            };
+            let existing_position: u64 = find_fast_array_descriptor_slice(descriptors, 0u64, active_now, field_identity);
+            match existing_position < active_now {
+                true -> {
+                    let descriptor: FastArraySlotDescriptor = descriptors[existing_position];
+                    match element_index < descriptor.element_length && descriptor.element_start <= present_pool.length && element_index < present_pool.length - descriptor.element_start
+                            && descriptor.element_start <= value_pool.length && element_index < value_pool.length - descriptor.element_start {
+                        true -> {
+                            let element_offset: u64 = descriptor.element_start + element_index;
+                            present_pool[element_offset] = true;
+                            value_pool[element_offset] = value;
+                        },
+                        false -> {}
+                    };
+                    FastArrayTableState {
+                        version: version,
+                        opaque_identity: opaque_identity,
+                        valid: true,
+                        active_count: active_now,
+                        allocated_count: state.allocated_count,
+                        element_pool_used: state.element_pool_used
+                    }
+                },
+                false -> {
+                    let pool_capacity: u64 = min_u64(present_pool.length, value_pool.length);
+                    let reused_pool_used: u64 = match needs_reset {
+                        true -> 0u64,
+                        false -> min_u64(state.element_pool_used, pool_capacity)
+                    };
+                    match active_now >= descriptors.length {
+                        true ->
+                            FastArrayTableState {
+                                version: version,
+                                opaque_identity: opaque_identity,
+                                valid: true,
+                                active_count: active_now,
+                                allocated_count: state.allocated_count,
+                                element_pool_used: reused_pool_used
+                            },
+                        false -> {
+                            match reused_pool_used > present_pool.length || array_length > present_pool.length - reused_pool_used || reused_pool_used > value_pool.length
+                                    || array_length > value_pool.length - reused_pool_used {
+                                true ->
+                                    FastArrayTableState {
+                                        version: version,
+                                        opaque_identity: opaque_identity,
+                                        valid: true,
+                                        active_count: active_now,
+                                        allocated_count: state.allocated_count,
+                                        element_pool_used: reused_pool_used
+                                    },
+                                false -> {
+                                    clear_present_range_slice(present_pool, reused_pool_used, 0u64, array_length);
+                                    present_pool[reused_pool_used + element_index] = true;
+                                    value_pool[reused_pool_used + element_index] = value;
+                                    descriptors[active_now] = FastArraySlotDescriptor {
+                                        field_identity: field_identity,
+                                        element_start: reused_pool_used,
+                                        element_length: array_length
+                                    };
+                                    let next_active: u64 = active_now + 1u64;
+                                    FastArrayTableState {
+                                        version: version,
+                                        opaque_identity: opaque_identity,
+                                        valid: true,
+                                        active_count: next_active,
+                                        allocated_count: max_u64(state.allocated_count, next_active),
+                                        element_pool_used: reused_pool_used + array_length
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

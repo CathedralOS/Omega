@@ -10,27 +10,64 @@ pub(crate) fn build_side_table_dependency_calls(
     if collected_calls.is_empty() || imports.is_empty() {
         return Vec::new();
     }
-    // Resolve each lowered call against the importing file's own alias.
-    // The same package can be reached through distinct dependency edges.
-    let mut alias_edges: Vec<_> = imports
-        .iter()
-        .filter_map(|binding| {
-            let (alias, _) = binding.file_import_alias()?;
-            Some((
-                (binding.reference_source().0, alias),
-                binding.dependency_edge(),
-            ))
-        })
-        .collect();
-    alias_edges.sort_unstable_by_key(|&(key, _)| key);
-    let span_key =
-        |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
-    let mut calls_by_span: Vec<((usize, usize, usize), &str)> = collected_calls
-        .iter()
-        .map(|call| (span_key(call.span), call.path.as_ref()))
-        .collect();
-    calls_by_span.sort_unstable();
-    calls_by_span.dedup();
+    // Resolve each lowered call against the importing file's own alias using
+    // O(1) flat hash tables instead of per-call binary searches.
+    let hash_alias = |source_id: usize, alias: &str| -> (u64, u64) {
+        let mut hash = 0xcbf29ce484222325u64;
+        for &byte in alias.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        (source_id as u64, hash)
+    };
+    let mut alias_entries: Vec<(
+        usize,
+        &str,
+        Option<(&str, semantic_vocabulary::PackageKeyIdentity)>,
+    )> = Vec::with_capacity(imports.len());
+    let mut alias_heads: arena::FlatFnvMap<(u64, u64), u32> =
+        arena::FlatFnvMap::with_capacity(imports.len());
+    let mut alias_next: Vec<u32> = Vec::with_capacity(imports.len());
+    for binding in imports {
+        let Some((alias, _)) = binding.file_import_alias() else {
+            continue;
+        };
+        let source_id = binding.reference_source().0;
+        let bucket_key = hash_alias(source_id, alias);
+        let entry_index = alias_entries.len() as u32;
+        let previous = alias_heads.get(bucket_key).copied().unwrap_or(u32::MAX);
+        alias_entries.push((source_id, alias, binding.dependency_edge()));
+        alias_next.push(previous);
+        alias_heads.insert(bucket_key, entry_index);
+    }
+
+    const AMBIGUOUS_SPAN: u32 = u32::MAX - 1;
+    let span_key = |span: source_text::SourceSpan| -> (u64, u64) {
+        (
+            ((span.source_id.0 as u64) << 32) | (span.span.start as u64),
+            span.span.end as u64,
+        )
+    };
+    let mut call_paths: Vec<&str> = Vec::with_capacity(collected_calls.len());
+    let mut span_to_path: arena::FlatFnvMap<(u64, u64), u32> =
+        arena::FlatFnvMap::with_capacity(collected_calls.len());
+    for call in collected_calls {
+        let key = span_key(call.span);
+        let path = call.path.as_ref();
+        match span_to_path.get(key).copied() {
+            None => {
+                let slot = call_paths.len() as u32;
+                call_paths.push(path);
+                span_to_path.insert(key, slot);
+            }
+            Some(AMBIGUOUS_SPAN) => {}
+            Some(existing_slot) => {
+                if call_paths[existing_slot as usize] != path {
+                    span_to_path.insert(key, AMBIGUOUS_SPAN);
+                }
+            }
+        }
+    }
 
     let collect_machine =
         |machine: &terminal_psi::TerminalMachine,
@@ -62,27 +99,42 @@ pub(crate) fn build_side_table_dependency_calls(
                 let Some(span) = span else {
                     continue;
                 };
-                let key = span_key(span);
-                let start = calls_by_span.partition_point(|&(candidate, _)| candidate < key);
-                let mut matching_paths = calls_by_span[start..]
-                    .iter()
-                    .take_while(|&&(candidate, _)| candidate == key);
-                let Some(&(_, path)) = matching_paths.next() else {
+                let Some(&path_slot) = span_to_path.get(span_key(span)) else {
                     continue;
                 };
-                if matching_paths.next().is_some() {
+                if path_slot == AMBIGUOUS_SPAN {
                     continue;
                 }
+                let path = call_paths[path_slot as usize];
                 let Some(alias) = SourceLocator::parse(path)
                     .and_then(|locator| locator.alias)
                     .or_else(|| SourceLocator::alias_component(path))
                 else {
                     continue;
                 };
-                let key = (span.source_id.0, alias);
-                let start = alias_edges.partition_point(|&(candidate, _)| candidate < key);
-                let end = alias_edges.partition_point(|&(candidate, _)| candidate <= key);
-                let [(_, edge)] = &alias_edges[start..end] else {
+                let mut cursor = alias_heads
+                    .get(hash_alias(span.source_id.0, alias))
+                    .copied()
+                    .unwrap_or(u32::MAX);
+                let mut matched_edge: Option<
+                    Option<(&str, semantic_vocabulary::PackageKeyIdentity)>,
+                > = None;
+                let mut ambiguous = false;
+                while cursor != u32::MAX {
+                    let (entry_source, entry_alias, entry_edge) = alias_entries[cursor as usize];
+                    if entry_source == span.source_id.0
+                        && entry_alias == alias
+                        && matched_edge.replace(entry_edge).is_some()
+                    {
+                        ambiguous = true;
+                        break;
+                    }
+                    cursor = alias_next[cursor as usize];
+                }
+                if ambiguous {
+                    continue;
+                }
+                let Some(edge) = matched_edge else {
                     continue;
                 };
                 let origin = edge.map(|(alias, package)| DependencyCallOrigin {

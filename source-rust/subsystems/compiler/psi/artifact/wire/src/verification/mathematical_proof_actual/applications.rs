@@ -121,13 +121,13 @@ pub(crate) fn prepare(
                 let carrier = expected_carriers
                     .iter()
                     .find(|row| {
-                        expected.identities.text(row.type_identity) == Some(type_identity.as_str())
+                        expected.identities.text(row.type_identity) == Some(type_identity.as_ref())
                     })
                     .ok_or(Error::KernelCarrierMismatch)?;
                 let actual_carrier = actual_carriers
                     .iter()
                     .find(|row| {
-                        module.identities.text(row.type_identity) == Some(type_identity.as_str())
+                        module.identities.text(row.type_identity) == Some(type_identity.as_ref())
                     })
                     .ok_or(Error::KernelCarrierMismatch)?;
                 if actual_carrier.carrier_key != carrier.carrier_key {

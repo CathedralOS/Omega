@@ -10,7 +10,7 @@
 //    and which appear as a subject in `scalar_applications.conditions`.
 use native_execution_reach::ExecutionReach;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
-use terminal_psi::{OperationKind, TerminalModule};
+use terminal_psi::TerminalModule;
 
 pub(super) struct ScalarDemand<'scope> {
     pub(super) emitted: Option<&'scope ExecutionReach>, // `None` includes every machine and boundary in the module.
@@ -34,18 +34,8 @@ impl ScalarDemand<'_> {
         module: &TerminalModule,
         layouts: &psi_target_layouts::AdmittedTargetLayouts,
     ) -> Result<Vec<semantic_vocabulary::ScalarApplicationId>, String> {
-        let mut demanded = self.storage_extent_demand(module, layouts)?;
-        for machine in module
-            .machines
-            .iter()
-            .filter(|machine| self.contains_machine(machine.id))
-        {
-            for operation in machine.operations() {
-                if let OperationKind::ReadScalarApplication { application } = operation.kind {
-                    demanded.push(application);
-                }
-            }
-        }
+        let mut demanded = Vec::new();
+        self.storage_extent_demand(module, layouts, &mut demanded)?;
         let catalog = &module.scalars.scalar_applications;
         for (position, declaration) in catalog.declarations().iter().enumerate() {
             let terminal_psi::ScalarApplication::Evaluate { entry, .. } = declaration else {

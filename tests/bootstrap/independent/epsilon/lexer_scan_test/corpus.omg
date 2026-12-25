@@ -7,7 +7,7 @@ use {epsilon_bootstrap_common}/composition.omg as composition_mod;
 use {epsilon_bootstrap_common}/process.omg as process_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -65,7 +65,7 @@ public machine read_joined_file(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buf.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@path_buf.run);
                     let path_length: u64 = |byte_buffer|::min_u64(path_buf.length, path_raw.length);
                     let loaded: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@path_raw[0..path_length], move output);
                     |byte_buffer|::buffer_close(move path_buf);
@@ -94,7 +94,7 @@ public machine write_work_file(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buf.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@path_buf.run);
                     let path_length: u64 = |byte_buffer|::min_u64(path_buf.length, path_raw.length);
                     let wrote: bool8 = blocks? |byte_buffer|::write_file_exact(@path_raw[0..path_length], contents);
                     |byte_buffer|::buffer_close(move path_buf);
@@ -157,7 +157,7 @@ public machine scanner_definitions(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let rep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rep_buf.run);
+        let rep_raw: @[u8] = |pages|::as_slice::<u8>(@rep_buf.run);
         let rep_length: u64 = |byte_buffer|::min_u64(rep_buf.length, rep_raw.length);
         let rep_slice: @[u8] = @rep_raw[0..rep_length];
         transition |byte_buffer|::bytes_find_from(rep_slice, "data OmegaUtf8Validation {", 0u64) {
@@ -268,10 +268,10 @@ public machine scanner_definitions(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let lex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lex_buf.run);
+        let lex_raw: @[u8] = |pages|::as_slice::<u8>(@lex_buf.run);
         let lex_length: u64 = |byte_buffer|::min_u64(lex_buf.length, lex_raw.length);
         let lex_slice: @[u8] = @lex_raw[0..lex_length];
-        let scan_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@scan_buf.run);
+        let scan_raw: @[u8] = |pages|::as_slice::<u8>(@scan_buf.run);
         let scan_length: u64 = |byte_buffer|::min_u64(scan_buf.length, scan_raw.length);
         let scan_slice: @[u8] = @scan_raw[0..scan_length];
         transition is_public {
@@ -316,7 +316,7 @@ public machine scanner_definitions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let utf_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@utf_buf.run);
+            let utf_raw: @[u8] = |pages|::as_slice::<u8>(@utf_buf.run);
             let utf_length: u64 = |byte_buffer|::min_u64(utf_buf.length, utf_raw.length);
             let utf_slice: @[u8] = @utf_raw[0..utf_length];
             transition |byte_buffer|::bytes_find_from(utf_slice, "machine OmegaUtf8Validation::validate(", 0u64) {
@@ -428,7 +428,7 @@ public machine build_scan_source(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as rel_buf } -> {
-                        let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rel_buf.run);
+                        let r_raw: @[u8] = |pages|::as_slice::<u8>(@rel_buf.run);
                         let r_length: u64 = |byte_buffer|::min_u64(rel_buf.length, r_raw.length);
                         let appended: |byte_buffer|::BufferGrowOutcome = blocks? append_joined(repo_root, @r_raw[0..r_length], move output);
                         |byte_buffer|::buffer_close(move rel_buf);
@@ -457,7 +457,7 @@ public machine build_scan_source(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as part_buf } -> {
-                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@part_buf.run);
+                        let p_raw: @[u8] = |pages|::as_slice::<u8>(@part_buf.run);
                         let p_length: u64 = |byte_buffer|::min_u64(part_buf.length, p_raw.length);
                         let pushed: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @p_raw[0..p_length]);
                         |byte_buffer|::buffer_close(move part_buf);
@@ -694,7 +694,7 @@ public machine build_corpus_program(
                             CorpusProgramOutcome { ok: false, source: move s1, driver: move active_drv }
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as con_buf } -> {
-                            let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@con_buf.run);
+                            let c_raw: @[u8] = |pages|::as_slice::<u8>(@con_buf.run);
                             let c_length: u64 = |byte_buffer|::min_u64(con_buf.length, c_raw.length);
                             let s2_res: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move s1, @c_raw[0..c_length]);
                             |byte_buffer|::buffer_close(move con_buf);
@@ -728,7 +728,7 @@ public machine build_corpus_program(
                         CorpusProgramOutcome { ok: false, source: move source_buf, driver: move driver_out }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as cm_buf } -> {
-                        let cm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@cm_buf.run);
+                        let cm_raw: @[u8] = |pages|::as_slice::<u8>(@cm_buf.run);
                         let cm_length: u64 = |byte_buffer|::min_u64(cm_buf.length, cm_raw.length);
                         let s_done: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move source_buf, @cm_raw[0..cm_length]);
                         |byte_buffer|::buffer_close(move cm_buf);
@@ -746,7 +746,7 @@ public machine build_corpus_program(
         ready_src: @|byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::FindOutcome
         reaches none {
-        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_src.run);
+        let s_raw: @[u8] = |pages|::as_slice::<u8>(@ready_src.run);
         let s_length: u64 = |byte_buffer|::min_u64(ready_src.length, s_raw.length);
         |byte_buffer|::bytes_find_from(@s_raw[0..s_length], "Main::main(", 0u64)
     }
@@ -908,9 +908,9 @@ public machine run_corpus_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_buf.run);
+        let s_raw: @[u8] = |pages|::as_slice::<u8>(@source_buf.run);
         let s_length: u64 = |byte_buffer|::min_u64(source_buf.length, s_raw.length);
-        let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@driver_buf.run);
+        let d_raw: @[u8] = |pages|::as_slice::<u8>(@driver_buf.run);
         let d_length: u64 = |byte_buffer|::min_u64(driver_buf.length, d_raw.length);
         let comp_res: |process_mod|::ProcessResult = blocks? run_simple_process(compiler_exe, @s_raw[0..s_length], 0u64);
         transition comp_res.ok && comp_res.exit_code == 0u32 {
@@ -927,7 +927,7 @@ public machine run_corpus_suite(
                     stderr as err_buf
                 } = move comp_res;
                 |byte_buffer|::buffer_close(move err_buf);
-                let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+                let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                 let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
                 let obs_slice: @[u8] = @obs_raw[0..obs_length];
                 let ok: bool8 = match |composition_mod|::decode_module(obs_slice) {
@@ -981,7 +981,7 @@ public machine run_corpus_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
-                        let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_buf.run);
+                        let t_raw: @[u8] = |pages|::as_slice::<u8>(@target_buf.run);
                         let t_length: u64 = |byte_buffer|::min_u64(target_buf.length, t_raw.length);
                         let ok: bool8 = blocks? build_corpus_image_and_scan(repo_root, work_dir, delta_exe, gamma_exe, support, @t_raw[0..t_length], host_kind);
                         |byte_buffer|::buffer_close(move target_buf);
@@ -1014,7 +1014,7 @@ public machine run_corpus_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                        let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                        let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                         let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                         let exe_slice: @[u8] = @ep_raw[0..ep_length];
                         let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, target_delta, 1u32, exe_slice, host_kind);
@@ -1068,7 +1068,7 @@ public machine run_corpus_suite(
         crashes? Abort {
         let expected_trap: [u8; 2] = [1u8, 8u8];
         let run_res: |process_mod|::ProcessResult = blocks? run_simple_process(corpus_exe, payload, 0u64);
-        let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@run_res.stdout.run);
+        let o_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
         let o_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, o_raw.length);
         let matched: bool8 = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected_trap[..]);
         |process_mod|::release_process_result(move run_res);
@@ -1094,7 +1094,7 @@ public machine run_corpus_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_dir } -> {
-                        let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_dir.run);
+                        let d_raw: @[u8] = |pages|::as_slice::<u8>(@full_dir.run);
                         let d_length: u64 = |byte_buffer|::min_u64(full_dir.length, d_raw.length);
                         let walked: bool8 = blocks? walk_dir_queue(@d_raw[0..d_length], corpus_exe);
                         |byte_buffer|::buffer_close(move full_dir);
@@ -1166,7 +1166,7 @@ public machine run_corpus_suite(
                 true
             },
             false -> {
-                let q_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@work_queue.run);
+                let q_raw: @[u8] = |pages|::as_slice::<u8>(@work_queue.run);
                 let q_limit: u64 = |byte_buffer|::min_u64(work_queue.length, q_raw.length);
                 transition q_limit >= 4u64 && cursor <= q_limit - 4u64 {
                     false -> {
@@ -1226,7 +1226,7 @@ public machine run_corpus_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let dc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@dir_copy.run);
+        let dc_raw: @[u8] = |pages|::as_slice::<u8>(@dir_copy.run);
         let dc_limit: u64 = |byte_buffer|::min_u64(dir_copy.length, dc_raw.length);
         match blocks? scan_single_dir(@dc_raw[0..dc_limit], move work_queue, corpus_exe, seen_files) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as failed_queue } -> {
@@ -1365,7 +1365,7 @@ public machine run_corpus_suite(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let cp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@child_path.run);
+        let cp_raw: @[u8] = |pages|::as_slice::<u8>(@child_path.run);
         let cp_length: u64 = |byte_buffer|::min_u64(child_path.length, cp_raw.length);
         let pushed: |byte_buffer|::BufferGrowOutcome = blocks? push_queue_path(move work_queue, @cp_raw[0..cp_length]);
         |byte_buffer|::buffer_close(move child_path);
@@ -1383,7 +1383,7 @@ public machine run_corpus_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let cp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@child_path.run);
+        let cp_raw: @[u8] = |pages|::as_slice::<u8>(@child_path.run);
         let cp_length: u64 = |byte_buffer|::min_u64(child_path.length, cp_raw.length);
         let file_ok: bool8 = blocks? check_corpus_file(@cp_raw[0..cp_length], corpus_exe, seen_files);
         |byte_buffer|::buffer_close(move child_path);
@@ -1412,11 +1412,11 @@ public machine run_corpus_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as f_buf } -> {
-                        let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@f_buf.run);
+                        let f_raw: @[u8] = |pages|::as_slice::<u8>(@f_buf.run);
                         let f_length: u64 = |byte_buffer|::min_u64(f_buf.length, f_raw.length);
                         let run_res: |process_mod|::ProcessResult = blocks? run_simple_process(corpus_exe, @f_raw[0..f_length], 0u64);
                         |byte_buffer|::buffer_close(move f_buf);
-                        let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@run_res.stdout.run);
+                        let o_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
                         let o_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, o_raw.length);
                         let expected_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
                         let matched: bool8 = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected_42[..]);

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/queries/query_product.omg as named;
 use host/bindings/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -29,6 +30,7 @@ public trait ReturnedProductTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -37,6 +39,7 @@ machine check(
     condition: bool8
 )
     ensures condition
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition condition {
         true -> {},
@@ -51,6 +54,7 @@ machine check(
 machine publish_plan(
     b: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |publish|::reset_publish_input(@mutable b.input);
     b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
@@ -219,6 +223,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
     b: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedProductTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_plan(b);
@@ -247,6 +252,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 1,
                 @b.companion,
                 @mutable b.session,
+                @mutable b.session_buffers,
                 @empty[..0],
                 "",
                 10000,
@@ -275,7 +281,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             // A closed invocation never suspended. Supply its admitted module
             // summary just as the interpreter does when it emits a request.
             b.vm.waiting.summary = summary;
-            exercise(artifact, semantic, names, @b.tables, @b.companion, @mutable b.session, @mutable b.vm, root);
+            exercise(artifact, semantic, names, @b.tables, @b.companion, @mutable b.session, @mutable b.session_buffers, @mutable b.vm, root);
         },
         _ -> {
             crash Trap;
@@ -290,10 +296,12 @@ machine exercise(
     tables: @|tables|::ModuleCatalogTables,
     publication: @|companion|::Companions,
     session: @mutable |installed|::Session,
+    session_buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState,
     root: u64
 )
     terminates?
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let types: @[|catalog|::StructuralRow] = @tables.structural_types[..6];
     mutable out: [u8; 32];
@@ -354,8 +362,8 @@ machine exercise(
         prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
         bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
     };
-    |tickets|::begin(@mutable session.host.roots, owner, original);
-    check(|tickets|::install(@mutable session.host.roots, binding));
+    |tickets|::begin(@mutable session.host.roots, @mutable session_buffers.activation, owner, original);
+    check(|tickets|::install(@mutable session.host.roots, @mutable session_buffers.activation, binding));
     session.last_activation = 17;
     session.query_serial = 2;
     session.query_name = source.name;
@@ -397,11 +405,23 @@ machine exercise(
     let done: |engine|::RecordStart = |engine|::RecordStart::Finished {
         invocation: |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: root }
     };
-    let normal: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, 17, 2, done, ids, tables, vm, @mutable out[..]);
+    let normal: |receiver|::Invocation = |receiver|::after_query(
+        artifact,
+        publication,
+        session,
+        session_buffers,
+        17,
+        2,
+        done,
+        ids,
+        tables,
+        vm,
+        @mutable out[..]
+    );
     check(normal in |receiver|::Invocation::Completed && session.host.roots.returned);
     // A fresh pause with the same named source completes on the original
     // root but mutates the byte view before returning.
-    |tickets|::begin(@mutable session.host.roots, owner, original);
+    |tickets|::begin(@mutable session.host.roots, @mutable session_buffers.activation, owner, original);
     session.query_serial = 3;
     vm.waiting.serial = 3;
     vm.waiting.call.serial = 3;
@@ -409,7 +429,19 @@ machine exercise(
     check(|named|::admit(@source, @member, artifact, ids, tables, session, vm));
     vm.waiting.call.available = false;
     |fixtures|::set_byte(vm, 1, 109u8);
-    let changed: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, 17, 3, done, ids, tables, vm, @mutable out[..]);
+    let changed: |receiver|::Invocation = |receiver|::after_query(
+        artifact,
+        publication,
+        session,
+        session_buffers,
+        17,
+        3,
+        done,
+        ids,
+        tables,
+        vm,
+        @mutable out[..]
+    );
     match changed {
         |receiver|::Invocation::ChangedQueryProduct { returned } -> check(returned),
         _ -> {
@@ -420,12 +452,12 @@ machine exercise(
     |fixtures|::set_byte(vm, 1, 116u8);
     // The same named package accepts a dormant site above. Dispatch
     // both halves of that binding and return from a fresh pause.
-    |tickets|::begin(@mutable session.host.roots, owner, original);
-    check(|tickets|::install(@mutable session.host.roots, binding));
+    |tickets|::begin(@mutable session.host.roots, @mutable session_buffers.activation, owner, original);
+    check(|tickets|::install(@mutable session.host.roots, @mutable session_buffers.activation, binding));
     let receiver_argument: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    check(|tickets|::dispatch(@mutable session.host.roots, owner, binding.prepare, receiver_argument) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable session.host.roots, @mutable session_buffers.activation, owner, binding.prepare, receiver_argument) in |tickets|::Result::Ticket);
     let prepared: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
-    check(|tickets|::dispatch(@mutable session.host.roots, owner, binding.bind, prepared) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable session.host.roots, @mutable session_buffers.activation, owner, binding.bind, prepared) in |tickets|::Result::Unit);
     session.query_serial = 4;
     session.query_name = source.name;
     session.query_length = source.length;
@@ -437,7 +469,7 @@ machine exercise(
     vm.waiting.call.available = true;
     check(|named|::admit(@source, @member, artifact, ids, tables, session, vm));
     vm.waiting.call.available = false;
-    let bound: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, 17, 4, done, ids, tables, vm, @mutable out[..]);
+    let bound: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, session_buffers, 17, 4, done, ids, tables, vm, @mutable out[..]);
     check(bound in |receiver|::Invocation::PackageRoot);
     check(!session.host.roots.returned && session.host.roots.committed == 0 && session.query_length == 0);
     let returned_named: |product|::Destination = |product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]);
@@ -494,56 +526,84 @@ machine check_plan(
     root: u64,
     successor: bool8
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable validated: |planner|::ValidatedBuildPlan;
-    |planner|::manifest_init(@mutable manifest);
-    manifest.free_build_machine_count = 1;
-    manifest.free_main_machine_count = 1;
-    let proof: |receiver|::ProofLimit = match successor {
-        true -> |receiver|::ProofLimit::Absent,
-        false -> |receiver|::ProofLimit::Terms { value: 18446744073709551615u64 }
-    };
-    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
-        receiver_type: 3,
-        root_id: root,
-        destination: destination,
-        proof: proof,
-        tests_disabled: !successor
-    };
-    check(!|plan|::apply(|receiver|::Invocation::InvalidReceiver, text, @mutable manifest));
-    check(!|plan|::apply(result, "x", @mutable manifest));
-    check(manifest.product_count == 0 && manifest.text_len == 0);
-    check(|plan|::apply(result, text, @mutable manifest));
-    check(!|plan|::apply(result, text, @mutable manifest));
-    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable validated);
-    check(validated.status == |planner|::PLAN_OK && !validated.default_main_slot.exists);
-    check(validated.evaluated_settings.tests_disabled == !successor);
-    match successor {
-        true -> {
-            check(validated.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD);
-            check(validated.evaluated_settings.proof_index_expansion_terms == 64);
-            check(|views|::view_bytes_equal(
-                @validated.normalized_pool[..],
-                |views|::FieldSpan {
-                    offset: validated.entry_path.offset,
-                    length: validated.entry_path.length
-                },
-                "product.omg"
-            ));
+    match |planner|::allocate_dynamic_manifest_buffers() {
+        |planner|::DynamicManifestBuffersOutcome::Failed -> {
+            crash Trap;
         },
-        false -> {
-            check(validated.product_kind == |planner|::PRODUCT_KIND_PACKAGE);
-            check(validated.evaluated_settings.proof_index_expansion_terms == 18446744073709551615u64);
-            check(|views|::view_bytes_equal(
-                @validated.normalized_pool[..],
-                |views|::FieldSpan {
-                    offset: validated.product_name.offset,
-                    length: validated.product_name.length
+        |planner|::DynamicManifestBuffersOutcome::Ok { buffers as mb } ->
+            match |planner|::allocate_dynamic_plan_buffers() {
+                |planner|::DynamicPlanBuffersOutcome::Failed -> {
+                    |planner|::release_dynamic_manifest_buffers(move mb);
+                    crash Trap;
                 },
-                "tiny"
-            ));
-        }
+                |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } -> {
+                    mutable manifest_buffers: |planner|::DynamicManifestBuffers = move mb;
+                    mutable plan_buffers: |planner|::DynamicPlanBuffers = move pb;
+                    |planner|::manifest_init(@mutable manifest);
+                    manifest.free_build_machine_count = 1;
+                    manifest.free_main_machine_count = 1;
+                    let proof: |receiver|::ProofLimit = match successor {
+                        true -> |receiver|::ProofLimit::Absent,
+                        false -> |receiver|::ProofLimit::Terms { value: 18446744073709551615u64 }
+                    };
+                    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+                        receiver_type: 3,
+                        root_id: root,
+                        destination: destination,
+                        proof: proof,
+                        tests_disabled: !successor
+                    };
+                    check(!|plan|::apply(|receiver|::Invocation::InvalidReceiver, text, @mutable manifest, @mutable manifest_buffers));
+                    check(!|plan|::apply(result, "x", @mutable manifest, @mutable manifest_buffers));
+                    check(manifest.product_count == 0 && manifest.text_len == 0);
+                    check(|plan|::apply(result, text, @mutable manifest, @mutable manifest_buffers));
+                    check(!|plan|::apply(result, text, @mutable manifest, @mutable manifest_buffers));
+                    |planner|::plan_build_manifest(
+                        @manifest,
+                        @manifest_buffers,
+                        "build.omg",
+                        "linux_x86_64",
+                        |planner|::default_plan_request(),
+                        @mutable validated,
+                        @mutable plan_buffers
+                    );
+                    check(validated.status == |planner|::PLAN_OK && !validated.default_main_slot.exists);
+                    check(validated.evaluated_settings.tests_disabled == !successor);
+                    let plan_text: @[u8] = |planner|::plan_text_slice(@plan_buffers);
+                    match successor {
+                        true -> {
+                            check(validated.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD);
+                            check(validated.evaluated_settings.proof_index_expansion_terms == 64);
+                            check(|views|::view_bytes_equal(
+                                plan_text,
+                                |views|::FieldSpan {
+                                    offset: validated.entry_path.offset,
+                                    length: validated.entry_path.length
+                                },
+                                "product.omg"
+                            ));
+                        },
+                        false -> {
+                            check(validated.product_kind == |planner|::PRODUCT_KIND_PACKAGE);
+                            check(validated.evaluated_settings.proof_index_expansion_terms == 18446744073709551615u64);
+                            check(|views|::view_bytes_equal(
+                                plan_text,
+                                |views|::FieldSpan {
+                                    offset: validated.product_name.offset,
+                                    length: validated.product_name.length
+                                },
+                                "tiny"
+                            ));
+                        }
+                    };
+                    |planner|::release_dynamic_plan_buffers(move plan_buffers);
+                    |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                }
+            }
     }
 }
 
@@ -553,29 +613,56 @@ machine check_named_variant(
     name: @[u8],
     root: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable validated: |planner|::ValidatedBuildPlan;
-    |planner|::manifest_init(@mutable manifest);
-    manifest.free_build_machine_count = 1;
-    let destination: |product|::Destination = |product|::Destination::Named { variant: variant, length: name.length };
-    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
-        receiver_type: 3,
-        root_id: root,
-        destination: destination,
-        proof: |receiver|::ProofLimit::Absent,
-        tests_disabled: false
-    };
-    check(|plan|::apply(result, name, @mutable manifest));
-    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable validated);
-    check(validated.status == |planner|::PLAN_OK);
-    check(validated.product_kind == expected_kind);
-    check(|views|::view_bytes_equal(
-        @validated.normalized_pool[..],
-        |views|::FieldSpan {
-            offset: validated.product_name.offset,
-            length: validated.product_name.length
+    match |planner|::allocate_dynamic_manifest_buffers() {
+        |planner|::DynamicManifestBuffersOutcome::Failed -> {
+            crash Trap;
         },
-        name
-    ));
+        |planner|::DynamicManifestBuffersOutcome::Ok { buffers as mb } ->
+            match |planner|::allocate_dynamic_plan_buffers() {
+                |planner|::DynamicPlanBuffersOutcome::Failed -> {
+                    |planner|::release_dynamic_manifest_buffers(move mb);
+                    crash Trap;
+                },
+                |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } -> {
+                    mutable manifest_buffers: |planner|::DynamicManifestBuffers = move mb;
+                    mutable plan_buffers: |planner|::DynamicPlanBuffers = move pb;
+                    |planner|::manifest_init(@mutable manifest);
+                    manifest.free_build_machine_count = 1;
+                    let destination: |product|::Destination = |product|::Destination::Named { variant: variant, length: name.length };
+                    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+                        receiver_type: 3,
+                        root_id: root,
+                        destination: destination,
+                        proof: |receiver|::ProofLimit::Absent,
+                        tests_disabled: false
+                    };
+                    check(|plan|::apply(result, name, @mutable manifest, @mutable manifest_buffers));
+                    |planner|::plan_build_manifest(
+                        @manifest,
+                        @manifest_buffers,
+                        "build.omg",
+                        "linux_x86_64",
+                        |planner|::default_plan_request(),
+                        @mutable validated,
+                        @mutable plan_buffers
+                    );
+                    check(validated.status == |planner|::PLAN_OK);
+                    check(validated.product_kind == expected_kind);
+                    check(|views|::view_bytes_equal(
+                        |planner|::plan_text_slice(@plan_buffers),
+                        |views|::FieldSpan {
+                            offset: validated.product_name.offset,
+                            length: validated.product_name.length
+                        },
+                        name
+                    ));
+                    |planner|::release_dynamic_plan_buffers(move plan_buffers);
+                    |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                }
+            }
+    }
 }

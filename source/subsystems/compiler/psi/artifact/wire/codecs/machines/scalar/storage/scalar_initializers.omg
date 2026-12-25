@@ -112,6 +112,10 @@ public machine read_initializers(
                         transition {
                             !home.live || home.storage != member.storage -> false,
                             member.nested -> {
+                                let source_width: u64 = match home.record_element != 0 && home.rank <= 1 && home.extent > 0 {
+                                    true -> home.extent *| home.fields_per_element,
+                                    false -> home.count
+                                };
                                 let row: |inputs|::Input = |inputs|::Input {
                                     place: place,
                                     storage: member.storage,
@@ -120,7 +124,7 @@ public machine read_initializers(
                                     destination_field: offset,
                                     ..
                                 };
-                                home.count == member.width && (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(
+                                source_width == member.width && (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(
                                     locals,
                                     place,
                                     true

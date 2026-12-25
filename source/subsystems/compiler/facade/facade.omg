@@ -6,6 +6,7 @@
 // - `runtime_consent.omg`    — runtime consent admission checks
 // - `standalone_request/` — standalone compilation request orchestration
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use consent/request_outcome.omg as outcome;
 use consent/runtime_consent.omg as consent;
 use compiler.omg as facade;
@@ -104,12 +105,15 @@ public machine evaluate_consent_policy_decision(
 
 public machine plan_manifest_request(
     manifest: @|manifest_planner|::ParsedBuildManifest,
+    manifest_buffers: @|manifest_planner|::DynamicManifestBuffers,
     manifest_relative_path: @[u8],
     requested_target_name: @[u8],
     request: |manifest_planner|::BuildPlanRequest,
-    validated_plan: @mutable |manifest_planner|::ValidatedBuildPlan
-) -> |facade|::FacadeBuildPlanResult {
-    |facade|::plan_build_request(manifest, manifest_relative_path, requested_target_name, request, validated_plan)
+    validated_plan: @mutable |manifest_planner|::ValidatedBuildPlan,
+    plan_buffers: @mutable |manifest_planner|::DynamicPlanBuffers
+) -> |facade|::FacadeBuildPlanResult
+    reaches |vm|::OsPageMemory {
+    |facade|::plan_build_request(manifest, manifest_buffers, manifest_relative_path, requested_target_name, request, validated_plan, plan_buffers)
 }
 
 public machine verify_runtime_consent_slices(

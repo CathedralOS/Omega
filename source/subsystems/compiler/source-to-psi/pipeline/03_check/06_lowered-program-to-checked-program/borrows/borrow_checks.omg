@@ -1615,6 +1615,7 @@ data TemporaryLoansResult {
     released: u64;
     peeled_count: u64;
     peeled_local_count: u64;
+    preserve_mask: u64;
 }
 
 data LocalCallOrigin {
@@ -1826,6 +1827,46 @@ data PeelCallLoans {
     ok: bool8;
     next_active: u64;
     isolated: bool8;
+    preserve_mask: u64;
+}
+
+machine mark_preserved_range(
+    loan_count: u64,
+    next_active: u64,
+    active: u64,
+    mask: u64
+) -> u64
+    requires next_active <= active
+    terminates by active - next_active {
+    transition active == next_active {
+        true -> mask,
+        false -> {
+            let bit: u64 = loan_count -| active;
+            let next_mask: u64 = match active <= loan_count && bit < 64u64 {
+                true -> mask | (1u64 << bit),
+                false -> mask
+            };
+            mark_preserved_range(loan_count, next_active, active - 1u64, next_mask)
+        }
+    }
+}
+
+machine peeled_call_selected_reference(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    inner_call: |lpir|::LoweredInst
+) -> u32 {
+    transition inner_call.op == |lpir|::OP_CALL {
+        false -> 0u32,
+        true -> {
+            let cid: u32 = |lpir|::find_machine_by_spec(program, inner_call.arg_a);
+            let cslot: u64 = (cid as u64) -| 1u64;
+            match cid > 0u32 && cslot < program.machines.length && cslot < (program.machine_count as u64) {
+                true -> selected_reference(program, facts, inner_call, program.machines[cslot], program.machines[cslot].entry_block, |lpir|::MAX_LOWERED_BLOCKS),
+                false -> 0u32
+            }
+        }
+    }
 }
 
 // With several mutable arguments a callee could store one reference
@@ -1939,54 +1980,95 @@ machine peel_call_loans(
     active: u64,
     start_active: u64,
     isolated: bool8
-) -> PeelCallLoans
-    terminates by remaining {
-    let offset: u64 = remaining -| 1;
-    let at: u64 = (inner_call.arg_b as u64) +| offset;
-    transition {
-        remaining == 0 -> {
-            let peeled: u64 = start_active -| active;
-            PeelCallLoans {
-                ok: peeled > 0 && (peeled <= 1 || isolated),
-                next_active: active,
-                isolated: peeled <= 1 || isolated
-            }
-        },
-        at >= program.args.length || at >= program.arg_count -> PeelCallLoans { ok: false, next_active: start_active, isolated: false },
-        _ -> {
-            let arg_id: u32 = program.args[at];
-            let arg_slot: u64 = (arg_id as u64) -| 1;
-            transition {
-                arg_id == 0 || arg_id >= inner_call_id || arg_slot >= program.insts.length ->
-                    PeelCallLoans { ok: false, next_active: start_active, isolated: false },
-                _ -> {
-                    let step: PeelCallStep = peel_single_call_arg(
-                        program,
-                        facts,
-                        workspace,
-                        inner_call,
-                        inner_call_id,
-                        offset,
-                        block_idx,
-                        active,
-                        arg_id,
-                        arg_slot
-                    );
-                    transition step.ok {
-                        true ->
-                            peel_call_loans(
-                                program,
-                                facts,
-                                workspace,
-                                inner_call,
-                                inner_call_id,
-                                block_idx,
-                                remaining - 1,
-                                step.next_active,
-                                start_active,
-                                isolated && step.safe
-                            ),
-                        false -> PeelCallLoans { ok: false, next_active: start_active, isolated: false }
+) -> PeelCallLoans {
+    let selected: u32 = peeled_call_selected_reference(program, facts, inner_call);
+    peel_call_loans_step(program, facts, workspace, inner_call, inner_call_id, block_idx, selected, remaining, active, start_active, isolated, 0u64)
+
+    machine peel_call_loans_step(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        inner_call: |lpir|::LoweredInst,
+        inner_call_id: u32,
+        block_idx: u32,
+        selected: u32,
+        remaining: u64,
+        active: u64,
+        start_active: u64,
+        isolated: bool8,
+        preserve_mask: u64
+    ) -> PeelCallLoans
+        terminates by remaining {
+        let offset: u64 = remaining -| 1;
+        let at: u64 = (inner_call.arg_b as u64) +| offset;
+        transition {
+            remaining == 0 -> {
+                let peeled: u64 = start_active -| active;
+                PeelCallLoans {
+                    ok: peeled > 0 && (peeled <= 1 || isolated),
+                    next_active: active,
+                    isolated: peeled <= 1 || isolated,
+                    preserve_mask: preserve_mask
+                }
+            },
+            at >= program.args.length || at >= program.arg_count -> PeelCallLoans {
+                    ok: false,
+                    next_active: start_active,
+                    isolated: false,
+                    preserve_mask: 0u64
+                },
+            _ -> {
+                let arg_id: u32 = program.args[at];
+                let arg_slot: u64 = (arg_id as u64) -| 1;
+                transition {
+                    arg_id == 0 || arg_id >= inner_call_id || arg_slot >= program.insts.length ->
+                        PeelCallLoans {
+                            ok: false,
+                            next_active: start_active,
+                            isolated: false,
+                            preserve_mask: 0u64
+                        },
+                    _ -> {
+                        let step: PeelCallStep = peel_single_call_arg(
+                            program,
+                            facts,
+                            workspace,
+                            inner_call,
+                            inner_call_id,
+                            offset,
+                            block_idx,
+                            active,
+                            arg_id,
+                            arg_slot
+                        );
+                        transition step.ok {
+                            true -> {
+                                let next_preserve: u64 = match selected != 0u32 && remaining != (selected as u64) && step.next_active <= active {
+                                    true -> mark_preserved_range(workspace.loan_count, step.next_active, active, preserve_mask),
+                                    false -> preserve_mask
+                                };
+                                peel_call_loans_step(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    inner_call,
+                                    inner_call_id,
+                                    block_idx,
+                                    selected,
+                                    remaining - 1,
+                                    step.next_active,
+                                    start_active,
+                                    isolated && step.safe,
+                                    next_preserve
+                                )
+                            },
+                            false -> PeelCallLoans {
+                                    ok: false,
+                                    next_active: start_active,
+                                    isolated: false,
+                                    preserve_mask: 0u64
+                                }
+                        }
                     }
                 }
             }
@@ -2047,7 +2129,12 @@ machine peel_window_base_call(
                 active - 1,
                 true
             ),
-        false -> PeelCallLoans { ok: false, next_active: active - 1, isolated: true }
+        false -> PeelCallLoans {
+                ok: false,
+                next_active: active - 1,
+                isolated: true,
+                preserve_mask: 0u64
+            }
     }
 }
 
@@ -2096,6 +2183,7 @@ data DeferredPeelStep [copy] {
     next_isolated: bool8;
     next_peeled: u64;
     next_peeled_locals: u64;
+    preserve_mask: u64;
 }
 
 machine try_peel_one_deferred(
@@ -2122,7 +2210,8 @@ machine try_peel_one_deferred(
                 next_active: active,
                 next_isolated: isolated,
                 next_peeled: peeled_count,
-                next_peeled_locals: peeled_local_count
+                next_peeled_locals: peeled_local_count,
+                preserve_mask: 0u64
             },
         false -> {
             let item: DeferredLocalCall = deferred[index];
@@ -2141,7 +2230,12 @@ machine try_peel_one_deferred(
                         active,
                         true
                     ),
-                false -> PeelCallLoans { ok: false, next_active: active, isolated: false }
+                false -> PeelCallLoans {
+                        ok: false,
+                        next_active: active,
+                        isolated: false,
+                        preserve_mask: 0u64
+                    }
             };
             transition p.ok && p.next_active < active && peeled_values.length >= 2u64 && peeled_count <= peeled_values.length - 2u64 && peeled_local_count < peeled_locals.length {
                 true -> {
@@ -2154,7 +2248,8 @@ machine try_peel_one_deferred(
                         next_active: p.next_active,
                         next_isolated: isolated && item.ref_safe && p.isolated,
                         next_peeled: peeled_count + 2u64,
-                        next_peeled_locals: peeled_local_count + 1u64
+                        next_peeled_locals: peeled_local_count + 1u64,
+                        preserve_mask: p.preserve_mask
                     }
                 },
                 false ->
@@ -2192,20 +2287,28 @@ machine peel_deferred_local_calls(
     peeled_local_count: u64,
     deferred: @mutable [DeferredLocalCall],
     count: u64,
-    passes: u64
+    passes: u64,
+    preserve_mask: u64
 ) -> TemporaryLoansResult
     requires count <= deferred.length
     terminates by passes {
-    let none: TemporaryLoansResult = TemporaryLoansResult { released: 0, peeled_count: 0, peeled_local_count: 0 };
+    let none: TemporaryLoansResult = TemporaryLoansResult {
+        released: 0,
+        peeled_count: 0,
+        peeled_local_count: 0,
+        preserve_mask: 0u64
+    };
     transition passes == 0u64 {
         true -> {
             let final_other: bool8 = has_other_ref || any_unpeeled_deferred(deferred, count, 0u64);
             let released: u64 = workspace.loan_count -| active;
             match (released <= 1 && !final_other) || isolated {
-                true -> TemporaryLoansResult {
+                true ->
+                    TemporaryLoansResult {
                         released: released,
                         peeled_count: peeled_count,
-                        peeled_local_count: peeled_local_count
+                        peeled_local_count: peeled_local_count,
+                        preserve_mask: preserve_mask
                     },
                 false -> none
             }
@@ -2242,16 +2345,19 @@ machine peel_deferred_local_calls(
                         step.next_peeled_locals,
                         deferred,
                         count,
-                        passes - 1u64
+                        passes - 1u64,
+                        preserve_mask | step.preserve_mask
                     ),
                 false -> {
                     let final_other: bool8 = has_other_ref || any_unpeeled_deferred(deferred, count, 0u64);
                     let released: u64 = workspace.loan_count -| active;
                     match (released <= 1 && !final_other) || isolated {
-                        true -> TemporaryLoansResult {
+                        true ->
+                            TemporaryLoansResult {
                                 released: released,
                                 peeled_count: peeled_count,
-                                peeled_local_count: peeled_local_count
+                                peeled_local_count: peeled_local_count,
+                                preserve_mask: preserve_mask
                             },
                         false -> none
                     }
@@ -2279,14 +2385,20 @@ machine finish_call_temporaries(
     peeled_locals: @mutable [u32],
     peeled_local_count: u64,
     deferred: @mutable [DeferredLocalCall],
-    deferred_count: u64
+    deferred_count: u64,
+    preserve_mask: u64
 ) -> TemporaryLoansResult
     requires deferred_count <= deferred.length
     terminates by remaining {
     let offset: u64 = remaining -| 1;
     let at: u64 = (call.arg_b as u64) +| offset;
     let released: u64 = workspace.loan_count -| active;
-    let none: TemporaryLoansResult = TemporaryLoansResult { released: 0, peeled_count: 0, peeled_local_count: 0 };
+    let none: TemporaryLoansResult = TemporaryLoansResult {
+        released: 0,
+        peeled_count: 0,
+        peeled_local_count: 0,
+        preserve_mask: 0u64
+    };
     transition {
         remaining == 0 ->
             match deferred_count > 0u64 {
@@ -2305,14 +2417,17 @@ machine finish_call_temporaries(
                         peeled_local_count,
                         deferred,
                         deferred_count,
-                        deferred_count
+                        deferred_count,
+                        preserve_mask
                     ),
                 false ->
                     match (released <= 1 && !has_other_ref) || isolated {
-                        true -> TemporaryLoansResult {
+                        true ->
+                            TemporaryLoansResult {
                                 released: released,
                                 peeled_count: peeled_count,
-                                peeled_local_count: peeled_local_count
+                                peeled_local_count: peeled_local_count,
+                                preserve_mask: preserve_mask
                             },
                         false -> none
                     }
@@ -2364,7 +2479,8 @@ machine finish_call_temporaries(
                                         peeled_locals,
                                         peeled_local_count,
                                         deferred,
-                                        deferred_count
+                                        deferred_count,
+                                        preserve_mask
                                     ),
                                 !has_loan || active == 0 || active > workspace.loans.length || |check_workspace|::first_use_at(workspace, slot) != call_id || workspace.loans[active - 1].access != access ->
                                     none,
@@ -2382,7 +2498,12 @@ machine finish_call_temporaries(
                                         && |check_workspace|::first_use_at(workspace, base_idx - 1) == id;
                                     let base_peel: PeelCallLoans = match window && !peels_base_borrow {
                                         true -> peel_window_base_call(program, facts, workspace, id, base_id, block_idx, active),
-                                        false -> PeelCallLoans { ok: false, next_active: active - 1, isolated: true }
+                                        false -> PeelCallLoans {
+                                                ok: false,
+                                                next_active: active - 1,
+                                                isolated: true,
+                                                preserve_mask: 0u64
+                                            }
                                     };
                                     let next_active: u64 = match {
                                         peels_base_borrow -> active - 2,
@@ -2417,7 +2538,8 @@ machine finish_call_temporaries(
                                                 peeled_locals,
                                                 peeled_local_count,
                                                 deferred,
-                                                deferred_count
+                                                deferred_count,
+                                                preserve_mask | base_peel.preserve_mask
                                             )
                                     }
                                 }
@@ -2443,7 +2565,8 @@ machine finish_call_temporaries(
                                 peeled_locals,
                                 peeled_local_count,
                                 deferred,
-                                deferred_count
+                                deferred_count,
+                                preserve_mask
                             ),
                         |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE || |value_storage|::mutable_reference_free(program, facts, formal) -> {
                             let formal_is_ref: bool8 = |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE;
@@ -2476,7 +2599,12 @@ machine finish_call_temporaries(
                                         active,
                                         true
                                     ),
-                                _ -> PeelCallLoans { ok: false, next_active: active, isolated: false }
+                                _ -> PeelCallLoans {
+                                        ok: false,
+                                        next_active: active,
+                                        isolated: false,
+                                        preserve_mask: 0u64
+                                    }
                             };
                             transition {
                                 peeled.ok && peeled.next_active < active && direct_call && peeled_count < peeled_values.length -> {
@@ -2499,7 +2627,8 @@ machine finish_call_temporaries(
                                         peeled_locals,
                                         peeled_local_count,
                                         deferred,
-                                        deferred_count
+                                        deferred_count,
+                                        preserve_mask | peeled.preserve_mask
                                     )
                                 },
                                 peeled.ok && peeled.next_active < active && local_origin.ok && peeled_values.length >= 2u64 && peeled_count <= peeled_values.length - 2u64 && peeled_local_count < peeled_locals.length -> {
@@ -2524,7 +2653,8 @@ machine finish_call_temporaries(
                                         peeled_locals,
                                         peeled_local_count + 1,
                                         deferred,
-                                        deferred_count
+                                        deferred_count,
+                                        preserve_mask | peeled.preserve_mask
                                     )
                                 },
                                 peeled.ok && peeled.next_active < active -> none,
@@ -2554,7 +2684,8 @@ machine finish_call_temporaries(
                                         peeled_locals,
                                         peeled_local_count,
                                         deferred,
-                                        deferred_count + 1u64
+                                        deferred_count + 1u64,
+                                        preserve_mask
                                     )
                                 },
                                 ref_safe ->
@@ -2576,7 +2707,8 @@ machine finish_call_temporaries(
                                         peeled_locals,
                                         peeled_local_count,
                                         deferred,
-                                        deferred_count
+                                        deferred_count,
+                                        preserve_mask
                                     ),
                                 _ -> none
                             }
@@ -2628,6 +2760,7 @@ machine finish_call_borrows(
                 @mutable peeled_locals[..],
                 0,
                 @mutable deferred_direct[..],
+                0u64,
                 0u64
             );
             let result: TemporaryLoansResult = match direct_result.released == 0u64 && call.op == |lpir|::OP_CALL && callee_preserves_stored_references(
@@ -2655,6 +2788,7 @@ machine finish_call_borrows(
                         @mutable peeled_locals[..],
                         0,
                         @mutable deferred_preserved[..],
+                        0u64,
                         0u64
                     )
                 },
@@ -2662,7 +2796,7 @@ machine finish_call_borrows(
             };
             match result.released > 0 && result.released <= count {
                 true -> {
-                    retire_temporary_loans(workspace, states, true, result.released);
+                    retire_temporary_loans_masked(workspace, states, true, result.preserve_mask, result.released);
                     retire_peeled_values(workspace, @peeled_values[..], result.peeled_count);
                     retire_peeled_locals(states, @peeled_locals[..], result.peeled_local_count);
                 },
@@ -2676,6 +2810,16 @@ machine retire_temporary_loans(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     states: @mutable |check_workspace|::LocalStateTable,
     may_write: bool8,
+    remaining: u64
+) {
+    retire_temporary_loans_masked(workspace, states, may_write, 0u64, remaining)
+}
+
+machine retire_temporary_loans_masked(
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    states: @mutable |check_workspace|::LocalStateTable,
+    may_write: bool8,
+    preserve_mask: u64,
     remaining: u64
 )
     terminates by remaining {
@@ -2693,14 +2837,15 @@ machine retire_temporary_loans(
                     transition {
                         root == 0 || root > |lpir|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) || |check_workspace|::loan_head_at(workspace, root - 1) as u64 != count -> {},
                         _ -> {
-                            match may_write && loan.access == |lowered_types|::REF_ACCESS_MUTABLE {
+                            let preserved: bool8 = (preserve_mask & 1u64) != 0u64;
+                            match may_write && !preserved && loan.access == |lowered_types|::REF_ACCESS_MUTABLE {
                                 true -> forget_scalar(states, root - 1),
                                 false -> {}
                             };
                             |check_workspace|::set_loan_head(workspace, root - 1, loan.previous);
                             |check_workspace|::set_val_def_block(workspace, id - 1, 0u32);
                             workspace.loan_count = count - 1;
-                            retire_temporary_loans(workspace, states, may_write, remaining - 1)
+                            retire_temporary_loans_masked(workspace, states, may_write, preserve_mask >> 1u64, remaining - 1)
                         }
                     }
                 }

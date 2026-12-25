@@ -90,11 +90,12 @@ pub use reservation_profiles::{
 
 pub use unit_list::RegisterUnitList;
 
+use std::sync::Arc;
 use target::Architecture;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreservationConvention {
-    pub name: String,
+    pub name: Arc<str>,
     pub argument_views: Vec<RegisterViewId>, // Ordered ABI argument homes; non-empty, no duplicates.
     pub result_views: Vec<RegisterViewId>,   // Ordered ABI return homes; non-empty, no duplicates.
     pub caller_saved: Vec<RegisterUnitId>, // Strictly sorted; disjoint from `callee_saved` and `fixed`.
@@ -116,7 +117,7 @@ pub struct PhysicalRegisterModel {
 
 impl PhysicalRegisterModel {
     pub fn view_named(&self, name: &str) -> Option<&RegisterView> {
-        self.views.iter().find(|view| view.name == name)
+        self.views.iter().find(|view| view.name.as_ref() == name)
     }
 
     // Validation requires every unit, view and class id to equal its row index,
@@ -143,7 +144,7 @@ impl PhysicalRegisterModel {
     pub fn convention_named(&self, name: &str) -> Option<&PreservationConvention> {
         self.conventions
             .iter()
-            .find(|convention| convention.name == name)
+            .find(|convention| convention.name.as_ref() == name)
     }
 
     pub fn aliases(&self, left: RegisterViewId, right: RegisterViewId) -> bool {
@@ -180,7 +181,7 @@ impl PhysicalModelBuilder {
         }
     }
 
-    pub fn unit(&mut self, name: String, bits: u16, kind: RegisterUnitKind) -> RegisterUnitId {
+    pub fn unit(&mut self, name: Arc<str>, bits: u16, kind: RegisterUnitKind) -> RegisterUnitId {
         let id = RegisterUnitId(u16::try_from(self.units.len()).expect("unit id fits u16"));
         self.units.push(RegisterUnit {
             id,
@@ -193,7 +194,7 @@ impl PhysicalModelBuilder {
 
     pub fn view(
         &mut self,
-        name: String,
+        name: Arc<str>,
         class: RegisterClassId,
         units: Vec<RegisterUnitId>,
         write_units: Vec<RegisterUnitId>,
@@ -316,11 +317,11 @@ pub fn validate_physical_register_model(
         model.classes.iter().map(|class| class.id.0),
         RegisterModelValidationError::NonCanonicalClassIds,
     )?;
-    if !unique_names(model.units.iter().map(|row| row.name.as_str()))
-        || !unique_names(model.views.iter().map(|row| row.name.as_str()))
-        || !unique_names(model.classes.iter().map(|row| row.name.as_str()))
-        || !unique_names(model.conventions.iter().map(|row| row.name.as_str()))
-        || !unique_names(model.reservations.iter().map(|row| row.name.as_str()))
+    if !unique_names(model.units.iter().map(|row| row.name.as_ref()))
+        || !unique_names(model.views.iter().map(|row| row.name.as_ref()))
+        || !unique_names(model.classes.iter().map(|row| row.name.as_ref()))
+        || !unique_names(model.conventions.iter().map(|row| row.name.as_ref()))
+        || !unique_names(model.reservations.iter().map(|row| row.name.as_ref()))
     {
         return Err(RegisterModelValidationError::DuplicateName);
     }

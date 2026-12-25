@@ -9,7 +9,6 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
-use codecs/machines/scalar/rows/scalar_row_fields.omg as row_fields;
 
 // Only the native path supplies record declarations. A place can never
 // stand in for a scalar value. Keep the original operation and field slot.
@@ -24,11 +23,34 @@ public machine read_membership(
 ) -> bool8 {
     let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let id: u64 = |local_records|::local_id(locals, place.value);
-    let selected: u64 = |local_records|::active_case(locals, id);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable path: |places|::StructuralPathList;
+    let path_status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
+    pos.offset = reader.offset;
     transition {
-        !place.ok || id == 0 || id > locals.slots.length || !|local_records|::live_sum(locals, id) -> false,
-        !|scalar|::is_boolean(op.result.scalar_type) || !|row_fields|::count_is(bytes, pos, 0) -> false,
+        !place.ok || id == 0 || id > locals.slots.length || path_status != |err|::CODEC_OK -> false,
+        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        path.len != 0 -> {
+            let home: |local_records|::Place = locals.slots[id - 1];
+            let member: |local_records|::Member = |local_records|::copy_member(locals, id, @path);
+            let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let item: |local_records|::CaseFields = |local_records|::member_case_fields(locals, member, key.value);
+            transition {
+                !home.live || member.storage == 0 || member.case_count == 0 || member.width == 0 -> false,
+                !key.ok || key.value == 0 || item.case_id != key.value -> false,
+                _ -> {
+                    op.left = id;
+                    op.right = key.value;
+                    op.constant = member.first;
+                    op.constant_high = 1u64;
+                    locals.ordered = true;
+                    true
+                }
+            }
+        },
+        !|local_records|::live_sum(locals, id) -> false,
         _ -> {
+            let selected: u64 = |local_records|::active_case(locals, id);
             let home: |local_records|::Place = locals.slots[id - 1];
             let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let item: |local_records|::CaseFields = |local_records|::case_fields(locals, home, key.value, home.case_count);
@@ -38,6 +60,8 @@ public machine read_membership(
                     // The caller supplies the discriminant in the first record slot.
                     op.left = id;
                     op.right = key.value;
+                    op.constant = 0u64;
+                    op.constant_high = 0u64;
                     locals.ordered = true;
                     true
                 },

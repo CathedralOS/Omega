@@ -3,6 +3,7 @@
 // `Clone`, `Eq`, `Ord`, `Hash`, `validate`, and `visit_value_ids` methods.
 
 use crate::proposition::{PropositionError, ScalarTerm};
+use std::sync::Arc;
 
 const INLINE_DEPTH: u8 = 32;
 
@@ -18,7 +19,7 @@ pub enum MathematicalArgument {
         position: u32,
     },
     Scalar {
-        type_identity: String,
+        type_identity: Arc<str>,
         term: ScalarTerm,
     },
 }
@@ -26,22 +27,22 @@ pub enum MathematicalArgument {
 #[derive(Debug, record_storage::Record)]
 pub enum ProofTerm {
     Mathematical {
-        type_identity: String,
+        type_identity: Arc<str>,
         proof_evidence: Vec<u8>,
     },
     MathematicalApplication {
-        type_identity: String,
+        type_identity: Arc<str>,
         proof_evidence: Vec<u8>,
         arguments: Vec<MathematicalArgument>,
         formal_scope: ProofFormalScope,
     },
     Array {
-        type_identity: String,
+        type_identity: Arc<str>,
         elements: Vec<ProofTerm>,
     },
     Construction {
-        type_identity: String,
-        case_identity: Option<String>,
+        type_identity: Arc<str>,
+        case_identity: Option<Arc<str>>,
         fields: Vec<ProofTermField>,
     },
     Formal {
@@ -52,9 +53,9 @@ pub enum ProofTerm {
     },
     Scalar(ScalarTerm),
     Projection {
-        type_identity: String,
+        type_identity: Arc<str>,
         formal_position: u32,
-        fields: Vec<String>,
+        fields: Vec<Arc<str>>,
     },
 }
 
@@ -259,7 +260,7 @@ impl ProofTerm {
             } => {
                 if type_identity.is_empty()
                     || fields.is_empty()
-                    || fields.iter().any(String::is_empty)
+                    || fields.iter().any(|field| field.is_empty())
                 {
                     return Err(PropositionError::EmptyProofTermTypeIdentity);
                 }
@@ -272,7 +273,7 @@ impl ProofTerm {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ProofTermField {
-    pub field_identity: String, // Must be non-empty; checked by `validate`.
+    pub field_identity: Arc<str>, // Must be non-empty; checked by `validate`.
     pub term: ProofTerm,
 }
 

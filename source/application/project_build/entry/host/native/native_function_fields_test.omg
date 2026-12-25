@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native_test.omg as returned;
 use host/native/native_requests_test.omg as imports;
@@ -25,6 +26,7 @@ public trait NativeFunctionFieldTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -42,6 +44,7 @@ machine name(
     text: @[u8]
 )
     requires id < f.names.length
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let start: u64 = f.writer.offset;
     |imports|::check(|wire|::write_bytes(@mutable f.writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
@@ -55,6 +58,7 @@ machine declaration(
 )
     requires row < 3
     requires ids.length <= 11
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     f.records[row].header.type_id = 8 + row;
     f.records[row].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
@@ -72,6 +76,7 @@ machine encode(
 )
     requires index <= ids.length && ids.length <= 11
     terminates by ids.length - index
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition index == ids.length {
         true -> {},
@@ -131,6 +136,7 @@ machine text(
     member: u64,
     offset: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
         type_id: 22,
@@ -145,19 +151,22 @@ machine text(
 }
 
 machine prepare(
-    host: @mutable |tickets|::Activation
+    host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let issuer: |tickets|::Owner = host.owner;
     let site: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
     let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
-    |imports|::check(|tickets|::dispatch(host, issuer, site, args) in |tickets|::Result::Ticket);
+    |imports|::check(|tickets|::dispatch(host, buffers, issuer, site, args) in |tickets|::Result::Ticket);
 }
 
 machine stage(
     f: @mutable Fixture,
     buffers: @mutable |fixtures|::Buffers
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     name(f, 1, "table");
     name(f, 2, "field");
@@ -192,20 +201,26 @@ machine stage(
         locator: |native|::Locator::FunctionField
     };
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    |imports|::check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    |imports|::check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: buffers.session.last_activation,
         fingerprint: fingerprint
     };
-    |tickets|::begin(@mutable buffers.session.host.roots, owner, |tickets|::Receiver { root: 2, record_type: 7 });
-    |imports|::check(|sites|::install(@mutable buffers.session.host.native_bindings, @mutable buffers.session.host.roots, @buffers.companion));
-    prepare(@mutable buffers.session.host.roots);
+    |tickets|::begin(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
+    |imports|::check(|sites|::install(
+        @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session.host.roots,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion
+    ));
+    prepare(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     pause(@mutable buffers.vm);
 }
 
 machine pause(
     vm: @mutable |storage|::InterpreterState
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     vm.next_root_id = 5;
     vm.waiting.serial = 3;
@@ -247,11 +262,13 @@ machine pause(
 machine commit(
     f: @Fixture,
     buffers: @mutable |fixtures|::Buffers
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let issuer: u64 = buffers.session.last_activation;
     |sites|::commit(
         @mutable buffers.session.host.native_bindings,
         @mutable buffers.session.host.roots,
+        @mutable buffers.session_buffers.activation,
         issuer,
         @f.bytes[..],
         @f.names[..],
@@ -264,17 +281,18 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies NativeFunctionFieldTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, buffers);
     |imports|::check(commit(@f, buffers));
     |imports|::check(!commit(@f, buffers));
-    prepare(@mutable buffers.session.host.roots);
+    prepare(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
     |fixtures|::set_byte(@mutable buffers.vm, 0, 66u8);
     |imports|::check(commit(@f, buffers));
-    |returned|::finish(@mutable buffers.session.host.roots);
+    |returned|::finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |imports|::check(|returned|::retain(buffers, 2, 7));
     |imports|::check(buffers.session.native.count == 2 && buffers.session.native.pool.used == 24);
     |imports|::check(buffers.session.native.rows[0].target == |targets|::TARGET_UEFI_X86_64);
@@ -299,12 +317,13 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies NativeFunctionFieldTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, buffers);
     |imports|::check(commit(@f, buffers));
-    prepare(@mutable buffers.session.host.roots);
+    prepare(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
 
     // Model earlier locators filling the prefix. The next twelve spans
@@ -328,6 +347,7 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies NativeFunctionFieldTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable f: Fixture;
@@ -377,7 +397,15 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     buffers.vm.waiting.summary.identity.program_fingerprint[1] = 0;
     |imports|::check(buffers.session.host.native_bindings.pool.used == 0 && buffers.session.host.roots.native_count == 0);
     |imports|::check(commit(@f, buffers));
-    buffers.session.host.roots.native_rows[0].kind = |vocabulary|::EXT_BIND_FOREIGN;
-    |returned|::finish(@mutable buffers.session.host.roots);
+    let native_rows: @mutable [|tickets|::Native] = |tickets|::native_mut(@mutable buffers.session_buffers.activation);
+    match native_rows.length >= 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            native_rows[0].kind = |vocabulary|::EXT_BIND_FOREIGN;
+        }
+    };
+    |returned|::finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |imports|::check(!|returned|::retain(buffers, 2, 7));
 }

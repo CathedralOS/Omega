@@ -5,7 +5,7 @@ use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Authored fixture suites, invokes, quoted byte views, core roles, and path component checks.
@@ -215,7 +215,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@b_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@b_buf.run);
             transition b_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -293,7 +293,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@leak_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@leak_buf.run);
             transition leak_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -344,7 +344,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@later_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@later_buf.run);
             transition later_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -402,7 +402,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@clk_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@clk_buf.run);
             transition clk_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -477,8 +477,8 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let app_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@app_buf.run);
-            let inv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@inv_buf.run);
+            let app_raw: @[u8] = |pages|::as_slice::<u8>(@app_buf.run);
+            let inv_raw: @[u8] = |pages|::as_slice::<u8>(@inv_buf.run);
             transition app_buf.length <= app_raw.length && inv_buf.length <= inv_raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -532,7 +532,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@drv_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@drv_buf.run);
             transition drv_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -590,7 +590,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@paths_buf.run);
+            let p_raw: @[u8] = |pages|::as_slice::<u8>(@paths_buf.run);
             transition paths_buf.length <= p_raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -649,7 +649,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let h_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@hlp_buf.run);
+            let h_raw: @[u8] = |pages|::as_slice::<u8>(@hlp_buf.run);
             transition hlp_buf.length <= h_raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -721,7 +721,7 @@ public machine populate_invokes_and_quoted(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@full_buf.run);
             transition full_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->

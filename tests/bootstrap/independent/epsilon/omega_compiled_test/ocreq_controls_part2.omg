@@ -9,7 +9,7 @@ use ocreq_builder_3pkg.omg as builder3_mod;
 use ocreq_controls_part1.omg as part1_mod;
 use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -233,8 +233,8 @@ machine run_two_snaps_pair(
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                 },
                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as dep_snaps_buf } -> {
-                                    let app_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                                    let dep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
+                                    let app_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                                    let dep_raw: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? eval_group_f_pair(
                                         repo_root,
                                         work_dir,
@@ -315,8 +315,8 @@ machine run_path_case(
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                 },
                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as run_ready } -> {
-                                    let ab_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ab_ready.run);
-                                    let rn_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@run_ready.run);
+                                    let ab_raw: @[u8] = |pages|::as_slice::<u8>(@ab_ready.run);
+                                    let rn_raw: @[u8] = |pages|::as_slice::<u8>(@run_ready.run);
                                     let ab_slice: @[u8] = @ab_raw[0..|bytes_mod|::min_u64(ab_ready.length, ab_raw.length)];
                                     let rn_slice: @[u8] = @rn_raw[0..|bytes_mod|::min_u64(run_ready.length, rn_raw.length)];
                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_two_snaps_pair(
@@ -386,7 +386,7 @@ machine run_one_staged(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                         },
                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as app_init } -> {
-                            let pr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@prod_ready.run);
+                            let pr_raw: @[u8] = |pages|::as_slice::<u8>(@prod_ready.run);
                             let app_built: |bytes_mod|::BufferGrowOutcome = build_three_snaps(
                                 "build.omg",
                                 prep_product,
@@ -403,8 +403,8 @@ machine run_one_staged(
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                 },
                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as app_snaps_buf } -> {
-                                    let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
+                                    let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? eval_group_f_pair(
                                         repo_root,
                                         work_dir,
@@ -475,7 +475,7 @@ machine run_staged_path_cases(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                         },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as dep_b_ready } -> {
-                            let db_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_b_ready.run);
+                            let db_raw: @[u8] = |pages|::as_slice::<u8>(@dep_b_ready.run);
                             let dep_built: |bytes_mod|::BufferGrowOutcome = build_two_snaps(
                                 "build.omg",
                                 @db_raw[0..|bytes_mod|::min_u64(dep_b_ready.length, db_raw.length)],
@@ -573,8 +573,8 @@ machine run_scope_3(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as app_snaps_buf } -> {
-                    let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
+                    let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? eval_group_f_pair(
                         repo_root,
                         work_dir,
@@ -633,8 +633,8 @@ machine run_scope_4_expired(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as app_snaps_buf } -> {
-                    let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
+                    let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? eval_group_f_pair(
                         repo_root,
                         work_dir,
@@ -955,7 +955,7 @@ machine run_scope_cases(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                         },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as db_ready } -> {
-                            let db_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@db_ready.run);
+                            let db_raw: @[u8] = |pages|::as_slice::<u8>(@db_ready.run);
                             let dep_built: |bytes_mod|::BufferGrowOutcome = build_two_snaps(
                                 "build.omg",
                                 @db_raw[0..|bytes_mod|::min_u64(db_ready.length, db_raw.length)],
@@ -1278,7 +1278,7 @@ machine run_supplier_case(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                         },
                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as dep_init } -> {
-                            let cfg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@cfg_ready.run);
+                            let cfg_raw: @[u8] = |pages|::as_slice::<u8>(@cfg_ready.run);
                             let dep_built: |bytes_mod|::BufferGrowOutcome = build_three_snaps(
                                 "build.omg",
                                 @cfg_raw[0..|bytes_mod|::min_u64(cfg_ready.length, cfg_raw.length)],
@@ -1308,8 +1308,8 @@ machine run_supplier_case(
                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as app_snaps_buf } -> {
-                                                    let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                                                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
+                                                    let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                                                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? eval_group_f_pair(
                                                         repo_root,
                                                         work_dir,
@@ -1377,7 +1377,7 @@ machine run_supplier_indexed(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                         },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as padded_ready } -> {
-                            let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@padded_ready.run);
+                            let p_raw: @[u8] = |pages|::as_slice::<u8>(@padded_ready.run);
                             let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_supplier_case(
                                 repo_root,
                                 work_dir,
@@ -1599,7 +1599,7 @@ machine run_demand_case(
                                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                                         },
                                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as dep_init } -> {
-                                            let h_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@h_ready.run);
+                                            let h_raw: @[u8] = |pages|::as_slice::<u8>(@h_ready.run);
                                             let dep_three: |bytes_mod|::BufferGrowOutcome = build_three_snaps(
                                                 "build.omg",
                                                 config_src,
@@ -1643,8 +1643,8 @@ machine run_demand_case(
                                                                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                                                                         },
                                                                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as app_snaps_buf } -> {
-                                                                            let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                                                                            let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
+                                                                            let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                                                                            let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
                                                                             let outcome: |runner_mod|::ControlEvalOutcome = blocks? eval_group_f_pair(
                                                                                 repo_root,
                                                                                 work_dir,
@@ -1959,9 +1959,9 @@ machine run_split_swapped(
                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as set_snaps_buf } -> {
-                                                    let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                                                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
-                                                    let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@set_snaps_buf.run);
+                                                    let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                                                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
+                                                    let sr: @[u8] = |pages|::as_slice::<u8>(@set_snaps_buf.run);
                                                     let aslice: @[u8] = @ar[0..|bytes_mod|::min_u64(app_snaps_buf.length, ar.length)];
                                                     let dslice: @[u8] = @dr[0..|bytes_mod|::min_u64(dep_snaps_buf.length, dr.length)];
                                                     let sslice: @[u8] = @sr[0..|bytes_mod|::min_u64(set_snaps_buf.length, sr.length)];
@@ -2248,7 +2248,7 @@ machine run_svc_case(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                         },
                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as app_init } -> {
-                            let ab_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ab_ready.run);
+                            let ab_raw: @[u8] = |pages|::as_slice::<u8>(@ab_ready.run);
                             let app_built: |bytes_mod|::BufferGrowOutcome = build_two_snaps(
                                 "build.omg",
                                 @ab_raw[0..|bytes_mod|::min_u64(ab_ready.length, ab_raw.length)],
@@ -2291,9 +2291,9 @@ machine run_svc_case(
                                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                                                                 },
                                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as right_snaps_buf } -> {
-                                                                    let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
-                                                                    let lr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@left_snaps_buf.run);
-                                                                    let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@right_snaps_buf.run);
+                                                                    let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
+                                                                    let lr: @[u8] = |pages|::as_slice::<u8>(@left_snaps_buf.run);
+                                                                    let rr: @[u8] = |pages|::as_slice::<u8>(@right_snaps_buf.run);
                                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder3_mod|::eval_three_named_sorted(
                                                                         repo_root,
                                                                         work_dir,
@@ -2580,8 +2580,8 @@ machine finish_codec_pair(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_snaps_buf } -> {
-                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
-                    let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_snaps_buf.run);
+                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
+                    let rr: @[u8] = |pages|::as_slice::<u8>(@root_snaps_buf.run);
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_anon_root(
                         repo_root,
                         work_dir,
@@ -2656,7 +2656,7 @@ machine run_cross_file_case(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                         },
                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as dep_init } -> {
-                            let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@chk_ready.run);
+                            let chk_raw: @[u8] = |pages|::as_slice::<u8>(@chk_ready.run);
                             let dep_built: |bytes_mod|::BufferGrowOutcome = build_four_snaps(
                                 "build.omg",
                                 codec_build_src,
@@ -2747,8 +2747,8 @@ machine run_multi_op_fixture(
                                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                                         },
                                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as dep_init } -> {
-                                            let br: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@b_ready.run);
-                                            let cr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@c_ready.run);
+                                            let br: @[u8] = |pages|::as_slice::<u8>(@b_ready.run);
+                                            let cr: @[u8] = |pages|::as_slice::<u8>(@c_ready.run);
                                             let dep_built: |bytes_mod|::BufferGrowOutcome = build_two_snaps(
                                                 "build.omg",
                                                 @br[0..|bytes_mod|::min_u64(b_ready.length, br.length)],
@@ -2827,7 +2827,7 @@ machine eval_val_case(
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move step_reports }
                                 },
                                 |bytes_mod|::BufferOpenOutcome::Ok { buffer as snap_init } -> {
-                                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@def_ready.run);
+                                    let dr: @[u8] = |pages|::as_slice::<u8>(@def_ready.run);
                                     let built: |bytes_mod|::BufferGrowOutcome = build_two_snaps(
                                         "main.omg",
                                         caller,
@@ -2842,7 +2842,7 @@ machine eval_val_case(
                                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move step_reports }
                                         },
                                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as snaps_buf } -> {
-                                            let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@snaps_buf.run);
+                                            let sr: @[u8] = |pages|::as_slice::<u8>(@snaps_buf.run);
                                             let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_single_anon_pkg(
                                                 repo_root,
                                                 work_dir,
@@ -2901,7 +2901,7 @@ machine run_multi_op_inline_named(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move current_reports }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as tb_ready } -> {
-                    let tbr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@tb_ready.run);
+                    let tbr: @[u8] = |pages|::as_slice::<u8>(@tb_ready.run);
                     let tb_slice: @[u8] = @tbr[0..|bytes_mod|::min_u64(tb_ready.length, tbr.length)];
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_all_8_val_cases(
                         repo_root,
@@ -3325,9 +3325,9 @@ machine eval_group_i_pair(
                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move step_reports }
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ab_ready } -> {
-                                                    let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@chk_ready.run);
-                                                    let pb_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pb_ready.run);
-                                                    let ab_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ab_ready.run);
+                                                    let chk_raw: @[u8] = |pages|::as_slice::<u8>(@chk_ready.run);
+                                                    let pb_raw: @[u8] = |pages|::as_slice::<u8>(@pb_ready.run);
+                                                    let ab_raw: @[u8] = |pages|::as_slice::<u8>(@ab_ready.run);
                                                     let chk_slice: @[u8] = @chk_raw[0..|bytes_mod|::min_u64(chk_ready.length, chk_raw.length)];
                                                     let pb_slice: @[u8] = @pb_raw[0..|bytes_mod|::min_u64(pb_ready.length, pb_raw.length)];
                                                     let ab_slice: @[u8] = @ab_raw[0..|bytes_mod|::min_u64(ab_ready.length, ab_raw.length)];
@@ -3402,8 +3402,8 @@ machine eval_group_i_pair(
                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move step_reports }
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_snaps_buf } -> {
-                                        let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
-                                        let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_snaps_buf.run);
+                                        let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
+                                        let rr: @[u8] = |pages|::as_slice::<u8>(@root_snaps_buf.run);
                                         let first_out: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_anon_root(
                                             repo_root,
                                             work_dir,
@@ -3485,7 +3485,7 @@ machine eval_group_i_pair(
                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move step_reports }
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as app_snaps_buf } -> {
-                        let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_snaps_buf.run);
+                        let ar: @[u8] = |pages|::as_slice::<u8>(@app_snaps_buf.run);
                         let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_single_named_pkg(
                             repo_root,
                             work_dir,
@@ -4103,7 +4103,7 @@ machine eval_host_case(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                         },
                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as dep_init } -> {
-                            let cr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@c_ready.run);
+                            let cr: @[u8] = |pages|::as_slice::<u8>(@c_ready.run);
                             let dep_built: |bytes_mod|::BufferGrowOutcome = build_three_snaps(
                                 "build.omg",
                                 settings_src,
@@ -4133,8 +4133,8 @@ machine eval_host_case(
                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_snaps_buf } -> {
-                                                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
-                                                    let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_snaps_buf.run);
+                                                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
+                                                    let rr: @[u8] = |pages|::as_slice::<u8>(@root_snaps_buf.run);
                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_anon_root(
                                                         repo_root,
                                                         work_dir,
@@ -4230,7 +4230,7 @@ machine eval_ind_case(
                                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                                         },
                                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as pkg_init } -> {
-                                            let cr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@chk_ready.run);
+                                            let cr: @[u8] = |pages|::as_slice::<u8>(@chk_ready.run);
                                             let pkg_built: |bytes_mod|::BufferGrowOutcome = build_two_snaps(
                                                 "build.omg",
                                                 settings_src,
@@ -4246,8 +4246,8 @@ machine eval_ind_case(
                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as pkg_snaps_buf } -> {
-                                                    let ir: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@io_snaps_buf.run);
-                                                    let pr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pkg_snaps_buf.run);
+                                                    let ir: @[u8] = |pages|::as_slice::<u8>(@io_snaps_buf.run);
+                                                    let pr: @[u8] = |pages|::as_slice::<u8>(@pkg_snaps_buf.run);
                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder3_mod|::eval_two_named_plus_anon(
                                                         repo_root,
                                                         work_dir,
@@ -4317,7 +4317,7 @@ machine eval_local_case(
                             |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                         },
                         |bytes_mod|::BufferOpenOutcome::Ok { buffer as dep_init } -> {
-                            let br: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@b_ready.run);
+                            let br: @[u8] = |pages|::as_slice::<u8>(@b_ready.run);
                             let dep_built: |bytes_mod|::BufferGrowOutcome = build_three_snaps(
                                 "build.omg",
                                 @br[0..|bytes_mod|::min_u64(b_ready.length, br.length)],
@@ -4347,8 +4347,8 @@ machine eval_local_case(
                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_snaps_buf } -> {
-                                                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
-                                                    let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_snaps_buf.run);
+                                                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
+                                                    let rr: @[u8] = |pages|::as_slice::<u8>(@root_snaps_buf.run);
                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_anon_root(
                                                         repo_root,
                                                         work_dir,
@@ -4431,8 +4431,8 @@ machine eval_dep_edge_refusal(
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                                 },
                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_snaps_buf } -> {
-                                    let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_snaps_buf.run);
-                                    let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_snaps_buf.run);
+                                    let dr: @[u8] = |pages|::as_slice::<u8>(@dep_snaps_buf.run);
+                                    let rr: @[u8] = |pages|::as_slice::<u8>(@root_snaps_buf.run);
                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_anon_root(
                                         repo_root,
                                         work_dir,
@@ -4490,7 +4490,7 @@ machine eval_no_main_refusal(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move cur_reports }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as snaps_buf } -> {
-                    let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@snaps_buf.run);
+                    let sr: @[u8] = |pages|::as_slice::<u8>(@snaps_buf.run);
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_single_anon_pkg(
                         repo_root,
                         work_dir,

@@ -31,7 +31,12 @@ public machine borrow_pages<'pages>(
             additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.additional_bindings),
             typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.typed_pages),
             prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.prepared_pages),
-            scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.scratch)
+            scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.scratch),
+            product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.product_pool),
+            successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.successor_pool),
+            original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.original_pool),
+            bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.bound_pool),
+            dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.dec_scratch)
         }
     };
 }
@@ -53,21 +58,36 @@ public machine borrow_project<'pages>(
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.root.typed_pages),
                 prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.root.prepared_pages),
-                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.root.scratch)
+                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.root.scratch),
+                product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.product_pool),
+                successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.successor_pool),
+                original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.original_pool),
+                bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.bound_pool),
+                dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.root.dec_scratch)
             },
             child: |views|::PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.child.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.child.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.child.typed_pages),
                 prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.child.prepared_pages),
-                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.child.scratch)
+                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.child.scratch),
+                product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.product_pool),
+                successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.successor_pool),
+                original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.original_pool),
+                bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.bound_pool),
+                dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.child.dec_scratch)
             },
             query: |views|::PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.query.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.query.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.query.typed_pages),
                 prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.query.prepared_pages),
-                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.query.scratch)
+                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.query.scratch),
+                product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.product_pool),
+                successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.successor_pool),
+                original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.original_pool),
+                bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.bound_pool),
+                dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.query.dec_scratch)
             }
         }
     };
@@ -79,6 +99,11 @@ public data PageStorage [linear] {
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>;
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>;
     scratch: |pages|::PageBuffer<|views|::Scratch>;
+    product_pool: |pages|::PageBuffer<u8>;
+    successor_pool: |pages|::PageBuffer<u8>;
+    original_pool: |pages|::PageBuffer<u8>;
+    bound_pool: |pages|::PageBuffer<u8>;
+    dec_scratch: |pages|::PageBuffer<u8>;
 }
 
 public data Allocation {
@@ -108,13 +133,23 @@ public machine release(
         additional_bindings,
         typed_pages,
         prepared_pages,
-        scratch
+        scratch,
+        product_pool,
+        successor_pool,
+        original_pool,
+        bound_pool,
+        dec_scratch
     } = move slabs;
     release_parsed(move additional);
     release_resolved(move additional_bindings);
     release_typed(move typed_pages);
     release_prepared(move prepared_pages);
     release_scratch(move scratch);
+    release_bytes(move product_pool);
+    release_bytes(move successor_pool);
+    release_bytes(move original_pool);
+    release_bytes(move bound_pool);
+    release_bytes(move dec_scratch);
 }
 
 public machine release_project(
@@ -226,13 +261,211 @@ machine allocate_with_scratch(
             Allocation::Failed
         },
         ScratchAllocation::Ready { storage as scratch } ->
+            allocate_with_product_pool(move additional, move additional_bindings, move typed_pages, move prepared_pages, move scratch)
+    }
+}
+
+data BytesAllocation {
+    case Ready(storage: |pages|::PageBuffer<u8>);
+    case Failed;
+}
+
+machine release_bytes(
+    storage: |pages|::PageBuffer<u8>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |pages|::release_plain::<u8>(move storage);
+}
+
+machine allocate_bytes_pool(
+    needed: u64
+) -> BytesAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |pages|::allocate_zeroed::<u8>(needed) {
+        |pages|::ZeroedAllocation::Failed -> BytesAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> BytesAllocation::Ready { storage: move storage }
+    }
+}
+
+machine allocate_with_product_pool(
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
+    scratch: |pages|::PageBuffer<|views|::Scratch>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_pool(|views|::PRODUCT_POOL_BYTES) {
+        BytesAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            release_typed(move typed_pages);
+            release_prepared(move prepared_pages);
+            release_scratch(move scratch);
+            Allocation::Failed
+        },
+        BytesAllocation::Ready { storage as product_pool } ->
+            allocate_with_successor_pool(move additional, move additional_bindings, move typed_pages, move prepared_pages, move scratch, move product_pool)
+    }
+}
+
+machine allocate_with_successor_pool(
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
+    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    product_pool: |pages|::PageBuffer<u8>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_pool(|views|::SUCCESSOR_POOL_BYTES) {
+        BytesAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            release_typed(move typed_pages);
+            release_prepared(move prepared_pages);
+            release_scratch(move scratch);
+            release_bytes(move product_pool);
+            Allocation::Failed
+        },
+        BytesAllocation::Ready { storage as successor_pool } ->
+            allocate_with_original_pool(
+                move additional,
+                move additional_bindings,
+                move typed_pages,
+                move prepared_pages,
+                move scratch,
+                move product_pool,
+                move successor_pool
+            )
+    }
+}
+
+machine allocate_with_original_pool(
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
+    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    product_pool: |pages|::PageBuffer<u8>,
+    successor_pool: |pages|::PageBuffer<u8>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_pool(|views|::ORIGINAL_POOL_BYTES) {
+        BytesAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            release_typed(move typed_pages);
+            release_prepared(move prepared_pages);
+            release_scratch(move scratch);
+            release_bytes(move product_pool);
+            release_bytes(move successor_pool);
+            Allocation::Failed
+        },
+        BytesAllocation::Ready { storage as original_pool } ->
+            allocate_with_bound_pool(
+                move additional,
+                move additional_bindings,
+                move typed_pages,
+                move prepared_pages,
+                move scratch,
+                move product_pool,
+                move successor_pool,
+                move original_pool
+            )
+    }
+}
+
+machine allocate_with_bound_pool(
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
+    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    product_pool: |pages|::PageBuffer<u8>,
+    successor_pool: |pages|::PageBuffer<u8>,
+    original_pool: |pages|::PageBuffer<u8>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_pool(|views|::BOUND_POOL_BYTES) {
+        BytesAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            release_typed(move typed_pages);
+            release_prepared(move prepared_pages);
+            release_scratch(move scratch);
+            release_bytes(move product_pool);
+            release_bytes(move successor_pool);
+            release_bytes(move original_pool);
+            Allocation::Failed
+        },
+        BytesAllocation::Ready { storage as bound_pool } ->
+            allocate_with_dec_scratch(
+                move additional,
+                move additional_bindings,
+                move typed_pages,
+                move prepared_pages,
+                move scratch,
+                move product_pool,
+                move successor_pool,
+                move original_pool,
+                move bound_pool
+            )
+    }
+}
+
+machine allocate_with_dec_scratch(
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
+    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    product_pool: |pages|::PageBuffer<u8>,
+    successor_pool: |pages|::PageBuffer<u8>,
+    original_pool: |pages|::PageBuffer<u8>,
+    bound_pool: |pages|::PageBuffer<u8>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_pool(|views|::DEC_SCRATCH_BYTES) {
+        BytesAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            release_typed(move typed_pages);
+            release_prepared(move prepared_pages);
+            release_scratch(move scratch);
+            release_bytes(move product_pool);
+            release_bytes(move successor_pool);
+            release_bytes(move original_pool);
+            release_bytes(move bound_pool);
+            Allocation::Failed
+        },
+        BytesAllocation::Ready { storage as dec_scratch } ->
             Allocation::Ready {
                 slabs: PageStorage {
                     additional: move additional,
                     additional_bindings: move additional_bindings,
                     typed_pages: move typed_pages,
                     prepared_pages: move prepared_pages,
-                    scratch: move scratch
+                    scratch: move scratch,
+                    product_pool: move product_pool,
+                    successor_pool: move successor_pool,
+                    original_pool: move original_pool,
+                    bound_pool: move bound_pool,
+                    dec_scratch: move dec_scratch
                 }
             }
     }

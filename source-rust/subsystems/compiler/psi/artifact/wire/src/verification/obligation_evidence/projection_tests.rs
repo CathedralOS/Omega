@@ -66,7 +66,12 @@ fn module_and_seals_for(
                 kind(value(1).id, value(2).id, ObligationId::new(number).unwrap()),
             ),
         ];
-        let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
+        let goals = MachineEvidenceGoals::new(
+            &body,
+            &module,
+            &std::sync::OnceLock::new(),
+            WantedObligations::All,
+        );
         let obligation = ObligationId::new(number).unwrap();
         let goal = goals
             .obligation(obligation)
@@ -417,7 +422,12 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
     ];
     // This API checks goal correspondence. Descriptor formation and
     // backing custody are the independent checker's separate obligations.
-    let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
+    let goals = MachineEvidenceGoals::new(
+        &body,
+        &module,
+        &std::sync::OnceLock::new(),
+        WantedObligations::All,
+    );
     let seals = (1..=2)
         .map(|raw| {
             let obligation = ObligationId::new(raw).unwrap();
@@ -985,7 +995,12 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         ),
     ];
     module.types.structural_types = structural_types;
-    let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
+    let goals = MachineEvidenceGoals::new(
+        &body,
+        &module,
+        &std::sync::OnceLock::new(),
+        WantedObligations::All,
+    );
     // The checker states the same goal from the same declaration.
     let expected = terminal_semantics::scalar_field_requirement(
         &StructuralFieldType::BoundedInteger(Box::new(bounds)),

@@ -3,6 +3,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use installed_application.omg as installed;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -147,6 +148,7 @@ public machine emit_default_application(
     artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition {
         !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
@@ -198,6 +200,7 @@ public machine emit_bound_application(
     artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let published: |frontend|::ApplicationPublication = publish_bound_application(checked, slot, name, expected, @mutable workspace.publication, artifact_buf);
     finish_application(published, slot, portable, installed_policy, workspace, artifact_buf, image)
@@ -212,6 +215,7 @@ machine finish_application(
     artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // The native reader installs provider candidates against the selected
     // entry contract. Give it the same sealed policy as a saved application.

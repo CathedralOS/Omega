@@ -2,7 +2,7 @@ use {compiler_cases}/buffer.omg as buf;
 use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Shared packet-encoding, declaration-extraction, and token-rewriting helpers for directory_names.
@@ -160,7 +160,7 @@ public machine push_copy_decl(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let h_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@h_buf.run);
+        let h_raw: @[u8] = |pages|::as_slice::<u8>(@h_buf.run);
         transition h_buf.length <= h_raw.length {
             false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
             true -> |src|::push_declaration(definitions, @h_raw[0..h_buf.length], move output)
@@ -192,7 +192,7 @@ public machine submit_encoded_exit(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
         transition ready.packet.length <= pkt_raw.length {
             false -> |run|::StoreAddOutcome::Failed { store: move store },
             true -> |run|::case_store_add_exit(move store, case_name, @pkt_raw[0..ready.packet.length], expected_exit)
@@ -234,7 +234,7 @@ public machine submit_encoded_refuse_coord(
             true -> |wire|::encoder_unit_path_start(ready, unit_index),
             false -> |wire|::encoder_unit_data_start(ready, unit_index)
         };
-        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
         let base: u64 = base_u32 as u64;
         transition ready.packet.length <= pkt_raw.length && offset <= 4294967295u64 && base <= 4294967295u64 - offset {
             false -> |run|::StoreAddOutcome::Failed { store: move store },
@@ -267,7 +267,7 @@ public machine submit_encoded_frame(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
         transition ready.packet.length <= pkt_raw.length {
             false -> |run|::StoreAddOutcome::Failed { store: move store },
             true -> |run|::case_store_add_refuse_frame(move store, case_name, @pkt_raw[0..ready.packet.length], expected_status)

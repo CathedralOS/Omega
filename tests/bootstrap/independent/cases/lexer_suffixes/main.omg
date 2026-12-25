@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -79,8 +79,8 @@ machine add_suffix_reader_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let lex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@lex_buf.run);
-        let num_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@num_buf.run);
+        let lex_raw: @[u8] = |pages|::as_slice::<u8>(@lex_buf.run);
+        let num_raw: @[u8] = |pages|::as_slice::<u8>(@num_buf.run);
         transition lex_buf.length <= lex_raw.length && num_buf.length <= num_raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> build_and_add(@lex_raw[0..lex_buf.length], @num_raw[0..num_buf.length], move store, move encoder)
@@ -188,7 +188,7 @@ machine add_suffix_reader_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@main_buf.run);
+        let m_raw: @[u8] = |pages|::as_slice::<u8>(@main_buf.run);
         mutable enc: |wire|::PacketEncoder = move encoder;
         |wire|::encoder_reset(@mutable enc);
         transition main_buf.length <= m_raw.length {
@@ -246,7 +246,7 @@ machine add_suffix_reader_case(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+                let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
                 transition ready.packet.length <= pkt_raw.length {
                     false -> |run|::StoreAddOutcome::Failed { store: move store },
                     true -> |run|::case_store_add_exit(move store, "production-integer-suffixes", @pkt_raw[0..ready.packet.length], 42i32)
@@ -284,7 +284,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
         transition root_buf.length <= root_raw.length {
             false -> 1i32,
             true -> {

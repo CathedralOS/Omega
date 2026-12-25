@@ -5,7 +5,7 @@ use sources.omg as src;
 use wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -34,7 +34,7 @@ machine dir_entry_get(
     slot: u64
 ) -> DirEntryRecord
     reaches none {
-    let raw_in: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@entries.run);
+    let raw_in: @[u8] = |pages|::as_slice::<u8>(@entries.run);
     transition slot <= 1000000000u64 && entries.length <= raw_in.length {
         false -> DirEntryRecord {
                 name_start: 0u64,
@@ -181,7 +181,7 @@ public machine load_relative_suite(
                     LoadSuiteOutcome::Failed { store: move store }
                 },
                 |buf|::BufferGrowOutcome::Ok { buffer as full_suite } -> {
-                    let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_suite.run);
+                    let s_raw: @[u8] = |pages|::as_slice::<u8>(@full_suite.run);
                     transition full_suite.length <= s_raw.length {
                         false -> {
                             |buf|::buffer_close(move full_suite);
@@ -245,8 +245,8 @@ public machine load_fixture_suite(
                     },
                     |src|::ReadFileOutcome::Ok { buffer as manifest_buf } -> {
                         mutable entries_mut: |buf|::ByteBuffer = move scanned_entries;
-                        let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@manifest_buf.run);
-                        let dir_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@dir_names.run);
+                        let man_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_buf.run);
+                        let dir_raw: @[u8] = |pages|::as_slice::<u8>(@dir_names.run);
                         transition manifest_buf.length <= man_raw.length && dir_names.length <= dir_raw.length {
                             false -> {
                                 |buf|::buffer_close(move manifest_buf);
@@ -311,7 +311,7 @@ public machine load_fixture_suite(
                         transition |buf|::buffer_open(16384u64) {
                             |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move full_path },
                             |buf|::BufferOpenOutcome::Ok { buffer as content_buf } -> {
-                                let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                                let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                                 transition full_path.length <= full_raw.length {
                                     false -> {
                                         |buf|::buffer_close(move content_buf);
@@ -837,7 +837,7 @@ public machine load_fixture_suite(
                         LoadRowOutcome::Failed { store: move store }
                     },
                     |wire|::AddRowOutcome::Ok { encoder as enc_with_pkg, index as _ } -> {
-                        let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+                        let src_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
                         transition src_buf.length <= src_raw.length {
                             false -> {
                                 |buf|::buffer_close(move src_buf);
@@ -887,7 +887,7 @@ public machine load_fixture_suite(
                                 transition |buf|::buffer_open(8192u64) {
                                     |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move full_path },
                                     |buf|::BufferOpenOutcome::Ok { buffer as out_buf } -> {
-                                        let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                                        let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                                         transition full_path.length <= full_raw.length {
                                             false -> {
                                                 |buf|::buffer_close(move out_buf);
@@ -939,7 +939,7 @@ public machine load_fixture_suite(
                         LoadRowOutcome::Failed { store: move store }
                     },
                     |buf|::BufferGrowOutcome::Ok { buffer as case_dir_buf } -> {
-                        let case_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@case_dir_buf.run);
+                        let case_raw: @[u8] = |pages|::as_slice::<u8>(@case_dir_buf.run);
                         transition case_dir_buf.length <= case_raw.length {
                             false -> {
                                 |buf|::buffer_close(move case_dir_buf);
@@ -993,7 +993,7 @@ public machine load_fixture_suite(
         let child_manifest: |src|::ReadFileOutcome = blocks? read_joined_with_suffix(case_dir, "packages.json", "");
         transition child_manifest {
             |src|::ReadFileOutcome::Ok { buffer as json_buf } -> {
-                let json_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@json_buf.run);
+                let json_raw: @[u8] = |pages|::as_slice::<u8>(@json_buf.run);
                 transition json_buf.length <= json_raw.length {
                     false -> {
                         |buf|::buffer_close(move json_buf);
@@ -1024,7 +1024,7 @@ public machine load_fixture_suite(
                 let parent_manifest: |src|::ReadFileOutcome = blocks? read_joined_with_suffix(suite_dir, "packages.json", "");
                 transition parent_manifest {
                     |src|::ReadFileOutcome::Ok { buffer as json_buf } -> {
-                        let json_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@json_buf.run);
+                        let json_raw: @[u8] = |pages|::as_slice::<u8>(@json_buf.run);
                         transition json_buf.length <= json_raw.length {
                             false -> {
                                 |buf|::buffer_close(move json_buf);
@@ -1083,7 +1083,7 @@ public machine load_fixture_suite(
             },
             DirScanOutcome::Ok { entries as c_entries, names as c_names } -> {
                 mutable entries_buffer: |buf|::ByteBuffer = move c_entries;
-                let c_names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@c_names.run);
+                let c_names_raw: @[u8] = |pages|::as_slice::<u8>(@c_names.run);
                 transition c_names.length <= c_names_raw.length {
                     false -> {
                         |buf|::buffer_close(move c_names);
@@ -1289,7 +1289,7 @@ public machine load_fixture_suite(
                                 LoadRowOutcome::Failed { store: move store }
                             },
                             |src|::ReadFileOutcome::Ok { buffer as ubuf } -> {
-                                let u_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ubuf.run);
+                                let u_raw: @[u8] = |pages|::as_slice::<u8>(@ubuf.run);
                                 transition ubuf.length <= u_raw.length {
                                     false -> {
                                         |buf|::buffer_close(move ubuf);
@@ -1360,7 +1360,7 @@ public machine load_fixture_suite(
                                 loc_ok = false;
                             },
                             true -> {
-                                let staged_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.staged.run);
+                                let staged_raw: @[u8] = |pages|::as_slice::<u8>(@ready.staged.run);
                                 let uspan: |wire|::UnitDataSpan = |wire|::encoder_unit_data_span(@ready, loc_unit);
                                 match uspan.ok && ready.staged.length <= staged_raw.length && uspan.start <= ready.staged.length && uspan.len <= ready.staged.length - uspan.start {
                                     false -> {
@@ -1419,7 +1419,7 @@ public machine load_fixture_suite(
                         LoadRowOutcome::Failed { store: move store }
                     },
                     false -> {
-                        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+                        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
                         transition ready.packet.length <= pkt_raw.length {
                             false -> {
                                 |wire|::encoder_close(move ready);

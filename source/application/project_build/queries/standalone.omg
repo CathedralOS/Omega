@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as publication_api;
 use {compiler_facade}/publication/build_publication.omg;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
@@ -46,6 +48,58 @@ data Selection [copy] {
     case Checked;
 }
 
+data StandaloneBuffers [linear] {
+    session: |installed|::SessionBuffers;
+    manifest: |planner|::DynamicManifestBuffers;
+    plan: |planner|::DynamicPlanBuffers;
+}
+
+data StandaloneBuffersOutcome {
+    case Ok(buffers: StandaloneBuffers);
+    case Failed;
+}
+
+machine allocate_standalone_buffers(
+) -> StandaloneBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |installed|::allocate_session_buffers() {
+        |installed|::SessionBuffersOutcome::Failed -> StandaloneBuffersOutcome::Failed,
+        |installed|::SessionBuffersOutcome::Ok { buffers as session } ->
+            match |planner|::allocate_dynamic_manifest_buffers() {
+                |planner|::DynamicManifestBuffersOutcome::Failed -> {
+                    |installed|::release_session_buffers(move session);
+                    StandaloneBuffersOutcome::Failed
+                },
+                |planner|::DynamicManifestBuffersOutcome::Ok { buffers as manifest } ->
+                    match |planner|::allocate_dynamic_plan_buffers() {
+                        |planner|::DynamicPlanBuffersOutcome::Failed -> {
+                            |planner|::release_dynamic_manifest_buffers(move manifest);
+                            |installed|::release_session_buffers(move session);
+                            StandaloneBuffersOutcome::Failed
+                        },
+                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan } ->
+                            StandaloneBuffersOutcome::Ok {
+                                buffers: StandaloneBuffers {
+                                    session: move session,
+                                    manifest: move manifest,
+                                    plan: move plan
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine release_standalone_buffers(
+    buffers: StandaloneBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { session, manifest, plan } = move buffers;
+    |planner|::release_dynamic_plan_buffers(move plan);
+    |planner|::release_dynamic_manifest_buffers(move manifest);
+    |installed|::release_session_buffers(move session);
+}
+
 public machine activate(
     bytes: @[u8],
     subject: |request|::BuildSubject,
@@ -53,6 +107,7 @@ public machine activate(
     order: @[u32],
     output: @mutable [u8]
 ) -> Result
+    reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
     terminates? {
@@ -61,7 +116,16 @@ public machine activate(
     transition {
         subject.package_count == 0 || subject.package_count > order.length || subject.package_count > sources.owners.length -> Result::Incomplete,
         subject.member_count == 0 || subject.member_count > sources.members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
-        _ -> with_pages(bytes, subject, sources, @order[..subject.package_count], output, @mutable application)
+        _ ->
+            match allocate_standalone_buffers() {
+                StandaloneBuffersOutcome::Failed -> Result::Incomplete,
+                StandaloneBuffersOutcome::Ok { buffers as owned_buffers } -> {
+                    mutable buffers: StandaloneBuffers = move owned_buffers;
+                    let res: Result = with_pages(bytes, subject, sources, @order[..subject.package_count], output, @mutable application, @mutable buffers);
+                    release_standalone_buffers(move buffers);
+                    res
+                }
+            }
     }
 }
 
@@ -78,8 +142,10 @@ machine with_pages(
     sources: @|request|::BuildSources,
     order: @[u32],
     output: @mutable [u8],
-    application: @mutable |bound|::Workspace
+    application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers
 ) -> Result
+    reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
     terminates? {
@@ -87,7 +153,7 @@ machine with_pages(
     application.selected.count = 0;
     mutable additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
     mutable additional_bindings: [|resolver|::ResolvedPage; FILES];
-    with_publication(bytes, subject, sources, order, output, application, @mutable additional[..], @mutable additional_bindings[..])
+    with_publication(bytes, subject, sources, order, output, application, buffers, @mutable additional[..], @mutable additional_bindings[..])
 }
 
 // Keep syntax, side tables and the live checker in separate native frames.
@@ -99,9 +165,11 @@ machine with_publication(
     order: @[u32],
     output: @mutable [u8],
     application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers,
     additional: @mutable [|batch|::ParsedSource],
     additional_bindings: @mutable [|resolver|::ResolvedPage]
 ) -> Result
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
     mutable typed_pages: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
@@ -112,14 +180,24 @@ machine with_publication(
     // The live checker and retained owner selections share the next frame.
     mutable execution: |activation|::InterpreterWorkspace;
     mutable scratch: [|page_slabs|::Scratch; 1];
+    mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
+    mutable successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
+    mutable original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
+    mutable bound_pool: [u8; |page_slabs|::BOUND_POOL_BYTES];
+    mutable dec_scratch: [u8; |page_slabs|::DEC_SCRATCH_BYTES];
     mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
         additional: additional,
         additional_bindings: additional_bindings,
         typed_pages: @mutable typed_pages[..],
         prepared_pages: @mutable prepared_pages[..],
-        scratch: @mutable scratch[..]
+        scratch: @mutable scratch[..],
+        product_pool: @mutable product_pool[..],
+        successor_pool: @mutable successor_pool[..],
+        original_pool: @mutable original_pool[..],
+        bound_pool: @mutable bound_pool[..],
+        dec_scratch: @mutable dec_scratch[..]
     };
-    evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, @mutable execution, output, application)
+    evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, @mutable execution, output, application, buffers)
 }
 
 machine evaluate(
@@ -132,8 +210,10 @@ machine evaluate(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     execution: @mutable |activation|::InterpreterWorkspace,
     output: @mutable [u8],
-    application: @mutable |bound|::Workspace
+    application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers
 ) -> Result
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
     mutable checked: |frontend|::Stage06Workspace;
@@ -162,7 +242,8 @@ machine evaluate(
         publication,
         @mutable artifact[..],
         execution,
-        application
+        application,
+        buffers
     );
     transition selected {
         Selection::Incomplete -> Result::Incomplete,
@@ -174,7 +255,7 @@ machine evaluate(
                     let published: |frontend|::ApplicationPublication = publish_bound_application(
                         @application.checked,
                         application.slot,
-                        |bound|::name(application),
+                        |bound|::name(application, @slabs.bound_pool[..]),
                         application.machine_id,
                         publication,
                         output
@@ -226,8 +307,10 @@ machine evaluate_and_resume_owner(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
-    application: @mutable |bound|::Workspace
+    application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers
 ) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates?
     requires range.first < range.end && range.end <= subject.member_count && subject.member_count <= sources.members.length {
@@ -252,7 +335,8 @@ machine evaluate_and_resume_owner(
                 artifact,
                 execution,
                 @mutable owner_vm,
-                @mutable application.planning
+                @mutable application.planning,
+                buffers
             );
             let invocation: |receiver|::Invocation = finish_owner_invocation(
                 result,
@@ -266,7 +350,8 @@ machine evaluate_and_resume_owner(
                 publication,
                 artifact,
                 execution,
-                @mutable owner_vm
+                @mutable owner_vm,
+                @mutable buffers.session
             );
             |storage|::release_interpreter_state(move owner_vm);
             invocation
@@ -286,8 +371,10 @@ machine finish_owner_invocation(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
-    owner_vm: @mutable |storage|::InterpreterState
+    owner_vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates?
     requires subject.member_count <= sources.members.length {
@@ -309,7 +396,8 @@ machine finish_owner_invocation(
                         @sources.members[..subject.member_count],
                         range,
                         execution,
-                        owner_vm
+                        owner_vm,
+                        session_buffers
                     )
             }
         },
@@ -334,8 +422,10 @@ machine owners(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
-    application: @mutable |bound|::Workspace
+    application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers
 ) -> Selection
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
     transition {
@@ -362,7 +452,8 @@ machine owners(
                         publication,
                         artifact,
                         execution,
-                        application
+                        application,
+                        buffers
                     );
                     transition {
                         !(invocation in |receiver|::Invocation::Completed) -> Selection::Incomplete,
@@ -382,9 +473,10 @@ machine owners(
                                 @sources.members[..subject.member_count],
                                 pages,
                                 selections,
-                                application
+                                application,
+                                buffers
                             ),
-                        owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, inputs, slabs, checked, candidates, @mutable pages.packages, selections, returns) ->
+                        owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, @buffers.session, inputs, slabs, checked, candidates, @mutable pages.packages, selections, returns) ->
                             Selection::Incomplete,
                         _ -> {
                             owners(
@@ -404,7 +496,8 @@ machine owners(
                                 publication,
                                 artifact,
                                 execution,
-                                application
+                                application,
+                                buffers
                             )
                         }
                     }
@@ -448,8 +541,10 @@ machine evaluate_owner(
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
-    planning: @mutable |product|::Planning
+    planning: @mutable |product|::Planning,
+    buffers: @mutable StandaloneBuffers
 ) -> |project|::BuildInputResult
+    reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
@@ -465,7 +560,8 @@ machine evaluate_owner(
         publication,
         artifact,
         execution,
-        vm
+        vm,
+        @mutable buffers.session
     );
     mutable chain: |successor|::ClosedChain;
     transition |project|::advance(
@@ -481,7 +577,8 @@ machine evaluate_owner(
             publication,
             artifact,
             execution,
-            vm
+            vm,
+            @mutable buffers.session
         ) {
         |project|::Handoff::Stop { result } ->
             match range.build.first == range.build.end {
@@ -499,12 +596,15 @@ machine evaluate_owner(
                             target,
                             issuer_depth(bytes, range),
                             inputs,
+                            @slabs.product_pool[..],
                             @checked.parsed,
                             @execution.product_text[..],
                             @execution.dependencies.host,
                             candidates,
                             @mutable planning.manifest,
-                            @mutable planning.validated
+                            @mutable buffers.manifest,
+                            @mutable planning.validated,
+                            @mutable buffers.plan
                         ) {
                         |project|::ChildStep::Joined { count } -> count == pending && count != 0,
                         _ -> false
@@ -519,7 +619,8 @@ machine evaluate_owner(
                                         bytes: bytes,
                                         entries: inventory,
                                         plan: @planning.validated,
-                                        candidates: @$candidates
+                                        plan_buffers: @buffers.plan,
+                                        candidates: candidates
                                     },
                                     target,
                                     @mutable chain,
@@ -530,7 +631,8 @@ machine evaluate_owner(
                                     publication,
                                     artifact,
                                     execution,
-                                    vm
+                                    vm,
+                                    @mutable buffers.session
                                 ) {
                                 |project|::Handoff::Stop { result } -> result,
                                 _ -> |project|::BuildInputResult::InvalidSelection
@@ -557,8 +659,10 @@ machine resume_supplier(
     inventory: @[|member|::Entry],
     range: |request|::BuildRange,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition {
@@ -574,12 +678,22 @@ machine resume_supplier(
                     // A declaration query stops at typed headers in Stage 03.
                     mutable prepared: [|preparation|::PreparedPage; 0];
                     mutable scratch: [|page_slabs|::Scratch; 1];
+                    mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
+                    mutable successor_pool: [u8; 0];
+                    mutable original_pool: [u8; 0];
+                    mutable bound_pool: [u8; 0];
+                    mutable dec_scratch: [u8; 0];
                     mutable pages: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
                         additional: @mutable additional[..],
                         additional_bindings: @mutable bindings[..],
                         typed_pages: @mutable typed[..],
                         prepared_pages: @mutable prepared[..],
-                        scratch: @mutable scratch[..]
+                        scratch: @mutable scratch[..],
+                        product_pool: @mutable product_pool[..],
+                        successor_pool: @mutable successor_pool[..],
+                        original_pool: @mutable original_pool[..],
+                        bound_pool: @mutable bound_pool[..],
+                        dec_scratch: @mutable dec_scratch[..]
                     };
                     |queries|::answer_captured(
                         paused,
@@ -592,6 +706,7 @@ machine resume_supplier(
                         directory,
                         execution,
                         vm,
+                        session_buffers,
                         @mutable pages
                     )
                 }
@@ -608,6 +723,7 @@ machine retain_supplier(
     ordinal: u64,
     invocation: |receiver|::Invocation,
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     inputs: @|build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     checked: @|frontend|::Stage06Workspace,
@@ -634,10 +750,10 @@ machine retain_supplier(
                         package_key: key
                     };
                     let first: u64 = graph.ceilings.count;
-                    |packages|::retain_child_requests(graph, @execution.dependencies.host, bundled);
+                    |packages|::retain_child_requests(graph, @execution.dependencies.host, @session_buffers.activation, bundled);
                     transition {
                         graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
-                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && (slabs.scratch.length == 0 || !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections)) ->
+                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && (slabs.scratch.length == 0 || !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @slabs.product_pool[..], @slabs.additional[..], @mutable slabs.scratch[0].parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections)) ->
                             false,
                         execution.dependencies.host.registrations.count == 0 -> |staged|::record(invocation, ordinal, member, returns),
                         !(|children|::check(@execution.dependencies.host, candidates) in |children|::Result::Checked) -> false,
@@ -654,6 +770,7 @@ machine retain_supplier(
                                     );
                                     graph.status in |packages|::Status::Pending && |build_sources|::capture_services(
                                         inputs,
+                                        @slabs.product_pool[..],
                                         @checked.parsed.roots,
                                         graph,
                                         first
@@ -680,8 +797,10 @@ machine plan(
     inventory: @[|member|::Entry],
     pages: @mutable |build_sources|::Workspace,
     selections: @|child_selections|::Retained,
-    application: @mutable |bound|::Workspace
+    application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers
 ) -> Selection
+    reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
@@ -701,14 +820,14 @@ machine plan(
         execution.dependencies.native.count != 0 -> Selection::Incomplete,
         admitted in |product|::Admission::MissingBinding && |build_publication|::all_roots_returned(publication, execution.dependencies.host.roots.root_count) && |leaf|::closed(@execution.dependencies) ->
             Selection::MissingEntry,
-        !(admitted in |product|::Admission::Accepted) || inputs.source_length > inputs.pool.length -> Selection::Incomplete,
+        !(admitted in |product|::Admission::Accepted) || inputs.source_length > slabs.product_pool.length -> Selection::Incomplete,
         _ -> {
             let entries: |planner|::EntryDeclarations = |project|::entered_declarations(
-                @inputs.pool[..inputs.source_length],
+                @slabs.product_pool[..inputs.source_length],
                 @checked.parsed,
                 inputs.entered_machine
             );
-            let author: @[u8] = |bound|::author(inputs, "build.omg");
+            let author: @[u8] = |bound|::author(inputs, @slabs.product_pool[..], @slabs.successor_pool[..], "build.omg");
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
             request.base_directory_depth = issuer_depth(bytes, owner);
@@ -723,7 +842,9 @@ machine plan(
                 @checked.parsed.roots.tables.expressions,
                 @execution.dependencies.host,
                 candidates,
-                @mutable application.planning
+                @mutable application.planning,
+                @mutable buffers.manifest,
+                @mutable buffers.plan
             );
             let first: u64 = pages.packages.ceilings.count;
             let registered: bool8 = match result in |product|::PlanResult::NeedsPackages {
@@ -742,8 +863,10 @@ machine plan(
                                 @mutable pages.packages,
                                 |packages|::Issuer::Request { bytes: bytes, count: inventory.length, member: member },
                                 @execution.dependencies.host,
+                                @buffers.session.activation,
                                 candidates,
-                                @mutable application.planning.validated
+                                @mutable application.planning.validated,
+                                @buffers.plan
                             ) in |packages|::Status::Closed && |packages|::readable(@pages.packages) && execution.dependencies.query_serial == 0
                         },
                         _ -> false
@@ -761,27 +884,65 @@ machine plan(
                 no_entry && pages.packages.count == 0 -> Selection::MissingEntry,
                 !(ready in |product|::PlanResult::Planned) && !(ready in |product|::PlanResult::NeedsProviders) -> Selection::Incomplete,
                 !registered && (application.planning.validated.service_count != 0 || pages.packages.count != 0) -> Selection::Incomplete,
-                registered && !|build_sources|::capture_services(inputs, @checked.parsed.roots, @mutable pages.packages, first) -> Selection::Incomplete,
+                registered && !|build_sources|::capture_services(inputs, @slabs.product_pool[..], @checked.parsed.roots, @mutable pages.packages, first) ->
+                    Selection::Incomplete,
                 owner.first >= owner.end || owner.end > inventory.length -> Selection::Incomplete,
                 _ -> {
                     let root: @[|member|::Entry] = @inventory[owner.first..owner.end];
-                    match |bound|::capture_snapshot(inputs, @checked.parsed.roots, bytes, root, application) {
-                        |bound|::Member::Captured ->
+                    match |bound|::capture_snapshot(
+                            inputs,
+                            @slabs.product_pool[..],
+                            @slabs.successor_pool[..],
+                            @checked.parsed.roots,
+                            bytes,
+                            root,
+                            application,
+                            @mutable slabs.bound_pool[..],
+                            @buffers.plan
+                        ) {
+                        |bound|::Member::Captured -> {
+                            mutable product_additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
+                            mutable product_bindings: [|resolver|::ResolvedPage; FILES];
+                            mutable product_typed: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
+                            mutable product_prepared: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
+                            mutable product_scratch: [|page_slabs|::Scratch; 1];
+                            mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
+                            mutable product_successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
+                            mutable product_original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
+                            mutable product_bound_pool: [u8; 0];
+                            mutable product_dec_scratch: [u8; 0];
+                            mutable product_slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+                                additional: @mutable product_additional[..],
+                                additional_bindings: @mutable product_bindings[..],
+                                typed_pages: @mutable product_typed[..],
+                                prepared_pages: @mutable product_prepared[..],
+                                scratch: @mutable product_scratch[..],
+                                product_pool: @mutable product_pool[..],
+                                successor_pool: @mutable product_successor_pool[..],
+                                original_pool: @mutable product_original_pool[..],
+                                bound_pool: @mutable product_bound_pool[..],
+                                dec_scratch: @mutable product_dec_scratch[..]
+                            };
                             match |project|::check_snapshot(
                                     inputs,
+                                    @slabs.product_pool[..],
+                                    @slabs.successor_pool[..],
                                     @checked.parsed.roots,
                                     bytes,
                                     root,
                                     inventory,
                                     target,
-                                    slabs,
+                                    @mutable product_slabs,
                                     pages,
                                     selections,
-                                    application
+                                    application,
+                                    @slabs.bound_pool[..],
+                                    @buffers.plan
                                 ) {
                                 |bound|::Preparation::Ready -> Selection::Checked,
                                 _ -> Selection::Incomplete
-                            },
+                            }
+                        },
                         _ -> Selection::Incomplete
                     }
                 }

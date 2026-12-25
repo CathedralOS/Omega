@@ -669,61 +669,70 @@ machine analyze_build_with_library_bytes(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-        plan,
-        logical_path,
-        inventory,
-        @mutable ws.build_inputs,
-        @mutable slabs.root,
-        frontend_workspace,
-        @mutable ws.publication_workspace,
-        artifact_bytes,
-        @mutable ws.runtime,
-        command,
-        display_path,
-        root,
-        @mutable ws.children,
-        library_bytes,
-        @mutable ws.child,
-        @mutable slabs.child,
-        @mutable slabs.query
-    );
-    let ready: bool8 = blocks? |project|::prepare_application(
-        command,
-        display_path,
-        logical_path,
-        plan_request,
-        build_res,
-        @ws.build_inputs,
-        @slabs.root,
-        @frontend_workspace.parsed,
-        @mutable ws.runtime,
-        @ws.publication_workspace,
-        inventory,
-        prefix,
-        target,
-        @mutable ws.children,
-        library_bytes,
-        root,
-        @mutable ws.child,
-        @mutable slabs.child,
-        @mutable slabs.query,
-        @mutable ws.bound
-    );
-    transition ready {
-        false -> fail_analysis(),
-        true ->
-            analyze_checked_workspace(
-                true,
-                |publication_api|::bound_request(@ws.bound.checked, target),
-                request,
-                effective_limit,
-                ws,
-                bufs,
+    transition |project|::allocate_build_buffers() {
+        |project|::BuildBuffersOutcome::Failed -> fail_analysis(),
+        |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
+            mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                plan,
+                logical_path,
+                inventory,
+                @mutable ws.build_inputs,
+                @mutable slabs.root,
+                frontend_workspace,
+                @mutable ws.publication_workspace,
                 artifact_bytes,
-                report_text,
-                frontend_workspace
-            )
+                @mutable ws.runtime,
+                command,
+                display_path,
+                root,
+                @mutable ws.children,
+                library_bytes,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable build_buffers
+            );
+            let ready: bool8 = blocks? |project|::prepare_application(
+                command,
+                display_path,
+                logical_path,
+                plan_request,
+                build_res,
+                @ws.build_inputs,
+                @mutable slabs.root,
+                @frontend_workspace.parsed,
+                @mutable ws.runtime,
+                @ws.publication_workspace,
+                inventory,
+                prefix,
+                target,
+                @mutable ws.children,
+                library_bytes,
+                root,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable ws.bound,
+                @mutable build_buffers
+            );
+            |project|::release_build_buffers(move build_buffers);
+            transition ready {
+                false -> fail_analysis(),
+                true ->
+                    analyze_checked_workspace(
+                        true,
+                        |publication_api|::bound_request(@ws.bound.checked, target),
+                        request,
+                        effective_limit,
+                        ws,
+                        bufs,
+                        artifact_bytes,
+                        report_text,
+                        frontend_workspace
+                    )
+            }
+        }
     }
 }
 
@@ -770,14 +779,20 @@ machine check_product_and_analyze_with_slabs(
                 @mutable slabs,
                 frontend_workspace
             );
-            |page_slabs|::release(move owned_pages);
-            transition |project|::accepted(check) {
+            let outcome: SingleAnalysisOutcome = match |project|::accepted(check) {
                 false -> {
                     |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                     fail_analysis()
                 },
                 true -> {
-                    transition blocks? |source_owner|::direct(executable, @ws.build_inputs, @mutable ws.children, @mutable ws.owner, request.verbose) {
+                    match blocks? |source_owner|::direct(
+                            executable,
+                            @ws.build_inputs,
+                            @slabs.product_pool[..],
+                            @mutable ws.children,
+                            @mutable ws.owner,
+                            request.verbose
+                        ) {
                         |source_owner|::Capture::Refused -> fail_analysis(),
                         |source_owner|::Capture::Captured { key } ->
                             analyze_checked_workspace(
@@ -793,7 +808,9 @@ machine check_product_and_analyze_with_slabs(
                             )
                     }
                 }
-            }
+            };
+            |page_slabs|::release(move owned_pages);
+            outcome
         }
     }
 }

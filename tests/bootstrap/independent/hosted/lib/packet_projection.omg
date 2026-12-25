@@ -2,7 +2,7 @@ use stage_checks.omg;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sha256_stream.omg;
 use {construct_lib}/wire_v2.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {services_lib}/packet_helpers.omg as helpers;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -597,7 +597,7 @@ public machine extract_json_string_field(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@key_pattern_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@key_pattern_buffer.run);
         let key_len: u64 = key_pattern_buffer.length;
         transition key_len <= storage.length {
             false -> fail_verification_buffer("corrupt json key buffer"),
@@ -757,7 +757,7 @@ public machine extract_json_u64_field(
         key_pattern_buffer: @|buffer_lib|::ByteBuffer
     ) -> JsonU64Outcome
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@key_pattern_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@key_pattern_buffer.run);
         let key_len: u64 = key_pattern_buffer.length;
         transition key_len <= storage.length {
             false -> JsonU64Outcome { valid: false, value: 0u64 },
@@ -1332,7 +1332,7 @@ machine tsv_contains_exact_line_buffer(
     needle_buffer: @|buffer_lib|::ByteBuffer
 ) -> bool8
     reaches none {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@needle_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@needle_buffer.run);
     let needle_len: u64 = needle_buffer.length;
     transition needle_len <= storage.length {
         false -> false,
@@ -1845,7 +1845,7 @@ public machine project_scoped_packet(
         path_buffer: @|buffer_lib|::ByteBuffer
     ) -> u64
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
         let path_len: u64 = path_buffer.length;
         transition path_len <= storage.length {
             false -> |stage_checks|::HOSTED_SCOPE_COUNT,
@@ -1877,7 +1877,7 @@ public machine project_scoped_packet(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
         let path_len: u64 = path_buffer.length;
         transition path_len <= storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
@@ -1947,7 +1947,7 @@ public machine project_scoped_packet(
         let pkg_row_offset: u64 = layout.package_offset +| ((owner as u64) *| |wire_v2|::PACKAGE_ROW_BYTES);
         let pkg_name_span: SpanWindow = read_packet_arena_span(packet_bytes, layout, pkg_row_offset, 0u64, 4u64);
         let pkg_role: u32 = |stage_checks|::read_u32_le_safe(packet_bytes, pkg_row_offset +| 8u64);
-        let fp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path_buffer.run);
+        let fp_storage: @[u8] = |pages|::as_slice::<u8>(@full_path_buffer.run);
         let fp_len: u64 = full_path_buffer.length;
         transition pkg_name_span.valid && pkg_name_span.start_offset <= pkg_name_span.end_offset && pkg_name_span.end_offset <= packet_bytes.length
                 && fp_len <= fp_storage.length {
@@ -2106,7 +2106,7 @@ public machine project_scoped_packet(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         let byte_len: u64 = source_buffer.length;
         transition byte_len <= storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
@@ -2121,7 +2121,7 @@ public machine project_scoped_packet(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@projected_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@projected_buffer.run);
         let pkt_len: u64 = projected_buffer.length;
         transition pkt_len <= storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move spans_buffer },
@@ -3947,7 +3947,7 @@ public machine verify_hosted_requests_observation_and_reach(
         decl: ServiceDeclarationResult
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@table.run);
         let byte_length: u64 = table.length;
         transition byte_length <= storage.length {
             false -> false,
@@ -4081,7 +4081,7 @@ public machine verify_hosted_requests_observation_and_reach(
         buffer_ref: @|buffer_lib|::ByteBuffer
     ) -> u64
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@buffer_ref.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@buffer_ref.run);
         let byte_length: u64 = buffer_ref.length;
         transition byte_length <= storage.length {
             false -> 0u64,
@@ -4096,7 +4096,7 @@ public machine verify_hosted_requests_observation_and_reach(
         deferred_buffer: @|buffer_lib|::ByteBuffer
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deferred_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@deferred_buffer.run);
         let byte_length: u64 = deferred_buffer.length;
         transition byte_length <= storage.length {
             false -> false,
@@ -4256,7 +4256,7 @@ public machine verify_hosted_requests_observation_and_reach(
         transition decl_index == decl_count {
             true -> true,
             false -> {
-                let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@checked_decls.run);
+                let storage: @[u8] = |pages|::as_slice::<u8>(@checked_decls.run);
                 let byte_len: u64 = checked_decls.length;
                 let off: u64 = decl_index *| 32u64;
                 transition byte_len <= storage.length && byte_len >= 32u64 && off <= byte_len - 32u64 {
@@ -4334,7 +4334,7 @@ public machine verify_hosted_requests_observation_and_reach(
         let id_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("trait-application(declaration(nominal\\(toolchain-owner\\,path\\(");
         let id_mid: |buffer_lib|::ByteBuffer = append_slice_or_empty(move id_init, trait_name);
         let id_full: |buffer_lib|::ByteBuffer = append_slice_or_empty(move id_mid, "\\)\\)),arguments(),lifetimes())");
-        let id_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@id_full.run);
+        let id_storage: @[u8] = |pages|::as_slice::<u8>(@id_full.run);
         let id_len: u64 = id_full.length;
         let found: bool8 = match id_len <= id_storage.length {
             false -> false,
@@ -4417,7 +4417,7 @@ public machine verify_hosted_requests_observation_and_reach(
         requires layout.arena_offset <= packet.length
         requires layout.arena_length <= packet.length - layout.arena_offset
         reaches none {
-        let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@observed_edges_buffer.run);
+        let obs_storage: @[u8] = |pages|::as_slice::<u8>(@observed_edges_buffer.run);
         let obs_len: u64 = observed_edges_buffer.length;
         transition obs_len <= obs_storage.length {
             false -> false,
@@ -4885,7 +4885,7 @@ public machine verify_hosted_requests_observation_and_reach(
         flag_index: u64
     ) -> u8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flags_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@flags_buffer.run);
         let byte_length: u64 = flags_buffer.length;
         transition byte_length <= storage.length && flag_index < byte_length {
             false -> 1u8,
@@ -4898,7 +4898,7 @@ public machine verify_hosted_requests_observation_and_reach(
         flag_index: u64
     )
         reaches none {
-        let storage: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable flags_buffer.run);
+        let storage: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags_buffer.run);
         let byte_length: u64 = flags_buffer.length;
         transition byte_length <= storage.length && flag_index < byte_length {
             true -> {
@@ -4913,7 +4913,7 @@ public machine verify_hosted_requests_observation_and_reach(
         count: u64
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flags_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@flags_buffer.run);
         let byte_length: u64 = flags_buffer.length;
         transition byte_length <= storage.length && count <= byte_length {
             false -> false,
@@ -4943,7 +4943,7 @@ public machine verify_hosted_requests_observation_and_reach(
         expected: @[u8]
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@buffer_ref.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@buffer_ref.run);
         let byte_length: u64 = buffer_ref.length;
         transition byte_length <= storage.length {
             false -> false,
@@ -5359,7 +5359,7 @@ machine check_single_supplier_match(
         expected: @[u8]
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@buffer_ref.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@buffer_ref.run);
         let byte_len: u64 = buffer_ref.length;
         slice_bytes_equal(storage, 0u64, byte_len, expected)
     }
@@ -5377,7 +5377,7 @@ public machine test_posix_relpath_case(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as relative_buffer } -> {
-            let rel_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@relative_buffer.run);
+            let rel_storage: @[u8] = |pages|::as_slice::<u8>(@relative_buffer.run);
             let rel_ok: bool8 = slice_bytes_equal(rel_storage, 0u64, relative_buffer.length, "../library/core");
             |buffer_lib|::buffer_close(move relative_buffer);
             rel_ok
@@ -5400,7 +5400,7 @@ public machine test_json_helpers_case(
         true -> {
             let VerificationBufferOutcome { valid as _, output_buffer, error_message } = move rev_res;
             |buffer_lib|::buffer_close(move error_message);
-            let rev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@output_buffer.run);
+            let rev_storage: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
             let rev_ok: bool8 = slice_bytes_equal(rev_storage, 0u64, output_buffer.length, "abc123");
             |buffer_lib|::buffer_close(move output_buffer);
             let mask_res: JsonU64Outcome = extract_json_u64_field(json_sample, "optimization_mask");
@@ -5424,7 +5424,7 @@ public machine test_sha_part_case(
         true -> {
             let VerificationBufferOutcome { valid as _, output_buffer, error_message } = move sha_res;
             |buffer_lib|::buffer_close(move error_message);
-            let sha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@output_buffer.run);
+            let sha_storage: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
             let sha_len: u64 = output_buffer.length;
             let empty_sha_ok: bool8 = match sha_len <= sha_storage.length {
                 false -> false,
@@ -5641,7 +5641,7 @@ machine run_projection_on_encoded(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_bytes_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@packet_bytes_buffer.run);
     let byte_length: u64 = packet_bytes_buffer.length;
     transition byte_length <= storage.length {
         false -> false,

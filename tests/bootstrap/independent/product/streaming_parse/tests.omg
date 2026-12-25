@@ -1,5 +1,5 @@
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait StreamingParseTests {
@@ -178,8 +178,8 @@ public machine build_product_stdin_header(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let head_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@header_buffer.run);
-        let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arena_buffer.run);
+        let head_raw: @[u8] = |pages|::as_slice::<u8>(@header_buffer.run);
+        let arena_raw: @[u8] = |pages|::as_slice::<u8>(@arena_buffer.run);
         match header_buffer.length <= head_raw.length && arena_buffer.length <= arena_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move arena_buffer);
@@ -222,7 +222,7 @@ public machine test_product_stdin_header()
                     crash Trap;
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
                     let ok: bool8 = stdin_buffer.length == 28u64 + 26u64 && stdin_buffer.length <= raw.length && |byte_buffer|::read_u32_le(
                         @raw[0..stdin_buffer.length],
                         0u64

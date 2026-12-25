@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -64,8 +64,8 @@ machine add_returned_views_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let in_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@in_buf.run);
-        let bs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@bs_buf.run);
+        let in_raw: @[u8] = |pages|::as_slice::<u8>(@in_buf.run);
+        let bs_raw: @[u8] = |pages|::as_slice::<u8>(@bs_buf.run);
         transition in_buf.length <= in_raw.length && bs_buf.length <= bs_raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
@@ -93,8 +93,8 @@ machine add_returned_views_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@packet_type_buf.run);
-        let drv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@driver_buf.run);
+        let pt_raw: @[u8] = |pages|::as_slice::<u8>(@packet_type_buf.run);
+        let drv_raw: @[u8] = |pages|::as_slice::<u8>(@driver_buf.run);
         mutable enc: |wire|::PacketEncoder = move encoder;
         |wire|::encoder_reset(@mutable enc);
         transition packet_type_buf.length <= pt_raw.length && driver_buf.length <= drv_raw.length {
@@ -163,7 +163,7 @@ machine add_returned_views_case(
                                     |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
                                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                                     |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-                                        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+                                        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
                                         transition ready.packet.length <= pkt_raw.length {
                                             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
                                             true ->
@@ -195,7 +195,7 @@ public machine main()
             match blocks? |src|::find_repo_root(move r_buf) {
                 |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
                 |src|::RootOutcome::Ok { buffer as root_buf } -> {
-                    let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+                    let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
                     match root_buf.length <= root_raw.length {
                         false -> {},
                         true -> {

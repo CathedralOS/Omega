@@ -74,6 +74,42 @@ public data TextScope [copy] {
     has_scalar: bool8;
 }
 
+public data PolicyTextWriterSlice [copy] {
+    mode: u8;
+    position: u64;
+    maximum: u64;
+    depth: u64;
+    error: u8;
+}
+
+public machine policy_text_writer_slice_push_scope(
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
+    permits_scalar: bool8
+) -> bool8 {
+    transition writer.error != 0u8 || writer.depth >= scopes.length {
+        true -> false,
+        false -> {
+            let slot: u64 = writer.depth;
+            scopes[slot] = TextScope { permits_scalar: permits_scalar, has_scalar: false };
+            writer.depth = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine policy_text_writer_slice_pop_scope(
+    writer: @mutable PolicyTextWriterSlice
+) -> bool8 {
+    transition writer.depth == 0u64 {
+        true -> false,
+        false -> {
+            writer.depth = writer.depth - 1u64;
+            true
+        }
+    }
+}
+
 public data PolicyTextWriter [copy] {
     mode: u8;
     position: u64;

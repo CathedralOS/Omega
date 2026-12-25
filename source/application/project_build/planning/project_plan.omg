@@ -42,6 +42,7 @@ use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as executio
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use project_build/inputs/source_position.omg as diagnostics;
@@ -142,7 +143,12 @@ public data ProductPass [copy] {
 
 public data RootProviders<'build> [copy] {
     case None;
-    case Active(build: @'build |build_sources|::Workspace, roots: @'build |parser|::ParsedRootItems, planning: @'build |local|::Planning);
+    case Active(
+        build: @'build |build_sources|::Workspace,
+        build_pool: @'build [u8],
+        roots: @'build |parser|::ParsedRootItems,
+        planning: @'build |local|::Planning
+    );
 }
 
 public machine resolve_retained_product<'build>(
@@ -166,8 +172,8 @@ public machine resolve_retained_product<'build>(
             let previous: u64 = extras.count;
             let root_missing_ok: bool8 = match root_providers {
                 RootProviders::None -> true,
-                RootProviders::Active { build, roots as build_roots, planning } ->
-                    |providers|::collect_missing_root_providers(build, build_roots, planning, inputs, extras)
+                RootProviders::Active { build, build_pool, roots as build_roots, planning } ->
+                    |providers|::collect_missing_root_providers(build, build_pool, build_roots, planning, inputs, @slabs.product_pool[..], extras)
             };
             transition {
                 !(result in |resolver|::ModuleResult::Complete) -> finished(result),
@@ -193,8 +199,8 @@ public machine resolve_retained_product<'build>(
     ) -> bool8 {
         match root_providers {
             RootProviders::None -> true,
-            RootProviders::Active { build, roots as build_roots, planning } ->
-                |providers|::request_root_providers(build, build_roots, planning, inputs, slabs, resolved)
+            RootProviders::Active { build, build_pool, roots as build_roots, planning } ->
+                |providers|::request_root_providers(build, build_pool, build_roots, planning, inputs, slabs, resolved)
         }
     }
 
@@ -364,10 +370,10 @@ public machine handoff(
     }
 }
 
-public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates>(
+public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     outcome: BuildInputResult,
     origin: |build_sources|::Retained<'source, 'catalog>,
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     target: u8,
     chain: @mutable |successor|::ClosedChain,
     arguments: @|capture|::BuildArguments,
@@ -377,8 +383,10 @@ public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> Handoff
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let joined: u64 = match supply {
@@ -417,9 +425,25 @@ public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates
                                 publication,
                                 artifact,
                                 runtime,
-                                vm
+                                vm,
+                                session_buffers
                             );
-                            advance(next, origin, Supply::None, target, chain, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
+                            advance(
+                                next,
+                                origin,
+                                Supply::None,
+                                target,
+                                chain,
+                                arguments,
+                                inputs,
+                                slabs,
+                                frontend_workspace,
+                                publication,
+                                artifact,
+                                runtime,
+                                vm,
+                                session_buffers
+                            )
                         },
                         |build_sources|::Successor::Refused { reason } ->
                             Handoff::Stop {
@@ -447,11 +471,13 @@ public machine evaluate_child(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    |installed|::clear(@mutable runtime.dependencies);
+    |installed|::clear(@mutable runtime.dependencies, session_buffers);
     let path: @[u8] = match entry {
         |member|::EntryPath::Build { .. } -> "build.omg",
         |member|::EntryPath::Main { .. } -> "main.omg",
@@ -466,16 +492,30 @@ public machine evaluate_child(
         true -> BuildInputResult::InvalidSelection,
         false -> {
             let retained: |batch|::BatchResult = |build_sources|::retain_child(path, file, bytes, entries, @mutable frontend_workspace.parsed, inputs, slabs);
-            evaluate_retained(retained, path, target, Supply::None, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
+            evaluate_retained(
+                retained,
+                path,
+                target,
+                Supply::None,
+                arguments,
+                inputs,
+                slabs,
+                frontend_workspace,
+                publication,
+                artifact,
+                runtime,
+                vm,
+                session_buffers
+            )
         }
     }
 }
 
-machine evaluate_retained<'library, 'entries, 'plan, 'candidates>(
+machine evaluate_retained<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     retained: |batch|::BatchResult,
     path: @[u8],
     target: u8,
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -483,23 +523,25 @@ machine evaluate_retained<'library, 'entries, 'plan, 'candidates>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition retained {
         |batch|::BatchResult::Complete { .. } ->
-            evaluate_captured(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm),
+            evaluate_captured(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm, session_buffers),
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
     }
 }
 
-machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
+machine evaluate_captured<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     path: @[u8],
     target: u8,
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -507,30 +549,32 @@ machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let size: u64 = inputs.source_length;
-    transition size <= inputs.pool.length {
+    transition size <= slabs.product_pool.length {
         false -> BuildInputResult::Capacity,
         true -> {
-            let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
+            let roots: |planner|::EntryDeclarations = read_entries(@slabs.product_pool[..size], @frontend_workspace.parsed);
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
             let stage: |planner|::SelectedStage = |facade|::select_target_stage(roots, path, target, request);
             transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
                 false -> BuildInputResult::InvalidSelection,
-                true -> evaluate_stage(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
+                true -> evaluate_stage(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm, session_buffers)
             }
         }
     }
 }
 
-machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
+machine evaluate_stage<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -538,8 +582,10 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition |build_sources|::prepare(plan, logical_path, inputs, slabs) {
@@ -562,7 +608,19 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
                                     BuildInputResult::Activation {
                                         machine_id: machine_id,
                                         written: written,
-                                        result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime, vm)
+                                        result: |activation|::start(
+                                            artifact,
+                                            written,
+                                            fingerprint,
+                                            machine_id,
+                                            publication,
+                                            nested,
+                                            arguments,
+                                            runtime,
+                                            @mutable slabs.dec_scratch[..],
+                                            vm,
+                                            session_buffers
+                                        )
                                     }
                                 }
                             }
@@ -674,13 +732,14 @@ public machine lower_with_adapters(
     let used: u64 = inputs.prepared.byte_count;
     let prepared_pages: @mutable [|preparation|::PreparedPage] = @mutable slabs.prepared_pages[..];
     transition {
-        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
+        inputs.prepared.file_count == 0 || length > used || used > slabs.product_pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             BatchStep::Failed { reason: BuildInputResult::Capacity },
         slabs.scratch.length == 0 -> BatchStep::Failed { reason: BuildInputResult::Capacity },
         _ ->
             lower_pages(
                 inputs,
+                @slabs.product_pool[..],
                 |packed|::prefix(additional, count),
                 @additional_bindings[..count],
                 typed_pages,
@@ -695,6 +754,7 @@ public machine lower_with_adapters(
 // Takes the whole scratch element so its pages can be borrowed separately.
 machine lower_pages(
     inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
     additional: @[|batch|::ParsedSource],
     additional_bindings: @[|resolver|::ResolvedPage],
     typed_pages: @[|typing|::TypedPage],
@@ -707,7 +767,7 @@ machine lower_pages(
     crashes? Trap {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
-    transition length > used || used > inputs.pool.length {
+    transition length > used || used > inputs_pool.length {
         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         false -> {
             let result: |preparation|::ModuleResult = |preparation|::prepare_with_scratch(
@@ -729,10 +789,10 @@ machine lower_pages(
             transition result in |preparation|::ModuleResult::Complete {
                 true -> {
                     let lowered: |lowering|::ModuleResult = |lowering|::lower_with_scratch(
-                        @inputs.pool[..length],
+                        @inputs_pool[..length],
                         @frontend_workspace.parsed,
                         @inputs.entry_binding,
-                        @inputs.pool[..used],
+                        @inputs_pool[..used],
                         additional,
                         additional_bindings,
                         typed_pages,
@@ -861,12 +921,15 @@ public machine plan_children<'stage>(
     target: u8,
     base_directory_depth: u64,
     inputs: @'stage |build_sources|::Workspace,
+    inputs_pool: @[u8],
     parsed: @|syntax|::ParsedText,
     text: @[u8],
     host: @|requests|::Host,
     candidates: @mutable |children|::Workspace,
     manifest: @mutable |planner|::ParsedBuildManifest,
-    plan: @mutable |planner|::ValidatedBuildPlan
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> ChildStep<'stage>
     terminates?
     crashes? Trap {
@@ -894,16 +957,16 @@ public machine plan_children<'stage>(
             };
             ChildStep::Refused { reason: reason }
         },
-        size == 0 || size > used || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
+        size == 0 || size > used || used > inputs_pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
             ChildStep::Refused { reason: "invalid retained Build entry" },
         _ -> {
-            let roots: |planner|::EntryDeclarations = entered_declarations(@inputs.pool[..size], parsed, inputs.entered_machine);
+            let roots: |planner|::EntryDeclarations = entered_declarations(@inputs_pool[..size], parsed, inputs.entered_machine);
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
             request.base_directory_depth = base_directory_depth;
             let planned: |joined|::Result = |joined|::prepare(
                 roots,
-                @inputs.pool[stage.start..stage.start + stage.len],
+                @inputs_pool[stage.start..stage.start + stage.len],
                 |targets|::profile_target_name(target),
                 request,
                 result,
@@ -911,7 +974,9 @@ public machine plan_children<'stage>(
                 host,
                 candidates,
                 manifest,
-                plan
+                manifest_buffers,
+                plan,
+                plan_buffers
             );
             transition planned {
                 |joined|::Result::InvalidReturn -> ChildStep::Refused {
@@ -922,10 +987,11 @@ public machine plan_children<'stage>(
                 |joined|::Result::Ready { count } -> {
                     let entry: |planner|::ManifestTextSpan = plan.entry_path;
                     let limit: u64 = plan.normalized_pool_len;
+                    let pool: @[u8] = |planner|::plan_text_slice(plan_buffers);
                     transition {
-                        entry.length == 0 || limit > plan.normalized_pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
+                        entry.length == 0 || limit > pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
                             ChildStep::Refused { reason: "invalid planned successor path" },
-                        entry.length != next || entry.length > text.length || !|targets|::bytes_eq(@plan.normalized_pool[entry.offset..entry.offset + entry.length], @text[..entry.length]) ->
+                        entry.length != next || entry.length > text.length || !|targets|::bytes_eq(@pool[entry.offset..entry.offset + entry.length], @text[..entry.length]) ->
                             ChildStep::Refused { reason: "invalid planned successor path" },
                         _ -> ChildStep::Joined { count: count }
                     }
@@ -937,13 +1003,20 @@ public machine plan_children<'stage>(
 
 // A join supplies source pages to this Build, never host calls to the
 // next one. Only the checked publication installs outbound request sites.
-public data Supply<'library, 'entries, 'plan, 'candidates> [copy] {
+public data Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates> [copy] {
     case None;
-    case Bundles(opened: bool8, view: |bundled|::View<'library>, plan: @'plan |planner|::ValidatedBuildPlan, candidates: @'candidates |children|::Workspace);
+    case Bundles(
+        opened: bool8,
+        view: |bundled|::View<'library>,
+        plan: @'plan |planner|::ValidatedBuildPlan,
+        plan_buffers: @'plan_bufs |planner|::DynamicPlanBuffers,
+        candidates: @'candidates |children|::Workspace
+    );
     case Request(
         bytes: @'library [u8],
         entries: @'entries [|member|::Entry],
         plan: @'plan |planner|::ValidatedBuildPlan,
+        plan_buffers: @'plan_bufs |planner|::DynamicPlanBuffers,
         candidates: @'candidates |children|::Workspace
     );
 }
@@ -963,8 +1036,8 @@ public data Libraries [copy] {
 
 // The preparing receiver still owns its aliases here. bind authenticates
 // all registrations against the snapshot, including unused dependencies.
-public machine bind_libraries<'library, 'entries, 'plan, 'candidates>(
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+public machine bind_libraries<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
@@ -973,9 +1046,10 @@ public machine bind_libraries<'library, 'entries, 'plan, 'candidates>(
     crashes? Trap {
     transition supply {
         Supply::None -> Libraries::Selected,
-        Supply::Request { bytes, entries, plan, candidates } ->
-            bind_catalog(|libraries|::Catalog::Request, bytes, entries, plan, candidates, host, parsed, inputs, slabs),
-        Supply::Bundles { opened, view, plan, candidates } -> bind_installed(opened, view, plan, candidates, host, parsed, inputs, slabs)
+        Supply::Request { bytes, entries, plan, plan_buffers, candidates } ->
+            bind_catalog(|libraries|::Catalog::Request, bytes, entries, plan, plan_buffers, candidates, host, parsed, inputs, slabs),
+        Supply::Bundles { opened, view, plan, plan_buffers, candidates } ->
+            bind_installed(opened, view, plan, plan_buffers, candidates, host, parsed, inputs, slabs)
     }
 }
 
@@ -983,6 +1057,7 @@ machine bind_installed<'library>(
     opened: bool8,
     view: |bundled|::View<'library>,
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
@@ -1000,6 +1075,7 @@ machine bind_installed<'library>(
                         @view.bytes[..used],
                         @view.records[..count],
                         plan,
+                        plan_buffers,
                         candidates,
                         host,
                         parsed,
@@ -1017,6 +1093,7 @@ machine bind_catalog(
     bytes: @[u8],
     entries: @[|member|::Entry],
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
@@ -1029,11 +1106,11 @@ machine bind_catalog(
         count == 0 || count > inputs.requests.packages.length -> Libraries::Invalid,
         |supply|::requires_providers(host) -> Libraries::NeedsServices,
         _ -> {
-            let aliases: Libraries = check_aliases(plan, parsed, slabs, @inputs.requests, catalog in |libraries|::Catalog::Request, true, 0);
+            let aliases: Libraries = check_aliases(plan, plan_buffers, parsed, slabs, @inputs.requests, catalog in |libraries|::Catalog::Request, true, 0);
             transition aliases {
                 Libraries::Deferred -> Libraries::Selected,
                 Libraries::Selected -> {
-                    transition |bundles|::bind(plan, candidates, catalog, bytes, entries, host, parsed, inputs, slabs) {
+                    transition |bundles|::bind(plan, plan_buffers, candidates, catalog, bytes, entries, host, parsed, inputs, slabs) {
                         |pages|::Result::Absent { .. } -> Libraries::MissingFile,
                         |pages|::Result::Capacity -> Libraries::Capacity,
                         |pages|::Result::Refused -> Libraries::InvalidMember,
@@ -1054,6 +1131,7 @@ machine bind_catalog(
 // The bundle adapter checks the full supply, including unused children.
 machine check_aliases(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     parsed: @|syntax|::ParsedText,
     slabs: @mutable |slab_views|::PageSlabs,
     requests: @|authored|::EntryImports,
@@ -1070,7 +1148,7 @@ machine check_aliases(
                 false -> Libraries::Selected
             },
         _ ->
-            match |supplied|::select(plan, requests, index) {
+            match |supplied|::select(plan, plan_buffers, requests, index) {
                 |supplied|::Selection::Missing ->
                     match slabs.scratch.length > 0 && |bundles|::is_description_only(
                             parsed,
@@ -1079,14 +1157,15 @@ machine check_aliases(
                             requests,
                             index
                         ) {
-                        true -> check_aliases(plan, parsed, slabs, requests, captured, all_deferred, index + 1),
+                        true -> check_aliases(plan, plan_buffers, parsed, slabs, requests, captured, all_deferred, index + 1),
                         false -> Libraries::Missing
                     },
                 |supplied|::Selection::Invalid -> Libraries::Invalid,
-                |supplied|::Selection::Direct { dependency,.. } ->
+                |supplied|::Selection::Direct { dependency,.. } -> {
+                    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
                     match {
-                        dependency >= plan.resolved_dependencies.length -> Libraries::Invalid,
-                        !captured && plan.resolved_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
+                        dependency >= plan_deps.length -> Libraries::Invalid,
+                        !captured && plan_deps[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
                             match slabs.scratch.length > 0 && |bundles|::is_description_only(
                                     parsed,
                                     @slabs.additional[..],
@@ -1094,11 +1173,12 @@ machine check_aliases(
                                     requests,
                                     index
                                 ) {
-                                true -> check_aliases(plan, parsed, slabs, requests, captured, all_deferred, index + 1),
+                                true -> check_aliases(plan, plan_buffers, parsed, slabs, requests, captured, all_deferred, index + 1),
                                 false -> Libraries::NeedsLocal
                             },
-                        _ -> check_aliases(plan, parsed, slabs, requests, captured, false, index + 1)
+                        _ -> check_aliases(plan, plan_buffers, parsed, slabs, requests, captured, false, index + 1)
                     }
+                }
             }
     }
 }
@@ -1223,15 +1303,16 @@ public machine parse_member(
     body: |custody|::TextSpan,
     used: u64,
     retained_children: @|child_selections|::Retained,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8]
 ) -> MemberParse
     crashes? Trap {
     transition {
-        used > product.pool.length || body.start >= used || body.len > used - body.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
+        used > bound_pool.length || body.start >= used || body.len > used - body.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
         path.len == 0 || path.start > body.start || path.len != body.start - path.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
         product.file_count > product.files.files.length -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
         _ -> {
-            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             match {
                 product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
                     MemberParse::Reused,
@@ -1249,6 +1330,8 @@ public machine parse_member(
 // but its additional page storage is now available to the Product.
 public machine check_snapshot(
     inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
+    inputs_successor_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     entries: @[|member|::Entry],
@@ -1257,20 +1340,37 @@ public machine check_snapshot(
     slabs: @mutable |slab_views|::PageSlabs,
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> |bound|::Preparation
     terminates?
     crashes? Trap {
-    let prepared: |bound|::Preparation = prepare_snapshot(inputs, roots, bytes, entries, inventory, slabs, pages, children, product);
+    let prepared: |bound|::Preparation = prepare_snapshot(
+        inputs,
+        inputs_pool,
+        inputs_successor_pool,
+        roots,
+        bytes,
+        entries,
+        inventory,
+        slabs,
+        pages,
+        children,
+        product,
+        bound_pool
+    );
     transition prepared in |bound|::Preparation::Ready {
         false -> prepared,
-        true -> |bound|::select_entry(inputs, roots, pages, slabs, target, product)
+        true -> |bound|::select_entry(inputs, inputs_pool, roots, pages, slabs, target, product, bound_pool, plan_buffers)
     }
 }
 
 // Release the captured file views before selecting the checked entry.
 machine prepare_snapshot(
     inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
+    inputs_successor_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     entries: @[|member|::Entry],
@@ -1278,7 +1378,8 @@ machine prepare_snapshot(
     slabs: @mutable |slab_views|::PageSlabs,
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8]
 ) -> |bound|::Preparation
     terminates?
     crashes? Trap {
@@ -1288,17 +1389,17 @@ machine prepare_snapshot(
     let used: u64 = product.files.used;
     product.checked.verdict.admitted = false;
     transition {
-        used > product.pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
+        used > bound_pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
         path.len == 0 || path.start > body.start || path.len != body.start - path.start -> |bound|::Preparation::InvalidSource,
         product.file_count > product.files.files.length -> |bound|::Preparation::InvalidSource,
         _ -> {
-            transition parse_member(path, body, used, children, product) {
+            transition parse_member(path, body, used, children, product, bound_pool) {
                 MemberParse::Failed { reason } -> reason,
                 MemberParse::Reused -> |bound|::Preparation::InvalidSource,
                 MemberParse::Parsed -> {
                     mutable extras: |build_sources|::ExtraMembers;
                     transition {
-                        !resolve_snapshot(inputs, roots, bytes, entries, inventory, path, body, used, product, pages, slabs, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
+                        !resolve_snapshot(inputs, inputs_pool, inputs_successor_pool, roots, bytes, entries, inventory, path, body, used, product, bound_pool, pages, slabs, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
                             |bound|::Preparation::InvalidSources,
                         !(lower_resolved(pages, slabs, @mutable product.checked) in ProductStep::Ready) -> |bound|::Preparation::InvalidSources,
                         _ -> {
@@ -1308,7 +1409,7 @@ machine prepare_snapshot(
                                 @slabs.prepared_pages[..],
                                 @mutable product.checked
                             );
-                            check_bound_member(loaded, inputs, roots, children, pages, slabs, path, body, used, product)
+                            check_bound_member(loaded, inputs, inputs_pool, roots, children, pages, slabs, path, body, used, product, bound_pool)
                         }
                     }
                 }
@@ -1319,6 +1420,8 @@ machine prepare_snapshot(
 
 machine resolve_snapshot(
     inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
+    inputs_successor_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     entries: @[|member|::Entry],
@@ -1327,6 +1430,7 @@ machine resolve_snapshot(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
+    bound_pool: @[u8],
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     children: @|child_selections|::Retained,
@@ -1335,12 +1439,32 @@ machine resolve_snapshot(
 ) -> bool8
     terminates?
     crashes? Trap {
-    let captured: |batch|::BatchResult = retain_bound_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs, extras);
+    let captured: |batch|::BatchResult = retain_bound_snapshot(
+        inputs,
+        inputs_pool,
+        inputs_successor_pool,
+        bytes,
+        entries,
+        inventory,
+        path,
+        body,
+        used,
+        product,
+        bound_pool,
+        pages,
+        slabs,
+        extras
+    );
     transition resolve_retained_product(
             captured,
             @product.checked.parsed.roots,
             children,
-            RootProviders::Active { build: inputs, roots: roots, planning: @product.planning },
+            RootProviders::Active {
+                build: inputs,
+                build_pool: inputs_pool,
+                roots: roots,
+                planning: @product.planning
+            },
             pages,
             slabs,
             @mutable product.checked.resolved,
@@ -1355,7 +1479,26 @@ machine resolve_snapshot(
         ProductPass::RetainMore -> {
             transition remaining == 0 {
                 true -> false,
-                false -> resolve_snapshot(inputs, roots, bytes, entries, inventory, path, body, used, product, pages, slabs, children, extras, remaining - 1)
+                false ->
+                    resolve_snapshot(
+                        inputs,
+                        inputs_pool,
+                        inputs_successor_pool,
+                        roots,
+                        bytes,
+                        entries,
+                        inventory,
+                        path,
+                        body,
+                        used,
+                        product,
+                        bound_pool,
+                        pages,
+                        slabs,
+                        children,
+                        extras,
+                        remaining - 1
+                    )
             }
         }
     }
@@ -1365,6 +1508,8 @@ machine resolve_snapshot(
 // take the Product workspace exclusively.
 machine retain_bound_snapshot(
     inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
+    inputs_successor_pool: @[u8],
     bytes: @[u8],
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
@@ -1372,6 +1517,7 @@ machine retain_bound_snapshot(
     body: |custody|::TextSpan,
     used: u64,
     product: @|bound|::Workspace,
+    bound_pool: @[u8],
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     extras: @|build_sources|::ExtraMembers
@@ -1379,17 +1525,19 @@ machine retain_bound_snapshot(
     terminates?
     crashes? Trap {
     transition {
-        used > product.pool.length || body.start >= used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
+        used > bound_pool.length || body.start >= used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
         path.start > body.start || product.file_count > product.files.files.length -> |batch|::BatchResult::InvalidSource,
         _ -> {
             let registered: bool8 = |packages|::readable(@pages.packages);
-            let source: @[u8] = @product.pool[body.start..body.start + body.len];
-            let name: @[u8] = @product.pool[path.start..body.start];
+            let source: @[u8] = @bound_pool[body.start..body.start + body.len];
+            let name: @[u8] = @bound_pool[path.start..body.start];
             let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
                 inputs: inputs,
+                inputs_pool: inputs_pool,
+                inputs_successor_pool: inputs_successor_pool,
                 entries: |build_sources|::Entries::Captured {
                     files: @product.files.files[..product.file_count],
-                    bytes: @product.pool[..used],
+                    bytes: @bound_pool[..used],
                     primary: product.primary
                 },
                 frozen: true,
@@ -1414,6 +1562,7 @@ machine retain_bound_snapshot(
 machine check_bound_member(
     loaded: SourceCheck,
     inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
@@ -1421,12 +1570,13 @@ machine check_bound_member(
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    bound_pool: @[u8]
 ) -> |bound|::Preparation {
-    transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
+    transition used > bound_pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
         true -> |bound|::Preparation::InvalidSource,
         false -> {
-            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             let count: u64 = pages.packages.ceilings.count;
             let index: u64 = match loaded in SourceCheck::Pending {
                 true -> bind_services(pages, page_slabs, @product.checked.resolved, 0, count),
@@ -1435,7 +1585,7 @@ machine check_bound_member(
             match index < count {
                 true -> |bound|::Preparation::InvalidService { index: index },
                 false -> {
-                    bind_bound_member(loaded, inputs, roots, retained_children, pages, page_slabs, @product.planning, @mutable product.checked);
+                    bind_bound_member(loaded, inputs, inputs_pool, roots, retained_children, pages, page_slabs, @product.planning, @mutable product.checked);
                     bound_member_preparation(check_product_verdict(loaded, source, @mutable product.checked))
                 }
             }
@@ -1446,6 +1596,7 @@ machine check_bound_member(
 public machine bind_bound_member(
     loaded: SourceCheck,
     inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
@@ -1455,6 +1606,7 @@ public machine bind_bound_member(
 ) {
     match loaded in SourceCheck::Pending && (!|providers|::bind(
             inputs,
+            inputs_pool,
             roots,
             planning,
             pages,

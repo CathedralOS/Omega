@@ -1,5 +1,5 @@
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Delta resource-boundary and composition program generators matching
@@ -251,7 +251,7 @@ public machine push_balanced_add_tree(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output }
             },
             false -> {
-                let stack_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stack.run);
+                let stack_raw: @[u8] = |pages|::as_slice::<u8>(@stack.run);
                 let top_offset: u64 = stack.length - 9u64;
                 match stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64 {
                     false -> {

@@ -4,6 +4,7 @@
 use crate::identities;
 use crate::identities::{PhysicalRegisterModelIdentity, RegisterReservationProfileIdentity};
 use crate::{RegisterUnitId, ValidatedPhysicalRegisterModel};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReservationReason {
@@ -20,15 +21,15 @@ pub enum ReservationReason {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterReservationOverlay {
-    pub name: String,
+    pub name: Arc<str>,
     pub reason: ReservationReason,
     pub units: Vec<RegisterUnitId>, // Non-empty, strictly sorted physical unit IDs.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterReservationProfile {
-    pub name: String,                 // Non-empty profile identifier.
-    pub active_overlays: Vec<String>, // Strictly sorted unique overlay names declared in the model.
+    pub name: Arc<str>,                 // Non-empty profile identifier.
+    pub active_overlays: Vec<Arc<str>>, // Strictly sorted unique overlay names declared in the model.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +68,7 @@ pub enum RegisterReservationProfileValidationError {
     EmptyName,
     TargetArchitectureMismatch,
     NonCanonicalOverlayNames,
-    UnknownOverlay(String),
+    UnknownOverlay(Arc<str>),
 }
 
 invalid_display!(

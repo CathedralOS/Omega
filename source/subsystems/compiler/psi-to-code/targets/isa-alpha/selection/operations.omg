@@ -1127,6 +1127,99 @@ public machine bitwise_64(
     };
 }
 
+// O(1) constant 64-bit left shift in place on `dst` (`amount < 64`).
+// Clobbers `R6` only when `amount >= 2`.
+machine shl_64_imm(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst: u8,
+    amount: u8
+)
+    requires amount < 64u8 {
+    match {
+        amount == 0u8 -> {},
+        amount == 1u8 -> |tape|::pair(t, out, |tape|::ADD, dst, dst),
+        _ -> {
+            |tape|::immediate(t, out, 6u8, 1u64 <<% (amount as u64));
+            |tape|::pair(t, out, |tape|::MUL, dst, 6u8);
+        }
+    };
+}
+
+// O(1) constant 64-bit unsigned or arithmetic right shift in place on `dst`
+// (`amount < 64`, `dst != 3 && dst != 4`). Clobbers only `R3` and `R4`.
+machine shr_64_imm(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst: u8,
+    amount: u8,
+    signed: bool8
+)
+    requires amount < 64u8 && dst != 3u8 && dst != 4u8 {
+    match {
+        amount == 0u8 -> {},
+        amount == 63u8 -> {
+            let neg_result: u64 = match signed {
+                true -> 18446744073709551615u64,
+                false -> 1u64
+            };
+            |tape|::immediate(t, out, 3u8, 0u64);
+            |tape|::pair(t, out, |tape|::JLT, dst, 3u8);
+            let is_neg: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, dst, 0u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_63: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_neg);
+            |tape|::immediate(t, out, dst, neg_result);
+            |tape|::resolve(t, out, done_63);
+        },
+        _ -> {
+            let divisor: u64 = 1u64 <<% (amount as u64);
+            let high_shift: u64 = 63u64 - (amount as u64);
+            let neg_addend: u64 = match signed {
+                true -> 18446744073709551615u64 <<% high_shift,
+                false -> 1u64 <<% high_shift
+            };
+            |tape|::immediate(t, out, 3u8, 0u64);
+            |tape|::immediate(t, out, 4u8, divisor);
+            |tape|::pair(t, out, |tape|::JLT, dst, 3u8);
+            let is_neg: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::DIV, dst, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_shr: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_neg);
+            |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::ADD, dst, 3u8);
+            |tape|::pair(t, out, |tape|::DIV, dst, 4u8);
+            |tape|::immediate(t, out, 3u8, neg_addend);
+            |tape|::pair(t, out, |tape|::ADD, dst, 3u8);
+            |tape|::resolve(t, out, done_shr);
+        }
+    };
+}
+
+// Returns `width` in `1..=63` when `mask == (1 << width) - 1`, else `0`.
+machine low_bit_mask_width(
+    mask: u64
+) -> u16 {
+    match mask == 0u64 || mask == 18446744073709551615u64 || (mask & (mask +% 1u64)) != 0u64 {
+        true -> 0u16,
+        false -> count_low_ones(mask, 0u16)
+    }
+
+    machine count_low_ones(
+        remaining: u64,
+        bits: u16
+    ) -> u16
+        requires bits <= 63u16
+        terminates by 64u16 - bits {
+        transition remaining == 0u64 || bits == 63u16 {
+            true -> bits,
+            false -> count_low_ones(remaining >> 1u64, bits + 1u16)
+        }
+    }
+}
+
 // 64-bit rotate-right by constant `amount < 64` from R5 (copied in R7) into R7.
 machine ror_64_imm(
     t: @mutable |tape|::Tape,
@@ -1137,12 +1230,11 @@ machine ror_64_imm(
     match amount == 0u8 {
         true -> {},
         false -> {
-            shift_64(t, out, 1u8);
-            |tape|::pair(t, out, |tape|::MOV, 10, 7);
-            |tape|::pair(t, out, |tape|::MOV, 7, 5);
-            |tape|::immediate(t, out, 6, 64u64 - (amount as u64));
-            shift_64(t, out, 0u8);
-            |tape|::pair(t, out, |tape|::ADD, 7, 10);
+            shr_64_imm(t, out, 7u8, amount, false);
+            |tape|::pair(t, out, |tape|::MOV, 10u8, 7u8);
+            |tape|::pair(t, out, |tape|::MOV, 7u8, 5u8);
+            shl_64_imm(t, out, 7u8, 64u8 - amount);
+            |tape|::pair(t, out, |tape|::ADD, 7u8, 10u8);
         }
     };
 }
@@ -1161,8 +1253,7 @@ machine bitfield_extract(
         op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         lsb < 1u8 || lsb > 63u8 || width < 1u64 || width > 64u64 - (lsb as u64) -> false,
         _ -> {
-            |tape|::immediate(t, out, 6, lsb as u64);
-            shift_64(t, out, 1u8);
+            shr_64_imm(t, out, 7u8, lsb, false);
             reduce(t, out, 7, width as u16, signed)
         }
     }
@@ -1200,10 +1291,7 @@ machine shifted_alu_rr(
                         false -> false,
                         true -> {
                             match ext_imm3 > 0u8 {
-                                true -> {
-                                    |tape|::immediate(t, out, 6, ext_imm3 as u64);
-                                    shift_64(t, out, 0u8);
-                                },
+                                true -> shl_64_imm(t, out, 7u8, ext_imm3),
                                 false -> {}
                             };
                             true
@@ -1211,11 +1299,10 @@ machine shifted_alu_rr(
                     }
                 },
                 false -> {
-                    |tape|::immediate(t, out, 6, sh_amt as u64);
                     match shift_kind {
-                        0u8 -> shift_64(t, out, 0u8),
-                        1u8 -> shift_64(t, out, 1u8),
-                        2u8 -> shift_64(t, out, 2u8),
+                        0u8 -> shl_64_imm(t, out, 7u8, sh_amt),
+                        1u8 -> shr_64_imm(t, out, 7u8, sh_amt, false),
+                        2u8 -> shr_64_imm(t, out, 7u8, sh_amt, true),
                         _ -> ror_64_imm(t, out, sh_amt)
                     };
                     true
@@ -1528,28 +1615,83 @@ machine calculate(
                         code == |machine_forms|::OP_TRAPPING_INTEGER -> trapping_integer(t, out, trap_info),
                         code == |machine_forms|::OP_DIV_RR || code == |machine_forms|::OP_REM_RR ->
                             div_rem(t, out, code == |machine_forms|::OP_REM_RR, op.auxiliary_kind),
-                        code == |machine_forms|::OP_AND_RR || code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK -> {
+                        code == |machine_forms|::OP_AND_RR -> {
                             bitwise_64(t, out, 0u8);
                             true
                         },
-                        code == |machine_forms|::OP_OR_RR || code == |machine_forms|::OP_OR_RI -> {
+                        code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK -> {
+                            let mask_imm: u64 = op.immediate_value;
+                            let mask_bits: u16 = low_bit_mask_width(mask_imm);
+                            match {
+                                mask_imm == 0u64 -> {
+                                    |tape|::immediate(t, out, 7u8, 0u64);
+                                    true
+                                },
+                                mask_imm == 18446744073709551615u64 -> true,
+                                mask_bits > 0u16 -> reduce(t, out, 7u8, mask_bits, false),
+                                _ -> {
+                                    bitwise_64(t, out, 0u8);
+                                    true
+                                }
+                            }
+                        },
+                        code == |machine_forms|::OP_OR_RR -> {
                             bitwise_64(t, out, 1u8);
                             true
                         },
-                        code == |machine_forms|::OP_XOR_RR || code == |machine_forms|::OP_XOR_RI -> {
+                        code == |machine_forms|::OP_OR_RI -> {
+                            match {
+                                op.immediate_value == 0u64 -> true,
+                                op.immediate_value == 18446744073709551615u64 -> {
+                                    |tape|::immediate(t, out, 7u8, 18446744073709551615u64);
+                                    true
+                                },
+                                _ -> {
+                                    bitwise_64(t, out, 1u8);
+                                    true
+                                }
+                            }
+                        },
+                        code == |machine_forms|::OP_XOR_RR -> {
                             bitwise_64(t, out, 2u8);
                             true
                         },
-                        code == |machine_forms|::OP_SHL_RR || code == |machine_forms|::OP_SHL_RI -> {
+                        code == |machine_forms|::OP_XOR_RI -> {
+                            match {
+                                op.immediate_value == 0u64 -> true,
+                                op.immediate_value == 18446744073709551615u64 -> {
+                                    |tape|::immediate(t, out, 7u8, 18446744073709551615u64);
+                                    |tape|::pair(t, out, |tape|::SUB, 7u8, 5u8);
+                                    true
+                                },
+                                _ -> {
+                                    bitwise_64(t, out, 2u8);
+                                    true
+                                }
+                            }
+                        },
+                        code == |machine_forms|::OP_SHL_RR -> {
                             shift_64(t, out, 0u8);
                             true
                         },
-                        code == |machine_forms|::OP_SHR_U_RR || code == |machine_forms|::OP_SHR_U_RI -> {
+                        code == |machine_forms|::OP_SHL_RI -> {
+                            shl_64_imm(t, out, 7u8, op.shift_amount);
+                            true
+                        },
+                        code == |machine_forms|::OP_SHR_U_RR -> {
                             shift_64(t, out, 1u8);
                             true
                         },
-                        code == |machine_forms|::OP_SHR_S_RR || code == |machine_forms|::OP_SHR_S_RI -> {
+                        code == |machine_forms|::OP_SHR_U_RI -> {
+                            shr_64_imm(t, out, 7u8, op.shift_amount, false);
+                            true
+                        },
+                        code == |machine_forms|::OP_SHR_S_RR -> {
                             shift_64(t, out, 2u8);
+                            true
+                        },
+                        code == |machine_forms|::OP_SHR_S_RI -> {
+                            shr_64_imm(t, out, 7u8, op.shift_amount, true);
                             true
                         },
                         code == |machine_forms|::OP_ROR_RI -> {
@@ -1831,6 +1973,63 @@ machine emit_direct_register(
                             DIRECT_EMITTED
                         }
                     }
+                },
+                code == |machine_forms|::OP_SHL_RI && left_in_reg -> {
+                    transition op.shift_amount >= 64u8 {
+                        true -> DIRECT_REJECTED,
+                        false -> {
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            };
+                            shl_64_imm(t, out, dst_reg, op.shift_amount);
+                            DIRECT_EMITTED
+                        }
+                    }
+                },
+                (code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK) && left_in_reg && (op.immediate_value == 0u64 || op.immediate_value == 18446744073709551615u64) -> {
+                    match op.immediate_value == 0u64 {
+                        true -> |tape|::immediate(t, out, dst_reg, 0u64),
+                        false ->
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            }
+                    };
+                    DIRECT_EMITTED
+                },
+                code == |machine_forms|::OP_OR_RI && left_in_reg && (op.immediate_value == 0u64 || op.immediate_value == 18446744073709551615u64) -> {
+                    match op.immediate_value == 0u64 {
+                        true ->
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            },
+                        false -> |tape|::immediate(t, out, dst_reg, 18446744073709551615u64)
+                    };
+                    DIRECT_EMITTED
+                },
+                code == |machine_forms|::OP_XOR_RI && left_in_reg && (op.immediate_value == 0u64 || op.immediate_value == 18446744073709551615u64) -> {
+                    match op.immediate_value == 0u64 {
+                        true ->
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            },
+                        false ->
+                            match dst_reg != left_reg {
+                                true -> {
+                                    |tape|::immediate(t, out, dst_reg, 18446744073709551615u64);
+                                    |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
+                                },
+                                false -> {
+                                    |tape|::immediate(t, out, 3u8, 18446744073709551615u64);
+                                    |tape|::pair(t, out, |tape|::SUB, 3u8, left_reg);
+                                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 3u8);
+                                }
+                            }
+                    };
+                    DIRECT_EMITTED
                 },
                 _ -> DIRECT_FALLBACK
             }

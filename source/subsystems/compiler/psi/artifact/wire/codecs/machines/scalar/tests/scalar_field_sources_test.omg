@@ -1005,3 +1005,35 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     ops[1].record_result_slot = 1u16;
     |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
 }
+
+public machine test_case_membership_and_boolean_field_reads_preserve_field_sources()
+    satisfies ScalarFieldSourcesTests::run
+    crashes? Trap {
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 1, operation_count: 3, .. };
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 3,
+        ..
+    };
+    // Positive twin: read-only case membership and boolean field reads preserve the prior field source.
+    ops[1].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
+    ops[1].left = 1;
+    ops[2].kind = |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
+    ops[2].left = 1;
+    |fixtures|::require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 2, 0), |conditions|::Term::Constant { bits: 0 }));
+    // Negative twin: a mutating element-view write still invalidates the field source.
+    ops[2].kind = |structural|::OP_ELEMENT_VIEW_WRITE;
+    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 2, 0) in |conditions|::Term::Invalid);
+}

@@ -6,7 +6,7 @@
 // dependency registrations match the activation's issued requests 1:1, and
 // resolving entry/schema/provider/member queries back to the Build activation.
 
-use super::{PlanningServices, PlanningSource, refusal};
+use super::{PlanningServices, PlanningSource, RetainedMemberQueryEntry, refusal};
 use crate::build_execution::host::bindings::{BuildProductDescription, BuildProductQuery};
 use crate::build_execution::{BuildDependencySelection, CompileFailure, TerminalBuildActivation};
 use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
@@ -133,6 +133,61 @@ impl PlanningSource {
                 }
             }
         }
+        let is_member_query = matches!(
+            query.operation,
+            TerminalBuildQueryOperation::Parameter
+                | TerminalBuildQueryOperation::Field
+                | TerminalBuildQueryOperation::Case
+        );
+        if is_member_query {
+            let existing_handle =
+                self.retained_member_queries
+                    .iter()
+                    .find_map(|(handle, entry)| {
+                        entry
+                            .as_ref()
+                            .is_some_and(|retained| retained.inputs == inputs)
+                            .then_some(handle)
+                    });
+            let handle = if let Some(handle) = existing_handle {
+                handle
+            } else {
+                let assembled = self.deferred.assemble_query(
+                    &inputs,
+                    &mut self.timings,
+                    &mut *self.preparation.catalogue()?,
+                )?;
+                let parsed = assembled.parsed();
+                let primary = parsed.roots.first().copied().ok_or_else(|| {
+                    refusal("Product query assembled without a root source".into())
+                })?;
+                let request = parsed.clone().into_side_table_request(primary)?;
+                let mount = request.into_retained_member_mount()?;
+                let queried_file_aliases: std::sync::Arc<
+                    [(source_admission::SourceFile, std::sync::Arc<str>)],
+                > = inputs
+                    .queried_file_aliases()
+                    .map(|(issuer, alias)| (issuer.clone(), std::sync::Arc::from(alias)))
+                    .collect();
+                self.retained_member_queries
+                    .insert(Some(RetainedMemberQueryEntry {
+                        inputs,
+                        mount,
+                        queried_file_aliases,
+                    }))
+            };
+            let entry = self
+                .retained_member_queries
+                .get_mut(handle)
+                .as_mut()
+                .ok_or_else(|| refusal("Product member query lost its retained mount".into()))?;
+            let description =
+                describe_member_with_mount(&mut entry.mount, &authors, query, &dependency_aliases)?;
+            for (issuer, alias) in entry.queried_file_aliases.iter() {
+                self.file_imports.use_queried_file(issuer, alias.as_ref());
+            }
+            return Ok((description, selections));
+        }
         let assembled = self.deferred.assemble_query(
             &inputs,
             &mut self.timings,
@@ -144,25 +199,15 @@ impl PlanningSource {
             .first()
             .copied()
             .ok_or_else(|| refusal("Product query assembled without a root source".into()))?;
-        let description = if matches!(
-            query.operation,
-            TerminalBuildQueryOperation::Parameter
-                | TerminalBuildQueryOperation::Field
-                | TerminalBuildQueryOperation::Case
-        ) {
-            let request = parsed.clone().into_side_table_request(primary)?;
-            describe_member(request, &authors, query, &dependency_aliases)?
-        } else {
-            describe_from_syntax(
-                parsed.root_items(primary)?,
-                &parsed.files,
-                &parsed.imports,
-                &authors,
-                occurrence,
-                query,
-            )
-            .map_err(refusal)?
-        };
+        let description = describe_from_syntax(
+            parsed.root_items(primary)?,
+            &parsed.files,
+            &parsed.imports,
+            &authors,
+            occurrence,
+            query,
+        )
+        .map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
@@ -219,8 +264,8 @@ fn resolve_target_source(
 
 /// The interpreter supplies the checked selection from this activation. Join its
 /// author and operand to the named Product mount before asking for a typed member.
-fn describe_member(
-    product: source_compiler::SideTablePipelineRequest,
+fn describe_member_with_mount(
+    mount: &mut source_compiler::compile_product::RetainedProductMemberMount,
     authors: &SourceMap,
     query: &BuildProductQuery,
     dependency_aliases: &[(String, semantic_vocabulary::PackageKeyIdentity)],
@@ -232,11 +277,7 @@ fn describe_member(
         .as_deref()
         .ok_or_else(|| refusal("Product description lost its designated operand".into()))?;
     let selecting = member_origin(query, selected).map_err(refusal)?;
-    let files = product
-        .resolution
-        .sources
-        .as_deref()
-        .ok_or_else(|| refusal("Product query assembled without a source map".into()))?;
+    let files = mount.sources();
     let source = authors
         .file_at(query.occurrence)
         .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
@@ -258,7 +299,7 @@ fn describe_member(
         env.remap_source_spans(remap_span);
     }
     let selecting = SourceSpan::new(rejoined, selecting.span);
-    let checked = product.checked_product_member(
+    let checked = mount.checked_product_member(
         &request,
         selecting,
         static_environment.as_ref(),

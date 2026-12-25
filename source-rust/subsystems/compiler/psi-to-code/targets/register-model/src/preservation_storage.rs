@@ -5,6 +5,7 @@ use crate::identities::{identity, length, string, u16_value, u64_value, unit_ids
 use crate::{
     PhysicalRegisterModelIdentity, RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel,
 };
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FrameAbiPreservationConvention {
@@ -20,7 +21,7 @@ pub struct PreservationStorageGroupId(pub u16);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreservationStorageGroup {
     pub id: PreservationStorageGroupId, // Sequential 0..N index inside `PreservationStorageCatalog::groups`.
-    pub name: String,                   // Non-empty, unique within the catalog.
+    pub name: Arc<str>,                 // Non-empty, unique within the catalog.
     pub storage_view: RegisterViewId,   // Byte-sized view whose `units` equal `preserved_units`.
     pub preserved_units: Vec<RegisterUnitId>, // Non-empty, strictly sorted subset of `convention.callee_saved`.
     pub size_bytes: u64,                      // Must equal `storage_view.bits / 8`.
@@ -30,7 +31,7 @@ pub struct PreservationStorageGroup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreservationStorageCatalog {
     pub physical_register_model: PhysicalRegisterModelIdentity,
-    pub convention: String,
+    pub convention: Arc<str>,
     pub groups: Vec<PreservationStorageGroup>, // Concatenated `preserved_units` must equal `convention.callee_saved` in order.
 }
 
@@ -88,10 +89,10 @@ pub(crate) fn preservation_storage_catalog_identity(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreservationStorageCatalogValidationError {
     PhysicalRegisterModelMismatch,
-    UnknownConvention(String),
+    UnknownConvention(Arc<str>),
     NonCanonicalGroupIds,
     EmptyGroupName(PreservationStorageGroupId),
-    DuplicateGroupName(String),
+    DuplicateGroupName(Arc<str>),
     EmptyGroup(PreservationStorageGroupId),
     NonCanonicalPreservedUnits(PreservationStorageGroupId),
     UnknownPreservedUnit {
@@ -216,7 +217,7 @@ pub fn validate_preservation_storage_catalog(
                 group.id,
             ));
         }
-        if !group_names.insert(group.name.as_str()) {
+        if !group_names.insert(group.name.as_ref()) {
             return Err(
                 PreservationStorageCatalogValidationError::DuplicateGroupName(group.name.clone()),
             );
@@ -403,9 +404,13 @@ mod tests {
 
         let baseline = validated.identity();
         let mut mutations: Vec<Box<dyn FnMut(&mut PreservationStorageCatalog)>> = vec![
-            Box::new(|catalog| catalog.convention.push_str(".changed")),
+            Box::new(|catalog| {
+                catalog.convention = format!("{}.changed", catalog.convention).into()
+            }),
             Box::new(|catalog| catalog.groups[0].id = PreservationStorageGroupId(1)),
-            Box::new(|catalog| catalog.groups[0].name.push_str(".changed")),
+            Box::new(|catalog| {
+                catalog.groups[0].name = format!("{}.changed", catalog.groups[0].name).into()
+            }),
             Box::new(|catalog| catalog.groups[0].storage_view = RegisterViewId(9)),
             Box::new(|catalog| catalog.groups[0].preserved_units.pop().map(|_| ()).unwrap()),
             Box::new(|catalog| catalog.groups[0].size_bytes = 16),
@@ -418,7 +423,7 @@ mod tests {
         }
 
         let mut changed_model = model.clone().into_model();
-        changed_model.units[0].name.push_str(".changed");
+        changed_model.units[0].name = format!("{}.changed", changed_model.units[0].name).into();
         let changed_model = validate_physical_register_model(changed_model).unwrap();
         let changed = PreservationStorageCatalog {
             physical_register_model: changed_model.identity(),

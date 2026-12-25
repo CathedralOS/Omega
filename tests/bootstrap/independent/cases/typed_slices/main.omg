@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -169,7 +169,7 @@ machine add_lookup_variants(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@lookup_buf.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@lookup_buf.run);
     transition lookup_buf.length <= raw.length {
         false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         true -> {
@@ -233,7 +233,7 @@ machine add_lookup_variants(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@bad_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@bad_buf.run);
             transition bad_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> |run|::case_store_add_single_refuse(move store, move encoder, "guard-on-different-index", @raw[0..bad_buf.length], 2i32)
@@ -251,7 +251,7 @@ machine run_with_levels(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-    let lev_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@levels_buf.run);
+    let lev_raw: @[u8] = |pages|::as_slice::<u8>(@levels_buf.run);
     transition levels_buf.length <= lev_raw.length {
         false -> 1i32,
         true ->
@@ -344,7 +344,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
         transition root_buf.length <= root_raw.length {
             false -> 1i32,
             true -> {

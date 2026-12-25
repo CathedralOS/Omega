@@ -7,6 +7,8 @@ use group_engines.omg;
 use group_streams.omg;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Owner [copy] {
     invocation: u64;
@@ -105,6 +107,215 @@ public data GroupTags [copy] {
     used: u64;
 }
 
+public data DynamicGroupTags [linear] {
+    rows: |dynamic_buffer|::DynamicBuffer<GroupTag>;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data DynamicGroupTagsOutcome {
+    case Ok(tags: DynamicGroupTags);
+    case Failed;
+}
+
+public machine allocate_dynamic_group_tags(
+    initial_rows: u64,
+    initial_bytes: u64
+) -> DynamicGroupTagsOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<GroupTag>(initial_rows) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicGroupTagsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows_buf } ->
+            match |dynamic_buffer|::allocate::<u8>(initial_bytes) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<GroupTag>(move rows_buf);
+                    DynamicGroupTagsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bytes_buf } ->
+                    DynamicGroupTagsOutcome::Ok {
+                        tags: DynamicGroupTags { rows: move rows_buf, bytes: move bytes_buf }
+                    }
+            }
+    }
+}
+
+public machine release_dynamic_group_tags(
+    tags: DynamicGroupTags
+)
+    reaches |vm|::OsPageMemory {
+    let { rows, bytes } = move tags;
+    |dynamic_buffer|::release::<GroupTag>(move rows);
+    |dynamic_buffer|::release::<u8>(move bytes);
+}
+
+public data ActivationBuffers [linear] {
+    pairs: |dynamic_buffer|::DynamicBuffer<Pair>;
+    pending: |dynamic_buffer|::DynamicBuffer<u64>;
+    native_rows: |dynamic_buffer|::DynamicBuffer<Native>;
+    streams: |group_streams|::Expectations;
+}
+
+public data ActivationBuffersOutcome {
+    case Ok(buffers: ActivationBuffers);
+    case Failed;
+}
+
+public machine allocate_activation_buffers(
+) -> ActivationBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<Pair>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ActivationBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as pairs } -> allocate_pending(pairs)
+    }
+
+    machine allocate_pending(
+        pairs: |dynamic_buffer|::DynamicBuffer<Pair>
+    ) -> ActivationBuffersOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<u64>(64u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<Pair>(move pairs);
+                ActivationBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } -> allocate_natives(pairs, pending)
+        }
+    }
+
+    machine allocate_natives(
+        pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
+        pending: |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> ActivationBuffersOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<Native>(64u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move pending);
+                |dynamic_buffer|::release::<Pair>(move pairs);
+                ActivationBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as native_rows } -> allocate_streams(pairs, pending, native_rows)
+        }
+    }
+
+    machine allocate_streams(
+        pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
+        pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        native_rows: |dynamic_buffer|::DynamicBuffer<Native>
+    ) -> ActivationBuffersOutcome
+        reaches |vm|::OsPageMemory {
+        transition |group_streams|::allocate(16u64, 64u64) {
+            |group_streams|::ExpectationsOutcome::Failed -> {
+                |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<u64>(move pending);
+                |dynamic_buffer|::release::<Pair>(move pairs);
+                ActivationBuffersOutcome::Failed
+            },
+            |group_streams|::ExpectationsOutcome::Ok { expectations } ->
+                ActivationBuffersOutcome::Ok {
+                    buffers: ActivationBuffers {
+                        pairs: move pairs,
+                        pending: move pending,
+                        native_rows: move native_rows,
+                        streams: move expectations
+                    }
+                }
+        }
+    }
+}
+
+public machine release_activation_buffers(
+    buffers: ActivationBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { pairs, pending, native_rows, streams } = move buffers;
+    |dynamic_buffer|::release::<Pair>(move pairs);
+    |dynamic_buffer|::release::<u64>(move pending);
+    |dynamic_buffer|::release::<Native>(move native_rows);
+    |group_streams|::release(move streams);
+}
+
+public machine pairs_slice(
+    buffers: @ActivationBuffers
+) -> @[Pair]
+    reaches none {
+    |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs)
+}
+
+public machine pending_slice(
+    buffers: @ActivationBuffers
+) -> @[u64]
+    reaches none {
+    |dynamic_buffer|::as_slice::<u64>(@buffers.pending)
+}
+
+public machine native_slice(
+    buffers: @ActivationBuffers
+) -> @[Native]
+    reaches none {
+    |dynamic_buffer|::as_slice::<Native>(@buffers.native_rows)
+}
+
+public machine native_mut(
+    buffers: @mutable ActivationBuffers
+) -> @mutable [Native]
+    reaches none {
+    |dynamic_buffer|::as_mut_slice::<Native>(@mutable buffers.native_rows)
+}
+
+public data DynamicActivationBuffers [linear] {
+    pairs: |dynamic_buffer|::DynamicBuffer<Pair>;
+    sites: |dynamic_buffer|::DynamicBuffer<u16>;
+    pending: |dynamic_buffer|::DynamicBuffer<u64>;
+    roots: |dynamic_buffer|::DynamicBuffer<Request>;
+    executed: |dynamic_buffer|::DynamicBuffer<u64>;
+    services: |dynamic_buffer|::DynamicBuffer<|options|::IssuedServiceRow>;
+    options: |dynamic_buffer|::DynamicBuffer<|options|::IssuedOptionRow>;
+    deferred: |dynamic_buffer|::DynamicBuffer<|options|::DeferredServiceRow>;
+    service_paths: |dynamic_buffer|::DynamicBuffer<u8>;
+    providers: |dynamic_buffer|::DynamicBuffer<Provider>;
+    native_rows: |dynamic_buffer|::DynamicBuffer<Native>;
+    groups: |dynamic_buffer|::DynamicBuffer<Group>;
+    tags: DynamicGroupTags;
+    streams: |group_streams|::Expectations;
+    catalog: |reflection|::DynamicCatalog;
+}
+
+public machine release_dynamic_activation_buffers(
+    buffers: DynamicActivationBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        pairs,
+        sites,
+        pending,
+        roots,
+        executed,
+        services,
+        options as option_rows,
+        deferred,
+        service_paths,
+        providers,
+        native_rows,
+        groups,
+        tags,
+        streams,
+        catalog
+    } = move buffers;
+    |dynamic_buffer|::release::<Pair>(move pairs);
+    |dynamic_buffer|::release::<u16>(move sites);
+    |dynamic_buffer|::release::<u64>(move pending);
+    |dynamic_buffer|::release::<Request>(move roots);
+    |dynamic_buffer|::release::<u64>(move executed);
+    |dynamic_buffer|::release::<|options|::IssuedServiceRow>(move services);
+    |dynamic_buffer|::release::<|options|::IssuedOptionRow>(move option_rows);
+    |dynamic_buffer|::release::<|options|::DeferredServiceRow>(move deferred);
+    |dynamic_buffer|::release::<u8>(move service_paths);
+    |dynamic_buffer|::release::<Provider>(move providers);
+    |dynamic_buffer|::release::<Native>(move native_rows);
+    |dynamic_buffer|::release::<Group>(move groups);
+    release_dynamic_group_tags(move tags);
+    |group_streams|::release(move streams);
+    |reflection|::release_dynamic(move catalog);
+}
+
 public data Group [copy] {
     engines: |group_engines|::Settings;
     settings_root: u64;
@@ -123,6 +334,8 @@ public data Selection [copy] {
     case EnableUnsafe(occurrence: u32, atom: u8);
     case BoundaryAcceptance(occurrence: u32, path: |paths|::PathSpan);
     case RepresentationSelection(occurrence: u32, path: |paths|::PathSpan);
+    case ServiceAudit(occurrence: u32, path: |paths|::PathSpan);
+    case ServiceExclusion(occurrence: u32, path: |paths|::PathSpan);
 }
 
 public data Pair [copy] {
@@ -141,13 +354,11 @@ public data Activation {
     original: Receiver;
     active: bool8;
     returned: bool8;
-    pairs: [Pair; MAX_BINDING_PAIRS];
     // A slot holds a one-based pair index. At most half the slots are used.
     sites: [u16; SITE_SLOTS];
     count: u64;
     // Tickets are zero-based and are never recycled during an activation.
     // Each slot holds a one-based pair index. Zero denotes retirement.
-    pending: [u64; MAX_BINDING_PAIRS];
     issued: u64;
     consumed: u64;
     // Only binding a root appends a publication path to the execution log.
@@ -174,17 +385,17 @@ public data Activation {
     enabled_unsafe_atoms: |vocabulary|::UnsafeAtomSet;
     boundary_acceptances: u64;
     representation_selections: u64;
+    service_audits: u64;
+    service_exclusions: u64;
     provider_sites: u64;
     providers: [Provider; 512];
     provider_count: u64;
     native_sites: u64;
-    native_rows: [Native; MAX_BINDING_PAIRS];
     native_count: u64;
     group_layout: GroupLayout;
     group_sites: u64;
     groups: [Group; 512];
     tags: GroupTags;
-    streams: |group_streams|::Expectations;
     group_count: u64;
 }
 
@@ -216,10 +427,12 @@ public data Result [copy] {
 // Must only be called in reverse registration order so earlier probe chains stay intact.
 machine clear_operation_slot(
     host: @mutable Activation,
+    buffers: @ActivationBuffers,
     site: Site
 ) {
+    let pairs: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
     let hash: u64 = (site.operation_id *% 2654435761u64) +% site.machine_id;
-    let slot: u64 = find_existing(host, site, hash % SITE_SLOTS, SITE_SLOTS);
+    let slot: u64 = find_existing(host, pairs, site, hash % SITE_SLOTS, SITE_SLOTS);
     transition slot < host.sites.length {
         true -> {
             host.sites[slot] = 0u16;
@@ -229,6 +442,7 @@ machine clear_operation_slot(
 
     machine find_existing(
         host: @Activation,
+        pairs: @[Pair],
         site: Site,
         slot: u64,
         remaining: u64
@@ -240,9 +454,9 @@ machine clear_operation_slot(
                 let row: u64 = host.sites[slot] as u64;
                 transition {
                     row == 0 -> SITE_SLOTS,
-                    row > host.count || row > host.pairs.length -> SITE_SLOTS,
-                    same_operation(host.pairs[row - 1].prepare, site) || same_operation(host.pairs[row - 1].commit, site) -> slot,
-                    _ -> find_existing(host, site, (slot + 1) % SITE_SLOTS, remaining - 1)
+                    row > host.count || row > pairs.length -> SITE_SLOTS,
+                    same_operation(pairs[row - 1].prepare, site) || same_operation(pairs[row - 1].commit, site) -> slot,
+                    _ -> find_existing(host, pairs, site, (slot + 1) % SITE_SLOTS, remaining - 1)
                 }
             }
         }
@@ -251,23 +465,26 @@ machine clear_operation_slot(
 
 machine clear_registered_sites_reverse(
     host: @mutable Activation,
+    buffers: @ActivationBuffers,
     retained: u64
 ) {
-    step(host, retained, host.count)
+    step(host, buffers, retained, host.count)
 
     machine step(
         host: @mutable Activation,
+        buffers: @ActivationBuffers,
         retained: u64,
         remaining: u64
     )
         terminates by remaining {
-        transition remaining > retained && remaining <= host.pairs.length && remaining > 0u64 {
+        let pairs: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
+        transition remaining > retained && remaining <= pairs.length && remaining > 0u64 {
             true -> {
                 let pair_index: u64 = remaining - 1u64;
-                let pair: Pair = host.pairs[pair_index];
-                clear_operation_slot(host, pair.commit);
-                clear_operation_slot(host, pair.prepare);
-                step(host, retained, pair_index)
+                let pair: Pair = pairs[pair_index];
+                clear_operation_slot(host, buffers, pair.commit);
+                clear_operation_slot(host, buffers, pair.prepare);
+                step(host, buffers, retained, pair_index)
             },
             false -> {}
         }
@@ -276,17 +493,23 @@ machine clear_registered_sites_reverse(
 
 public machine begin(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     owner: Owner,
     original: Receiver
 ) {
     host.owner = owner;
     host.original = original;
-    match host.count <= host.pairs.length {
-        true -> clear_registered_sites_reverse(host, 0u64),
+    let pair_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
+    match host.count <= pair_len {
+        true -> clear_registered_sites_reverse(host, @($buffers), 0u64),
         false -> {
             host.sites = zero_value::<[u16; SITE_SLOTS]>();
         }
     };
+    |dynamic_buffer|::clear::<Pair>(@mutable buffers.pairs);
+    |dynamic_buffer|::clear::<u64>(@mutable buffers.pending);
+    |dynamic_buffer|::clear::<Native>(@mutable buffers.native_rows);
+    |group_streams|::clear(@mutable buffers.streams);
     host.issued = 0;
     host.consumed = 0;
     host.catalog.count = 0;
@@ -299,6 +522,8 @@ public machine begin(
     host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
     host.boundary_acceptances = 0;
     host.representation_selections = 0;
+    host.service_audits = 0;
+    host.service_exclusions = 0;
     host.option_count = 0;
     host.provider_count = 0;
     host.provider_sites = 0;
@@ -308,7 +533,6 @@ public machine begin(
     host.group_count = 0;
     host.tags.count = 0;
     host.tags.used = 0;
-    |group_streams|::clear(@mutable host.streams);
     host.root_count = 0;
     host.committed = 0;
     host.count = 0;
@@ -335,14 +559,16 @@ machine matches(
 // second operation so that a refused pair leaves the index untouched.
 machine locate(
     host: @Activation,
+    pairs: @[Pair],
     site: Site,
     reserved: u64
 ) -> u64 {
     let hash: u64 = (site.operation_id *% 2654435761u64) +% site.machine_id;
-    probe(host, site, reserved, hash % SITE_SLOTS, SITE_SLOTS)
+    probe(host, pairs, site, reserved, hash % SITE_SLOTS, SITE_SLOTS)
 
     machine probe(
         host: @Activation,
+        pairs: @[Pair],
         site: Site,
         reserved: u64,
         slot: u64,
@@ -355,9 +581,9 @@ machine locate(
                 let row: u64 = host.sites[slot] as u64;
                 transition {
                     row == 0 && slot != reserved -> slot,
-                    row > host.count || row > host.pairs.length -> SITE_SLOTS,
-                    row != 0 && (same_operation(host.pairs[row - 1].prepare, site) || same_operation(host.pairs[row - 1].commit, site)) -> slot,
-                    _ -> probe(host, site, reserved, (slot + 1) % SITE_SLOTS, remaining - 1)
+                    row > host.count || row > pairs.length -> SITE_SLOTS,
+                    row != 0 && (same_operation(pairs[row - 1].prepare, site) || same_operation(pairs[row - 1].commit, site)) -> slot,
+                    _ -> probe(host, pairs, site, reserved, (slot + 1) % SITE_SLOTS, remaining - 1)
                 }
             }
         }
@@ -366,29 +592,38 @@ machine locate(
 
 machine register(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     pair: Pair
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let index: u64 = host.count;
     let first: Site = pair.prepare;
     let last: Site = pair.commit;
     transition {
-        !host.active || host.issued != 0 || index >= host.pairs.length -> false,
+        !host.active || host.issued != 0 || index >= 65534u64 -> false,
         first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
             false,
         first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,
         _ -> {
-            let left: u64 = locate(host, first, SITE_SLOTS);
-            let right: u64 = locate(host, last, left);
+            let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
+            let left: u64 = locate(host, pairs_view, first, SITE_SLOTS);
+            let right: u64 = locate(host, pairs_view, last, left);
             transition {
                 left >= host.sites.length || right >= host.sites.length -> false,
                 host.sites[left] != 0 || host.sites[right] != 0 -> false,
                 _ -> {
-                    let row: u64 = index + 1;
-                    host.pairs[index] = pair;
-                    host.sites[left] = row as u16;
-                    host.sites[right] = row as u16;
-                    host.count = row;
-                    true
+                    let row: u64 = index + 1u64;
+                    transition |dynamic_buffer|::ensure_len_zeroed_in_place::<Pair>(@mutable buffers.pairs, row) {
+                        false -> false,
+                        true -> {
+                            let pairs_mut: @mutable [Pair] = |dynamic_buffer|::as_mut_slice::<Pair>(@mutable buffers.pairs);
+                            pairs_mut[index] = pair;
+                            host.sites[left] = row as u16;
+                            host.sites[right] = row as u16;
+                            host.count = row;
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -401,11 +636,14 @@ machine register(
 // original probe chains, including collisions with retained pairs.
 public machine discard_unissued_pairs(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     retained: u64
 ) {
-    transition host.active && host.issued == 0 && retained < host.count && host.count <= host.pairs.length {
+    let pair_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
+    transition host.active && host.issued == 0 && retained < host.count && host.count <= pair_len {
         true -> {
-            clear_registered_sites_reverse(host, retained);
+            clear_registered_sites_reverse(host, @($buffers), retained);
+            |dynamic_buffer|::truncate::<Pair>(@mutable buffers.pairs, retained);
             host.count = retained;
         },
         false -> {}
@@ -414,13 +652,15 @@ public machine discard_unissued_pairs(
 
 public machine install(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     binding: Binding
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let index: u64 = host.root_count;
     transition {
         index >= host.roots.length || binding.root_index != index -> false,
         binding.request.start >= binding.request.end || binding.request.slot == 0 || binding.request.implementation == 0 -> false,
-        !register(host, Pair { prepare: binding.prepare, commit: binding.bind, selection: Selection::Root { index: index } }) -> false,
+        !register(host, buffers, Pair { prepare: binding.prepare, commit: binding.bind, selection: Selection::Root { index: index } }) -> false,
         _ -> {
             host.roots[index] = binding.request;
             host.root_count = index + 1;
@@ -433,14 +673,17 @@ public machine install(
 // The identity names its application, even when multiple sites describe it.
 public machine install_service(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     describe: Site,
     occurrence: u32,
     service: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let identity: u32 = |reflection|::identity(@host.catalog, service);
     occurrence != 0 && identity != 0 && register(
         host,
+        buffers,
         Pair {
             prepare: prepare,
             commit: describe,
@@ -454,16 +697,19 @@ public machine install_service(
 // performed description may introduce it into a reach ceiling.
 public machine install_product_service(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     describe: Site,
     occurrence: u32,
     path: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
     transition {
         occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
-        !register(host, Pair { prepare: prepare, commit: describe, selection: Selection::ProductService { occurrence: occurrence, path: span } }) -> false,
+        !register(host, buffers, Pair { prepare: prepare, commit: describe, selection: Selection::ProductService { occurrence: occurrence, path: span } }) ->
+            false,
         _ -> {
             let end: u64 = start + path.length;
             copy(@mutable host.service_paths[start..end], path, 0);
@@ -491,13 +737,16 @@ public machine install_product_service(
 
 public machine install_unsafe(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     enable: Site,
     occurrence: u32,
     atom: u8
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     occurrence != 0 && (atom as u64) < |vocabulary|::UNSAFE_ATOM_COUNT && register(
         host,
+        buffers,
         Pair {
             prepare: prepare,
             commit: enable,
@@ -524,16 +773,19 @@ machine copy_service_path(
 
 public machine install_boundary_acceptance(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     select: Site,
     occurrence: u32,
     path: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
     transition {
         occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
-        !register(host, Pair { prepare: prepare, commit: select, selection: Selection::BoundaryAcceptance { occurrence: occurrence, path: span } }) -> false,
+        !register(host, buffers, Pair { prepare: prepare, commit: select, selection: Selection::BoundaryAcceptance { occurrence: occurrence, path: span } }) ->
+            false,
         _ -> {
             let end: u64 = start + path.length;
             copy_service_path(@mutable host.service_paths[start..end], path, 0);
@@ -545,16 +797,65 @@ public machine install_boundary_acceptance(
 
 public machine install_representation_selection(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     select: Site,
     occurrence: u32,
     path: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
     transition {
         occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
-        !register(host, Pair { prepare: prepare, commit: select, selection: Selection::RepresentationSelection { occurrence: occurrence, path: span } }) ->
+        !register(host, buffers, Pair { prepare: prepare, commit: select, selection: Selection::RepresentationSelection { occurrence: occurrence, path: span } }) ->
+            false,
+        _ -> {
+            let end: u64 = start + path.length;
+            copy_service_path(@mutable host.service_paths[start..end], path, 0);
+            host.service_bytes = end;
+            true
+        }
+    }
+}
+
+public machine install_service_audit(
+    host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
+    prepare: Site,
+    select: Site,
+    occurrence: u32,
+    path: @[u8]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let start: u64 = host.service_bytes;
+    let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
+    transition {
+        occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
+        !register(host, buffers, Pair { prepare: prepare, commit: select, selection: Selection::ServiceAudit { occurrence: occurrence, path: span } }) -> false,
+        _ -> {
+            let end: u64 = start + path.length;
+            copy_service_path(@mutable host.service_paths[start..end], path, 0);
+            host.service_bytes = end;
+            true
+        }
+    }
+}
+
+public machine install_service_exclusion(
+    host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
+    prepare: Site,
+    select: Site,
+    occurrence: u32,
+    path: @[u8]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let start: u64 = host.service_bytes;
+    let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
+    transition {
+        occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
+        !register(host, buffers, Pair { prepare: prepare, commit: select, selection: Selection::ServiceExclusion { occurrence: occurrence, path: span } }) ->
             false,
         _ -> {
             let end: u64 = start + path.length;
@@ -567,14 +868,16 @@ public machine install_representation_selection(
 
 public machine install_provider(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     select: Site,
     index: u64,
     form: ProviderForm
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         index != host.provider_sites || index >= host.providers.length -> false,
-        !register(host, Pair { prepare: prepare, commit: select, selection: Selection::Provider { index: index, form: form } }) -> false,
+        !register(host, buffers, Pair { prepare: prepare, commit: select, selection: Selection::Provider { index: index, form: form } }) -> false,
         _ -> {
             host.provider_sites = index + 1;
             true
@@ -584,15 +887,17 @@ public machine install_provider(
 
 public machine install_native(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     commit_site: Site,
     index: u64,
     kind: u8
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
-        index != host.native_sites || index >= host.pairs.length || prepare.operation_id >= commit_site.operation_id -> false,
+        index != host.native_sites || index >= 65534u64 || prepare.operation_id >= commit_site.operation_id -> false,
         kind != |vocabulary|::EXT_BIND_FOREIGN && kind != |vocabulary|::EXT_BIND_FUNCTION_FIELD && kind != |vocabulary|::EXT_BIND_FOREIGN_EXPORT -> false,
-        !register(host, Pair { prepare: prepare, commit: commit_site, selection: Selection::Native { index: index, kind: kind } }) -> false,
+        !register(host, buffers, Pair { prepare: prepare, commit: commit_site, selection: Selection::Native { index: index, kind: kind } }) -> false,
         _ -> {
             host.native_sites = index + 1;
             true
@@ -602,17 +907,19 @@ public machine install_native(
 
 public machine install_group(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     prepare: Site,
     registration: Site,
     index: u64,
     layout: GroupLayout
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         index != host.group_sites || index >= host.groups.length -> false,
         layout.tests_field == 0 || layout.tests_type == 0 || layout.settings_reference == 0 -> false,
         index != 0 && (host.group_layout.tests_field != layout.tests_field || host.group_layout.tests_type != layout.tests_type || host.group_layout.settings_reference != layout.settings_reference) ->
             false,
-        !register(host, Pair { prepare: prepare, commit: registration, selection: Selection::Group { index: index } }) -> false,
+        !register(host, buffers, Pair { prepare: prepare, commit: registration, selection: Selection::Group { index: index } }) -> false,
         _ -> {
             host.group_layout = layout;
             host.group_sites = index + 1;
@@ -658,19 +965,22 @@ machine matches_owner(
 
 public machine dispatch(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     owner: Owner,
     site: Site,
     arguments: Arguments
-) -> Result {
-    transition !host.active || host.count > host.pairs.length || !matches_owner(host, owner) {
+) -> Result
+    reaches |vm|::OsPageMemory {
+    let pairs_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
+    transition !host.active || host.count > pairs_len || !matches_owner(host, owner) {
         true -> Result::Refused,
         false -> {
-            let slot: u64 = locate(host, site, SITE_SLOTS);
+            let slot: u64 = locate(host, |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs), site, SITE_SLOTS);
             transition slot < host.sites.length {
                 false -> Result::Refused,
                 true -> {
                     let row: u64 = host.sites[slot] as u64;
-                    select(host, site, arguments, row)
+                    select(host, buffers, site, arguments, row)
                 }
             }
         }
@@ -678,25 +988,33 @@ public machine dispatch(
 
     machine select(
         host: @mutable Activation,
+        buffers: @mutable ActivationBuffers,
         site: Site,
         arguments: Arguments,
         end: u64
-    ) -> Result {
+    ) -> Result
+        reaches |vm|::OsPageMemory {
+        let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
         transition {
-            end == 0 || end > host.pairs.length -> Result::Refused,
-            matches(host.pairs[end - 1].prepare, site) -> {
+            end == 0u64 || end > pairs_view.length -> Result::Refused,
+            matches(pairs_view[end - 1u64].prepare, site) -> {
                 let next: u64 = host.issued;
                 transition {
-                    next >= host.pending.length || !accepts_receiver(host, host.pairs[end - 1].selection, arguments) -> Result::Refused,
-                    _ -> {
-                        host.pending[next] = end;
-                        host.issued = next + 1;
-                        Result::Ticket { value: next }
-                    }
+                    next >= 18446744073709551615u64 || !accepts_receiver(host, pairs_view[end - 1u64].selection, arguments) -> Result::Refused,
+                    _ ->
+                        match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.pending, next + 1u64) {
+                            false -> Result::Refused,
+                            true -> {
+                                let pending_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.pending);
+                                pending_mut[next] = end;
+                                host.issued = next + 1u64;
+                                Result::Ticket { value: next }
+                            }
+                        }
                 }
             },
-            matches(host.pairs[end - 1].commit, site) -> {
-                let selection: Selection = host.pairs[end - 1].selection;
+            matches(pairs_view[end - 1u64].commit, site) -> {
+                let selection: Selection = pairs_view[end - 1u64].selection;
                 let presented: u64 = match arguments {
                     Arguments::Unsigned { ticket } -> ticket,
                     Arguments::RegisterGroup { ticket,.. } -> ticket,
@@ -708,7 +1026,7 @@ public machine dispatch(
                     Arguments::Native { ticket,.. } -> ticket,
                     _ -> host.issued
                 };
-                consume(host, selection, presented, arguments)
+                consume(host, buffers, selection, presented, arguments)
             },
             _ -> Result::Refused
         }
@@ -717,29 +1035,44 @@ public machine dispatch(
 
 machine consume(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     selection: Selection,
     ticket: u64,
     arguments: Arguments
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
+    let pending_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffers.pending);
+    let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
     transition {
-        host.issued > host.pending.length || ticket >= host.issued || host.consumed >= host.issued -> Result::Refused,
-        host.pending[ticket] == 0 || host.pending[ticket] > host.count || host.pending[ticket] > host.pairs.length -> Result::Refused,
+        host.issued > pending_view.length || ticket >= host.issued || host.consumed >= host.issued -> Result::Refused,
         _ -> {
-            let consumed: u64 = host.consumed + 1;
-            let pending: Selection = host.pairs[host.pending[ticket] - 1].selection;
-            let result: Result = commit(host, selection, pending, arguments);
-            transition result {
-                Result::Refused -> result,
+            let row_slot: u64 = pending_view[ticket];
+            transition {
+                row_slot == 0u64 || row_slot > host.count || row_slot > pairs_view.length -> Result::Refused,
                 _ -> {
-                    match result in Result::Service {
-                        true -> {
-                            host.descriptions = host.descriptions +| 1;
-                        },
-                        false -> {}
-                    };
-                    host.pending[ticket] = 0;
-                    host.consumed = consumed;
-                    result
+                    let consumed: u64 = host.consumed + 1u64;
+                    let pending: Selection = pairs_view[row_slot - 1u64].selection;
+                    let result: Result = commit(host, buffers, selection, pending, arguments);
+                    transition result {
+                        Result::Refused -> result,
+                        _ -> {
+                            match result in Result::Service {
+                                true -> {
+                                    host.descriptions = host.descriptions +| 1u64;
+                                },
+                                false -> {}
+                            };
+                            let pending_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.pending);
+                            match ticket < pending_mut.length {
+                                true -> {
+                                    pending_mut[ticket] = 0u64;
+                                },
+                                false -> {}
+                            };
+                            host.consumed = consumed;
+                            result
+                        }
+                    }
                 }
             }
         }
@@ -748,17 +1081,19 @@ machine consume(
 
 machine commit(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     selection: Selection,
     pending: Selection,
     arguments: Arguments
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     transition selection {
         Selection::Native { index, kind } ->
             match pending {
                 Selection::Native { index as prepared, kind as expected } ->
                     match {
                         index != prepared || kind != expected || index >= host.native_sites -> Result::Refused,
-                        _ -> record_native(host, index, kind, arguments)
+                        _ -> record_native(host, buffers, index, kind, arguments)
                     },
                 _ -> Result::Refused
             },
@@ -868,6 +1203,36 @@ machine commit(
                 _ -> Result::Refused
             }
         },
+        Selection::ServiceAudit { occurrence, path } -> {
+            transition pending {
+                Selection::ServiceAudit { occurrence as origin, path as prepared } -> {
+                    transition {
+                        !(arguments in Arguments::Unsigned) || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len ->
+                            Result::Refused,
+                        _ -> {
+                            host.service_audits = host.service_audits +| 1;
+                            Result::Unit
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
+        Selection::ServiceExclusion { occurrence, path } -> {
+            transition pending {
+                Selection::ServiceExclusion { occurrence as origin, path as prepared } -> {
+                    transition {
+                        !(arguments in Arguments::Unsigned) || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len ->
+                            Result::Refused,
+                        _ -> {
+                            host.service_exclusions = host.service_exclusions +| 1;
+                            Result::Unit
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
         Selection::ProductService { occurrence, path } -> {
             let structural_type: u64 = match arguments {
                 Arguments::Describe { structural_type as ty,.. } -> ty,
@@ -930,27 +1295,34 @@ machine commit(
 // dispatch leaves that slot available and the ticket outstanding.
 machine record_native(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     index: u64,
     kind: u8,
     arguments: Arguments
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     transition arguments {
         Arguments::Native { code, kind as actual, locator_id,.. } -> {
             let target: u8 = |catalog|::product_target_from_code(code);
             let at: u64 = host.native_count;
             transition {
                 actual != kind || target == |catalog|::TARGET_NONE -> Result::Refused,
-                at >= host.native_rows.length || locator_id != at + 1 -> Result::Refused,
-                _ -> {
-                    host.native_rows[at] = Native {
-                        index: index,
-                        target: target,
-                        kind: kind,
-                        locator_id: locator_id
-                    };
-                    host.native_count = at + 1;
-                    Result::Unit
-                }
+                at >= 18446744073709551615u64 || locator_id != at + 1u64 -> Result::Refused,
+                _ ->
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<Native>(@mutable buffers.native_rows, at + 1u64) {
+                        false -> Result::Refused,
+                        true -> {
+                            let rows_mut: @mutable [Native] = |dynamic_buffer|::as_mut_slice::<Native>(@mutable buffers.native_rows);
+                            rows_mut[at] = Native {
+                                index: index,
+                                target: target,
+                                kind: kind,
+                                locator_id: locator_id
+                            };
+                            host.native_count = at + 1u64;
+                            Result::Unit
+                        }
+                    }
             }
         },
         _ -> Result::Refused
@@ -1022,6 +1394,7 @@ public data Completion [copy] {
 
 public machine finish(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     owner: Owner,
     complete: bool8
 ) -> Completion {
@@ -1046,7 +1419,7 @@ public machine finish(
             host.group_count = 0;
             host.tags.count = 0;
             host.tags.used = 0;
-            |group_streams|::clear(@mutable host.streams);
+            |group_streams|::clear(@mutable buffers.streams);
             Completion::Refused
         }
     }

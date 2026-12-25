@@ -6,7 +6,7 @@ use {construct_lib}/literal_parser.omg;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -1023,7 +1023,7 @@ public machine verify_deployment_packet(
                                                         make_verify_outcome(false, "failed copying package root")
                                                     },
                                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_text_buffer } -> {
-                                                        let r_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_text_buffer.run);
+                                                        let r_slice: @[u8] = |pages|::as_slice::<u8>(@root_text_buffer.run);
                                                         let relative_length: u64 = root_text_buffer.length;
                                                         transition relative_length > 0u64 && relative_length <= r_slice.length {
                                                             false -> {
@@ -1095,8 +1095,8 @@ machine verify_using_root_table(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
-    let ra_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_arena.run);
-    let rs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_spans.run);
+    let ra_storage: @[u8] = |pages|::as_slice::<u8>(@root_arena.run);
+    let rs_storage: @[u8] = |pages|::as_slice::<u8>(@root_spans.run);
     let ra_len: u64 = root_arena.length;
     let rs_len: u64 = root_spans.length;
     transition ra_len <= ra_storage.length && rs_len <= rs_storage.length && rs_len == view.package_count *| 16u64 {
@@ -1422,7 +1422,7 @@ machine verify_using_root_table(
                         match blocks? |git_ops|::hosted_imports_read(repo_root, revision, revision.length > 0u64) {
                             |git_ops|::BytesOutcome::Failed -> make_verify_outcome(false, "cannot read hosted-imports.sources"),
                             |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
-                                let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                                let imp_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
                                 let imp_len: u64 = imports_buffer.length;
                                 transition imp_len <= imp_storage.length {
                                     false -> {
@@ -1721,8 +1721,8 @@ machine verify_using_root_table(
         target_path: @[u8]
     ) -> bool8
         reaches none {
-        let rows_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
-        let paths_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+        let rows_s: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
+        let paths_s: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
         let relative_length: u64 = rows_buffer.length;
         let p_len: u64 = paths_buffer.length;
         transition relative_length <= rows_s.length && p_len <= paths_s.length {
@@ -1773,8 +1773,8 @@ machine verify_using_root_table(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let rows_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
-        let paths_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+        let rows_s: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
+        let paths_s: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
         let relative_length: u64 = rows_buffer.length;
         let p_len: u64 = paths_buffer.length;
         transition relative_length <= rows_s.length && p_len <= paths_s.length {
@@ -1896,8 +1896,8 @@ machine verify_using_root_table(
             rel_path: @[u8]
         ) -> bool8
             reaches none {
-            let contents_arena_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@claimed_arena.run);
-            let child_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@claimed_spans.run);
+            let contents_arena_slice: @[u8] = |pages|::as_slice::<u8>(@claimed_arena.run);
+            let child_slice: @[u8] = |pages|::as_slice::<u8>(@claimed_spans.run);
             let ca_len: u64 = claimed_arena.length;
             let cs_len: u64 = claimed_spans.length;
             let expected_len: u64 = package_root.length +| 1u64 +| rel_path.length;
@@ -2116,9 +2116,9 @@ machine verify_using_root_table(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_rows.run);
-        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
-        let contents_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@contents_arena.run);
+        let rows_storage: @[u8] = |pages|::as_slice::<u8>(@source_rows.run);
+        let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
+        let contents_storage: @[u8] = |pages|::as_slice::<u8>(@contents_arena.run);
         let rows_cap: u64 = rows_storage.length;
         let paths_cap: u64 = paths_storage.length;
         let contents_cap: u64 = contents_storage.length;
@@ -2426,7 +2426,7 @@ public machine load_historical_construct_graph(
             match blocks? |git_ops|::snapshot_file(repo_root, revision, construct_rel) {
                 |git_ops|::BytesOutcome::Failed -> blocks? load_observed_product_rows(repo_root, revision, default_inputs_tsv),
                 |git_ops|::BytesOutcome::Ok { bytes as script_buffer } -> {
-                    let script_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@script_buffer.run);
+                    let script_storage: @[u8] = |pages|::as_slice::<u8>(@script_buffer.run);
                     let script_capacity: u64 = script_storage.length;
                     let script_length: u64 = script_buffer.length;
                     transition script_length <= script_capacity {
@@ -2462,8 +2462,8 @@ public machine load_historical_construct_graph(
         transition move parsed_script {
             |literal_parser|::ConstructGraphParseOutcome::Failed -> |hosted_graph|::HostedGraphBuildOutcome::Failed,
             |literal_parser|::ConstructGraphParseOutcome::Historical { packages_tsv, dependencies_tsv } -> {
-                let pkg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packages_tsv.run);
-                let dep_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@dependencies_tsv.run);
+                let pkg_storage: @[u8] = |pages|::as_slice::<u8>(@packages_tsv.run);
+                let dep_storage: @[u8] = |pages|::as_slice::<u8>(@dependencies_tsv.run);
                 let pkg_length: u64 = packages_tsv.length;
                 let dep_length: u64 = dependencies_tsv.length;
                 transition pkg_length <= pkg_storage.length && dep_length <= dep_storage.length {
@@ -2484,7 +2484,7 @@ public machine load_historical_construct_graph(
                 }
             },
             |literal_parser|::ConstructGraphParseOutcome::Observed { inputs_tsv } -> {
-                let inputs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@inputs_tsv.run);
+                let inputs_storage: @[u8] = |pages|::as_slice::<u8>(@inputs_tsv.run);
                 let inputs_length: u64 = inputs_tsv.length;
                 transition inputs_length <= inputs_storage.length {
                     false -> {
@@ -2519,7 +2519,7 @@ public machine load_historical_construct_graph(
         transition blocks? |git_ops|::snapshot_file(repo_root, revision, product_rows_rel) {
             |git_ops|::BytesOutcome::Failed -> |hosted_graph|::HostedGraphBuildOutcome::Failed,
             |git_ops|::BytesOutcome::Ok { bytes as rows_buffer } -> {
-                let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+                let rows_storage: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
                 let rows_length: u64 = rows_buffer.length;
                 transition rows_length <= rows_storage.length {
                     false -> {

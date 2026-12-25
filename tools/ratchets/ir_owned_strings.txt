@@ -60,7 +60,6 @@
 1 source-rust/subsystems/compiler/build/planning/package_review/declaration_review/services.rs
 3 source-rust/subsystems/compiler/build/planning/package_review/package_review.rs
 5 source-rust/subsystems/compiler/build/planning/package_review/preparations.rs
-1 source-rust/subsystems/compiler/build/planning/package_review/provider_review/native_bindings.rs
 20 source-rust/subsystems/compiler/build/planning/product/outgoing_operations.rs
 2 source-rust/subsystems/compiler/build/planning/registered_tests/native.rs
 3 source-rust/subsystems/compiler/build/planning/registered_tests/observation.rs
@@ -73,18 +72,6 @@
 3 source-rust/subsystems/compiler/build/publication/output.rs
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/build/settings/optimizations/rollback/request.rs
-9 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs
-6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
-5 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/boundary_application.rs
-6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/callback_catalog.rs
-6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/host_operations.rs
-2 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/plans.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/process_entry.rs
-3 source-rust/subsystems/compiler/psi-to-code/targets/layout/src/boundary_values/recipes.rs
-4 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/preservation_storage.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/register_model.rs
-3 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/register_vocabulary.rs
-4 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/reservation_profiles.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/leb128.rs
 5 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/module.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/mod.rs
@@ -163,7 +150,6 @@
 4 source-rust/subsystems/compiler/psi/proofs/proof_application_scope.rs
 2 source-rust/subsystems/compiler/psi/scalars/folded_constants.rs
 1 source-rust/subsystems/compiler/psi/scalars/scalar_conditions.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/mismatch.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs
@@ -227,7 +213,7 @@
 5 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/machine_contracts.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/source_selections.rs
 7 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/side_table.rs
-11 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs.rs
+11 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs/source_inputs.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/indices.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs
 4 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/copying/items.rs

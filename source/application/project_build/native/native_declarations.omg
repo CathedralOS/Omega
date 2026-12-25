@@ -40,7 +40,7 @@ public machine resolve(
 ) -> Anchor
     crashes? Trap {
     let typed_pages: @[|typing|::TypedPage] = @scratch_slabs.typed_pages[..];
-    resolve_with_typed_pages(package, row, names, scratch, typed_pages, product, work, contract_bytes)
+    resolve_with_typed_pages(package, row, names, scratch, @scratch_slabs.product_pool[..], typed_pages, product, work, contract_bytes)
 }
 
 machine resolve_with_typed_pages(
@@ -48,6 +48,7 @@ machine resolve_with_typed_pages(
     row: |sites|::Selection,
     names: @|symbols|::NamePool,
     scratch: @mutable |query|::Workspace,
+    product_pool: @[u8],
     typed_pages: @[|typing|::TypedPage],
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
@@ -69,7 +70,7 @@ machine resolve_with_typed_pages(
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
                 !scratch.inputs.captured.product || scratch.inputs.prepared.file_count == 0 || scratch.inputs.prepared.file_count > scratch.inputs.files.length ->
                     missing,
-                length == 0 || length > captured || captured > used || used > scratch.inputs.pool.length -> missing,
+                length == 0 || length > captured || captured > used || used > product_pool.length -> missing,
                 file.source.start != 0 || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> missing,
                 // A Build may select its own private Product service. Verify
                 // package ownership independently of the trait visibility flag.
@@ -83,7 +84,7 @@ machine resolve_with_typed_pages(
                 !|symbols|::is_ok(@product.resolved) || !|types|::is_ok(@product.typed) -> missing,
                 !product.resolved.has_file_selection || product.resolved.module_in_build_scope[0] -> missing,
                 _ -> {
-                    let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @scratch.inputs.pool[..captured], file, scratch.captured.files[1]);
+                    let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @product_pool[..captured], file, scratch.captured.files[1]);
                     let split: u64 = delimiter(local, 58, 0);
                     let second: u64 = split +| 1;
                     let suffix: u64 = split +| 2;
@@ -97,7 +98,7 @@ machine resolve_with_typed_pages(
                                 @local[suffix..],
                                 row.declaration.operand.subject.applied == true,
                                 @file,
-                                @scratch.inputs.pool[..used],
+                                @product_pool[..used],
                                 binding,
                                 @product.parsed.roots,
                                 @product.resolved,

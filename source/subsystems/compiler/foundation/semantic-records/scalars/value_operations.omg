@@ -9,7 +9,10 @@ use numerics/integer_carrier.omg;
 use semantic-records/scalars/scalars.omg;
 use semantic-records/scalars/integer_types.omg;
 use semantic-records/scalars/scalar_terms.omg;
-use semantic-records/scalars/expression_ops.omg;
+use semantic-records/scalars/expression_ops/expression_ops.omg;
+use semantic-records/scalars/expression_ops/scalar_ord.omg as expr_scalar_ord;
+use semantic-records/scalars/expression_ops/scalar_hash.omg as expr_scalar_hash;
+use semantic-records/scalars/expression_ops/integer_math.omg as expr_int_math;
 use semantic-records/storage/value_ids.omg;
 
 // Validation status codes for `FullPropArena` mirroring `PropositionError`.
@@ -798,7 +801,7 @@ public machine full_prop_cmp_into(
         overflowed: @mutable bool8
     ) -> u8 {
         mutable sub_ovf: bool8 = false;
-        let ord: u8 = |expression_ops|::scalar_term_cmp_into(
+        let ord: u8 = |expr_scalar_ord|::scalar_term_cmp_into(
             left_scalar_nodes,
             left_scalar_projections,
             left_scalar_path_segments,
@@ -906,7 +909,7 @@ public machine full_prop_cmp_into(
         overflowed: @mutable bool8
     ) -> u8 {
         mutable sub_ovf: bool8 = false;
-        let first_ord: u8 = |expression_ops|::integer_math_cmp_into(
+        let first_ord: u8 = |expr_int_math|::integer_math_cmp_into(
             left_math_nodes,
             left_scalar_nodes,
             left_scalar_projections,
@@ -935,7 +938,7 @@ public machine full_prop_cmp_into(
                 match first_ord != |expression_ops|::EXPR_CMP_EQ {
                     true -> first_ord,
                     false -> {
-                        let second_ord: u8 = |expression_ops|::integer_math_cmp_into(
+                        let second_ord: u8 = |expr_int_math|::integer_math_cmp_into(
                             left_math_nodes,
                             left_scalar_nodes,
                             left_scalar_projections,
@@ -1753,7 +1756,7 @@ public machine full_prop_hash_into_slice(
         overflowed: @mutable bool8
     ) -> u64 {
         mutable sub_ovf: bool8 = false;
-        let out: u64 = |expression_ops|::scalar_term_hash_into_slice(
+        let out: u64 = |expr_scalar_hash|::scalar_term_hash_into_slice(
             state,
             scalar_nodes,
             scalar_projections,
@@ -1829,7 +1832,7 @@ public machine full_prop_hash_into_slice(
         overflowed: @mutable bool8
     ) -> u64 {
         mutable sub_ovf: bool8 = false;
-        let after_left: u64 = |expression_ops|::integer_math_hash_into_slice(
+        let after_left: u64 = |expr_int_math|::integer_math_hash_into_slice(
             state,
             math_nodes,
             scalar_nodes,
@@ -1849,7 +1852,7 @@ public machine full_prop_hash_into_slice(
             },
             false -> {}
         };
-        let after_right: u64 = |expression_ops|::integer_math_hash_into_slice(
+        let after_right: u64 = |expr_int_math|::integer_math_hash_into_slice(
             after_left,
             math_nodes,
             scalar_nodes,
@@ -2433,7 +2436,7 @@ public machine full_prop_validate_node_slice(
             false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 mutable ovf: bool8 = false;
-                let ord: u8 = |expression_ops|::integer_math_cmp_into(
+                let ord: u8 = |expr_int_math|::integer_math_cmp_into(
                     math_nodes,
                     scalar_nodes,
                     scalar_projections,
@@ -2506,7 +2509,7 @@ public machine full_prop_validate_node_slice(
                             false -> FULL_PROP_OK,
                             true -> {
                                 mutable ovf: bool8 = false;
-                                let ord: u8 = |expression_ops|::scalar_term_cmp_into(
+                                let ord: u8 = |expr_scalar_ord|::scalar_term_cmp_into(
                                     scalar_nodes,
                                     scalar_projections,
                                     scalar_path_segments,
@@ -2927,7 +2930,7 @@ public machine full_prop_same_commutative_into(
                         let right_a: u16 = prop_nodes[right_idx].left_node;
                         let right_b: u16 = prop_nodes[right_idx].right_node;
                         mutable ovf: bool8 = false;
-                        let direct: bool8 = |expression_ops|::scalar_term_eq_into(
+                        let direct: bool8 = |expr_scalar_ord|::scalar_term_eq_into(
                             scalar_nodes,
                             scalar_projections,
                             scalar_path_segments,
@@ -2943,7 +2946,7 @@ public machine full_prop_same_commutative_into(
                             sub_step_budget,
                             scalar_steps,
                             @mutable ovf
-                        ) && |expression_ops|::scalar_term_eq_into(
+                        ) && |expr_scalar_ord|::scalar_term_eq_into(
                             scalar_nodes,
                             scalar_projections,
                             scalar_path_segments,
@@ -2963,7 +2966,7 @@ public machine full_prop_same_commutative_into(
                         let matched: bool8 = match direct {
                             true -> true,
                             false ->
-                                |expression_ops|::scalar_term_eq_into(
+                                |expr_scalar_ord|::scalar_term_eq_into(
                                     scalar_nodes,
                                     scalar_projections,
                                     scalar_path_segments,
@@ -2979,7 +2982,7 @@ public machine full_prop_same_commutative_into(
                                     sub_step_budget,
                                     scalar_steps,
                                     @mutable ovf
-                                ) && |expression_ops|::scalar_term_eq_into(
+                                ) && |expr_scalar_ord|::scalar_term_eq_into(
                                     scalar_nodes,
                                     scalar_projections,
                                     scalar_path_segments,

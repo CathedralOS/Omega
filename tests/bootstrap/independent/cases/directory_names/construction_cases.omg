@@ -2,7 +2,7 @@ use helpers.omg as dir;
 use {compiler_cases}/buffer.omg as buf;
 use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/wire.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Construction-unit scaling, deferred depth limits, retained cell bounds, and per-file import limits.
@@ -190,7 +190,7 @@ public machine populate_construction(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@padded.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@padded.run);
             transition padded.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -457,7 +457,7 @@ public machine populate_construction(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@body_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@body_buf.run);
             transition body_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -573,7 +573,7 @@ public machine populate_construction(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ans_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@ans_buf.run);
             transition ans_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -760,8 +760,8 @@ public machine populate_construction(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@c_buf.run);
-                let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+                let c_raw: @[u8] = |pages|::as_slice::<u8>(@c_buf.run);
+                let p_raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
                 transition c_buf.length <= c_raw.length && p_buf.length <= p_raw.length {
                     false -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                     true ->
@@ -1053,8 +1053,8 @@ public machine populate_construction(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@s_buf.run);
-                let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+                let s_raw: @[u8] = |pages|::as_slice::<u8>(@s_buf.run);
+                let p_raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
                 transition s_buf.length <= s_raw.length && p_buf.length <= p_raw.length {
                     false -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                     true ->
@@ -1129,7 +1129,7 @@ public machine populate_construction(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@c_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@c_buf.run);
             transition c_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {

@@ -4,7 +4,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -40,7 +40,7 @@ machine build_streams_packet(
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
                 },
                 |buf|::BufferGrowOutcome::Ok { buffer as edited_streams } -> {
-                    let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@edited_streams.run);
+                    let s_raw: @[u8] = |pages|::as_slice::<u8>(@edited_streams.run);
                     transition edited_streams.length <= s_raw.length {
                         false -> {
                             |buf|::buffer_close(move edited_streams);
@@ -155,7 +155,7 @@ machine build_streams_packet(
         transition |wire|::encoder_encode(move encoder, 0u32, "main") {
             |wire|::EncodeOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
             |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-                let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+                let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
                 transition ready.packet.length <= pkt_raw.length {
                     false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
                     true -> {
@@ -285,7 +285,7 @@ public machine main()
             match blocks? |src|::find_repo_root(move r_buf) {
                 |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
                 |src|::RootOutcome::Ok { buffer as root_buf } -> {
-                    let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+                    let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
                     match root_buf.length <= root_raw.length {
                         false -> {},
                         true -> {
@@ -309,8 +309,8 @@ public machine main()
                                                             |buf|::buffer_close(move streams_buf);
                                                         },
                                                         |src|::ReadFileOutcome::Ok { buffer as auth_buf } -> {
-                                                            let st_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@streams_buf.run);
-                                                            let au_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@auth_buf.run);
+                                                            let st_raw: @[u8] = |pages|::as_slice::<u8>(@streams_buf.run);
+                                                            let au_raw: @[u8] = |pages|::as_slice::<u8>(@auth_buf.run);
                                                             match streams_buf.length <= st_raw.length && auth_buf.length <= au_raw.length {
                                                                 false -> {},
                                                                 true ->

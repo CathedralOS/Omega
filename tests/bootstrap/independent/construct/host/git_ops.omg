@@ -4,7 +4,7 @@ use {compiled_bootstrap}/process.omg as process_lib;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console_process/console_process.omg;
 use {system}/time/time_host.omg;
@@ -213,7 +213,7 @@ public machine check_revision(
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as query_buffer } -> {
-                                    let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_buffer.run);
+                                    let query_storage: @[u8] = |pages|::as_slice::<u8>(@query_buffer.run);
                                     let query_capacity: u64 = query_storage.length;
                                     let query_length: u64 = query_buffer.length;
                                     transition query_length <= query_capacity {
@@ -234,7 +234,7 @@ public machine check_revision(
                                             let trimmed_match: bool8 = match ok_flag {
                                                 false -> false,
                                                 true -> {
-                                                    let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@process_outcome.stdout_buffer.run);
+                                                    let out_storage: @[u8] = |pages|::as_slice::<u8>(@process_outcome.stdout_buffer.run);
                                                     let out_cap: u64 = out_storage.length;
                                                     let out_len: u64 = process_outcome.stdout_buffer.length;
                                                     match out_len <= out_cap {
@@ -311,7 +311,7 @@ public machine resolve_revision(
             BytesOutcome::Failed
         },
         true -> {
-            let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+            let out_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
             let out_len: u64 = stdout_buffer.length;
             transition out_len <= out_storage.length {
                 false -> {
@@ -397,7 +397,7 @@ public machine snapshot_file(
                                 BytesOutcome::Failed
                             },
                             |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_init } -> {
-                                let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                                let path_storage: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                                 let path_cap: u64 = path_storage.length;
                                 let path_len: u64 = full_path.length;
                                 transition path_len <= path_cap {
@@ -458,7 +458,7 @@ public machine snapshot_file(
                                         BytesOutcome::Failed
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as spec_buffer } -> {
-                                        let slice_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spec_buffer.run);
+                                        let slice_storage: @[u8] = |pages|::as_slice::<u8>(@spec_buffer.run);
                                         let slice_capacity: u64 = slice_storage.length;
                                         let slice_length: u64 = spec_buffer.length;
                                         transition slice_length <= slice_capacity {
@@ -686,7 +686,7 @@ public machine blob_reader_fetch_sized(
             stderr as stderr_pipe
         } = move child;
         mutable scratch_work: |buffer_lib|::ByteBuffer = move scratch_buffer;
-        let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch_work.run);
+        let scratch_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch_work.run);
         transition scratch_slice.length < 16384u64 {
             true -> {
                 |buffer_lib|::buffer_close(move scratch_work);
@@ -810,7 +810,7 @@ public machine blob_reader_fetch_sized(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@read_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@read_buffer.run);
         let buffer_length: u64 = read_buffer.length;
         transition read_cursor <= buffer_length && buffer_length <= storage.length {
             false -> BatchReadStep { ok: false, eof: false, buffer: move read_buffer },
@@ -1037,7 +1037,7 @@ public machine blob_reader_fetch_sized(
             next_cursor: 0u64,
             blob_size: 0u64
         };
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@read_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@read_buffer.run);
         let buffer_length: u64 = read_buffer.length;
         transition read_cursor <= buffer_length && buffer_length <= storage.length {
             false -> invalid,
@@ -1171,7 +1171,7 @@ public machine blob_reader_fetch_sized(
         reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let b_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@body_buffer.run);
+        let b_storage: @[u8] = |pages|::as_slice::<u8>(@body_buffer.run);
         let b_len: u64 = body_buffer.length;
         transition body_start <= body_end && body_end < next_cursor && next_cursor <= b_len && b_len <= b_storage.length && b_storage[body_end] == 10u8 {
             false ->
@@ -1302,7 +1302,7 @@ public machine hosted_imports_read(
                 |buffer_lib|::BufferOpenOutcome::Ok { buffer as empty_buffer } -> BytesOutcome::Ok { bytes: move empty_buffer }
             },
         BytesOutcome::Ok { bytes as source_buffer } -> {
-            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+            let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
             let source_capacity: u64 = source_storage.length;
             let source_length: u64 = source_buffer.length;
             transition source_length <= source_capacity {
@@ -1336,7 +1336,7 @@ public machine hosted_imports_read(
                         BytesOutcome::Failed
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                        let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                         let path_capacity: u64 = path_storage.length;
                         let path_length: u64 = path_buffer.length;
                         transition path_length <= path_capacity {
@@ -1511,7 +1511,7 @@ public machine hosted_imports_read(
                             },
                             true -> {
                                 // Check duplicate "root\trel_path\n" in out_tsv
-                                let tsv_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_tsv.run);
+                                let tsv_storage: @[u8] = |pages|::as_slice::<u8>(@out_tsv.run);
                                 let tsv_cap: u64 = tsv_storage.length;
                                 let tsv_len: u64 = out_tsv.length;
                                 let dup_found: bool8 = match tsv_len <= tsv_cap {
@@ -1662,7 +1662,7 @@ public machine extract_revision_archive(
                                 stderr_buffer
                             } = move ls_res;
                             |buffer_lib|::buffer_close(move stderr_buffer);
-                            let tree_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+                            let tree_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
                             let tree_len: u64 = stdout_buffer.length;
                             let extracted: bool8 = match tree_len <= tree_storage.length {
                                 false -> false,
@@ -1772,7 +1772,7 @@ public machine extract_revision_archive(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_lines_buffer.run);
+        let query_storage: @[u8] = |pages|::as_slice::<u8>(@query_lines_buffer.run);
         let query_len: u64 = query_lines_buffer.length;
         transition query_len <= query_storage.length {
             false -> {
@@ -2036,10 +2036,10 @@ public machine extract_revision_archive(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
-        let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
-        let blobs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@blobs_buffer.run);
-        let spans_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spans_buffer.run);
+        let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
+        let rows_storage: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
+        let blobs_storage: @[u8] = |pages|::as_slice::<u8>(@blobs_buffer.run);
+        let spans_storage: @[u8] = |pages|::as_slice::<u8>(@spans_buffer.run);
         let paths_len: u64 = paths_buffer.length;
         let rows_len: u64 = rows_buffer.length;
         let blobs_len: u64 = blobs_buffer.length;
@@ -2110,7 +2110,7 @@ public machine extract_revision_archive(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_dest } -> {
-                                        let dest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_dest.run);
+                                        let dest_storage: @[u8] = |pages|::as_slice::<u8>(@full_dest.run);
                                         let dest_len: u64 = full_dest.length;
                                         let file_ok: bool8 = match dest_len <= dest_storage.length {
                                             false -> false,

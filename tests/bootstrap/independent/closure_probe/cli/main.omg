@@ -12,7 +12,7 @@ use {construct_lib}/probe_ladder.omg;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -213,7 +213,7 @@ machine main()
                         fail_parse(move options, "failed reading CLI argument")
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
-                        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+                        let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
                         let flag_len: u64 = flag_buffer.length;
                         transition flag_len <= flag_storage.length {
                             false -> {
@@ -240,7 +240,7 @@ machine main()
         crashes? Trap
         crashes? Abort
         terminates by arg_count - index {
-        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+        let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
         let flag_len: u64 = flag_buffer.length;
         transition flag_len <= flag_storage.length {
             false -> {
@@ -279,7 +279,7 @@ machine main()
                                                 fail_parse(move options, "failed reading option value")
                                             },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
-                                                let option_value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@option_value_buffer.run);
+                                                let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@option_value_buffer.run);
                                                 let option_value_length: u64 = option_value_buffer.length;
                                                 transition option_value_length <= option_value_storage.length {
                                                     false -> {
@@ -610,7 +610,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let root_init: |buffer_lib|::ByteBuffer = open_text("");
-        let explicit_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+        let explicit_root_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
         let explicit_root_len: u64 = options.repo_root.length;
         transition explicit_root_len <= explicit_root_storage.length {
             false -> {
@@ -661,10 +661,10 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
-        let target_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.target_package.run);
-        let ctor_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.constructor_path.run);
-        let sel_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.selected_packages_nul.run);
+        let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
+        let target_storage: @[u8] = |pages|::as_slice::<u8>(@options.target_package.run);
+        let ctor_storage: @[u8] = |pages|::as_slice::<u8>(@options.constructor_path.run);
+        let sel_storage: @[u8] = |pages|::as_slice::<u8>(@options.selected_packages_nul.run);
         let root_len: u64 = root_buffer.length;
         let target_len: u64 = options.target_package.length;
         let ctor_len: u64 = options.constructor_path.length;
@@ -685,7 +685,7 @@ machine main()
                                 1i32
                             },
                             |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
-                                let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                                let imp_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
                                 let imp_len: u64 = imports_buffer.length;
                                 transition imp_len <= imp_storage.length {
                                     false -> {
@@ -972,7 +972,7 @@ machine main()
                 move histogram
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as packet_buffer } -> {
-                let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+                let packet_backing: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
                 let next_hist: |buffer_lib|::ByteBuffer = match packet_buffer.length <= packet_backing.length {
                     false -> move histogram,
                     true ->
@@ -1060,7 +1060,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        let output_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
+        let output_backing: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout_buffer.run);
         let out_len: u64 = run_res.stdout_buffer.length;
         let has_valid_out: bool8 = run_res.ok && run_res.exited && run_res.exit_code == 0u32 && out_len <= output_backing.length;
         let dec: |wire_v2|::EpsilonOutcome = match has_valid_out {
@@ -1119,7 +1119,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         transition source_buffer.length <= storage.length {
             true -> append_grow_slice(move outcome, @storage[0..source_buffer.length]),
             false -> append_grow_slice(move outcome, fallback)
@@ -1259,7 +1259,7 @@ machine main()
         crashes? Abort {
         mutable active: |buffer_lib|::ByteBuffer = move histogram;
         let entry_count: u64 = active.length / 16u64;
-        let storage: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable active.run);
+        let storage: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable active.run);
         let found: bool8 = match active.length <= storage.length {
             true -> increment_existing(storage, active.length, offset_value, 0u64, entry_count),
             false -> false
@@ -1518,7 +1518,7 @@ machine main()
                 |buffer_lib|::buffer_close(move header_buffer);
             }
         };
-        let history_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@histogram.run);
+        let history_backing: @[u8] = |pages|::as_slice::<u8>(@histogram.run);
         let entry_count: u64 = histogram.length / 16u64;
         transition entry_count == 0u64 || histogram.length > history_backing.length {
             true -> {
@@ -1575,7 +1575,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
         let pkt_len: u64 = packet_buffer.length;
         transition pkt_len <= pkt_storage.length {
             false -> 1i32,

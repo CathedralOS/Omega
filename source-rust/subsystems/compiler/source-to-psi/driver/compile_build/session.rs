@@ -20,8 +20,6 @@ pub(crate) struct BuildPrelude {
     declarations: symbol_resolved_trees_to_typed_trees::BuildTypeDeclarations,
     prepared: typed_trees_to_prepared_typed_trees::PreparedBuildPrelude,
     lowered_declarations: Option<prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations>,
-    finished_prelude_storage: prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger,
-    verified_preludes: lowered_program_to_checked_program::VerifiedBuildPreludes,
 }
 
 // Count new slots at the stage that creates them. Lowering still sees the
@@ -45,30 +43,10 @@ fn type_counts(program: &TypedSyntaxProgram, base: Option<&BuildPrelude>) -> Bou
 }
 
 impl BuildPrelude {
-    pub(super) fn prelude_lowering_reuse(
+    pub(super) fn lowered_declarations(
         &self,
-    ) -> prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse<'_> {
-        prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
-            declarations: self.lowered_declarations.as_ref(),
-            finished_storage: Some(&self.finished_prelude_storage),
-        }
-    }
-
-    /// Content-keyed lowering reuse only (no prefix declaration snapshot) for
-    /// Build compilations that could not take the append-only frontend path.
-    pub(super) fn prelude_content_lowering_reuse(
-        &self,
-    ) -> prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse<'_> {
-        prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
-            declarations: None,
-            finished_storage: Some(&self.finished_prelude_storage),
-        }
-    }
-
-    pub(super) fn verified_preludes(
-        &self,
-    ) -> &lowered_program_to_checked_program::VerifiedBuildPreludes {
-        &self.verified_preludes
+    ) -> Option<&prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations> {
+        self.lowered_declarations.as_ref()
     }
 
     pub(super) fn recycle(
@@ -163,9 +141,6 @@ impl BuildPrelude {
             tables: storage::BuildTables::new(program.resolved, program.typed),
             prepared,
             lowered_declarations,
-            finished_prelude_storage:
-                prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger::new(),
-            verified_preludes: Default::default(),
         })
     }
 }
@@ -189,8 +164,8 @@ impl BuildStageSource {
     }
 
     /// Resolve and type through the standard side-table path while attaching
-    /// any already-compiled project `BuildPrelude` for content-keyed Stage 05
-    /// storage reuse and Stage 06 verified-prelude reuse.
+    /// the project's shared `SourceFrontends` for content-keyed Stage 05
+    /// storage reuse and Stage 06 verified-prelude reuse across all Build scripts.
     pub fn prepare_side_table_with_frontends(
         self,
         frontends: &crate::SourceFrontends,
@@ -198,9 +173,7 @@ impl BuildStageSource {
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
         let mut interval = self.prepare_side_table(providers, timings)?;
-        if frontends.build.get().and_then(Option::as_ref).is_some() {
-            interval.frontend = Some(frontends.clone());
-        }
+        interval.frontend = Some(frontends.clone());
         Ok(interval)
     }
 

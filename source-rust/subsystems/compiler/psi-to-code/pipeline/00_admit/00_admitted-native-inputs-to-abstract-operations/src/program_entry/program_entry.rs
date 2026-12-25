@@ -105,15 +105,39 @@ impl SelectedCompilerProgramEntry {
             .ok_or_else(|| {
                 refuse("the selected entry lost its nominal declaration identity".into())
             })?;
-        if module
+        let callable_text = module
             .identities
             .text(checked.callable)
-            .is_none_or(str::is_empty)
-        {
-            return Err(refuse(
-                "selected entry lost its checked callable identity".into(),
-            ));
-        }
+            .filter(|identity| !identity.is_empty())
+            .ok_or_else(|| refuse("selected entry lost its checked callable identity".into()))?;
+        let (entry_callable, entry_result, entry_identities) = if visible.is_empty() {
+            let mut compact_identities = terminal_psi::TerminalIdentityTableBuilder::default();
+            let compact_callable = compact_identities.intern(callable_text);
+            let compact_result = match result {
+                program_entry_contracts::ProgramEntryResultSignature::Unit => {
+                    program_entry_contracts::ProgramEntryResultSignature::Unit
+                }
+                program_entry_contracts::ProgramEntryResultSignature::Value {
+                    normalized_type_identity,
+                    value_shape,
+                } => {
+                    let result_text = module
+                        .identities
+                        .text(normalized_type_identity)
+                        .filter(|identity| !identity.is_empty())
+                        .ok_or_else(|| {
+                            refuse("selected entry result lost its checked type identity".into())
+                        })?;
+                    program_entry_contracts::ProgramEntryResultSignature::Value {
+                        normalized_type_identity: compact_identities.intern(result_text),
+                        value_shape,
+                    }
+                }
+            };
+            (compact_callable, compact_result, compact_identities.build())
+        } else {
+            (checked.callable, result, module.identities.clone())
+        };
         let signature =
             program_entry_contracts::SelectedProgramEntrySignature::from_checked_declaration_with_result(
                 slot,
@@ -125,10 +149,10 @@ impl SelectedCompilerProgramEntry {
                     .filter(|identity| !identity.is_empty())
                     .ok_or_else(|| refuse("selected entry lost its checked state identity".into()))?
                     .to_owned(),
-                checked.callable,
+                entry_callable,
                 visible,
-                result,
-                module.identities.clone(),
+                entry_result,
+                entry_identities,
             )
             .map_err(refuse)?;
         Ok(Self {
@@ -180,14 +204,9 @@ impl SelectedCompilerProgramEntry {
             .storage_entry
             .physical_contract()
             .ok_or_else(|| refuse("entry storage plan has no checked physical arrival contract"))?;
-        if plans.semantic_calling_application.requirement_identity != semantic
+        if &*plans.semantic_calling_application.requirement_identity != semantic
             || physical.identities().text(physical.requirement_identity())
-                != Some(
-                    plans
-                        .physical_calling_application
-                        .requirement_identity
-                        .as_str(),
-                )
+                != Some(&*plans.physical_calling_application.requirement_identity)
         {
             return Err(refuse(
                 "entry arrival plans name different requirements from their storage contract",

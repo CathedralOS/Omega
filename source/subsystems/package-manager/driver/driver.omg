@@ -201,6 +201,14 @@ data DecisionsSectionSummary [copy] {
     decision_count: u64;
 }
 
+data LockParseSliceState [copy] {
+    target_count: u64;
+    occurrence_count: u64;
+    total_acceptance_rows: u64;
+    target_profile_mask: u64;
+    budget: |lock_budget|::LockTextBudget;
+}
+
 data LockParseAccumulator [copy] {
     targets: [|lock_reader|::LockTargetSectionInput; 32];
     target_count: u64;

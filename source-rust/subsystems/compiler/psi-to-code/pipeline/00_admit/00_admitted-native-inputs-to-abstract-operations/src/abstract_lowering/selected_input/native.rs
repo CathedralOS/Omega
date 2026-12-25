@@ -160,20 +160,13 @@ impl<'request> NativeScopePreparation<'request> {
         // sharing the original Arc with the lowered machine scope, avoiding both
         // deep-cloning retained seals here and re-hashing them in Stage 04.
         let scoped_evidence = if let Some(encoded) = evidence {
-            if encoded.evidence().module != artifact.view().identity() {
-                return Err(ArtifactLoweringError::TargetContext(
-                    format!(
-                        "native operation evidence: {}",
-                        terminal_codec::EvidenceSealValidationError::ModuleIdentityMismatch
+            encoded
+                .validate_all(module, artifact.view().identity())
+                .map_err(|error| {
+                    ArtifactLoweringError::TargetContext(
+                        format!("native operation evidence: {error}").into(),
                     )
-                    .into(),
-                ));
-            }
-            encoded.validator(module).validate_all().map_err(|error| {
-                ArtifactLoweringError::TargetContext(
-                    format!("native operation evidence: {error}").into(),
-                )
-            })?;
+                })?;
             for &machine in machines {
                 if module.machine(machine).is_none() {
                     return Err(ArtifactLoweringError::TargetContext(

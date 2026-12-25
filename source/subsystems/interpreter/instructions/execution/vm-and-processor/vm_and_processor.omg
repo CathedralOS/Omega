@@ -6,6 +6,7 @@
 
 use processor_state.omg as proc;
 use vm_dispatch.omg as vm;
+use vm_fast_array_table.omg as vm_arr;
 
 public machine empty_processor_core_state(
 ) -> |proc|::ProcessorCoreState {
@@ -176,8 +177,8 @@ public machine execute_fast_edge_binding_slices(
 }
 
 public machine fast_array_table_set_slices(
-    state: |vm|::FastArrayTableState,
-    descriptors: @mutable [|vm|::FastArraySlotDescriptor],
+    state: |vm_arr|::FastArrayTableState,
+    descriptors: @mutable [|vm_arr|::FastArraySlotDescriptor],
     present_pool: @mutable [bool8],
     value_pool: @mutable [u64],
     version: u64,
@@ -186,8 +187,8 @@ public machine fast_array_table_set_slices(
     element_index: u64,
     array_length: u64,
     value: u64
-) -> |vm|::FastArrayTableState {
-    |vm|::fast_array_table_set_slices(
+) -> |vm_arr|::FastArrayTableState {
+    |vm_arr|::fast_array_table_set_slices(
         state,
         descriptors,
         present_pool,
@@ -202,14 +203,14 @@ public machine fast_array_table_set_slices(
 }
 
 public machine fast_array_table_get_slices(
-    state: |vm|::FastArrayTableState,
-    descriptors: @[|vm|::FastArraySlotDescriptor],
+    state: |vm_arr|::FastArrayTableState,
+    descriptors: @[|vm_arr|::FastArraySlotDescriptor],
     present_pool: @[bool8],
     value_pool: @[u64],
     version: u64,
     opaque_identity: u64,
     field_identity: u64,
     element_index: u64
-) -> |vm|::FastArrayLookup {
-    |vm|::fast_array_table_get_slices(state, descriptors, present_pool, value_pool, version, opaque_identity, field_identity, element_index)
+) -> |vm_arr|::FastArrayLookup {
+    |vm_arr|::fast_array_table_get_slices(state, descriptors, present_pool, value_pool, version, opaque_identity, field_identity, element_index)
 }

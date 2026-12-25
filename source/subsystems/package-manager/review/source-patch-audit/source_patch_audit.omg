@@ -40,6 +40,39 @@ public const MAX_OUT_BUF: u64 = 512;
 // 1. BoundedOutput (`audit.rs` — batched clean ASCII runs + stack u64/hex32)
 // =========================================================================
 
+public data SliceOut [copy] {
+    len: u64;
+    max_bytes: u64;
+}
+
+public machine slice_out_init(
+    out: @mutable SliceOut,
+    max_bytes: u64
+) {
+    out.len = 0u64;
+    out.max_bytes = max_bytes;
+}
+
+public machine slice_out_push_bytes(
+    out: @mutable SliceOut,
+    buffer: @mutable [u8],
+    bytes: @[u8]
+) -> bool8 {
+    let limit: u64 = match out.max_bytes <= buffer.length {
+        true -> out.max_bytes,
+        false -> buffer.length
+    };
+    transition out.len > limit || bytes.length > limit - out.len {
+        true -> false,
+        false -> {
+            let start: u64 = out.len;
+            copy_slice_bytes_loop(@mutable buffer[start..start + bytes.length], bytes, 0u64);
+            out.len = start + bytes.length;
+            true
+        }
+    }
+}
+
 public data BoundedOut [copy] {
     buf: [u8; 512];
     len: u64;

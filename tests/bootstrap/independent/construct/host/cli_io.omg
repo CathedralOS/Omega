@@ -4,7 +4,7 @@ use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as stderr_console;
 use {system}/filesystem/filesystem.omg;
@@ -49,8 +49,8 @@ public machine argument_table_copy_at(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let spans_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.spans_buffer.run);
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.bytes_arena.run);
+    let spans_storage: @[u8] = |pages|::as_slice::<u8>(@table.spans_buffer.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@table.bytes_arena.run);
     let spans_cap: u64 = spans_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let spans_len: u64 = table.spans_buffer.length;
@@ -80,8 +80,8 @@ public machine argument_table_equals_at(
     expected: @[u8]
 ) -> bool8
     reaches none {
-    let spans_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.spans_buffer.run);
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.bytes_arena.run);
+    let spans_storage: @[u8] = |pages|::as_slice::<u8>(@table.spans_buffer.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@table.bytes_arena.run);
     let spans_cap: u64 = spans_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let spans_len: u64 = table.spans_buffer.length;
@@ -159,7 +159,7 @@ public machine collect_all_arguments(
                 }
             },
             |process_lib|::DynamicArgumentOutcome::Ok { buffer as next_scratch } -> {
-                let scratch_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@next_scratch.run);
+                let scratch_storage: @[u8] = |pages|::as_slice::<u8>(@next_scratch.run);
                 let scratch_cap: u64 = scratch_storage.length;
                 let scratch_len: u64 = next_scratch.length;
                 let start_offset: u64 = bytes_arena.length;
@@ -221,7 +221,7 @@ public machine stdout_write_buffer(
     buffer: @|buffer_lib|::ByteBuffer
 )
     reaches |process_auth|::StandardOutput {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
     let capacity: u64 = storage.length;
     let byte_length: u64 = buffer.length;
     transition byte_length <= capacity {
@@ -237,7 +237,7 @@ public machine stderr_write_buffer_line(
     buffer: @|buffer_lib|::ByteBuffer
 )
     reaches |process_auth|::StandardError {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
     let capacity: u64 = storage.length;
     let byte_length: u64 = buffer.length;
     transition byte_length <= capacity {
@@ -308,7 +308,7 @@ public machine resolve_repo_root_buffer(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        let input_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@input_root.run);
+        let input_storage: @[u8] = |pages|::as_slice::<u8>(@input_root.run);
         let input_capacity: u64 = input_storage.length;
         let input_length: u64 = input_root.length;
         transition input_length > 0u64 && input_length <= input_capacity {
@@ -340,7 +340,7 @@ public machine resolve_repo_root_buffer(
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery {
         let cap_now: u64 = work.run.count;
-        let out_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable work.run);
+        let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable work.run);
         let canon_result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(input_path as + |filesystem_paths|::Path, out_slice);
         let nul_pos: u64 = find_first_nul(out_slice, 0u64);
         match canon_result {

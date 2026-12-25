@@ -1,6 +1,6 @@
 use {omega}/language/core/cryptography/blake3.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // D authenticates each complete deployment span by length and BLAKE3.
@@ -112,7 +112,7 @@ public machine push_fixed_entry(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@verified.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@verified.run);
     transition verified.length >= 16u64 && verified.length <= raw.length {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {

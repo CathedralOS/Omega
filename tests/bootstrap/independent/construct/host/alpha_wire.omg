@@ -2,7 +2,7 @@ use alpha_order.omg as model;
 use {compiler_cases}/buffer.omg as buf;
 use {construct_lib}/alpha_ocreq.omg as alpha;
 use {construct_lib}/hosted_graph.omg as graph;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 
 // Snapshot bytes and lineages share an append-only arena. No package body
 // moves while identities, graph indices and final ordinals are resolved.
@@ -74,7 +74,7 @@ machine order_packages(
                                 }
                             ) && field(store, @names[pkg.member_start..pkg.member_end]);
                             let end: u64 = store.length;
-                            let raw: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.run);
+                            let raw: @[u8] = |pages|::as_slice::<u8>(@store.run);
                             transition wrote && start <= end && end <= raw.length && pkg.name_start < pkg.name_end && pkg.name_end <= names.length {
                                 false -> false,
                                 true -> {
@@ -105,7 +105,7 @@ machine order_edges(
 ) -> bool8
     terminates?
     reaches none {
-    let rows: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@table.run);
+    let rows: @[u8] = |pages|::as_slice::<u8>(@table.run);
     transition offset == table.length {
         true -> true,
         false ->
@@ -251,7 +251,7 @@ public machine encode(
         @inventory.product_edges,
         0u64
     ) && order_edges(subject, names, 2u32, @inventory.build_edges, 0u64);
-    let raw: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@store.run);
     ordered && subject.root < 2048u64 && subject.selected[subject.root] && store.length <= raw.length && word(output, subject.count) && write_packages(
         subject,
         names,

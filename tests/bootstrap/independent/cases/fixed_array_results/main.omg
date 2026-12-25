@@ -4,7 +4,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -84,7 +84,7 @@ machine step_replace_refuse(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@rep_buf.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@rep_buf.run);
         transition rep_buf.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> |run|::case_store_add_single_refuse(move store, move encoder, case_name, @raw[0..rep_buf.length], status)
@@ -150,7 +150,7 @@ machine step_two_unit_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
         transition ready.packet.length <= pkt_raw.length {
             false -> |run|::StoreAddOutcome::Failed { store: move store },
             true ->
@@ -373,7 +373,7 @@ machine add_block_words_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@bw_buf.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@bw_buf.run);
         transition bw_buf.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> |run|::case_store_add_single_exit(move store, move encoder, "production-blake3-block-words", @raw[0..bw_buf.length], 42i32)
@@ -462,8 +462,8 @@ machine add_per_file_result(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let r0: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@u0_buf.run);
-        let r1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@u1_buf.run);
+        let r0: @[u8] = |pages|::as_slice::<u8>(@u0_buf.run);
+        let r1: @[u8] = |pages|::as_slice::<u8>(@u1_buf.run);
         transition u0_buf.length <= r0.length && u1_buf.length <= r1.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
@@ -956,7 +956,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
         transition root_buf.length <= root_raw.length {
             false -> 1i32,
             true ->
@@ -987,7 +987,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@blake_buf.run);
+        let b_raw: @[u8] = |pages|::as_slice::<u8>(@blake_buf.run);
         transition blake_buf.length <= b_raw.length {
             false -> 1i32,
             true ->

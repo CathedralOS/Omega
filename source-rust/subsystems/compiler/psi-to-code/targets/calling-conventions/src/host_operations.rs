@@ -484,11 +484,11 @@ impl HostOperation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalBindingRow {
-    pub target_name: String,
-    pub trait_name: String,
-    pub method: String,
-    pub requirement_identity: String,
-    pub provider_type: String,
+    pub target_name: std::sync::Arc<str>,
+    pub trait_name: std::sync::Arc<str>,
+    pub method: std::sync::Arc<str>,
+    pub requirement_identity: std::sync::Arc<str>,
+    pub provider_type: std::sync::Arc<str>,
     pub calling_applications: Vec<crate::BoundaryCallingApplication>,
     pub binding: ExternalBindingKind,
 }
@@ -527,7 +527,7 @@ pub enum ExternalBindingKind {
     FunctionField(FunctionFieldLocation),
     Syscall { number: i64 },
     Import { locator: NormalizedForeignLocator },
-    CompilerIntrinsic { machine: String },
+    CompilerIntrinsic { machine: std::sync::Arc<str> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

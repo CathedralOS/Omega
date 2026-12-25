@@ -155,7 +155,7 @@ fn assemble_target_register_environment(
     if reservations
         .active_overlays
         .iter()
-        .any(|name| name == AARCH64_PLATFORM_RESERVATION_OVERLAY)
+        .any(|name| name.as_ref() == AARCH64_PLATFORM_RESERVATION_OVERLAY)
         && !aarch64_reserves_platform_register(target)
     {
         return Err(TargetRegisterEnvironmentValidationError::InapplicableReservationOverlay);

@@ -1,10 +1,12 @@
-// Positive/negative twin unit tests for Stage 06 `effects/ceilings_and_crashes.omg`:
+// Positive/negative twin unit tests for Stage 06 `effects/ceilings.omg`:
 // effect ceilings, operational bounds, selected/higher-order calls, installation
 // refinement & forwarding helper closures, crash coverage goals, undeclared crash
 // route narrowing, and static reachability validation & call-graph closure.
 
 use operational.omg;
-use ceilings_and_crashes.omg as cc;
+use ceilings.omg as cc;
+use crashes.omg as cr;
+use static_reach.omg as sr;
 
 public trait CeilingsAndCrashesTests {
     machine run()
@@ -885,7 +887,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     ];
 
     // Mirrors Rust `route_and_coverage_short_circuit_unconditional_buckets`.
-    let trap_route: |cc|::CrashRouteLookupResult = |cc|::crash_route_of_buckets(
+    let trap_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         3u32,
@@ -898,7 +900,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     require_true(trap_route.found && (trap_route.root_index as u64) < trap_route.node_count);
     require_true(prop_kind_checked(@prop_buffer[..], trap_route.root_index) == |cc|::PROP_TRUTH);
 
-    let abort_route: |cc|::CrashRouteLookupResult = |cc|::crash_route_of_buckets(
+    let abort_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         3u32,
@@ -911,7 +913,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     require_true(abort_route.found && (abort_route.root_index as u64) < abort_route.node_count);
     require_true(prop_kind_checked(@prop_buffer[..], abort_route.root_index) == |cc|::PROP_FALSEHOOD);
 
-    let missing_route: |cc|::CrashRouteLookupResult = |cc|::crash_route_of_buckets(
+    let missing_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         0u32,
@@ -923,7 +925,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true(!missing_route.found);
 
-    let oom_coverage: |cc|::PropBuildResult = |cc|::crash_coverage_of_buckets(
+    let oom_coverage: |cc|::PropBuildResult = |cr|::crash_coverage_of_buckets(
         @buckets[..],
         0u32,
         3u32,
@@ -955,7 +957,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
         first_index: 0u32,
         second_index: 0u32
     };
-    let unless_truth: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let unless_truth: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_UNLESS,
             single_prop_index: 0u32,
@@ -969,7 +971,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true((unless_truth.root_index as u64) < unless_truth.node_count && prop_kind_checked(@prop_buffer[..], unless_truth.root_index) == |cc|::PROP_TRUTH);
 
-    let route_false: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let route_false: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_ROUTE,
             single_prop_index: 0u32,
@@ -983,7 +985,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true((route_false.root_index as u64) < route_false.node_count && prop_kind_checked(@prop_buffer[..], route_false.root_index) == |cc|::PROP_TRUTH);
 
-    let route_implication: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let route_implication: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_ROUTE,
             single_prop_index: 2u32,
@@ -997,7 +999,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true((route_implication.root_index as u64) < route_implication.node_count && prop_kind_checked(@prop_buffer[..], route_implication.root_index) == |cc|::PROP_IMPLICATION);
 
-    let path_conj: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let path_conj: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_PATH,
             single_prop_index: 0u32,
@@ -1062,7 +1064,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     ];
 
     // Positive twin 1: Trapping integer operation with Trap produces Disjunction(completes, coverage).
-    let trap_int_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let trap_int_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         1u64,
         0u32,
@@ -1088,7 +1090,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(prop_kind_checked(@prop_buffer[..], trap_int_res.goal_root_index) == |cc|::PROP_DISJUNCTION);
 
     // Negative twin 1: Trapping integer operation with Abort refuses DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE.
-    let bad_trap_cause: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let bad_trap_cause: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         2u64,
         0u32,
@@ -1113,7 +1115,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(bad_trap_cause.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_trap_cause.refusal.detail_code == |cc|::DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE);
 
     // Positive twin 2: Dynamic CPU feature obligation produces Implication(Conjunction(SSE2, !feat), coverage).
-    let dynamic_cpu_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let dynamic_cpu_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         3u64,
         0u32,
@@ -1139,7 +1141,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(prop_kind_checked(@prop_buffer[..], dynamic_cpu_res.goal_root_index) == |cc|::PROP_IMPLICATION);
 
     // Negative twin 2: Disabled CPU feature refuses REFUSAL_UNSUPPORTED.
-    let disabled_cpu_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let disabled_cpu_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         4u64,
         0u32,
@@ -1165,7 +1167,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
 
     // Disabled CPU feature guard discharge (#23894):
     // Positive twin 1: single disabled feature at Trap operation produces a CpuSupports(feature) guard.
-    let single_disabled_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let single_disabled_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @disabled_cpu[..],
         1u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1199,7 +1201,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
             policy: |cc|::CPU_POLICY_DISABLED
         }
     ];
-    let multi_disabled_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let multi_disabled_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @two_disabled_cpu[..],
         3u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1216,7 +1218,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         && multi_first.atom_or_feature_id == 99u32 && multi_second.kind == |cc|::PROP_CPU_SUPPORTS && multi_second.atom_or_feature_id == 105u32);
 
     // Negative twin: non-Trap cause, non-Unsupported refusal, or non-disabled policy produces no guard.
-    let wrong_cause_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let wrong_cause_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @disabled_cpu[..],
         1u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1226,7 +1228,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         @mutable prop_buffer[..],
         0u64
     );
-    let dynamic_only_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let dynamic_only_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @dynamic_cpu[..],
         1u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1239,7 +1241,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(!wrong_cause_guard.has_guard && !dynamic_only_guard.has_guard);
 
     // Negative twin 3: Block site past end refuses DETAIL_CRASH_SITE_PAST_END.
-    let past_end_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let past_end_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         5u64,
         0u32,
@@ -1319,7 +1321,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     mutable stack_cursors: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable output_order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let order_count: u64 = |cc|::compute_callees_first_undeclared(
+    let order_count: u64 = |cr|::compute_callees_first_undeclared(
         @machines[..],
         4u64,
         @callee_indices[..],
@@ -1340,7 +1342,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     mutable output_guards: [|cc|::CrashRouteGuardRow; 2] = [source_guards[0u64], source_guards[0u64]];
 
     // Uncalled wrapper with all sites impossible -> eliminates bucket completely.
-    let eliminated: |cc|::NarrowedCrashResult = |cc|::narrow_undeclared_crash_routes(
+    let eliminated: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1355,7 +1357,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     require_true(eliminated.changed && eliminated.bucket_count == 0u64);
 
     // Called wrapper with all sites impossible -> narrows to Falsehood predicate (atom 999).
-    let narrowed_called: |cc|::NarrowedCrashResult = |cc|::narrow_undeclared_crash_routes(
+    let narrowed_called: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1371,7 +1373,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     require_true(output_guards[0u64].kind == |cc|::GUARD_PREDICATE && output_guards[0u64].predicate_atom_id == 999u32);
 
     // Site not proved impossible -> keeps Truth unchanged.
-    let kept_truth: |cc|::NarrowedCrashResult = |cc|::narrow_undeclared_crash_routes(
+    let kept_truth: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1439,7 +1441,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     mutable pending_stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // Positive twin: complete static reach validation passes.
-    let valid_static: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let valid_static: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1473,7 +1475,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     require_true(valid_static.reason == |cc|::REFUSAL_OK);
 
     // Negative twin 1: callback substitution mismatch refuses DETAIL_STATIC_CALLBACK_SUBSTITUTION_MISMATCH.
-    let bad_subst: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let bad_subst: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1507,7 +1509,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     require_true(bad_subst.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_subst.detail_code == |cc|::DETAIL_STATIC_CALLBACK_SUBSTITUTION_MISMATCH);
 
     // Negative twin 2: generic `terminates` with concrete non-termination refuses DETAIL_STATIC_GENERIC_TERMINATION_CONCRETE.
-    let bad_term: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let bad_term: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1544,7 +1546,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
     let open_req_ceilings: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
     mutable applied_services: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let applied_res: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let applied_res: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         10u64,
         77u64,
         |cc|::CALLEE_MACHINE,
@@ -1565,7 +1567,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         && applied_services[0u64] == 10u64 && applied_services[1u64] == 20u64);
 
     // Unsubstituted call to machine 1 expands open requirement 2 -> `is_open == true`.
-    let unsubstituted_res: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let unsubstituted_res: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         99u64,
         88u64,
         |cc|::CALLEE_MACHINE,
@@ -1618,7 +1620,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     mutable closure_visited: [bool8; 3] = [false, false, false];
     mutable closure_worklist: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable closure_params: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let closure_res: |cc|::StaticClosureResult = |cc|::compute_static_reach_closure(
+    let closure_res: |cc|::StaticClosureResult = |sr|::compute_static_reach_closure(
         0u32,
         @closure_nodes[..],
         3u64,
@@ -1911,7 +1913,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     mutable stack_eight: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable stack_one: [u32; 1] = [0u32];
 
-    let bad_app_span_res: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let bad_app_span_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1944,7 +1946,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     );
     require_true(bad_app_span_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_app_span_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
 
-    let stack_overflow_res: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let stack_overflow_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1977,7 +1979,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     );
     require_true(stack_overflow_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && stack_overflow_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
 
-    let budget_exhausted_res: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let budget_exhausted_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -2228,7 +2230,7 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
     let req_ceilings: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
 
-    let apply_overflow: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let apply_overflow: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         10u64,
         77u64,
         |cc|::CALLEE_MACHINE,
@@ -2248,7 +2250,7 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     require_true(apply_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && apply_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE
         && !apply_overflow.has_contribution);
 
-    let apply_bad_param: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let apply_bad_param: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         10u64,
         77u64,
         |cc|::CALLEE_MACHINE,

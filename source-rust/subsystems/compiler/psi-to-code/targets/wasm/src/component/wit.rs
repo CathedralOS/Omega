@@ -807,7 +807,7 @@ fn evaluate_wit_canonical_abi(
         has_memory_param,
         has_memory_result,
     )
-    .map_err(|diagnostic| vec![diagnostics::Diagnostic::error(diagnostic.0)])
+    .map_err(|diagnostic| vec![diagnostics::Diagnostic::error(&*diagnostic.0)])
 }
 
 fn synthesize_wit_export_adapter(

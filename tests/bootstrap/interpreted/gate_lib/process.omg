@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg as stdout_svc;
@@ -121,7 +121,7 @@ machine write_stdout_u64(
             match |byte_buffer|::buffer_push_u64_decimal(move number_init, value) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::buffer_close(move kept_buffer),
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as number_buffer } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@number_buffer.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@number_buffer.run);
                     transition number_buffer.length <= raw.length {
                         false -> |byte_buffer|::buffer_close(move number_buffer),
                         true -> {
@@ -280,7 +280,7 @@ public machine read_argument_into(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        let writable: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable buffer.run);
+        let writable: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let capacity: u64 = writable.length;
         transition capacity > 0u64 {
             false -> ArgumentOutcome::Failed { buffer: move buffer },
@@ -331,7 +331,7 @@ public machine env_var(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        let writable: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable buffer.run);
+        let writable: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let initial_capacity: u64 = writable.length;
         transition initial_capacity > 0u64 {
             false -> EnvVarOutcome::Failed { buffer: move buffer },
@@ -385,7 +385,7 @@ public machine env_seconds(
                     EnvSecondsOutcome { ok: false, seconds: 0u64 }
                 },
                 EnvVarOutcome::Present { buffer as value_buffer } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@value_buffer.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
                     transition value_buffer.length <= raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move value_buffer);
@@ -922,8 +922,8 @@ public machine evaluate_with_watchdog(
                                     blocks? fail_watchdog_blocking()
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as payload_buffer } -> {
-                                    let exe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_buffer.run);
-                                    let payload_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@payload_buffer.run);
+                                    let exe_raw: @[u8] = |pages|::as_slice::<u8>(@exe_buffer.run);
+                                    let payload_raw: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
                                     transition exe_buffer.length <= exe_raw.length && payload_buffer.length <= payload_raw.length {
                                         false -> {
                                             |byte_buffer|::buffer_close(move exe_buffer);
@@ -988,7 +988,7 @@ public machine resolve_xtask_binary(
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as env_init } ->
             match env_var("OMEGA_XTASK_BIN", move env_init) {
                 EnvVarOutcome::Present { buffer as env_value } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@env_value.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@env_value.run);
                     transition env_value.length > 0u64 && env_value.length <= raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move env_value);
@@ -1058,7 +1058,7 @@ public machine resolve_xtask_binary(
         transition |source_lib|::join_path(repo_root, release_rel, move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? fail_grow_blocking(move kept_buffer),
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as release_path } -> {
-                let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@release_path.run);
+                let rel_raw: @[u8] = |pages|::as_slice::<u8>(@release_path.run);
                 let use_release: bool8 = blocks? check_release_exists(release_path.length, rel_raw);
                 transition use_release {
                     true -> blocks? keep_grow_blocking(move release_path),
@@ -1242,9 +1242,9 @@ public machine pack_source_closure(
                 blocks? fail_read_packed_blocking(move output_bytes)
             },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as prefix_path } -> {
-                let xtask_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@xtask_path.run);
-                let manifest_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@manifest_path.run);
-                let prefix_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prefix_path.run);
+                let xtask_raw: @[u8] = |pages|::as_slice::<u8>(@xtask_path.run);
+                let manifest_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_path.run);
+                let prefix_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_path.run);
                 transition xtask_path.length <= xtask_raw.length && manifest_path.length <= manifest_raw.length && prefix_path.length <= prefix_raw.length {
                     false -> {
                         |byte_buffer|::buffer_close(move prefix_path);
@@ -1372,7 +1372,7 @@ machine push_repo_env_entry(
                         true -> {
                             mutable next_buffer: |byte_buffer|::ByteBuffer = move after_value;
                             let end_pos: u64 = next_buffer.length;
-                            let raw_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable next_buffer.run);
+                            let raw_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_buffer.run);
                             match end_pos <= raw_mut.length && start_pos <= end_pos {
                                 false -> {},
                                 true -> convert_backslashes(@mutable raw_mut[start_pos..end_pos], 0u64)
@@ -1461,9 +1461,9 @@ public machine run_shell_script(
                                                     blocks? fail_shell_blocking()
                                                 },
                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as script_buffer } -> {
-                                                    let sh_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sh_buffer.run);
-                                                    let env_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@env_buffer.run);
-                                                    let script_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@script_buffer.run);
+                                                    let sh_raw: @[u8] = |pages|::as_slice::<u8>(@sh_buffer.run);
+                                                    let env_raw: @[u8] = |pages|::as_slice::<u8>(@env_buffer.run);
+                                                    let script_raw: @[u8] = |pages|::as_slice::<u8>(@script_buffer.run);
                                                     transition sh_buffer.length <= sh_raw.length && env_buffer.length <= env_raw.length && script_buffer.length <= script_raw.length {
                                                         false -> {
                                                             |byte_buffer|::buffer_close(move script_buffer);
@@ -1628,7 +1628,7 @@ public machine reconstruct_beta_and_gamma(
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as work_posix } -> {
                     let normalized: |byte_buffer|::ByteBuffer = normalize_work_buffer(move work_posix, is_windows);
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@normalized.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@normalized.run);
                     transition normalized.length <= raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move normalized);
@@ -1669,7 +1669,7 @@ public machine reconstruct_beta_and_gamma(
             false -> move buffer,
             true -> {
                 mutable next_work: |byte_buffer|::ByteBuffer = move buffer;
-                let raw_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable next_work.run);
+                let raw_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_work.run);
                 match next_work.length <= raw_mut.length {
                     false -> move next_work,
                     true -> {
@@ -1789,8 +1789,8 @@ public machine write_host_file_atomic(
                                     false
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as pending_path } -> {
-                                    let pending_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pending_path.run);
-                                    let target_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_path.run);
+                                    let pending_raw: @[u8] = |pages|::as_slice::<u8>(@pending_path.run);
+                                    let target_raw: @[u8] = |pages|::as_slice::<u8>(@target_path.run);
                                     let ok: bool8 = match pending_path.length <= pending_raw.length && target_path.length <= target_raw.length {
                                         false -> false,
                                         true -> {
@@ -1825,7 +1825,7 @@ public machine write_host_file_atomic(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_path.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@target_path.run);
         transition target_path.length <= raw.length {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             true -> |byte_buffer|::buffer_push_two(move output, @raw[0..target_path.length], ".pending")
@@ -1855,7 +1855,7 @@ public machine pack_source_closure_in_dir(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buffer.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                     match path_buffer.length <= path_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move path_buffer);

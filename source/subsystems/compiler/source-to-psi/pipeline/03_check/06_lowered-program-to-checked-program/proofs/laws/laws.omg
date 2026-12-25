@@ -4,12 +4,15 @@
 // - `laws.omg`: package entry point wiring law citation scheduling, judgments, and family proofs.
 // - `citations.omg`: citation dependency scheduling and premise oracle matching.
 // - `judgment.omg`: mathematical law judgment checking.
-// - `proving_and_family.omg`: family law proving and derivation routines.
+// - `arena.omg`: kernel term arena primitives, shifted equality, and shift/instantiate/abstract walker.
+// - `family.omg`: indexed-data family induction, integer goal checking, law frames, and arrow binders.
+// - `pointwise.omg`: pointwise theorem lifting, declared statement equivalence, and failure rendering.
+// - `proving.omg`: held projections, quotient lift points, fallbacks, split/mutual induction, and signature law orchestration.
 // - `laws_test.omg`, `proving_and_family_test.omg`: Psi + native verification suites.
 
 use citations.omg;
 use judgment.omg;
-use proving_and_family.omg;
+use arena.omg;
 
 public machine schedule_citations(
     citation_rows: @[|citations|::CitationSpec],
@@ -36,15 +39,15 @@ public machine refusal_kind_for_cause(
 
 public machine make_variable_node(
     variable_index: u64
-) -> |proving_and_family|::LawTermNode {
-    |proving_and_family|::make_variable_node(variable_index)
+) -> |arena|::LawTermNode {
+    |arena|::make_variable_node(variable_index)
 }
 
 public machine make_constant_node(
     declaration_id: u64,
     universe_level: u64
-) -> |proving_and_family|::LawTermNode {
-    |proving_and_family|::make_constant_node(declaration_id, universe_level)
+) -> |arena|::LawTermNode {
+    |arena|::make_constant_node(declaration_id, universe_level)
 }
 
 public machine direct_law_citation_target_allowed(

@@ -1,6 +1,7 @@
 //! Scratch tables used only while native layout prepares a boundary signature.
 
 use arena::{Arena, Handle, HandleSpan};
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct BoundaryValueRecipes {
@@ -26,13 +27,13 @@ pub enum BoundaryValueRecipe {
         length: u64,
     },
     Record {
-        name: String,
+        name: Arc<str>,
         fields: HandleSpan<BoundaryFieldRecipe>,
         storage: Option<BoundaryRecordStorage>,
     },
     Opaque {
-        name: String,
-        carrier_name: String,
+        name: Arc<str>,
+        carrier_name: Arc<str>,
         selection_ordinal: usize,
         carrier: Handle<Self>,
     },

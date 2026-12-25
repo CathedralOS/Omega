@@ -2487,6 +2487,7 @@ machine discriminant(
     place: u64,
     tag: u64,
     constructor: bool8,
+    field_offset: u64,
     operation: u64,
     result: u64,
     dest: u64,
@@ -2494,7 +2495,7 @@ machine discriminant(
 ) -> FieldStep
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
-    let field: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, 0);
+    let field: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, field_offset);
     let id: u64 = locals.next_register;
     transition {
         field.place == 0 || tag == 0 || id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS || dest >= operations.length -> rejected,
@@ -2549,7 +2550,7 @@ public machine case_test(
         result == 0 || result >= |ir|::MAX_ABSTRACT_VREGS -> 0,
         _ -> {
             locals.next_register = result + 1;
-            let step: FieldStep = discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, place, tag, false, 0, result, $cursor, operations);
+            let step: FieldStep = discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, place, tag, false, 0, 0, result, $cursor, operations);
             $cursor = step.next_dest;
             match step.ok {
                 true -> result,
@@ -3395,7 +3396,20 @@ public machine lower(
             }
         },
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
-            discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.right, false, op.id, op.result.id, dest, out_ops),
+            discriminant(
+                locals, zext, fields_buf, homes_buf, arrays_buf,
+                op.left,
+                op.right,
+                false,
+                match op.constant_high != 0 {
+                    true -> op.constant,
+                    false -> 0
+                },
+                op.id,
+                op.result.id,
+                dest,
+                out_ops
+            ),
         op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE && result_type == |ir|::SCALAR_TYPE_BOOL ->
             scan_byte_sequence(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], op, index, dest, out_ops),
         !in_entry_chain && !|body|::record_copy(op.kind) && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
@@ -3488,7 +3502,7 @@ public machine lower(
                     let ok: bool8 = materialize(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.constant, out_ops, @mutable cursor);
                     FieldStep { ok: ok, next_dest: cursor }
                 },
-                _ -> discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.right, true, op.id, op.result.id, cursor, out_ops)
+                _ -> discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.right, true, 0, op.id, op.result.id, cursor, out_ops)
             }
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {

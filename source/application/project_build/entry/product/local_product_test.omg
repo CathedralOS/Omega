@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/publication_facts.omg as published_names;
 use host/bindings/installed_requests.omg as installed;
 use product/declarations/imported_member.omg as imported;
@@ -47,6 +48,7 @@ public trait LocalCaptureTests {
 machine returned_application(
     storage: @|buffers|::Buffers
 ) -> |local|::Admission
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
@@ -74,11 +76,12 @@ public machine test_site_free_application_needs_a_binding_without_reusing_a_prev
     storage: @mutable |buffers|::Buffers
 )
     satisfies LocalCaptureTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     storage.companion.entry_id = 2;
     let fingerprint: [u8; 32] = storage.companion.fingerprint;
-    |fixture|::check(|installed|::install(@storage.companion, 2, @fingerprint, @mutable storage.session));
+    |fixture|::check(|installed|::install(@storage.companion, 2, @fingerprint, @mutable storage.session, @mutable storage.session_buffers));
     storage.session.host.receiver_type = 12;
     |fixture|::check(storage.session.last_activation == 0 && !storage.session.host.roots.active);
     |fixture|::check(returned_application(storage) in |local|::Admission::MissingBinding);
@@ -98,12 +101,13 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     storage: @mutable |buffers|::Buffers
 )
     satisfies LocalCaptureTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     |binding|::pair(@mutable storage.companion.roots);
-    |binding|::stage(@mutable storage.session.host, @mutable storage.vm);
+    |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
@@ -113,10 +117,10 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         tests_disabled: true
     };
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::MissingBinding);
-    |binding|::prepare(@mutable storage.session.host, @mutable storage.vm);
-    |fixture|::check(|adapter|::response(@mutable storage.session.host, "", @storage.vm) in |requests|::Response::Unit);
+    |binding|::prepare(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
+    |fixture|::check(|adapter|::response(@mutable storage.session.host, @mutable storage.session_buffers.activation, "", @storage.vm) in |requests|::Response::Unit);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
-    |fixture|::check(|adapter|::complete(@mutable storage.session.host, returned).event in |engine|::RunEvent::CompleteUnit);
+    |fixture|::check(|adapter|::complete(@mutable storage.session.host, @mutable storage.session_buffers.activation, returned).event in |engine|::RunEvent::CompleteUnit);
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
     |fixture|::check(policy.target == |catalog|::TARGET_NONE);
     // A dependency registration belongs to the same receiver as the entry.
@@ -145,17 +149,18 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     storage: @mutable |buffers|::Buffers
 )
     satisfies LocalCaptureTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     |binding|::pair(@mutable storage.companion.roots);
-    |binding|::stage(@mutable storage.session.host, @mutable storage.vm);
+    |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
-    |binding|::prepare(@mutable storage.session.host, @mutable storage.vm);
-    |fixture|::check(|adapter|::response(@mutable storage.session.host, "", @storage.vm) in |requests|::Response::Unit);
+    |binding|::prepare(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
+    |fixture|::check(|adapter|::response(@mutable storage.session.host, @mutable storage.session_buffers.activation, "", @storage.vm) in |requests|::Response::Unit);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
-    |fixture|::check(|adapter|::complete(@mutable storage.session.host, returned).event in |engine|::RunEvent::CompleteUnit);
+    |fixture|::check(|adapter|::complete(@mutable storage.session.host, @mutable storage.session_buffers.activation, returned).event in |engine|::RunEvent::CompleteUnit);
     let package_result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
@@ -259,6 +264,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
 machine register_path(
     host: @mutable |adapter|::Host
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
     |fixture|::check(host.registrations.count == 1);
@@ -276,6 +282,7 @@ machine provider_activation(
     with_package: bool8
 ) -> |receiver|::Invocation
     terminates?
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable row: |published|::Binding = |provider_fixture|::stage(@mutable storage.vm);
     row.request.source_span.source_id = 4;
@@ -290,15 +297,16 @@ machine provider_activation(
     storage.companion.providers.rows[0] = row;
     storage.companion.providers.count = 1;
     |binding|::pair(@mutable storage.companion.roots);
-    |binding|::stage(@mutable storage.session.host, @mutable storage.vm);
+    |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
     let owner: |tickets|::Owner = storage.session.host.roots.owner;
     let original: |tickets|::Receiver = storage.session.host.roots.original;
-    |fixture|::check(|selections|::install(@mutable storage.session.host.roots, 0, @row));
-    |binding|::prepare(@mutable storage.session.host, @mutable storage.vm);
-    |fixture|::check(|adapter|::response(@mutable storage.session.host, "", @storage.vm) in |requests|::Response::Unit);
+    |fixture|::check(|selections|::install(@mutable storage.session.host.roots, @mutable storage.session_buffers.activation, 0, @row));
+    |binding|::prepare(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
+    |fixture|::check(|adapter|::response(@mutable storage.session.host, @mutable storage.session_buffers.activation, "", @storage.vm) in |requests|::Response::Unit);
     |provider_fixture|::choose(
         @mutable storage.session.host.roots,
+        @mutable storage.session_buffers.activation,
         owner,
         original,
         8,
@@ -309,7 +317,7 @@ machine provider_activation(
         false -> {}
     };
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
-    |fixture|::check(|adapter|::complete(@mutable storage.session.host, returned).event in |engine|::RunEvent::CompleteUnit);
+    |fixture|::check(|adapter|::complete(@mutable storage.session.host, @mutable storage.session_buffers.activation, returned).event in |engine|::RunEvent::CompleteUnit);
     |fixture|::check(|providers|::retain(
         @storage.companion,
         @storage.session.host.roots,
@@ -331,6 +339,7 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     storage: @mutable |buffers|::Buffers
 )
     satisfies LocalCaptureTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
@@ -353,6 +362,7 @@ public machine test_package_closure_preserves_the_returning_provider_owner(
     storage: @mutable |buffers|::Buffers
 )
     satisfies LocalCaptureTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
@@ -363,14 +373,16 @@ public machine test_package_closure_preserves_the_returning_provider_owner(
     mutable inactive: |providers|::Targeted;
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable inactive, @mutable selected) in |local|::Admission::Accepted);
     |fixture|::check(inactive.requests.count == 1 && !|providers|::applies(inactive.requests.rows[0], inactive.target));
-    check_provider_package(@mutable storage.session.host, @mutable policy, @inactive);
+    check_provider_package(@mutable storage.session.host, @storage.session_buffers.activation, @mutable policy, @inactive);
 }
 
 machine check_provider_package(
     host: @mutable |adapter|::Host,
+    act_bufs: @|tickets|::ActivationBuffers,
     policy: @mutable |providers|::Targeted,
     inactive: @|providers|::Targeted
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let target: u8 = |targets|::PROFILE_LINUX_X64;
     mutable graph: |packages|::Closure;
@@ -401,10 +413,36 @@ machine check_provider_package(
     plan.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
     plan.dependency_count = 1;
     plan.product_name = |planner|::ManifestTextSpan { offset: 0, length: 4 };
-    |fixture|::check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "demo"));
     plan.normalized_pool_len = 4;
     |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsPackages);
-    |fixture|::check(|packages|::finish_application(@mutable graph, |packages|::Issuer::Local { directory: "/project" }, host, @work, @mutable plan) in |packages|::Status::Closed);
+    match |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as local_act_bufs } -> {
+            match |planner|::allocate_dynamic_plan_buffers() {
+                |planner|::DynamicPlanBuffersOutcome::Failed -> {
+                    |tickets|::release_activation_buffers(move local_act_bufs);
+                    crash Trap;
+                },
+                |planner|::DynamicPlanBuffersOutcome::Ok { buffers as local_plan_bufs } -> {
+                    mutable lp: |planner|::DynamicPlanBuffers = move local_plan_bufs;
+                    |fixture|::check(|codec|::patch_bytes(|planner|::plan_text_mut(@mutable lp), 0, "demo"));
+                    |fixture|::check(|packages|::finish_application(
+                        @mutable graph,
+                        |packages|::Issuer::Local { directory: "/project" },
+                        host,
+                        @local_act_bufs,
+                        @work,
+                        @mutable plan,
+                        @lp
+                    ) in |packages|::Status::Closed);
+                    |planner|::release_dynamic_plan_buffers(move lp);
+                    |tickets|::release_activation_buffers(move local_act_bufs);
+                }
+            };
+        }
+    };
     |fixture|::check(graph.pending_providers == 1 && !graph.requires_admission);
     mutable build: |custody|::SourceFile;
     mutable entry: |custody|::SourceFile;
@@ -470,11 +508,11 @@ machine check_provider_package(
     policy.requests.owner.fingerprint[0] = 0;
     |packages|::reset(@mutable graph);
     |fixture|::check(graph.pending_providers == 0);
-    |packages|::retain_requests(@mutable graph, host, false);
+    |packages|::retain_requests(@mutable graph, host, act_bufs, false);
     |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
     |packages|::reset(@mutable graph);
     host.dependencies[0].deferred_count = 1;
-    |packages|::retain_requests(@mutable graph, host, true);
+    |packages|::retain_requests(@mutable graph, host, act_bufs, true);
     |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
 }
 
@@ -508,6 +546,7 @@ public machine test_two_targets_select_different_local_machines(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies LocalProductTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let primary: u32 = |fixture|::declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
     let other: u32 = |fixture|::declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
@@ -696,6 +735,7 @@ machine check_arguments(
 )
     requires index <= invalid.length
     terminates by invalid.length - index
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition index < invalid.length {
         false -> {},
@@ -711,10 +751,11 @@ machine check_arguments(
 
 public trait LocalPlanTests {
     machine run()
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
-data ApplicationPlan {
+data ApplicationPlan [linear] {
     children: |staged|::Buffers;
     product: |local|::Planning;
 }
@@ -735,14 +776,77 @@ machine plan(
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         tests_disabled: true
     };
-    |local|::plan(entry, path, request, target, invocation, "tiny", roots, expressions, @test.children.host, @mutable test.children.work, @mutable test.product)
+    |local|::plan(
+        entry,
+        path,
+        request,
+        target,
+        invocation,
+        "tiny",
+        roots,
+        expressions,
+        @test.children.host,
+        @mutable test.children.work,
+        @mutable test.product,
+        @mutable test.children.manifest_buffers,
+        @mutable test.children.plan_buffers
+    )
 }
 
 public machine test_plan_requires_the_executed_build_operand()
     satisfies LocalPlanTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as ab } ->
+            match |planner|::allocate_dynamic_manifest_buffers() {
+                |planner|::DynamicManifestBuffersOutcome::Failed -> {
+                    |tickets|::release_activation_buffers(move ab);
+                    crash Trap;
+                },
+                |planner|::DynamicManifestBuffersOutcome::Ok { buffers as mb } ->
+                    match |planner|::allocate_dynamic_plan_buffers() {
+                        |planner|::DynamicPlanBuffersOutcome::Failed -> {
+                            |planner|::release_dynamic_manifest_buffers(move mb);
+                            |tickets|::release_activation_buffers(move ab);
+                            crash Trap;
+                        },
+                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } -> {
+                            mutable test: ApplicationPlan = ApplicationPlan {
+                                children: |staged|::Buffers {
+                                    activation_buffers: move ab,
+                                    manifest_buffers: move mb,
+                                    plan_buffers: move pb,
+                                    ..
+                                },
+                                ..
+                            };
+                            run_plan_requires_the_executed_build_operand(@mutable test);
+                            let { children as ch, .. } = move test;
+                            let {
+                                activation_buffers as release_ab,
+                                manifest_buffers as release_mb,
+                                plan_buffers as release_pb,
+                                ..
+                            } = move ch;
+                            |planner|::release_dynamic_plan_buffers(move release_pb);
+                            |planner|::release_dynamic_manifest_buffers(move release_mb);
+                            |tickets|::release_activation_buffers(move release_ab);
+                        }
+                    }
+            }
+    }
+}
+
+machine run_plan_requires_the_executed_build_operand(
+    test: @mutable ApplicationPlan
+)
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable expressions: |values|::ExpressionTable;
-    mutable test: ApplicationPlan;
     mutable roots: |executed|::Executed;
     |fixture|::plan(@mutable roots, "|app|::start");
     let entry: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_build_machine_count: 1, .. };
@@ -763,30 +867,38 @@ public machine test_plan_requires_the_executed_build_operand()
     expressions.expression_handles[1] = |rel|::PageHandle { arena_index: 3, generation: 1 };
     expressions.expression_handles[2] = |rel|::PageHandle { arena_index: 4, generation: 1 };
     let target: u8 = |targets|::PROFILE_LINUX_X64;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::Planned);
     |fixture|::check(test.product.validated.evaluated_settings.tests_disabled);
-    |fixture|::check(test.product.manifest.authored_bindings[0].implementation_index == 4 && test.product.manifest.authored_bindings[0].implementation_generation == 1);
+    let mb_view: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(@test.children.manifest_buffers);
+    |fixture|::check(mb_view.length >= 1 && mb_view[0].implementation_index == 4 && mb_view[0].implementation_generation == 1);
     test.children.host.roots.provider_count = 1;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::NeedsProviders);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::NeedsProviders);
     test.children.host.roots.provider_count = 0;
     // A returned successor owns its Build declaration and operand table.
     // It cannot fall back to main when its own declaration is absent.
     mutable successor: |planner|::BuildPlanRequest = request;
     successor.is_successor = true;
-    |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, test) in |local|::PlanResult::Planned);
     let absent: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_main_machine_count: 1, .. };
-    |fixture|::check(plan(absent, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(absent, "product.omg", successor, target, @roots, @expressions, test) in |local|::PlanResult::Refused);
     successor.run_tests = true;
-    |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
-    let other: |local|::PlanResult = plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test);
+    |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, test) in |local|::PlanResult::Refused);
+    let other: |local|::PlanResult = plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, test);
     |fixture|::check(
         match other {
             |local|::PlanResult::InvalidCount { selected } -> selected == 0,
             _ -> false
         }
     );
-    |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
-    check_message(@test.product, @roots, false, "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`");
+    |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, @roots, @expressions, test) in |local|::PlanResult::InvalidCount);
+    check_message(
+        @test.product,
+        @test.children.manifest_buffers,
+        @test.children.plan_buffers,
+        @roots,
+        false,
+        "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`"
+    );
     roots.rows[1] = roots.rows[0];
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[1].start = 24;
@@ -796,23 +908,34 @@ public machine test_plan_requires_the_executed_build_operand()
     expressions.nodes[4] = |values|::ExpressionNode::Call { slot: |values|::store_call(@mutable expressions, call) };
     expressions.count = 5;
     roots.count = 2;
-    let repeated: |local|::PlanResult = plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test);
+    let repeated: |local|::PlanResult = plan(entry, "build.omg", request, target, @roots, @expressions, test);
     |fixture|::check(
         match repeated {
             |local|::PlanResult::InvalidCount { selected } -> selected == 2,
             _ -> false
         }
     );
-    check_message(@test.product, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
-    |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
-    |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 1);
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
-    |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 0);
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(
         @test.product,
+        @test.children.manifest_buffers,
+        @test.children.plan_buffers,
+        @roots,
+        true,
+        "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`"
+    );
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
+    |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, test) in |local|::PlanResult::Planned);
+    let bi_alpha: @[u64] = |planner|::plan_binding_indices_slice(@test.children.plan_buffers);
+    |fixture|::check(test.product.validated.binding_count == 1 && bi_alpha.length >= 1 && bi_alpha[0] == 1);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::Planned);
+    let bi_check: @[u64] = |planner|::plan_binding_indices_slice(@test.children.plan_buffers);
+    |fixture|::check(test.product.validated.binding_count == 1 && bi_check.length >= 1 && bi_check[0] == 0);
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::InvalidCount);
+    check_message(
+        @test.product,
+        @test.children.manifest_buffers,
+        @test.children.plan_buffers,
         @roots,
         false,
         "selected target `linux_x86_64` binds mutually exclusive entry root slots (`linux_x86_64::ProgramEntry`, `linux_x86_64::CliEntry`)"
@@ -820,46 +943,51 @@ public machine test_plan_requires_the_executed_build_operand()
     let primary: u32 = roots.rows[0].slot;
     roots.rows[0].slot = roots.rows[1].slot;
     roots.rows[1].slot = primary;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::InvalidCount);
     check_message(
         @test.product,
+        @test.children.manifest_buffers,
+        @test.children.plan_buffers,
         @roots,
         false,
         "selected target `linux_x86_64` binds mutually exclusive entry root slots (`linux_x86_64::CliEntry`, `linux_x86_64::ProgramEntry`)"
     );
     roots.count = 1;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::Planned);
     roots.rows[0].slot = primary;
     roots.rows[0].end = 11;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::Refused);
     roots.rows[0].end = 12;
     expressions.expression_handles[2].generation = 2;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::Refused);
     expressions.expression_handles[2].generation = 1;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::Planned);
     expressions.nodes[1] = expressions.nodes[0];
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::Refused);
     expressions.nodes[1] = |values|::ExpressionNode::Name { .. };
     |staged|::collect_bundles(@mutable test.children);
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::NeedsPackages);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::NeedsPackages);
     |fixture|::check(test.product.validated.status == |planner|::PLAN_OK && test.product.validated.binding_count == 1 && test.product.validated.bundled_dependency_count == 2);
     test.children.work.pending = 1;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidDependencies);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, test) in |local|::PlanResult::InvalidDependencies);
     |fixture|::check(!test.children.work.checked && test.product.validated.status != |planner|::PLAN_OK);
 }
 
 machine check_message(
     planning: @|local|::Planning,
+    manifest_buffers: @|planner|::DynamicManifestBuffers,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     roots: @|executed|::Executed,
     duplicate: bool8,
     expected: @[u8]
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable text: [u8; 256];
     mutable repeated: |rel|::SyntaxSpan = |rel|::SyntaxSpan { start: 1, end: 2 };
-    |fixture|::check(|local|::slot_error(planning, roots, @mutable text[..8], @mutable repeated) == 0);
+    |fixture|::check(|local|::slot_error(planning, manifest_buffers, plan_buffers, roots, @mutable text[..8], @mutable repeated) == 0);
     |fixture|::check(repeated.start == 0 && repeated.end == 0);
-    let size: u64 = |local|::slot_error(planning, roots, @mutable text[..], @mutable repeated);
+    let size: u64 = |local|::slot_error(planning, manifest_buffers, plan_buffers, roots, @mutable text[..], @mutable repeated);
     match duplicate {
         true -> |fixture|::check(repeated.start == 24 && repeated.end == 28),
         false -> |fixture|::check(repeated.start == 0 && repeated.end == 0)

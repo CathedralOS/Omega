@@ -1,5 +1,5 @@
 use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Deterministic Python literal AST parser for historical and current `construct.py`.
@@ -624,8 +624,8 @@ public machine parse_construct_graph_source(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@name_buffer.run);
-        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let name_storage: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
+        let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
         let name_cap: u64 = name_storage.length;
         let root_cap: u64 = root_storage.length;
         let name_len: u64 = name_buffer.length;
@@ -671,7 +671,7 @@ public machine parse_construct_graph_source(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let alias_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alias_buffer.run);
+        let alias_storage: @[u8] = |pages|::as_slice::<u8>(@alias_buffer.run);
         transition alias_buffer.length <= alias_storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move dependencies_tsv },
             true -> {
@@ -1004,7 +1004,7 @@ public machine parse_construct_graph_source(
                                                                     ScalarReadResult::Failed { output: move dependencies_tsv }
                                                                 },
                                                                 ScalarReadResult::Ok { cursor as after_scope, output as scope_buffer } -> {
-                                                                    let scope_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@scope_buffer.run);
+                                                                    let scope_storage: @[u8] = |pages|::as_slice::<u8>(@scope_buffer.run);
                                                                     let scope_cap: u64 = scope_storage.length;
                                                                     let scope_len: u64 = scope_buffer.length;
                                                                     let scope_is_build: bool8 = match scope_len <= scope_cap {
@@ -1088,7 +1088,7 @@ public machine parse_construct_graph_source(
                                         true -> 41u8,
                                         false -> 93u8
                                     };
-                                    let owner_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@owner_buffer.run);
+                                    let owner_storage: @[u8] = |pages|::as_slice::<u8>(@owner_buffer.run);
                                     let owner_cap: u64 = owner_storage.length;
                                     let owner_len: u64 = owner_buffer.length;
                                     transition owner_len <= owner_cap {
@@ -1290,7 +1290,7 @@ public machine parse_construct_graph_source(
             key_ref: @|buffer_lib|::ByteBuffer
         ) -> u32
             reaches none {
-            let key_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@key_ref.run);
+            let key_storage: @[u8] = |pages|::as_slice::<u8>(@key_ref.run);
             let key_length: u64 = key_ref.length;
             transition key_length <= key_storage.length {
                 false -> 0u32,
@@ -1678,7 +1678,7 @@ public machine parse_construct_graph_source(
                                                                                                     ScalarReadResult::Failed { output: move inputs_tsv }
                                                                                                 },
                                                                                                 true -> {
-                                                                                                    let owner_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@owner_buffer.run);
+                                                                                                    let owner_storage: @[u8] = |pages|::as_slice::<u8>(@owner_buffer.run);
                                                                                                     let owner_length: u64 = owner_buffer.length;
                                                                                                     transition owner_length <= owner_storage.length {
                                                                                                         false -> {

@@ -28,6 +28,7 @@ public data Extension {
 
 public machine bind(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     children: @|children|::Workspace,
     imports: @|authored|::EntryImports,
     catalog: |libraries|::Catalog,
@@ -43,11 +44,29 @@ public machine bind(
     next: @mutable Extension
 ) -> Result {
     let empty: [bool8; 0] = [];
-    bind_with_deferred(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, selection, pool, prepared, @empty[..], next)
+    bind_with_deferred(
+        plan,
+        plan_buffers,
+        children,
+        imports,
+        catalog,
+        snapshot,
+        inventory,
+        roots,
+        names,
+        files,
+        generations,
+        selection,
+        pool,
+        prepared,
+        @empty[..],
+        next
+    )
 }
 
 public machine bind_with_deferred(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     children: @|children|::Workspace,
     imports: @|authored|::EntryImports,
     catalog: |libraries|::Catalog,
@@ -76,7 +95,23 @@ public machine bind_with_deferred(
             next.selection.kind = selection.kind;
             next.selection.flags = selection.flags;
             next.selection.flag_len = selection.flag_len;
-            let res: Result = collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, deferred, next, 0);
+            let res: Result = collect(
+                plan,
+                plan_buffers,
+                children,
+                imports,
+                catalog,
+                snapshot,
+                inventory,
+                roots,
+                names,
+                files,
+                generations,
+                pool,
+                deferred,
+                next,
+                0
+            );
             transition res {
                 Result::Bound { count as bound } -> {
                     ensure_imports_sorted(@mutable next.prepared.imports[..], next.prepared.import_count);
@@ -90,6 +125,7 @@ public machine bind_with_deferred(
 
 machine collect(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     children: @|children|::Workspace,
     imports: @|authored|::EntryImports,
     catalog: |libraries|::Catalog,
@@ -107,16 +143,33 @@ machine collect(
     requires index <= imports.package_count && imports.package_count <= imports.packages.length
     terminates by imports.package_count - index {
     let used: u64 = next.prepared.import_count;
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     transition {
         index >= imports.package_count -> Result::Bound { count: index },
         used >= next.prepared.imports.length -> Result::Capacity,
         _ -> {
-            transition |aliases|::select(plan, imports, index) {
+            transition |aliases|::select(plan, plan_buffers, imports, index) {
                 |aliases|::Selection::Direct { dependency, request } -> {
                     let id: u64 = request.source_id;
                     transition {
-                        !(catalog in |libraries|::Catalog::Request) && dependency < plan.dependency_count && dependency < plan.resolved_dependencies.length && plan.resolved_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH && index < deferred.length && deferred[index] ->
-                            collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, deferred, next, index + 1),
+                        !(catalog in |libraries|::Catalog::Request) && dependency < plan.dependency_count && dependency < plan_deps.length && plan_deps[dependency].source_kind == |planner|::DEP_SOURCE_PATH && index < deferred.length && deferred[index] ->
+                            collect(
+                                plan,
+                                plan_buffers,
+                                children,
+                                imports,
+                                catalog,
+                                snapshot,
+                                inventory,
+                                roots,
+                                names,
+                                files,
+                                generations,
+                                pool,
+                                deferred,
+                                next,
+                                index + 1
+                            ),
                         dependency >= roots.length || id >= generations.length || id >= files.length -> Result::Refused,
                         // A supplied package has its own dependency scope. Only
                         // workspace pages use the preparing Build's bindings.
@@ -126,6 +179,7 @@ machine collect(
                             let limit: u64 = root.start +| root.len;
                             let source: |libraries|::Selection = |libraries|::resolve(
                                 plan,
+                                plan_buffers,
                                 imports,
                                 index,
                                 id,
@@ -155,6 +209,7 @@ machine collect(
                                         |pages|::Result::Bound -> {
                                             collect(
                                                 plan,
+                                                plan_buffers,
                                                 children,
                                                 imports,
                                                 catalog,
@@ -182,7 +237,23 @@ machine collect(
                 |aliases|::Selection::Missing ->
                     match index < deferred.length && deferred[index] {
                         true ->
-                            collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, deferred, next, index + 1),
+                            collect(
+                                plan,
+                                plan_buffers,
+                                children,
+                                imports,
+                                catalog,
+                                snapshot,
+                                inventory,
+                                roots,
+                                names,
+                                files,
+                                generations,
+                                pool,
+                                deferred,
+                                next,
+                                index + 1
+                            ),
                         false -> Result::Refused
                     },
                 _ -> Result::Refused

@@ -8,7 +8,9 @@
 
 use semantic-records/proofs/proof_terms.omg;
 use semantic-records/scalars/scalar_terms.omg;
-use semantic-records/scalars/expression_ops.omg;
+use semantic-records/scalars/expression_ops/expression_ops.omg;
+use semantic-records/scalars/expression_ops/scalar_ord.omg as expr_scalar_ord;
+use semantic-records/scalars/expression_ops/scalar_hash.omg as expr_scalar_hash;
 use semantic-records/storage/value_ids.omg;
 
 public const MATH_ARG_FORMAL: u8 = 0u8;
@@ -1470,7 +1472,7 @@ public machine proof_term_cmp_into(
         overflowed: @mutable bool8
     ) -> u8 {
         mutable sub_ovf: bool8 = false;
-        let ord: u8 = |expression_ops|::scalar_term_cmp_into(
+        let ord: u8 = |expr_scalar_ord|::scalar_term_cmp_into(
             left_scalar_nodes,
             left_scalar_projections,
             left_scalar_path_segments,
@@ -2641,7 +2643,7 @@ public machine proof_term_hash_into(
         overflowed: @mutable bool8
     ) -> u64 {
         mutable sub_ovf: bool8 = false;
-        let out: u64 = |expression_ops|::scalar_term_hash_into_slice(
+        let out: u64 = |expr_scalar_hash|::scalar_term_hash_into_slice(
             state,
             scalar_nodes,
             scalar_projections,

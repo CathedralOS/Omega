@@ -706,7 +706,7 @@ fn run(
     loop {
         let step_start = measure.then(std::time::Instant::now);
         let step = activation
-            .advance_diagnostic(1024)
+            .advance_diagnostic(1_048_576)
             .map_err(|mut diagnostic| {
                 diagnostic.message = format!("Build activation failed: {}", diagnostic.message);
                 vec![*diagnostic]

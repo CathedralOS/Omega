@@ -161,46 +161,91 @@ pub(crate) enum ApplyOutcome {
     AffectsCallers,
 }
 
+/// Dirty machine slots split by whether their edits can alter caller-visible summaries.
+#[derive(Debug, Default)]
+pub(crate) struct DirtySlots {
+    pub(crate) local_only: std::sync::Arc<[usize]>,
+    pub(crate) summary_changed: std::sync::Arc<[usize]>,
+}
+
+impl DirtySlots {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.local_only.is_empty() && self.summary_changed.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.local_only = std::sync::Arc::from([]);
+        self.summary_changed = std::sync::Arc::from([]);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, slot: usize) -> bool {
+        self.local_only.contains(&slot) || self.summary_changed.contains(&slot)
+    }
+}
+
 /// Shared module, call metadata, and carried analysis state for a machine-order pass.
 pub(crate) struct MachineOrderPass<'a> {
     pub(crate) module: &'a mut TerminalModule,
     pub(crate) nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     pub(crate) parallel: bool,
     pub(crate) carried: Option<ReusableModuleAnalyses>,
-    pub(crate) dirty: &'a [usize],
+    pub(crate) local_only_dirty: &'a [usize],
+    pub(crate) summary_changed_dirty: &'a [usize],
 }
 
-/// Speculatively plan every machine in one parallel pass against the starting
-/// module, then apply in topological order and re-plan only machines whose
-/// read set actually mutated with `ApplyOutcome::AffectsCallers`.
+/// Speculatively plan every machine in one pass against the starting module,
+/// then apply in callees-first topological wave order and re-plan only machines
+/// whose read set actually mutated with `ApplyOutcome::AffectsCallers`.
 pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     pass: MachineOrderPass<'_>,
     mut settled: impl FnMut(MachineId) -> Option<Plan>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
-) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+) -> Result<(Option<ReusableModuleAnalyses>, DirtySlots), Error> {
     let MachineOrderPass {
         module,
         nominal_calls,
         parallel,
         mut carried,
-        dirty,
+        local_only_dirty,
+        summary_changed_dirty,
     } = pass;
     let count = module.machines.len();
-    let (advance, remaining_dirty): (Vec<Option<Plan>>, &[usize]) = if parallel && count >= 2 {
-        let (advance, next_carried) = {
-            let module = &*module;
-            let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), dirty);
-            let advance: Vec<Option<Plan>> = module
-                .machines
-                .iter()
-                .map(|machine| settled(machine.id).or_else(|| Some(plan(&walks, machine))))
-                .collect();
-            (advance, walks.into_reusable())
-        };
-        carried = next_carried;
-        (advance, &[])
+    let (advance, remaining_local_dirty, remaining_summary_dirty): (
+        Vec<Option<Plan>>,
+        &[usize],
+        &[usize],
+    ) = if count >= 2 {
+        let mut advance: Vec<Option<Plan>> = module
+            .machines
+            .iter()
+            .map(|machine| settled(machine.id))
+            .collect();
+        if advance.iter().any(Option::is_none) {
+            let next_carried = {
+                let module = &*module;
+                let walks = ModuleWalks::from_reusable_split(
+                    module,
+                    nominal_calls,
+                    carried.take(),
+                    local_only_dirty,
+                    summary_changed_dirty,
+                );
+                for (slot, machine) in module.machines.iter().enumerate() {
+                    if advance[slot].is_none() {
+                        advance[slot] = Some(plan(&walks, machine));
+                    }
+                }
+                walks.into_reusable()
+            };
+            carried = next_carried;
+            (advance, &[], &[])
+        } else {
+            (advance, local_only_dirty, summary_changed_dirty)
+        }
     } else {
         (
             module
@@ -208,7 +253,8 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 .iter()
                 .map(|machine| settled(machine.id))
                 .collect(),
-            dirty,
+            local_only_dirty,
+            summary_changed_dirty,
         )
     };
     plan_then_apply_from_advance_outcomes(
@@ -217,7 +263,8 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             nominal_calls,
             parallel,
             carried,
-            dirty: remaining_dirty,
+            local_only_dirty: remaining_local_dirty,
+            summary_changed_dirty: remaining_summary_dirty,
         },
         advance,
         plan,
@@ -236,12 +283,13 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         &[terminal_psi::StructuralTypeDeclaration],
         Plan,
     ) -> Result<ApplyOutcome, Error>,
-) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+) -> Result<(Option<ReusableModuleAnalyses>, DirtySlots), Error> {
     let MachineOrderPass {
         module,
         nominal_calls,
         mut carried,
-        dirty: initial_dirty,
+        local_only_dirty: initial_local_dirty,
+        summary_changed_dirty: initial_summary_dirty,
         ..
     } = pass;
     let count = module.machines.len();
@@ -250,36 +298,98 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             .iter()
             .all(|item| item.as_ref().is_some_and(|plan| reads(plan).is_some()));
     if can_wave {
-        let mut unapplied = arena::IdSet::new();
-        for machine in &module.machines {
-            unapplied.insert(machine.id);
-        }
-        let mut mutated = arena::IdSet::new();
-        let mut any_mutated = false;
-        let mut dirty_slots: Vec<usize> = Vec::new();
-        let mut remaining: Vec<usize> = (0..count).collect();
-        let mut wave: Vec<usize> = Vec::with_capacity(count);
-        let mut next: Vec<usize> = Vec::with_capacity(count);
-        while !remaining.is_empty() {
-            wave.clear();
-            next.clear();
-            for &index in &remaining {
-                let id = module.machines[index].id;
-                let ready = advance[index]
-                    .as_ref()
-                    .and_then(&reads)
-                    .is_some_and(|read| {
-                        read.iter()
-                            .all(|dep| *dep == id || !unapplied.contains(*dep))
-                    });
-                if ready {
-                    wave.push(index);
-                } else {
-                    next.push(index);
+        let dense_ids = module
+            .machines
+            .iter()
+            .enumerate()
+            .all(|(slot, machine)| machine.id.get() as usize == slot + 1);
+        let sparse_ids: Vec<(MachineId, usize)> = if dense_ids {
+            Vec::new()
+        } else {
+            let mut pairs: Vec<(MachineId, usize)> = module
+                .machines
+                .iter()
+                .enumerate()
+                .map(|(slot, machine)| (machine.id, slot))
+                .collect();
+            pairs.sort_unstable_by_key(|&(id, _)| id);
+            pairs
+        };
+        let slot_of = |id: MachineId| -> Option<usize> {
+            if dense_ids {
+                let slot = usize::try_from(id.get() - 1).ok()?;
+                (slot < count).then_some(slot)
+            } else {
+                sparse_ids
+                    .binary_search_by_key(&id, |&(candidate, _)| candidate)
+                    .ok()
+                    .map(|position| sparse_ids[position].1)
+            }
+        };
+        // Build O(V + E) reverse dependency CSR (callee -> callers) + in-degree counts.
+        let mut in_degree = vec![0u32; count];
+        let mut reverse_counts = vec![0u32; count];
+        let mut seen_dep = arena::EpochMarks::new(count);
+        for (caller_slot, item) in advance.iter().enumerate() {
+            let Some(read) = item.as_ref().and_then(&reads) else {
+                continue;
+            };
+            seen_dep.clear();
+            seen_dep.mark(caller_slot as u32);
+            let mut degree = 0u32;
+            for &dep_id in read {
+                if let Some(dep_slot) = slot_of(dep_id)
+                    && seen_dep.mark(dep_slot as u32)
+                {
+                    degree += 1;
+                    reverse_counts[dep_slot] += 1;
                 }
             }
+            in_degree[caller_slot] = degree;
+        }
+        let mut reverse_offsets = vec![0u32; count + 1];
+        let mut total_edges = 0usize;
+        for slot in 0..count {
+            reverse_offsets[slot] = total_edges as u32;
+            total_edges += reverse_counts[slot] as usize;
+        }
+        reverse_offsets[count] = total_edges as u32;
+        let mut reverse_edges = vec![0u32; total_edges];
+        let mut write_cursors = reverse_offsets[..count].to_vec();
+        for (caller_slot, item) in advance.iter().enumerate() {
+            let Some(read) = item.as_ref().and_then(&reads) else {
+                continue;
+            };
+            seen_dep.clear();
+            seen_dep.mark(caller_slot as u32);
+            for &dep_id in read {
+                if let Some(dep_slot) = slot_of(dep_id)
+                    && seen_dep.mark(dep_slot as u32)
+                {
+                    let cursor = write_cursors[dep_slot] as usize;
+                    reverse_edges[cursor] = caller_slot as u32;
+                    write_cursors[dep_slot] += 1;
+                }
+            }
+        }
+        let mut applied_flags = vec![false; count];
+        let mut mutated = arena::IdSet::new();
+        let mut any_mutated = false;
+        let mut local_dirty = initial_local_dirty.to_vec();
+        let mut summary_dirty = initial_summary_dirty.to_vec();
+        let mut wave: Vec<usize> = (0..count).filter(|&slot| in_degree[slot] == 0).collect();
+        let mut next_wave: Vec<usize> = Vec::new();
+        let mut applied_count = 0usize;
+        let mut first_unapplied = 0usize;
+        while applied_count < count {
             if wave.is_empty() {
-                wave.push(next.remove(0));
+                while first_unapplied < count && applied_flags[first_unapplied] {
+                    first_unapplied += 1;
+                }
+                if first_unapplied >= count {
+                    break;
+                }
+                wave.push(first_unapplied);
             }
             let stale: Vec<usize> = if any_mutated {
                 wave.iter()
@@ -300,11 +410,12 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                     Option<ReusableModuleAnalyses>,
                 ) = {
                     let module = &*module;
-                    let walks = ModuleWalks::from_reusable(
+                    let walks = ModuleWalks::from_reusable_split(
                         module,
                         nominal_calls,
                         carried.take(),
-                        &dirty_slots,
+                        &local_dirty,
+                        &summary_dirty,
                     );
                     let refreshed: Vec<(usize, Plan)> = stale
                         .into_iter()
@@ -313,12 +424,17 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                     (refreshed, walks.into_reusable())
                 };
                 carried = next_carried;
-                dirty_slots.clear();
+                local_dirty.clear();
+                summary_dirty.clear();
                 for (index, planned) in refreshed {
                     advance[index] = Some(planned);
                 }
             }
+            next_wave.clear();
             for &index in &wave {
+                if applied_flags[index] {
+                    continue;
+                }
                 let id = module.machines[index].id;
                 let planned = advance[index].take().expect("wave entry is present");
                 match apply(
@@ -328,24 +444,46 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                 )? {
                     ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
                     ApplyOutcome::LocalOnly => {
-                        dirty_slots.push(index);
+                        local_dirty.push(index);
                     }
                     ApplyOutcome::AffectsCallers => {
                         mutated.insert(id);
                         any_mutated = true;
-                        dirty_slots.push(index);
+                        summary_dirty.push(index);
                     }
                 }
-                unapplied.remove(id);
+                applied_flags[index] = true;
+                applied_count += 1;
+                let edge_start = reverse_offsets[index] as usize;
+                let edge_end = reverse_offsets[index + 1] as usize;
+                for &caller in &reverse_edges[edge_start..edge_end] {
+                    let caller_slot = caller as usize;
+                    if !applied_flags[caller_slot] && in_degree[caller_slot] > 0 {
+                        in_degree[caller_slot] -= 1;
+                        if in_degree[caller_slot] == 0 {
+                            next_wave.push(caller_slot);
+                        }
+                    }
+                }
             }
-            std::mem::swap(&mut remaining, &mut next);
+            if next_wave.len() > 1 && !next_wave.is_sorted() {
+                next_wave.sort_unstable();
+            }
+            std::mem::swap(&mut wave, &mut next_wave);
         }
-        return Ok((carried, dirty_slots));
+        return Ok((
+            carried,
+            DirtySlots {
+                local_only: local_dirty.into(),
+                summary_changed: summary_dirty.into(),
+            },
+        ));
     }
     // The machines an application changed so far, tracked as an O(1) dense bitset.
     let mut changed: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_changed = false;
-    let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
+    let mut local_dirty = initial_local_dirty.to_vec();
+    let mut summary_dirty = initial_summary_dirty.to_vec();
     // Plan every machine without a usable `advance` entry against one shared
     // `ModuleWalks` snapshot without cloning `TerminalMachine`, drop `walks`,
     // then apply the entries in place. Only entries invalidated by an earlier
@@ -378,12 +516,12 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             )? {
                 ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
                 ApplyOutcome::LocalOnly => {
-                    dirty_slots.push(slot);
+                    local_dirty.push(slot);
                 }
                 ApplyOutcome::AffectsCallers => {
                     changed.insert(id);
                     any_changed = true;
-                    dirty_slots.push(slot);
+                    summary_dirty.push(slot);
                 }
             }
         }
@@ -393,8 +531,13 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         planned_run.clear();
         let next_carried = {
             let module = &*module;
-            let walks =
-                ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
+            let walks = ModuleWalks::from_reusable_split(
+                module,
+                nominal_calls,
+                carried.take(),
+                &local_dirty,
+                &summary_dirty,
+            );
             let mut cursor = ordinal;
             while let Some(machine) = module.machines.get(cursor) {
                 let unchanged = |id: &MachineId| !changed.contains(*id);
@@ -414,7 +557,8 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             walks.into_reusable()
         };
         carried = next_carried;
-        dirty_slots.clear();
+        local_dirty.clear();
+        summary_dirty.clear();
         let mut iter = planned_run.drain(..);
         if let Some((slot, first)) = iter.next() {
             let id = module.machines[slot].id;
@@ -426,12 +570,12 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             )? {
                 ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
                 ApplyOutcome::LocalOnly => {
-                    dirty_slots.push(slot);
+                    local_dirty.push(slot);
                 }
                 ApplyOutcome::AffectsCallers => {
                     changed.insert(id);
                     any_changed = true;
-                    dirty_slots.push(slot);
+                    summary_dirty.push(slot);
                 }
             }
         }
@@ -439,7 +583,13 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             advance[slot] = Some(next);
         }
     }
-    Ok((carried, dirty_slots))
+    Ok((
+        carried,
+        DirtySlots {
+            local_only: local_dirty.into(),
+            summary_changed: summary_dirty.into(),
+        },
+    ))
 }
 
 /// How every caller reports an ownership walk that refused: the construct the
@@ -538,7 +688,8 @@ mod outcome_tests {
                     nominal_calls: &[],
                     parallel: true,
                     carried: None,
-                    dirty: &[],
+                    local_only_dirty: &[],
+                    summary_changed_dirty: &[],
                 },
                 |owner| (owner == caller).then(|| vec![callee]),
                 |_, machine| {
@@ -581,7 +732,8 @@ mod outcome_tests {
                     nominal_calls: &[],
                     parallel,
                     carried: None,
-                    dirty: &[],
+                    local_only_dirty: &[],
+                    summary_changed_dirty: &[],
                 },
                 |_| None,
                 |_walks, machine| {
@@ -608,7 +760,7 @@ mod outcome_tests {
                 "LocalOnly edit must not force callers to re-plan (parallel={parallel})"
             );
             assert!(
-                dirty.contains(&1),
+                dirty.contains(1),
                 "LocalOnly edit must invalidate the edited machine slot in carried analyses (parallel={parallel}): {dirty:?}"
             );
         }
@@ -630,7 +782,8 @@ mod outcome_tests {
                     nominal_calls: &[],
                     parallel,
                     carried: None,
-                    dirty: &[],
+                    local_only_dirty: &[],
+                    summary_changed_dirty: &[],
                 },
                 |_| None,
                 |_walks, machine| {

@@ -1,6 +1,7 @@
 // Build's adapter for the source-selected synchronous calls in
 // build/evaluation/host/requests/requests.rs. The embedding supplies sites
 // from the checked entry, never by reading names from a saved artifact.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/bindings/binding_arguments.omg as arguments;
 use host/bindings/binding_requests.omg as bindings;
 use host/native/native_sites.omg as native;
@@ -238,47 +239,56 @@ machine retain_reach(
                     let has_any: bool8 = resolved.service_count != 0 || resolved.deferred_count != 0 || resolved.inherit_network || resolved.program_count != 0
                         || resolved.remap_count != 0;
                     let network_ok: bool8 = !resolved.inherit_network || host.allow_network;
-                    let programs_ok: bool8 = match resolved.program_count == 0 {
-                        true -> true,
-                        false -> {
-                            mutable timeouts: [u64; MAX_DELEGATED_PROGRAMS];
-                            let prog_count: u64 = resolved.program_count;
-                            let remap_count: u64 = resolved.remap_count;
-                            match host.allow_program_launch && prog_start <= host.programs.length && remap_start <= host.remaps.length && prog_start <= host.remapped_grants.length
-                                    && used <= host.roots.service_paths.length && host.parent_grant_count <= host.parent_grants.length {
-                                false -> false,
-                                true -> {
-                                    let prog_tail: @[|paths|::PathSpan] = @host.programs[prog_start..];
-                                    let remap_tail: @[|sets|::DirectoryRemapSpan] = @host.remaps[remap_start..];
-                                    transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
-                                        false -> false,
-                                        true -> {
-                                            let delegated_slice: @[|paths|::PathSpan] = @prog_tail[..prog_count];
-                                            let timeout_slice: @[u64] = @timeouts[..prog_count];
-                                            let remap_slice: @[|sets|::DirectoryRemapSpan] = @remap_tail[..remap_count];
-                                            let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
-                                                @host.roots.service_paths[..used],
-                                                delegated_slice,
-                                                timeout_slice,
-                                                @host.parent_grants[..host.parent_grant_count],
-                                                remap_slice,
-                                                @mutable host.remapped_grants[prog_start..]
-                                            );
-                                            match checked.status == |sets|::DELEG_OK {
-                                                true -> {
-                                                    host.remapped_count = prog_start +| checked.count;
-                                                    true
-                                                },
-                                                false -> false
-                                            }
-                                        }
-                                    }
+                    let programs_ok: bool8 = validate_request_programs(host, prog_start, remap_start, used, resolved.program_count, resolved.remap_count);
+                    let remaps_ok: bool8 = resolved.remap_count == 0 || (host.allow_program_launch && resolved.program_count > 0);
+                    resolved.status == |sets|::OPT_OK && has_any && network_ok && programs_ok && remaps_ok
+                }
+            }
+        }
+    }
+
+    machine validate_request_programs(
+        host: @mutable Host,
+        prog_start: u64,
+        remap_start: u64,
+        used: u64,
+        prog_count: u64,
+        remap_count: u64
+    ) -> bool8 {
+        transition prog_count == 0 {
+            true -> true,
+            false -> {
+                mutable timeouts: [u64; MAX_DELEGATED_PROGRAMS];
+                transition host.allow_program_launch && prog_start <= host.programs.length && remap_start <= host.remaps.length && prog_start <= host.remapped_grants.length
+                        && used <= host.roots.service_paths.length && host.parent_grant_count <= host.parent_grants.length {
+                    false -> false,
+                    true -> {
+                        let prog_tail: @[|paths|::PathSpan] = @host.programs[prog_start..];
+                        let remap_tail: @[|sets|::DirectoryRemapSpan] = @host.remaps[remap_start..];
+                        transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
+                            false -> false,
+                            true -> {
+                                let delegated_slice: @[|paths|::PathSpan] = @prog_tail[..prog_count];
+                                let timeout_slice: @[u64] = @timeouts[..prog_count];
+                                let remap_slice: @[|sets|::DirectoryRemapSpan] = @remap_tail[..remap_count];
+                                let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
+                                    @host.roots.service_paths[..used],
+                                    delegated_slice,
+                                    timeout_slice,
+                                    @host.parent_grants[..host.parent_grant_count],
+                                    remap_slice,
+                                    @mutable host.remapped_grants[prog_start..]
+                                );
+                                match checked.status == |sets|::DELEG_OK {
+                                    true -> {
+                                        host.remapped_count = prog_start +| checked.count;
+                                        true
+                                    },
+                                    false -> false
                                 }
                             }
                         }
-                    };
-                    let remaps_ok: bool8 = resolved.remap_count == 0 || (host.allow_program_launch && resolved.program_count > 0);
-                    resolved.status == |sets|::OPT_OK && has_any && network_ok && programs_ok && remaps_ok
+                    }
                 }
             }
         }
@@ -705,22 +715,25 @@ public machine answer(
 // installed source rows may authorize a request in either adapter.
 machine response(
     host: @mutable Host,
+    buffers: @mutable |tickets|::ActivationBuffers,
     artifact: @[u8],
     vm: @|storage|::InterpreterState
-) -> |requests|::Response {
+) -> |requests|::Response
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     transition {
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, artifact, vm) },
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
         _ -> {
             host.last_serial = call.serial;
-            |bindings|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
+            |bindings|::respond(@mutable host.roots, buffers, host.registrations.owner.activation_id, vm)
         }
     }
 }
 
 machine complete(
     host: @mutable Host,
+    buffers: @mutable |tickets|::ActivationBuffers,
     invocation: |engine|::RecordInvocation
 ) -> |engine|::RecordInvocation {
     let returned: bool8 = invocation.event in |engine|::RunEvent::CompleteUnit;
@@ -732,7 +745,7 @@ machine complete(
                 fingerprint: host.roots.owner.fingerprint
             };
             let original: bool8 = invocation.root_id == host.roots.original.root && host.receiver_type == host.roots.original.record_type;
-            |tickets|::finish(@mutable host.roots, owner, returned && original) in |tickets|::Completion::Returned
+            |tickets|::finish(@mutable host.roots, buffers, owner, returned && original) in |tickets|::Completion::Returned
         }
     };
     transition returned && accepted {

@@ -37,6 +37,122 @@ public data PhaseTiming [copy] {
     has_output: bool8;
 }
 
+public data CompileTimingsSliceState [copy] {
+    enabled: bool8;
+    phase_count: u64;
+    label_len: u64;
+    kind_len: u64;
+}
+
+public machine timings_slice_init(
+    state: @mutable CompileTimingsSliceState,
+    enabled: bool8
+) {
+    state.enabled = enabled;
+    state.phase_count = 0u64;
+    state.label_len = 0u64;
+    state.kind_len = 0u64;
+}
+
+public machine timings_slice_record_phase(
+    state: @mutable CompileTimingsSliceState,
+    phases: @mutable [PhaseTiming],
+    label_pool: @mutable [u8],
+    stage_id: u16,
+    label: @[u8],
+    microseconds: u64,
+    measurements: u64
+) -> bool8 {
+    transition !state.enabled || measurements == 0u64 || !|ms|::stage_is_valid(stage_id) {
+        true -> false,
+        false -> {
+            let count: u64 = state.phase_count;
+            transition count <= phases.length && state.label_len <= label_pool.length {
+                false -> false,
+                true -> {
+                    let existing: u64 = find_existing(phases, label_pool, count, stage_id, 0u64);
+                    transition existing < count {
+                        true -> {
+                            phases[existing].microseconds = sat_add_u64(phases[existing].microseconds, microseconds);
+                            phases[existing].measurements = sat_add_u64(phases[existing].measurements, measurements);
+                            true
+                        },
+                        false -> {
+                            let label_off: u64 = state.label_len;
+                            transition count < phases.length && label.length <= label_pool.length - label_off && label_off <= 4294967295u64 && label.length <= 4294967295u64 {
+                                false -> false,
+                                true -> {
+                                    copy_bytes(label_pool, label_off, label, 0u64);
+                                    state.label_len = label_off + label.length;
+                                    phases[count] = PhaseTiming {
+                                        stage_id: stage_id,
+                                        phase_off: label_off as u32,
+                                        phase_len: label.length as u32,
+                                        microseconds: microseconds,
+                                        measurements: measurements,
+                                        has_input: false,
+                                        input_units: 0u64,
+                                        input_kind_off: 0u32,
+                                        input_kind_len: 0u32,
+                                        has_output: false,
+                                        output_units: 0u64,
+                                        output_kind_off: 0u32,
+                                        output_kind_len: 0u32
+                                    };
+                                    state.phase_count = count + 1u64;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_existing(
+        phases: @[PhaseTiming],
+        label_pool: @[u8],
+        count: u64,
+        stage_id: u16,
+        index: u64
+    ) -> u64
+        requires count <= phases.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> count,
+            true -> {
+                let phase: PhaseTiming = phases[index];
+                let matched: bool8 = match phase.stage_id != |ms|::STAGE_NONE {
+                    true -> phase.stage_id == stage_id,
+                    false -> |ms|::stage_matches_label(stage_id, label_pool, phase.phase_off as u64, phase.phase_len as u64)
+                };
+                match matched {
+                    true -> index,
+                    false -> find_existing(phases, label_pool, count, stage_id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        dst_off: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires dst_off <= destination.length && source.length <= destination.length - dst_off && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[dst_off + index] = source[index];
+                copy_bytes(destination, dst_off, source, index + 1u64)
+            }
+        }
+    }
+}
+
 public data CompileTimings {
     enabled: bool8;
     phase_count: u64;

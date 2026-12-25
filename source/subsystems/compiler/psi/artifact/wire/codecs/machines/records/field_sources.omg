@@ -209,7 +209,7 @@ machine walk(
                     |conditions|::Term::Returned { index: write.returned.first +| field },
                 |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, write.record_result_slot).place != place && (write.preserves_inputs || (write.record_arguments.count != 0 && !|inputs|::may_replace(@table.records, write.record_arguments, place))) ->
                     walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
-                |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
+                |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && write.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD) ->
                     invalid,
                 _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)
             }

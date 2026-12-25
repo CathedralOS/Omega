@@ -673,6 +673,101 @@ machine has_dup_dep_outer_slice(
     }
 }
 
+public machine has_dup_dep_slice_with_slots(
+    deps: @[ResolvedDepRequestEntry],
+    count: u64,
+    slots: @mutable [u16]
+) -> bool8
+    requires count <= deps.length {
+    transition count <= 1u64 {
+        true -> false,
+        false -> {
+            transition deps_strictly_ascending_slice_step(deps, count, 1u64) {
+                true -> false,
+                false ->
+                    match count > 12u64 && slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && count <= 65534u64 && count <= slots.length {
+                        true -> {
+                            let mask: u64 = slots.length - 1u64;
+                            clear_slots(slots, 0u64);
+                            scan_indexed(deps, count, 0u64, slots, mask)
+                        },
+                        false -> has_dup_dep_outer_slice(deps, 0u64, count)
+                    }
+            }
+        }
+    }
+
+    machine clear_slots(
+        slots: @mutable [u16],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 0u16;
+                clear_slots(slots, index + 1u64)
+            }
+        }
+    }
+
+    machine insert_probe(
+        deps: @[ResolvedDepRequestEntry],
+        count: u64,
+        idx: u64,
+        target: ResolvedDepRequestEntry,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        steps_left: u64
+    ) -> bool8
+        requires count <= deps.length && count <= 65534u64 && idx < count && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
+        terminates by steps_left {
+        transition steps_left == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u16 = slots[slot];
+                match entry == 0u16 {
+                    true -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                        true
+                    },
+                    false -> {
+                        let prior: u64 = (entry - 1u16) as u64;
+                        match prior < count && dep_key_eq(target, deps[prior]) {
+                            true -> false,
+                            false -> insert_probe(deps, count, idx, target, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_indexed(
+        deps: @[ResolvedDepRequestEntry],
+        count: u64,
+        idx: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> bool8
+        requires count <= deps.length && count <= 65534u64 && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by count - idx {
+        transition idx >= count {
+            true -> false,
+            false -> {
+                let cur: ResolvedDepRequestEntry = deps[idx];
+                let start: u64 = subj_dep_slot_hash(cur) & mask;
+                match insert_probe(deps, count, idx, cur, slots, mask, start, slots.length) {
+                    false -> true,
+                    true -> scan_indexed(deps, count, idx + 1u64, slots, mask)
+                }
+            }
+        }
+    }
+}
+
 machine has_dup_dep_slice(
     deps: @[ResolvedDepRequestEntry],
     count: u64

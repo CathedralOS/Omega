@@ -449,7 +449,7 @@ fn join_import_coverage_rows<'input>(
         }
         if has_external_demand {
             for external in external_binding_rows {
-                let req_text = external.requirement_identity.as_str();
+                let req_text: &str = &external.requirement_identity;
                 let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
                 if start == by_expected_requirement.len()
                     || by_expected_requirement[start].0 != req_text
@@ -620,7 +620,7 @@ fn authenticate_callback_application(
         let calling_app = plan.schema.calling_application(&application.abi);
         if application.abi.requirement_identity.as_ref()
             != plan.schema.identity_text(method.requirement_identity)
-            || application.requirement_identity
+            || &*application.requirement_identity
                 != plan.identities.text(row.declared_requirement_identity)
             || row
                 .calling_signature

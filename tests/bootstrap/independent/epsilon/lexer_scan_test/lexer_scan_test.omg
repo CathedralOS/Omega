@@ -5,7 +5,7 @@
 
 use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data BatchOutcome {
@@ -317,7 +317,7 @@ machine append_keyword_pairs(
                                         BatchOutcome::Failed
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as near_buf } -> {
-                                        let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@near_buf.run);
+                                        let n_raw: @[u8] = |pages|::as_slice::<u8>(@near_buf.run);
                                         let n_length: u64 = |bytes_mod|::min_u64(near_buf.length, n_raw.length);
                                         let res: BatchOutcome = append_case(
                                             move request,
@@ -787,7 +787,7 @@ public machine dump_batches(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@source_buf.run);
+        let s_raw: @[u8] = |pages|::as_slice::<u8>(@source_buf.run);
         let s_length: u64 = |bytes_mod|::min_u64(source_buf.length, s_raw.length);
         transition |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
@@ -798,7 +798,7 @@ public machine dump_batches(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
-                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready_path.run);
+                        let p_raw: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                         let p_length: u64 = |bytes_mod|::min_u64(ready_path.length, p_raw.length);
                         let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], @s_raw[0..s_length]);
                         |bytes_mod|::buffer_close(move ready_path);

@@ -51,6 +51,16 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
             });
         }
     }
+    for overrides in inputs.zero_initialized_leaf_overrides {
+        if !inputs
+            .zero_initialized_arguments
+            .contains(&overrides.argument_index)
+        {
+            return Err(TerminalInterpretError::ZeroInitializedArgumentInvalid {
+                argument_index: overrides.argument_index,
+            });
+        }
+    }
     let initializers = || {
         inputs
             .zero_initialized_arguments

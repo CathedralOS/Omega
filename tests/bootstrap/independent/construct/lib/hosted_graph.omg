@@ -1,7 +1,7 @@
 use literal_parser.omg;
 use wire_v2.omg;
 use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Scoped hosted package & dependency graph builder over parsed `CLI_PACKAGES`
@@ -67,7 +67,7 @@ public machine hosted_graph_package_role(
     package_index: u64
 ) -> u32
     reaches none {
-    let graph_arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.package_rows.run);
+    let graph_arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.package_rows.run);
     let graph_arena_capacity: u64 = graph_arena_storage.length;
     let graph_arena_length: u64 = graph.package_rows.length;
     let offset: u64 = package_index *| GRAPH_PKG_ROW_BYTES;
@@ -83,8 +83,8 @@ public machine hosted_graph_find_package(
 ) -> i64
     reaches none {
     let count: u64 = hosted_graph_package_count(graph);
-    let pkg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.package_rows.run);
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.strings_arena.run);
+    let pkg_storage: @[u8] = |pages|::as_slice::<u8>(@graph.package_rows.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.strings_arena.run);
     let pkg_cap: u64 = pkg_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let pkg_len: u64 = graph.package_rows.length;
@@ -162,8 +162,8 @@ machine copy_package_arena_span(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let graph_arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.package_rows.run);
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.strings_arena.run);
+    let graph_arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.package_rows.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.strings_arena.run);
     let graph_arena_capacity: u64 = graph_arena_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let graph_arena_length: u64 = graph.package_rows.length;
@@ -197,11 +197,10 @@ public machine hosted_graph_edge_info(
     crashes? Trap
     crashes? Abort {
     let edges_storage: @[u8] = match is_build {
-        false -> |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement,
-        u8>(@graph.product_edges.run), true -> |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement,
-        u8>(@graph.build_edges.run)
+        false -> |pages|::as_slice::<u8>(@graph.product_edges.run),
+        true -> |pages|::as_slice::<u8>(@graph.build_edges.run)
     };
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.strings_arena.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.strings_arena.run);
     let edges_len: u64 = match is_build {
         false -> graph.product_edges.length,
         true -> graph.build_edges.length
@@ -240,8 +239,8 @@ public machine hosted_graph_from_construct_py(
             HostedGraphBuildOutcome::Failed
         },
         |literal_parser|::ParsedGraphOutcome::Ok { packages_tsv, dependencies_tsv } -> {
-            let pkgs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packages_tsv.run);
-            let deps_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@dependencies_tsv.run);
+            let pkgs_storage: @[u8] = |pages|::as_slice::<u8>(@packages_tsv.run);
+            let deps_storage: @[u8] = |pages|::as_slice::<u8>(@dependencies_tsv.run);
             let pkgs_cap: u64 = pkgs_storage.length;
             let deps_cap: u64 = deps_storage.length;
             let pkgs_len: u64 = packages_tsv.length;
@@ -1160,10 +1159,10 @@ public machine hosted_graph_from_observed_product(
             build_edges: move build_edges_buffer
         };
         let final_inputs: InputsParseState = scan_inputs_lines(inputs_tsv, 0u64, move init_state);
-        let core_name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.core_name.run);
-        let core_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.core_root.run);
-        let sys_name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.system_name.run);
-        let build_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.build_edges.run);
+        let core_name_storage: @[u8] = |pages|::as_slice::<u8>(@final_inputs.core_name.run);
+        let core_root_storage: @[u8] = |pages|::as_slice::<u8>(@final_inputs.core_root.run);
+        let sys_name_storage: @[u8] = |pages|::as_slice::<u8>(@final_inputs.system_name.run);
+        let build_storage: @[u8] = |pages|::as_slice::<u8>(@final_inputs.build_edges.run);
         let valid_inputs: bool8 = final_inputs.ok && final_inputs.core_seen && final_inputs.system_seen && final_inputs.core_name.length <= core_name_storage.length
             && final_inputs.core_root.length <= core_root_storage.length && final_inputs.system_name.length <= sys_name_storage.length && final_inputs.build_edges.length <= build_storage.length;
         transition valid_inputs {
@@ -1458,7 +1457,7 @@ public machine hosted_graph_from_observed_product(
                     build_edges: move kept
                 },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as appended } -> {
-                let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@appended.run);
+                let app_storage: @[u8] = |pages|::as_slice::<u8>(@appended.run);
                 let new_len: u64 = appended.length;
                 let duplicate: bool8 = match current_len < new_len && new_len <= app_storage.length && new_len - 1u64 >= current_len {
                     false -> true,
@@ -1624,7 +1623,7 @@ public machine hosted_graph_from_observed_product(
                     true -> line_finish + 1u64,
                     false -> line_finish
                 };
-                let prev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.previous_row.run);
+                let prev_storage: @[u8] = |pages|::as_slice::<u8>(@state.previous_row.run);
                 let prev_length: u64 = state.previous_row.length;
                 let strictly_greater: bool8 = prev_length <= prev_storage.length && |buffer_lib|::bytes_compare(row, @prev_storage[0..prev_length]) > 0i32;
                 transition strictly_greater {
@@ -1892,15 +1891,15 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@resolved_root_buffer.run);
+        let root_storage: @[u8] = |pages|::as_slice::<u8>(@resolved_root_buffer.run);
         let root_length: u64 = resolved_root_buffer.length;
         transition root_length <= root_storage.length {
             false -> fail_state(move state),
             true -> {
                 let resolved_root: @[u8] = @root_storage[0..root_length];
-                let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.observed_names_tsv.run);
-                let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.observed_roots_tsv.run);
-                let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.app_name.run);
+                let names_storage: @[u8] = |pages|::as_slice::<u8>(@state.observed_names_tsv.run);
+                let roots_storage: @[u8] = |pages|::as_slice::<u8>(@state.observed_roots_tsv.run);
+                let app_storage: @[u8] = |pages|::as_slice::<u8>(@state.app_name.run);
                 let valid_slices: bool8 = state.observed_names_tsv.length <= names_storage.length && state.observed_roots_tsv.length <= roots_storage.length
                     && state.app_name.length <= app_storage.length;
                 let dup_or_core: bool8 = !valid_slices || |buffer_lib|::bytes_equal(pkg_name, core_name) || |buffer_lib|::bytes_equal(resolved_root, core_root)
@@ -2184,10 +2183,10 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let app_row_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.app_package_row.run);
-        let others_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.other_packages_tsv.run);
-        let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.observed_names_tsv.run);
-        let prod_edges_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.product_edges_tsv.run);
+        let app_row_storage: @[u8] = |pages|::as_slice::<u8>(@state.app_package_row.run);
+        let others_storage: @[u8] = |pages|::as_slice::<u8>(@state.other_packages_tsv.run);
+        let names_storage: @[u8] = |pages|::as_slice::<u8>(@state.observed_names_tsv.run);
+        let prod_edges_storage: @[u8] = |pages|::as_slice::<u8>(@state.product_edges_tsv.run);
         let slices_valid: bool8 = state.ok && state.seen_application && state.seen_app_package && state.seen_system_package && state.app_package_row.length <= app_row_storage.length
             && state.other_packages_tsv.length <= others_storage.length && state.observed_names_tsv.length <= names_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length;
         transition slices_valid {
@@ -2225,9 +2224,9 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let app_row_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.app_package_row.run);
-        let others_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.other_packages_tsv.run);
-        let prod_edges_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.product_edges_tsv.run);
+        let app_row_storage: @[u8] = |pages|::as_slice::<u8>(@state.app_package_row.run);
+        let others_storage: @[u8] = |pages|::as_slice::<u8>(@state.other_packages_tsv.run);
+        let prod_edges_storage: @[u8] = |pages|::as_slice::<u8>(@state.product_edges_tsv.run);
         transition state.app_package_row.length <= app_row_storage.length && state.other_packages_tsv.length <= others_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length {
             false -> {
                 state_close(move state);
@@ -2310,8 +2309,8 @@ public machine hosted_graph_from_observed_product(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let p_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkgs_buffer.run);
-        let d_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deps_buffer.run);
+        let p_storage: @[u8] = |pages|::as_slice::<u8>(@pkgs_buffer.run);
+        let d_storage: @[u8] = |pages|::as_slice::<u8>(@deps_buffer.run);
         let p_len: u64 = pkgs_buffer.length;
         let d_len: u64 = deps_buffer.length;
         transition p_len <= p_storage.length && d_len <= d_storage.length {

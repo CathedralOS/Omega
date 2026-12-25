@@ -1,7 +1,7 @@
 use packet_helpers.omg as helpers;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {construct_lib}/wire_v2.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Pure packet & expectation constructors for `ordinary_test_requirements`,
@@ -190,7 +190,7 @@ public machine build_unit_refusal_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let packet_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+        let packet_storage: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         let packet_len: u64 = packet.length;
         transition packet_len <= packet_storage.length {
             false -> |helpers|::open_buffer_from_slice(""),
@@ -266,7 +266,7 @@ public machine build_arena_refusal_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let packet_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+        let packet_storage: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         let packet_len: u64 = packet.length;
         transition packet_len <= packet_storage.length {
             false -> |helpers|::open_buffer_from_slice(""),
@@ -412,7 +412,7 @@ public machine suite_ordinary_test_requirements_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let author_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@author_buffer.run);
+        let author_storage: @[u8] = |pages|::as_slice::<u8>(@author_buffer.run);
         let author_len: u64 = author_buffer.length;
         transition author_len <= author_storage.length {
             false -> invalid_deployment_case(),
@@ -539,7 +539,7 @@ public machine suite_fixture_satisfactions_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let user_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@user_buffer.run);
+        let user_storage: @[u8] = |pages|::as_slice::<u8>(@user_buffer.run);
         let user_len: u64 = user_buffer.length;
         transition user_len <= user_storage.length {
             false -> invalid_deployment_case(),
@@ -886,7 +886,7 @@ public machine suite_build_designators_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@finished.packet_buffer.run);
+        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@finished.packet_buffer.run);
         let pkt_len: u64 = finished.packet_buffer.length;
         transition pkt_len <= pkt_storage.length {
             false -> {
@@ -928,8 +928,8 @@ public machine suite_build_designators_case(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
                         let part_buffer: |buffer_lib|::ByteBuffer = build_part_source(part_index);
-                        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
-                        let part_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@part_buffer.run);
+                        let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
+                        let part_storage: @[u8] = |pages|::as_slice::<u8>(@part_buffer.run);
                         let path_len: u64 = path_buffer.length;
                         let part_len: u64 = part_buffer.length;
                         transition path_len <= path_storage.length && part_len <= part_storage.length {
@@ -1017,7 +1017,7 @@ public machine suite_build_designators_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let call_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@call_buffer.run);
+        let call_storage: @[u8] = |pages|::as_slice::<u8>(@call_buffer.run);
         let call_len: u64 = call_buffer.length;
         transition call_len <= call_storage.length {
             false -> {
@@ -1121,7 +1121,7 @@ public machine suite_build_designators_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let build_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_buffer.run);
+        let build_storage: @[u8] = |pages|::as_slice::<u8>(@build_buffer.run);
         let build_len: u64 = build_buffer.length;
         transition build_len <= build_storage.length {
             false -> invalid_deployment_case(),
@@ -1239,7 +1239,7 @@ public machine suite_sealed_providers_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bindings_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@bindings_ref.run);
             let len_value: u64 = bindings_ref.length;
             transition len_value <= storage.length {
                 false -> invalid_deployment_case(),
@@ -1274,7 +1274,7 @@ public machine suite_sealed_providers_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@core_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@core_ref.run);
             let len_value: u64 = core_ref.length;
             transition len_value <= storage.length {
                 false -> invalid_deployment_case(),
@@ -1309,7 +1309,7 @@ public machine suite_sealed_providers_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@wait_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@wait_ref.run);
             let len_value: u64 = wait_ref.length;
             transition len_value <= storage.length {
                 false -> invalid_deployment_case(),
@@ -1526,7 +1526,7 @@ public machine suite_stream_primitives_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prog_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@prog_ref.run);
             let byte_length_value: u64 = prog_ref.length;
             transition byte_length_value <= storage.length {
                 false -> invalid_deployment_case(),
@@ -1589,7 +1589,7 @@ public machine suite_stream_primitives_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@build_ref.run);
             let byte_length_value: u64 = build_ref.length;
             transition byte_length_value <= storage.length {
                 false -> invalid_deployment_case(),
@@ -1652,7 +1652,7 @@ public machine suite_stream_primitives_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@core_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@core_ref.run);
             let byte_length_value: u64 = core_ref.length;
             transition byte_length_value <= storage.length {
                 false -> invalid_deployment_case(),
@@ -1788,7 +1788,7 @@ public machine suite_byte_input_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@decl_ref.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@decl_ref.run);
         let decl_len: u64 = decl_ref.length;
         transition decl_len > 0u64 && decl_len <= storage.length {
             false -> invalid_deployment_case(),
@@ -1878,7 +1878,7 @@ public machine suite_byte_input_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@source_ref.run);
             let byte_length_value: u64 = source_ref.length;
             transition byte_length_value <= storage.length {
                 false -> |helpers|::open_buffer_from_slice(""),
@@ -1905,7 +1905,7 @@ public machine suite_byte_input_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@suffix_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@suffix_ref.run);
             let byte_length_value: u64 = suffix_ref.length;
             transition byte_length_value <= storage.length {
                 false -> move target,
@@ -2137,7 +2137,7 @@ public machine suite_byte_input_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@unrestricted_ref.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@unrestricted_ref.run);
         let unrestricted_len: u64 = unrestricted_ref.length;
         transition unrestricted_len <= storage.length {
             false -> invalid_deployment_case(),
@@ -2216,9 +2216,9 @@ public machine suite_byte_input_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_ref.run);
-        let broad_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@broad_ref.run);
-        let tighter_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tighter_ref.run);
+        let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_ref.run);
+        let broad_storage: @[u8] = |pages|::as_slice::<u8>(@broad_ref.run);
+        let tighter_storage: @[u8] = |pages|::as_slice::<u8>(@tighter_ref.run);
         let app_len: u64 = app_ref.length;
         let broad_len: u64 = broad_ref.length;
         let tighter_len: u64 = tighter_ref.length;
@@ -2350,7 +2350,7 @@ public machine suite_byte_input_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@source_ref.run);
             let byte_length_value: u64 = source_ref.length;
             transition byte_length_value <= storage.length {
                 false -> invalid_deployment_case(),

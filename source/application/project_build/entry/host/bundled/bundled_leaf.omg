@@ -15,6 +15,7 @@ use {backend_target}/target_profile.omg as profiles;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_inputs}/dependency_graph.omg as graph;
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {wire}/record_views.omg as views;
@@ -145,27 +146,40 @@ public machine retain(
     text: @[u8],
     profile: u8,
     manifest: @mutable |planner|::ParsedBuildManifest,
-    plan: @mutable |planner|::ValidatedBuildPlan
-) -> Result {
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
+) -> Result
+    reaches |vm|::OsPageMemory {
     transition {
         marker.status != |handles|::HANDLE_OK || marker.opaque_identity == 0 || marker.structural_type == 0 -> Result::Invalid,
         profile == |profiles|::PROFILE_NONE || entry in |entered|::Evidence::Refused || seed in |consumed|::Seed::Invalid -> Result::Invalid,
         !separate(roots) || !settled(session, queries) || seed in |consumed|::Seed::Pending -> Result::Pending,
         _ -> {
             |planner|::manifest_init(manifest);
+            |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
             manifest.free_build_machine_count = roots.free_build_machine_count;
             manifest.free_main_machine_count = roots.free_main_machine_count;
             manifest.declares_build_plan = roots.declares_build_plan;
             manifest.authored_entry = roots.authored_entry;
-            transition |returned|::apply(result, text, manifest) {
+            transition |returned|::apply(result, text, manifest, manifest_buffers) {
                 false -> Result::Invalid,
                 true -> {
-                    |planner|::plan_build_manifest(manifest, "build.omg", |profiles|::profile_target_name(profile), |planner|::default_plan_request(), plan);
+                    |planner|::plan_build_manifest(
+                        manifest,
+                        manifest_buffers,
+                        "build.omg",
+                        |profiles|::profile_target_name(profile),
+                        |planner|::default_plan_request(),
+                        plan,
+                        plan_buffers
+                    );
+                    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
                     transition {
                         plan.status != |planner|::PLAN_OK || plan.selected_target_profile != profile -> Result::Invalid,
                         plan.product_kind != |planner|::PRODUCT_KIND_PACKAGE || plan.product_name.length == 0 -> Result::Invalid,
-                        session.query_length > session.query_name.length || plan.normalized_pool_len > plan.normalized_pool.length -> Result::Invalid,
-                        queries != 0 && !|views|::view_bytes_equal(@plan.normalized_pool[..plan.normalized_pool_len], |views|::FieldSpan { offset: plan.product_name.offset, length: plan.product_name.length }, @session.query_name[..session.query_length]) ->
+                        session.query_length > session.query_name.length || plan.normalized_pool_len > plan_text.length -> Result::Invalid,
+                        queries != 0 && !|views|::view_bytes_equal(@plan_text[..plan.normalized_pool_len], |views|::FieldSpan { offset: plan.product_name.offset, length: plan.product_name.length }, @session.query_name[..session.query_length]) ->
                             Result::Invalid,
                         plan.binding_count != 0 || plan.service_count != 0 || plan.test_group_count != 0 || plan.dependency_count != 0 -> Result::Pending,
                         !|returned|::uses_default_proof_limit(plan) -> Result::Pending,

@@ -1,6 +1,6 @@
 use tape.omg as tape_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Development Gamma-to-Alpha compiler in pure Omega matching
@@ -228,7 +228,7 @@ machine read_node(
     node_id: u64
 ) -> NodeRecord
     reaches none {
-    let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@nodes.run);
+    let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@nodes.run);
     transition node_id <= (ALL_ONES / NODE_STRIDE) {
         false -> NodeRecord {
                 kind: MISSING_NODE,
@@ -881,7 +881,7 @@ machine read_function(
     function_index: u64
 ) -> FunctionRecord
     reaches none {
-    let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@functions.run);
+    let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@functions.run);
     transition function_index <= (ALL_ONES / FUNC_STRIDE) {
         false -> FunctionRecord {
                 name_start: 0u64,
@@ -1299,7 +1299,7 @@ machine find_env_slot(
     name_slice: @[u8]
 ) -> u64
     reaches none {
-    let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@env.run);
+    let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@env.run);
     transition env_byte_limit <= env.length && env.length <= raw_bytes.length {
         false -> MISSING_NODE,
         true -> scan_env(source, @raw_bytes[0..env_byte_limit], name_slice, 0u64)
@@ -1486,7 +1486,7 @@ machine compile_expr(
     ) -> CompileWorkTask
         reaches none {
         let current_length: u64 = worklist.length;
-        let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@worklist.run);
+        let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@worklist.run);
         transition current_length >= TASK_STRIDE && current_length <= raw_bytes.length {
             false -> CompileWorkTask {
                     kind: 0u64,

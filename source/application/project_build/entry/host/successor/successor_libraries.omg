@@ -32,6 +32,7 @@ public data Selection [copy] {
 // Match the authored occurrence before reading either retained span.
 public machine resolve(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     imports: @|authored|::EntryImports,
     index: u64,
     source_id: u64,
@@ -43,7 +44,7 @@ public machine resolve(
     bytes: @[u8],
     inventory: @[|member|::Entry]
 ) -> Selection {
-    transition |supplied|::select(plan, imports, index) {
+    transition |supplied|::select(plan, plan_buffers, imports, index) {
         |supplied|::Selection::Direct { dependency, request } -> {
             let start: u64 = request.path.start;
             let length: u64 = request.path.len;
@@ -51,7 +52,18 @@ public machine resolve(
                 dependency != slot || work.pending != plan.dependency_count -> Selection::Refused,
                 request.source_id != source_id || request.generation != generation || request.ordinal != ordinal -> Selection::Refused,
                 start > imports.paths.length || length > imports.paths.length - start -> Selection::Refused,
-                _ -> select(plan, request, @imports.paths[start..start + length], slot, |children|::installed(work, slot), catalog, bytes, inventory)
+                _ ->
+                    select(
+                        plan,
+                        plan_buffers,
+                        request,
+                        @imports.paths[start..start + length],
+                        slot,
+                        |children|::installed(work, slot),
+                        catalog,
+                        bytes,
+                        inventory
+                    )
             }
         },
         _ -> Selection::Refused
@@ -60,6 +72,7 @@ public machine resolve(
 
 machine select(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     request: |authored|::PendingPackage,
     path: @[u8],
     slot: u64,
@@ -69,18 +82,22 @@ machine select(
     inventory: @[|member|::Entry]
 ) -> Selection {
     let used: u64 = plan.normalized_pool_len;
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     transition {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Refused,
-        slot >= plan.dependency_count || slot >= plan.resolved_dependencies.length || plan.dependency_count > plan.resolved_dependencies.length || used > plan.normalized_pool.length ->
-            Selection::Refused,
+        slot >= plan.dependency_count || slot >= plan_deps.length || plan.dependency_count > plan_deps.length || used > plan_text.length -> Selection::Refused,
         _ -> {
-            let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
+            let row: |planner|::ResolvedDependencyPlan = plan_deps[slot];
             let name: |planner|::ManifestTextSpan = row.normalized_locator;
-            let pool: @[u8] = @plan.normalized_pool[..used];
+            let pool: @[u8] = @plan_text[..used];
+            let name_start: u64 = name.offset;
+            let name_len: u64 = name.length;
+            let name_end: u64 = name_start +| name_len;
             transition {
                 row.purpose != |declarations|::PURPOSE_PRODUCT || !|declarations|::build_entry_is_valid(path) -> Selection::Refused,
                 |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, "build.omg") -> Selection::Refused,
-                name.offset > pool.length || name.length > pool.length - name.offset -> Selection::Refused,
+                name_start > pool.length || name_len > pool.length - name_start || name_start > name_end || name_end > pool.length -> Selection::Refused,
                 _ -> {
                     let key: [u8; 32] = row.package_digest.bytes;
                     let lookup_result: |member|::FileLookup = match member {
@@ -88,7 +105,7 @@ machine select(
                             match catalog {
                                 Catalog::Installed { digest } ->
                                     match row.source_kind == |planner|::DEP_SOURCE_BUNDLED && same_key(@key, @package_key) {
-                                        true -> lookup(@key, digest, directory, @pool[name.offset..name.offset + name.length], bytes, inventory, path),
+                                        true -> lookup(@key, digest, directory, @pool[name_start..name_end], bytes, inventory, path),
                                         false -> |member|::FileLookup::Invalid
                                     },
                                 _ -> |member|::FileLookup::Invalid

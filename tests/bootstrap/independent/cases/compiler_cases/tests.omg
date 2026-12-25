@@ -5,7 +5,7 @@ use runner.omg as run;
 use sha256_stream.omg as sha256;
 use sources.omg as src;
 use wire.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Unit tests for `compiler_cases` packet encoding, `OsPageMemory` buffer growth,
@@ -47,7 +47,7 @@ public machine test_wire_encode_single_and_multi()
                     crash Trap;
                 },
                 |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-                    let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ready.packet.run);
+                    let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
                     match ready.packet.length <= pkt_raw.length {
                         false -> {
                             crash Trap;
@@ -152,7 +152,7 @@ public machine test_buffer_grow_and_sha256()
                     crash Trap;
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as big } -> {
-                    let raw_big: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@big.run);
+                    let raw_big: @[u8] = |pages|::as_slice::<u8>(@big.run);
                     match big.length <= raw_big.length {
                         false -> {
                             crash Trap;
@@ -198,7 +198,7 @@ machine check_stream_growth(
                     crash Trap;
                 },
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@kept.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@kept.run);
                     require_true(kept.length == 65539u64 && kept.length <= raw.length && raw[0] == 32u8 && raw[65535] == 32u8 && |buffer_lib|::bytes_equal(
                         @raw[65536..65539],
                         "end"
@@ -296,7 +296,7 @@ public machine test_process_exit_and_validation_rules()
                             crash Trap;
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as filters } -> {
-                            let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@filters.run);
+                            let f_raw: @[u8] = |pages|::as_slice::<u8>(@filters.run);
                             match filters.length <= f_raw.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move filters);
@@ -335,7 +335,7 @@ public machine test_process_exit_and_validation_rules()
                                                                     crash Trap;
                                                                 },
                                                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as filters_with_missing } -> {
-                                                                    let fm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@filters_with_missing.run);
+                                                                    let fm_raw: @[u8] = |pages|::as_slice::<u8>(@filters_with_missing.run);
                                                                     match filters_with_missing.length <= fm_raw.length {
                                                                         false -> {
                                                                             |buffer_lib|::buffer_close(move filters_with_missing);
@@ -408,7 +408,7 @@ public machine test_sha256_stream_vectors()
             chunk[0] = 98u8;
             chunk[63] = 99u8;
             let large_buffer: |buffer_lib|::ByteBuffer = append_chunks_repeated(move big_empty, @chunk[..], 100u64);
-            let big_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@large_buffer.run);
+            let big_raw: @[u8] = |pages|::as_slice::<u8>(@large_buffer.run);
             match large_buffer.length <= big_raw.length {
                 false -> {
                     |buffer_lib|::buffer_close(move large_buffer);

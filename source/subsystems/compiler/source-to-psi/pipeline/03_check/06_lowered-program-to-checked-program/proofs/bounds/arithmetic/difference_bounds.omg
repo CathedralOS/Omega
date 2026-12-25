@@ -15,6 +15,7 @@ public data DifferenceBound [copy] {
     upper_is_length: bool8;
     upper_range: |checks|::Interval;
     upper_val: u32;
+    upper_field: u32;
 }
 
 // Difference bounds need the identity of both addends. A field
@@ -164,8 +165,8 @@ public machine branch_difference_bound(
                             );
                             match by_bool.proved {
                                 true -> by_bool,
-                                false ->
-                                    entry_guard_strict_difference_bound(
+                                false -> {
+                                    let by_entry: DifferenceBound = entry_guard_strict_difference_bound(
                                         program,
                                         facts,
                                         verdict,
@@ -180,7 +181,12 @@ public machine branch_difference_bound(
                                         want_strict,
                                         want_upper_local,
                                         want_upper_length
-                                    )
+                                    );
+                                    match by_entry.proved || want_strict || want_upper_local != 0u32 || want_upper_length {
+                                        true -> by_entry,
+                                        false -> contracted_sub_upper_bound(program, verdict, carrier_ty, branches, positive, negative, a_val, b_val, limit)
+                                    }
+                                }
                             }
                         }
                     }
@@ -263,9 +269,17 @@ machine call_bool_guard_difference_bound(
         subj: |ir|::GuardSubject
     ) -> bool8 {
         let unwrapped: u32 = |bounds|::unique_immutable_init(program, val_id);
-        let id: u64 = match unwrapped != 0u32 {
-            true -> unwrapped as u64,
-            false -> val_id as u64
+        let widened_base: u32 = match unwrapped != 0u32 {
+            true -> |bounds|::before_widening(program, facts, unwrapped),
+            false -> |bounds|::before_widening(program, facts, val_id)
+        };
+        let id: u64 = match widened_base != 0u32 {
+            true -> widened_base as u64,
+            false ->
+                match unwrapped != 0u32 {
+                    true -> unwrapped as u64,
+                    false -> val_id as u64
+                }
         };
         transition {
             val_id == 0u32 || arg_id == 0u32 || id == 0u64 || id > program.insts.length -> false,
@@ -374,7 +388,7 @@ machine call_bool_guard_difference_bound(
                     false -> DifferenceBound { .. },
                     true ->
                         match row.predicate {
-                            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if upper.field == 0u32 -> {
+                            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if upper.field == 0u32 || (upper.is_length && want_upper_local == 0u32) -> {
                                 let arg_v: u32 = call_arg(program, callee, call_inst, value.local);
                                 let arg_l: u32 = call_arg(program, callee, call_inst, lower.local);
                                 let arg_u: u32 = call_arg(program, callee, call_inst, upper.local);
@@ -395,7 +409,20 @@ machine call_bool_guard_difference_bound(
                                 ) && matches_call_subject(program, facts, history, b_val, arg_l, lower)));
                                 match pair_ok {
                                     false -> DifferenceBound { .. },
-                                    true -> build_upper_bound(program, facts, verdict, arg_u, upper.is_length, want_upper_local, want_upper_length)
+                                    true ->
+                                        match upper.field == 0u32 {
+                                            true -> build_upper_bound(program, facts, verdict, arg_u, upper.is_length, want_upper_local, want_upper_length),
+                                            false ->
+                                                DifferenceBound {
+                                                    proved: true,
+                                                    strict: false,
+                                                    upper_local: 0u32,
+                                                    upper_is_length: true,
+                                                    upper_range: |checks|::Interval { .. },
+                                                    upper_val: arg_u,
+                                                    upper_field: upper.field
+                                                }
+                                        }
                                 }
                             },
                             |ir|::ScalarGuard::DifferenceBound { .. } -> DifferenceBound { .. },
@@ -461,13 +488,15 @@ machine call_bool_guard_difference_bound(
         let upper_ok: bool8 = u_op.float_kind == |bounds|::FLOAT_NONE && u_op.delta == 0i128 && (want_upper_local == 0u32 || (u_op.local == want_upper_local
             && (!want_upper_length || u_is_len)));
         match upper_ok {
-            true -> DifferenceBound {
+            true ->
+                DifferenceBound {
                     proved: true,
                     strict: false,
                     upper_local: u_op.local,
                     upper_is_length: u_is_len,
                     upper_range: u_range,
-                    upper_val: arg_u
+                    upper_val: arg_u,
+                    upper_field: 0u32
                 },
             false -> DifferenceBound { .. }
         }
@@ -686,7 +715,8 @@ machine match_sub_edge(
                                             negative,
                                             u_op.range
                                         ),
-                                        upper_val: sub.arg_a
+                                        upper_val: sub.arg_a,
+                                        upper_field: 0u32
                                     },
                                 false -> DifferenceBound { .. }
                             }
@@ -772,7 +802,8 @@ machine match_sum_edge(
                                             negative,
                                             u_op.range
                                         ),
-                                        upper_val: upper_id
+                                        upper_val: upper_id,
+                                        upper_field: 0u32
                                     },
                                 false -> DifferenceBound { .. }
                             }
@@ -1629,7 +1660,8 @@ machine match_call_sub_arg(
                         upper_local: u_op.local,
                         upper_is_length: u_is_len,
                         upper_range: u_op.range,
-                        upper_val: sub.arg_a
+                        upper_val: sub.arg_a,
+                        upper_field: 0u32
                     }
             }
         }
@@ -1749,6 +1781,10 @@ machine merge_join_bounds(
                 upper_range: hull,
                 upper_val: match same_val {
                     true -> acc.upper_val,
+                    false -> 0u32
+                },
+                upper_field: match same_val && acc.upper_field == arm.upper_field {
+                    true -> acc.upper_field,
                     false -> 0u32
                 }
             }
@@ -2344,7 +2380,8 @@ machine check_eg_strict_row(
                                 upper_local: upper.local,
                                 upper_is_length: upper.is_length,
                                 upper_range: |checks|::unsigned_interval(0u64, 18446744073709551615u64),
-                                upper_val: 0u32
+                                upper_val: 0u32,
+                                upper_field: 0u32
                             },
                         false -> DifferenceBound { .. }
                     }
@@ -2449,6 +2486,207 @@ machine param_upper_le_collection_length(
                 transition fwd || rev_eq {
                     true -> true,
                     false -> scan(program, owner, upper_local, want_col_local, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine contracted_sub_upper_bound(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier_ty: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    a_val: u32,
+    b_val: u32,
+    limit: u64
+) -> DifferenceBound {
+    transition carrier_ty != |types|::TYPE_U64 {
+        true -> DifferenceBound { .. },
+        false -> {
+            let left: DifferenceBound = try_side(program, verdict, branches, positive, negative, a_val, b_val, limit);
+            match left.proved {
+                true -> left,
+                false -> try_side(program, verdict, branches, positive, negative, b_val, a_val, limit)
+            }
+        }
+    }
+
+    machine same_u64_val(
+        program: @|ir|::LoweredProgram,
+        x: u32,
+        y: u32
+    ) -> bool8 {
+        let px: u32 = |bounds|::unique_immutable_init(program, x);
+        let py: u32 = |bounds|::unique_immutable_init(program, y);
+        let lx: u32 = |bounds|::stable_local(program, x);
+        let ly: u32 = |bounds|::stable_local(program, y);
+        x != 0u32 && y != 0u32 && (x == y || (px != 0u32 && px == py) || (lx != 0u32 && lx == ly))
+    }
+
+    machine is_u64_const_in(
+        program: @|ir|::LoweredProgram,
+        val_id: u32,
+        min_v: u64,
+        max_v: u64
+    ) -> bool8 {
+        let pid: u64 = |bounds|::unique_immutable_init(program, val_id) as u64;
+        pid > 0u64 && pid <= program.insts.length && (program.insts[pid - 1u64].op == |ir|::OP_CONST_UINT || program.insts[pid - 1u64].op == |ir|::OP_CONST_INT)
+            && program.insts[pid - 1u64].type_id == |types|::TYPE_U64 && program.insts[pid - 1u64].imm_u64 >= min_v && program.insts[pid - 1u64].imm_u64 <= max_v
+    }
+
+    machine check_atom(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        op: u8,
+        lv: u32,
+        rv: u32,
+        yes: bool8,
+        lo_val: u32,
+        span_val: u32
+    ) -> DifferenceBound {
+        let l_le: bool8 = (yes && (op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_GE || op == |ir|::OP_GT));
+        let r_le: bool8 = (yes && (op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_LE || op == |ir|::OP_LT));
+        let sub_side: u32 = match {
+            l_le && same_u64_val(program, lv, span_val) -> rv,
+            r_le && same_u64_val(program, rv, span_val) -> lv,
+            _ -> 0u32
+        };
+        let sid: u64 = |bounds|::unique_immutable_init(program, sub_side) as u64;
+        transition sid == 0u64 || sid > program.insts.length || (sid - 1u64) >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[sid - 1u64] {
+            true -> DifferenceBound { .. },
+            false -> {
+                let srow: |ir|::LoweredInst = program.insts[sid - 1u64];
+                match srow.op == |ir|::OP_SUB && srow.imm_u64 == 0u64 && srow.type_id == |types|::TYPE_U64 && same_u64_val(program, srow.arg_b, lo_val) {
+                    false -> DifferenceBound { .. },
+                    true -> {
+                        let uid: u64 = srow.arg_a as u64;
+                        let urange: |checks|::Interval = match uid > 0u64 && uid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                                verdict,
+                                uid - 1u64
+                            ) {
+                            true -> |checks|::value_range_at(verdict, uid - 1u64),
+                            false -> |checks|::Interval { .. }
+                        };
+                        DifferenceBound {
+                            proved: true,
+                            strict: false,
+                            upper_local: 0u32,
+                            upper_is_length: false,
+                            upper_range: urange,
+                            upper_val: srow.arg_a,
+                            upper_field: 0u32
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_conj(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        ids: @mutable [u32; 16],
+        yes: bool8,
+        count: u64,
+        lo_val: u32,
+        span_val: u32,
+        fuel: u64
+    ) -> DifferenceBound
+        requires count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> DifferenceBound { .. },
+            false -> {
+                let next_c: u64 = count - 1u64;
+                let rid: u64 = ids[next_c] as u64;
+                transition rid == 0u64 || rid > program.insts.length {
+                    true -> walk_conj(program, verdict, ids, yes, next_c, lo_val, span_val, fuel - 1u64),
+                    false -> {
+                        let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                        let hit: DifferenceBound = check_atom(program, verdict, row.op, row.arg_a, row.arg_b, yes, lo_val, span_val);
+                        transition {
+                            hit.proved -> hit,
+                            ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_c + 2u64 <= 16u64 -> {
+                                ids[next_c] = row.arg_a;
+                                ids[next_c + 1u64] = row.arg_b;
+                                walk_conj(program, verdict, ids, yes, next_c + 2u64, lo_val, span_val, fuel - 1u64)
+                            },
+                            _ -> walk_conj(program, verdict, ids, yes, next_c, lo_val, span_val, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_slots(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        lo_val: u32,
+        span_val: u32,
+        slot: u64,
+        limit: u64
+    ) -> DifferenceBound
+        requires slot <= limit
+        terminates by limit - slot {
+        transition slot >= limit || slot >= branches.length {
+            true -> DifferenceBound { .. },
+            false -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let hit: DifferenceBound = match yes != no {
+                    false -> DifferenceBound { .. },
+                    true -> {
+                        let b: |bounds|::Branch = branches[slot];
+                        match (b.op == |ir|::OP_LOG_AND && yes) || (b.op == |ir|::OP_LOG_OR && !yes) {
+                            true -> {
+                                mutable ids: [u32; 16];
+                                ids[0] = b.left_value;
+                                ids[1] = b.right_value;
+                                walk_conj(program, verdict, @mutable ids, yes, 2u64, lo_val, span_val, 32u64)
+                            },
+                            false -> check_atom(program, verdict, b.op, b.left_value, b.right_value, yes, lo_val, span_val)
+                        }
+                    }
+                };
+                transition hit.proved {
+                    true -> hit,
+                    false -> scan_slots(program, verdict, branches, positive, negative, lo_val, span_val, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine try_side(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        lo_val: u32,
+        step_val: u32,
+        limit: u64
+    ) -> DifferenceBound {
+        let sid: u64 = |bounds|::unique_immutable_init(program, step_val) as u64;
+        transition sid == 0u64 || sid > program.insts.length {
+            true -> DifferenceBound { .. },
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[sid - 1u64];
+                let ok_contract: bool8 = row.imm_u64 == 0u64 && row.type_id == |types|::TYPE_U64 && ((row.op == |ir|::OP_DIV && is_u64_const_in(
+                    program,
+                    row.arg_b,
+                    1u64,
+                    18446744073709551615u64
+                )) || (row.op == |ir|::OP_SHR && is_u64_const_in(program, row.arg_b, 0u64, 63u64)));
+                match ok_contract {
+                    false -> DifferenceBound { .. },
+                    true -> scan_slots(program, verdict, branches, positive, negative, lo_val, row.arg_a, 0u64, limit)
                 }
             }
         }

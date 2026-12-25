@@ -322,6 +322,28 @@ public machine plan_export_directory_layout(
     }
 }
 
+machine write_u32_step(
+    buf: @mutable [u8],
+    prev: |cb|::WriteResult,
+    value: u32
+) -> |cb|::WriteResult {
+    match prev.ok {
+        false -> prev,
+        true -> |cb|::write_u32(buf, prev.next_pos, value)
+    }
+}
+
+machine write_u16_step(
+    buf: @mutable [u8],
+    prev: |cb|::WriteResult,
+    value: u16
+) -> |cb|::WriteResult {
+    match prev.ok {
+        false -> prev,
+        true -> |cb|::write_u16(buf, prev.next_pos, value)
+    }
+}
+
 // Writes the 40-byte `IMAGE_EXPORT_DIRECTORY` header.
 public machine write_export_directory_header(
     buf: @mutable [u8],
@@ -334,65 +356,17 @@ public machine write_export_directory_header(
     names_rva: u32,
     ordinals_rva: u32
 ) -> |cb|::WriteResult {
-    let r0: |cb|::WriteResult = |cb|::write_u32(buf, pos, 0u32);
-    transition r0.ok {
-        false -> r0,
-        true -> {
-            let r1: |cb|::WriteResult = |cb|::write_u32(buf, r0.next_pos, 0u32);
-            transition r1.ok {
-                false -> r1,
-                true -> {
-                    let r2: |cb|::WriteResult = |cb|::write_u16(buf, r1.next_pos, 0u16);
-                    transition r2.ok {
-                        false -> r2,
-                        true -> {
-                            let r3: |cb|::WriteResult = |cb|::write_u16(buf, r2.next_pos, 0u16);
-                            transition r3.ok {
-                                false -> r3,
-                                true -> {
-                                    let r4: |cb|::WriteResult = |cb|::write_u32(buf, r3.next_pos, dll_name_rva);
-                                    transition r4.ok {
-                                        false -> r4,
-                                        true -> {
-                                            let r5: |cb|::WriteResult = |cb|::write_u32(buf, r4.next_pos, ordinal_base);
-                                            transition r5.ok {
-                                                false -> r5,
-                                                true -> {
-                                                    let r6: |cb|::WriteResult = |cb|::write_u32(buf, r5.next_pos, function_count);
-                                                    transition r6.ok {
-                                                        false -> r6,
-                                                        true -> {
-                                                            let r7: |cb|::WriteResult = |cb|::write_u32(buf, r6.next_pos, name_count);
-                                                            transition r7.ok {
-                                                                false -> r7,
-                                                                true -> {
-                                                                    let r8: |cb|::WriteResult = |cb|::write_u32(buf, r7.next_pos, functions_rva);
-                                                                    transition r8.ok {
-                                                                        false -> r8,
-                                                                        true -> {
-                                                                            let r9: |cb|::WriteResult = |cb|::write_u32(buf, r8.next_pos, names_rva);
-                                                                            transition r9.ok {
-                                                                                false -> r9,
-                                                                                true -> |cb|::write_u32(buf, r9.next_pos, ordinals_rva)
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let after_characteristics: |cb|::WriteResult = |cb|::write_u32(buf, pos, 0u32);
+    let after_timestamp: |cb|::WriteResult = write_u32_step(buf, after_characteristics, 0u32);
+    let after_major_version: |cb|::WriteResult = write_u16_step(buf, after_timestamp, 0u16);
+    let after_minor_version: |cb|::WriteResult = write_u16_step(buf, after_major_version, 0u16);
+    let after_dll_name: |cb|::WriteResult = write_u32_step(buf, after_minor_version, dll_name_rva);
+    let after_ordinal_base: |cb|::WriteResult = write_u32_step(buf, after_dll_name, ordinal_base);
+    let after_function_count: |cb|::WriteResult = write_u32_step(buf, after_ordinal_base, function_count);
+    let after_name_count: |cb|::WriteResult = write_u32_step(buf, after_function_count, name_count);
+    let after_functions_rva: |cb|::WriteResult = write_u32_step(buf, after_name_count, functions_rva);
+    let after_names_rva: |cb|::WriteResult = write_u32_step(buf, after_functions_rva, names_rva);
+    write_u32_step(buf, after_names_rva, ordinals_rva)
 }
 
 // Export section kinds matching `FinalImageSection` for PE export admission.
@@ -569,137 +543,163 @@ public machine emit_foreign_export_directory(
     requires scratch_explicit.length == exports.length
     requires scratch_ordinals.length == exports.length
     requires scratch_name_offsets.length == named_order.length {
-    let fail_dll: EmitForeignExportResult = make_err(EXPORT_DIR_ERR_DLL_NAME);
-    transition dll_name.length == 0u64 || bytes_has_nul(dll_name, 0u64, dll_name.length, 0u64) {
-        true -> fail_dll,
-        false -> {
-            transition exports.length == 0u64 {
-                true -> make_err(EXPORT_DIR_ERR_EMPTY),
-                false -> {
-                    let named_check: u8 = validate_exports_and_fill_explicit(name_pool, exports, named_order.length, scratch_explicit, 0u64, 0u64);
-                    transition named_check != EXPORT_DIR_OK {
-                        true -> make_err(named_check),
+    let invalid_dll_name: bool8 = dll_name.length == 0u64 || bytes_has_nul(dll_name, 0u64, dll_name.length, 0u64);
+    match {
+        invalid_dll_name -> make_err(EXPORT_DIR_ERR_DLL_NAME),
+        exports.length == 0u64 -> make_err(EXPORT_DIR_ERR_EMPTY),
+        _ -> {
+            let named_check: u8 = validate_exports_and_fill_explicit(name_pool, exports, named_order.length, scratch_explicit, 0u64, 0u64);
+            let order_check: u8 = match named_check == EXPORT_DIR_OK {
+                true -> validate_named_order(name_pool, exports, named_order, 0u64),
+                false -> named_check
+            };
+            match {
+                named_check != EXPORT_DIR_OK -> make_err(named_check),
+                order_check != EXPORT_DIR_OK -> make_err(order_check),
+                _ -> {
+                    let ord_res: OrdinalAssignResult = assign_export_ordinals(@scratch_explicit[..], named_order, scratch_ordinals);
+                    match !ord_res.ok || ord_res.function_slots > 4294967295u64 || named_order.length > 4294967295u64 {
+                        true -> make_err(EXPORT_DIR_ERR_ORDINALS),
                         false -> {
-                            let order_check: u8 = validate_named_order(name_pool, exports, named_order, 0u64);
-                            transition order_check != EXPORT_DIR_OK {
-                                true -> make_err(order_check),
-                                false -> {
-                                    let ord_res: OrdinalAssignResult = assign_export_ordinals(@scratch_explicit[..], named_order, scratch_ordinals);
-                                    transition !ord_res.ok || ord_res.function_slots > 4294967295u64 || named_order.length > 4294967295u64 {
-                                        true -> make_err(EXPORT_DIR_ERR_ORDINALS),
-                                        false -> {
-                                            let layout: ExportDirectoryLayout = plan_export_directory_layout(
-                                                ord_res.function_slots,
-                                                named_order.length,
-                                                directory_rva
-                                            );
-                                            transition !layout.ok {
-                                                true -> make_err(EXPORT_DIR_ERR_LAYOUT),
-                                                false -> {
-                                                    transition layout.strings_at > out_buf.length {
-                                                        true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
-                                                        false -> {
-                                                            zero_buf_range(out_buf, layout.strings_at, 0u64);
-                                                            let str_res: WriteStringsResult = write_named_strings(
-                                                                name_pool,
-                                                                exports,
-                                                                named_order,
-                                                                scratch_name_offsets,
-                                                                out_buf,
-                                                                layout.strings_at,
-                                                                0u64
-                                                            );
-                                                            transition !str_res.ok {
-                                                                true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
-                                                                false -> {
-                                                                    let dll_name_at: u64 = str_res.next_pos;
-                                                                    let dll_ok: bool8 = copy_nul_terminated(
-                                                                        dll_name,
-                                                                        0u64,
-                                                                        dll_name.length,
-                                                                        out_buf,
-                                                                        dll_name_at,
-                                                                        0u64
-                                                                    );
-                                                                    transition !dll_ok || dll_name.length > 4294967295u64 || dll_name_at > 4294967295u64 {
-                                                                        true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
-                                                                        false -> {
-                                                                            let total_len: u64 = dll_name_at + dll_name.length + 1u64;
-                                                                            let dll_rva: |sec|::OptU32 = directory_rva_of(directory_rva, dll_name_at);
-                                                                            let end_rva: |sec|::OptU32 = directory_rva_of(directory_rva, total_len);
-                                                                            transition !dll_rva.some || !end_rva.some {
-                                                                                true -> make_err(EXPORT_DIR_ERR_RVA_OVERFLOW),
-                                                                                false -> {
-                                                                                    let fn_count: u32 = ord_res.function_slots as u32;
-                                                                                    let nm_count: u32 = named_order.length as u32;
-                                                                                    let hdr_res: |cb|::WriteResult = write_export_directory_header(
-                                                                                        out_buf,
-                                                                                        0u64,
-                                                                                        dll_rva.value,
-                                                                                        ord_res.ordinal_base as u32,
-                                                                                        fn_count,
-                                                                                        nm_count,
-                                                                                        layout.functions_rva,
-                                                                                        layout.names_rva,
-                                                                                        layout.ordinals_rva
-                                                                                    );
-                                                                                    transition !hdr_res.ok {
-                                                                                        true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
-                                                                                        false -> {
-                                                                                            let eat_res: WriteEatResult = write_eat_entries(
-                                                                                                exports,
-                                                                                                @scratch_ordinals[..],
-                                                                                                ord_res.ordinal_base,
-                                                                                                layout.functions_at,
-                                                                                                out_buf,
-                                                                                                out_patches,
-                                                                                                0u64,
-                                                                                                0u64
-                                                                                            );
-                                                                                            transition eat_res.status != EXPORT_DIR_OK {
-                                                                                                true -> make_err(eat_res.status),
-                                                                                                false -> {
-                                                                                                    let npt_status: u8 = write_name_and_ordinal_tables(
-                                                                                                        named_order,
-                                                                                                        @scratch_ordinals[..],
-                                                                                                        @scratch_name_offsets[..],
-                                                                                                        ord_res.ordinal_base,
-                                                                                                        directory_rva,
-                                                                                                        layout.names_at,
-                                                                                                        layout.ordinals_at,
-                                                                                                        out_buf,
-                                                                                                        0u64
-                                                                                                    );
-                                                                                                    transition npt_status != EXPORT_DIR_OK {
-                                                                                                        true -> make_err(npt_status),
-                                                                                                        false ->
-                                                                                                            EmitForeignExportResult {
-                                                                                                                status: EXPORT_DIR_OK,
-                                                                                                                bytes_written: total_len,
-                                                                                                                data_patch_count: eat_res.patch_count,
-                                                                                                                ordinal_base: ord_res.ordinal_base,
-                                                                                                                function_count: fn_count,
-                                                                                                                name_count: nm_count
-                                                                                                            }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let layout: ExportDirectoryLayout = plan_export_directory_layout(ord_res.function_slots, named_order.length, directory_rva);
+                            match {
+                                !layout.ok -> make_err(EXPORT_DIR_ERR_LAYOUT),
+                                layout.strings_at > out_buf.length -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                                _ ->
+                                    write_foreign_export_payload(
+                                        dll_name,
+                                        name_pool,
+                                        exports,
+                                        named_order,
+                                        directory_rva,
+                                        ord_res,
+                                        layout,
+                                        @scratch_ordinals[..],
+                                        scratch_name_offsets,
+                                        out_buf,
+                                        out_patches
+                                    )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_foreign_export_tables(
+        exports: @[SharedExportSpec],
+        named_order: @[u64],
+        directory_rva: u32,
+        ord_res: OrdinalAssignResult,
+        layout: ExportDirectoryLayout,
+        dll_rva: u32,
+        total_len: u64,
+        ordinals: @[u16],
+        name_offsets: @[u64],
+        out_buf: @mutable [u8],
+        out_patches: @mutable [DataExportPatch]
+    ) -> EmitForeignExportResult
+        requires ordinals.length == exports.length
+        requires name_offsets.length == named_order.length
+        requires ord_res.function_slots <= 4294967295u64
+        requires named_order.length <= 4294967295u64 {
+        let fn_count: u32 = ord_res.function_slots as u32;
+        let nm_count: u32 = named_order.length as u32;
+        let hdr_res: |cb|::WriteResult = write_export_directory_header(
+            out_buf,
+            0u64,
+            dll_rva,
+            ord_res.ordinal_base as u32,
+            fn_count,
+            nm_count,
+            layout.functions_rva,
+            layout.names_rva,
+            layout.ordinals_rva
+        );
+        match !hdr_res.ok {
+            true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+            false -> {
+                let eat_res: WriteEatResult = write_eat_entries(exports, ordinals, ord_res.ordinal_base, layout.functions_at, out_buf, out_patches, 0u64, 0u64);
+                match eat_res.status != EXPORT_DIR_OK {
+                    true -> make_err(eat_res.status),
+                    false -> {
+                        let npt_status: u8 = write_name_and_ordinal_tables(
+                            named_order,
+                            ordinals,
+                            name_offsets,
+                            ord_res.ordinal_base,
+                            directory_rva,
+                            layout.names_at,
+                            layout.ordinals_at,
+                            out_buf,
+                            0u64
+                        );
+                        match npt_status != EXPORT_DIR_OK {
+                            true -> make_err(npt_status),
+                            false ->
+                                EmitForeignExportResult {
+                                    status: EXPORT_DIR_OK,
+                                    bytes_written: total_len,
+                                    data_patch_count: eat_res.patch_count,
+                                    ordinal_base: ord_res.ordinal_base,
+                                    function_count: fn_count,
+                                    name_count: nm_count
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_foreign_export_payload(
+        dll_name: @[u8],
+        name_pool: @[u8],
+        exports: @[SharedExportSpec],
+        named_order: @[u64],
+        directory_rva: u32,
+        ord_res: OrdinalAssignResult,
+        layout: ExportDirectoryLayout,
+        ordinals: @[u16],
+        scratch_name_offsets: @mutable [u64],
+        out_buf: @mutable [u8],
+        out_patches: @mutable [DataExportPatch]
+    ) -> EmitForeignExportResult
+        requires ordinals.length == exports.length
+        requires scratch_name_offsets.length == named_order.length
+        requires layout.strings_at <= out_buf.length
+        requires ord_res.function_slots <= 4294967295u64
+        requires named_order.length <= 4294967295u64 {
+        zero_buf_range(out_buf, layout.strings_at, 0u64);
+        let str_res: WriteStringsResult = write_named_strings(name_pool, exports, named_order, scratch_name_offsets, out_buf, layout.strings_at, 0u64);
+        match !str_res.ok {
+            true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+            false -> {
+                let dll_name_at: u64 = str_res.next_pos;
+                let dll_ok: bool8 = copy_nul_terminated(dll_name, 0u64, dll_name.length, out_buf, dll_name_at, 0u64);
+                match !dll_ok || dll_name.length > 4294967295u64 || dll_name_at > 4294967295u64 {
+                    true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                    false -> {
+                        let total_len: u64 = dll_name_at + dll_name.length + 1u64;
+                        let dll_rva: |sec|::OptU32 = directory_rva_of(directory_rva, dll_name_at);
+                        let end_rva: |sec|::OptU32 = directory_rva_of(directory_rva, total_len);
+                        match !dll_rva.some || !end_rva.some {
+                            true -> make_err(EXPORT_DIR_ERR_RVA_OVERFLOW),
+                            false ->
+                                write_foreign_export_tables(
+                                    exports,
+                                    named_order,
+                                    directory_rva,
+                                    ord_res,
+                                    layout,
+                                    dll_rva.value,
+                                    total_len,
+                                    ordinals,
+                                    @scratch_name_offsets[..],
+                                    out_buf,
+                                    out_patches
+                                )
                         }
                     }
                 }
@@ -788,29 +788,23 @@ public machine emit_foreign_export_directory(
                         let cur: SharedExportSpec = exps[exp_idx];
                         let cur_off: u64 = cur.name_offset;
                         let cur_len: u64 = cur.name_len;
-                        transition cur_len > 0u64 && cur_off <= pool.length && cur_len <= pool.length - cur_off {
-                            false -> EXPORT_DIR_ERR_INVALID_NAME,
-                            true -> {
-                                match idx == 0u64 {
-                                    true -> validate_named_order(pool, exps, order, idx + 1u64),
+                        match {
+                            cur_len == 0u64 || cur_off > pool.length -> EXPORT_DIR_ERR_INVALID_NAME,
+                            cur_len > pool.length - cur_off -> EXPORT_DIR_ERR_INVALID_NAME,
+                            idx == 0u64 -> validate_named_order(pool, exps, order, idx + 1u64),
+                            _ -> {
+                                let prev_idx: u64 = order[idx - 1u64];
+                                match prev_idx >= exps.length {
+                                    true -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
                                     false -> {
-                                        let prev_idx: u64 = order[idx - 1u64];
-                                        match prev_idx >= exps.length {
-                                            true -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
-                                            false -> {
-                                                let prev: SharedExportSpec = exps[prev_idx];
-                                                let prev_off: u64 = prev.name_offset;
-                                                let prev_len: u64 = prev.name_len;
-                                                transition prev_off <= pool.length && prev_len <= pool.length - prev_off {
-                                                    false -> EXPORT_DIR_ERR_INVALID_NAME,
-                                                    true -> {
-                                                        match slice_bytes_strictly_lt(pool, prev_off, prev_len, cur_off, cur_len, 0u64) {
-                                                            false -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
-                                                            true -> validate_named_order(pool, exps, order, idx + 1u64)
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                        let prev: SharedExportSpec = exps[prev_idx];
+                                        let prev_off: u64 = prev.name_offset;
+                                        let prev_len: u64 = prev.name_len;
+                                        match {
+                                            prev_off > pool.length -> EXPORT_DIR_ERR_INVALID_NAME,
+                                            prev_len > pool.length - prev_off -> EXPORT_DIR_ERR_INVALID_NAME,
+                                            !slice_bytes_strictly_lt(pool, prev_off, prev_len, cur_off, cur_len, 0u64) -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
+                                            _ -> validate_named_order(pool, exps, order, idx + 1u64)
                                         }
                                     }
                                 }
@@ -843,19 +837,15 @@ public machine emit_foreign_export_directory(
                         let spec: SharedExportSpec = exps[exp_idx];
                         let spec_off: u64 = spec.name_offset;
                         let spec_len: u64 = spec.name_len;
-                        transition spec_off <= pool.length && spec_len <= 4294967295u64 && pos <= 4294967295u64 {
-                            false -> WriteStringsResult { ok: false, next_pos: pos },
-                            true -> {
-                                transition spec_len <= pool.length - spec_off {
+                        match {
+                            spec_off > pool.length || spec_len > 4294967295u64 || pos > 4294967295u64 -> WriteStringsResult { ok: false, next_pos: pos },
+                            spec_len > pool.length - spec_off -> WriteStringsResult { ok: false, next_pos: pos },
+                            _ -> {
+                                out_offsets[idx] = pos;
+                                let copied: bool8 = copy_nul_terminated(pool, spec_off, spec_len, buf, pos, 0u64);
+                                match copied {
                                     false -> WriteStringsResult { ok: false, next_pos: pos },
-                                    true -> {
-                                        out_offsets[idx] = pos;
-                                        let copied: bool8 = copy_nul_terminated(pool, spec_off, spec_len, buf, pos, 0u64);
-                                        match copied {
-                                            false -> WriteStringsResult { ok: false, next_pos: pos },
-                                            true -> write_named_strings(pool, exps, order, out_offsets, buf, pos + spec_len + 1u64, idx + 1u64)
-                                        }
-                                    }
+                                    true -> write_named_strings(pool, exps, order, out_offsets, buf, pos + spec_len + 1u64, idx + 1u64)
                                 }
                             }
                         }
@@ -882,75 +872,44 @@ public machine emit_foreign_export_directory(
             true -> {
                 let spec: SharedExportSpec = exps[idx];
                 let ord: u16 = ords[idx];
-                match ord < ordinal_base {
-                    true -> WriteEatResult { status: EXPORT_DIR_ERR_ORDINALS, patch_count: patch_count },
-                    false -> {
+                match {
+                    ord < ordinal_base -> WriteEatResult { status: EXPORT_DIR_ERR_ORDINALS, patch_count: patch_count },
+                    functions_at > 4294967295u64 -> WriteEatResult { status: EXPORT_DIR_ERR_LAYOUT, patch_count: patch_count },
+                    spec.symbol_offset > 4294967295u64 -> WriteEatResult {
+                            status: EXPORT_DIR_ERR_RVA_OVERFLOW,
+                            patch_count: patch_count
+                        },
+                    _ -> {
                         let slot: u64 = (ord - ordinal_base) as u64;
-                        let slot_bytes: u64 = slot + slot + slot + slot;
-                        match functions_at > 4294967295u64 {
-                            true -> WriteEatResult { status: EXPORT_DIR_ERR_LAYOUT, patch_count: patch_count },
-                            false -> {
-                                let eat_offset: u64 = functions_at + slot_bytes;
-                                match spec.symbol_offset > 4294967295u64 {
-                                    true -> WriteEatResult {
-                                            status: EXPORT_DIR_ERR_RVA_OVERFLOW,
+                        let eat_offset: u64 = functions_at + slot + slot + slot + slot;
+                        let sym_off32: u32 = spec.symbol_offset as u32;
+                        match {
+                            spec.section_kind == EXPORT_SECTION_TEXT && sym_off32 > 4294967295u32 - |hdr|::TEXT_RVA ->
+                                WriteEatResult {
+                                    status: EXPORT_DIR_ERR_RVA_OVERFLOW,
+                                    patch_count: patch_count
+                                },
+                            spec.section_kind == EXPORT_SECTION_TEXT -> {
+                                let wr: |cb|::WriteResult = |cb|::write_u32(buf, eat_offset, |hdr|::TEXT_RVA + sym_off32);
+                                match wr.ok {
+                                    false -> WriteEatResult {
+                                            status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL,
                                             patch_count: patch_count
                                         },
-                                    false -> {
-                                        let sym_off32: u32 = spec.symbol_offset as u32;
-                                        match spec.section_kind == EXPORT_SECTION_TEXT {
-                                            true -> {
-                                                match sym_off32 > 4294967295u32 - |hdr|::TEXT_RVA {
-                                                    true -> WriteEatResult {
-                                                            status: EXPORT_DIR_ERR_RVA_OVERFLOW,
-                                                            patch_count: patch_count
-                                                        },
-                                                    false -> {
-                                                        let text_rva: u32 = |hdr|::TEXT_RVA + sym_off32;
-                                                        let wr: |cb|::WriteResult = |cb|::write_u32(buf, eat_offset, text_rva);
-                                                        match wr.ok {
-                                                            false -> WriteEatResult {
-                                                                    status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL,
-                                                                    patch_count: patch_count
-                                                                },
-                                                            true ->
-                                                                write_eat_entries(exps, ords, ordinal_base, functions_at, buf, patches, idx + 1u64, patch_count)
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            false -> {
-                                                match spec.section_kind == EXPORT_SECTION_DATA {
-                                                    false -> WriteEatResult {
-                                                            status: EXPORT_DIR_ERR_INVALID_SECTION,
-                                                            patch_count: patch_count
-                                                        },
-                                                    true -> {
-                                                        match patch_count < patches.length {
-                                                            false -> WriteEatResult {
-                                                                    status: EXPORT_DIR_ERR_PATCH_CAPACITY,
-                                                                    patch_count: patch_count
-                                                                },
-                                                            true -> {
-                                                                patches[patch_count] = DataExportPatch { eat_offset: eat_offset, symbol_offset: sym_off32 };
-                                                                write_eat_entries(
-                                                                    exps,
-                                                                    ords,
-                                                                    ordinal_base,
-                                                                    functions_at,
-                                                                    buf,
-                                                                    patches,
-                                                                    idx + 1u64,
-                                                                    patch_count + 1u64
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    true -> write_eat_entries(exps, ords, ordinal_base, functions_at, buf, patches, idx + 1u64, patch_count)
                                 }
+                            },
+                            spec.section_kind != EXPORT_SECTION_DATA -> WriteEatResult {
+                                    status: EXPORT_DIR_ERR_INVALID_SECTION,
+                                    patch_count: patch_count
+                                },
+                            patch_count >= patches.length -> WriteEatResult {
+                                    status: EXPORT_DIR_ERR_PATCH_CAPACITY,
+                                    patch_count: patch_count
+                                },
+                            _ -> {
+                                patches[patch_count] = DataExportPatch { eat_offset: eat_offset, symbol_offset: sym_off32 };
+                                write_eat_entries(exps, ords, ordinal_base, functions_at, buf, patches, idx + 1u64, patch_count + 1u64)
                             }
                         }
                     }
@@ -980,38 +939,20 @@ public machine emit_foreign_export_directory(
                     true -> EXPORT_DIR_ERR_ORDINALS,
                     false -> {
                         let ord: u16 = ords[exp_idx];
-                        match ord < ordinal_base {
-                            true -> EXPORT_DIR_ERR_ORDINALS,
-                            false -> {
-                                let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, name_offsets[idx]);
-                                match !name_rva.some {
-                                    true -> EXPORT_DIR_ERR_RVA_OVERFLOW,
-                                    false -> {
-                                        match idx > 1000000u64 || names_at > 4294967295u64 || ordinals_at > 4294967295u64 {
-                                            true -> EXPORT_DIR_ERR_LAYOUT,
-                                            false -> {
-                                                let n_off_delta: u64 = idx + idx + idx + idx;
-                                                let o_off_delta: u64 = idx + idx;
-                                                let wr_n: |cb|::WriteResult = |cb|::write_u32(buf, names_at + n_off_delta, name_rva.value);
-                                                let wr_o: |cb|::WriteResult = |cb|::write_u16(buf, ordinals_at + o_off_delta, ord - ordinal_base);
-                                                match wr_n.ok && wr_o.ok {
-                                                    false -> EXPORT_DIR_ERR_BUFFER_TOO_SMALL,
-                                                    true ->
-                                                        write_name_and_ordinal_tables(
-                                                            order,
-                                                            ords,
-                                                            name_offsets,
-                                                            ordinal_base,
-                                                            dir_rva,
-                                                            names_at,
-                                                            ordinals_at,
-                                                            buf,
-                                                            idx + 1u64
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    }
+                        let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, name_offsets[idx]);
+                        match {
+                            ord < ordinal_base -> EXPORT_DIR_ERR_ORDINALS,
+                            !name_rva.some -> EXPORT_DIR_ERR_RVA_OVERFLOW,
+                            idx > 1000000u64 || names_at > 4294967295u64 || ordinals_at > 4294967295u64 -> EXPORT_DIR_ERR_LAYOUT,
+                            _ -> {
+                                let n_off_delta: u64 = idx + idx + idx + idx;
+                                let o_off_delta: u64 = idx + idx;
+                                let wr_n: |cb|::WriteResult = |cb|::write_u32(buf, names_at + n_off_delta, name_rva.value);
+                                let wr_o: |cb|::WriteResult = |cb|::write_u16(buf, ordinals_at + o_off_delta, ord - ordinal_base);
+                                match wr_n.ok && wr_o.ok {
+                                    false -> EXPORT_DIR_ERR_BUFFER_TOO_SMALL,
+                                    true ->
+                                        write_name_and_ordinal_tables(order, ords, name_offsets, ordinal_base, dir_rva, names_at, ordinals_at, buf, idx + 1u64)
                                 }
                             }
                         }
@@ -1122,100 +1063,94 @@ public machine emit_component_export_directory(
     out_buf: @mutable [u8]
 ) -> EmitComponentExportResult
     requires scratch_order.length == exports.length {
-    transition exports.length == 0u64 {
-        true -> make_comp_err(EXPORT_DIR_ERR_EMPTY),
-        false -> {
-            transition exports.length > 65535u64 {
-                true -> make_comp_err(EXPORT_DIR_ERR_ORDINALS),
+    match {
+        exports.length == 0u64 -> make_comp_err(EXPORT_DIR_ERR_EMPTY),
+        exports.length > 65535u64 -> make_comp_err(EXPORT_DIR_ERR_ORDINALS),
+        _ -> {
+            let item_status: u8 = validate_component_exports(name_pool, exports, text_len, 0u64);
+            match item_status != EXPORT_DIR_OK {
+                true -> make_comp_err(item_status),
                 false -> {
-                    let item_status: u8 = validate_component_exports(name_pool, exports, text_len, 0u64);
-                    transition item_status != EXPORT_DIR_OK {
-                        true -> make_comp_err(item_status),
+                    let commitments_ok: bool8 = check_distinct_commitments(exports, scratch_order);
+                    match !commitments_ok {
+                        true -> make_comp_err(EXPORT_DIR_ERR_COMMITMENT),
                         false -> {
-                            let commitments_ok: bool8 = check_distinct_commitments(exports, scratch_order);
-                            transition !commitments_ok {
-                                true -> make_comp_err(EXPORT_DIR_ERR_COMMITMENT),
-                                false -> {
-                                    fill_identity_order(scratch_order, 0u64);
-                                    sort_order_by_name(name_pool, exports, scratch_order);
-                                    transition !sorted_names_strictly_ascending(name_pool, exports, @scratch_order[..], 1u64) {
-                                        true -> make_comp_err(EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES),
-                                        false -> {
-                                            let layout: ExportDirectoryLayout = plan_export_directory_layout(exports.length, exports.length, directory_rva);
-                                            transition !layout.ok {
-                                                true -> make_comp_err(EXPORT_DIR_ERR_LAYOUT),
-                                                false -> {
-                                                    transition layout.strings_at > out_buf.length {
-                                                        true -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
-                                                        false -> {
-                                                            zero_buf_range(out_buf, layout.strings_at, 0u64);
-                                                            let entries_res: ComponentEntriesResult = write_component_entries(
-                                                                name_pool,
-                                                                exports,
-                                                                @scratch_order[..],
-                                                                directory_rva,
-                                                                layout.functions_at,
-                                                                layout.names_at,
-                                                                layout.ordinals_at,
-                                                                out_buf,
-                                                                layout.strings_at,
-                                                                0u64
-                                                            );
-                                                            transition entries_res.status != EXPORT_DIR_OK {
-                                                                true -> make_comp_err(entries_res.status),
-                                                                false -> {
-                                                                    let dll_name_at: u64 = entries_res.next_pos;
-                                                                    let dll_ok: bool8 = copy_nul_terminated(
-                                                                        @COMPONENT_DIRECTORY_NAME[..],
-                                                                        0u64,
-                                                                        19u64,
-                                                                        out_buf,
-                                                                        dll_name_at,
-                                                                        0u64
-                                                                    );
-                                                                    transition !dll_ok || dll_name_at > 4294967275u64 {
-                                                                        true -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
-                                                                        false -> {
-                                                                            let total_len: u64 = dll_name_at + 20u64;
-                                                                            let dll_rva: |sec|::OptU32 = directory_rva_of(directory_rva, dll_name_at);
-                                                                            let end_rva: |sec|::OptU32 = directory_rva_of(directory_rva, total_len);
-                                                                            transition !dll_rva.some || !end_rva.some {
-                                                                                true -> make_comp_err(EXPORT_DIR_ERR_RVA_OVERFLOW),
-                                                                                false -> {
-                                                                                    let count32: u32 = exports.length as u32;
-                                                                                    let hdr_res: |cb|::WriteResult = write_export_directory_header(
-                                                                                        out_buf,
-                                                                                        0u64,
-                                                                                        dll_rva.value,
-                                                                                        1u32,
-                                                                                        count32,
-                                                                                        count32,
-                                                                                        layout.functions_rva,
-                                                                                        layout.names_rva,
-                                                                                        layout.ordinals_rva
-                                                                                    );
-                                                                                    match hdr_res.ok {
-                                                                                        false -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
-                                                                                        true ->
-                                                                                            EmitComponentExportResult {
-                                                                                                status: EXPORT_DIR_OK,
-                                                                                                bytes_written: total_len,
-                                                                                                export_count: count32,
-                                                                                                dll_name_rva: dll_rva.value
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                            fill_identity_order(scratch_order, 0u64);
+                            sort_order_by_name(name_pool, exports, scratch_order);
+                            let layout: ExportDirectoryLayout = plan_export_directory_layout(exports.length, exports.length, directory_rva);
+                            match {
+                                !sorted_names_strictly_ascending(name_pool, exports, @scratch_order[..], 1u64) ->
+                                    make_comp_err(EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES),
+                                !layout.ok -> make_comp_err(EXPORT_DIR_ERR_LAYOUT),
+                                layout.strings_at > out_buf.length -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                                _ -> write_component_export_payload(name_pool, exports, @scratch_order[..], directory_rva, layout, out_buf)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_component_export_payload(
+        name_pool: @[u8],
+        exports: @[ComponentExportSpec],
+        order: @[u64],
+        directory_rva: u32,
+        layout: ExportDirectoryLayout,
+        out_buf: @mutable [u8]
+    ) -> EmitComponentExportResult
+        requires order.length == exports.length
+        requires exports.length <= 65535u64
+        requires layout.strings_at <= out_buf.length {
+        zero_buf_range(out_buf, layout.strings_at, 0u64);
+        let entries_res: ComponentEntriesResult = write_component_entries(
+            name_pool,
+            exports,
+            order,
+            directory_rva,
+            layout.functions_at,
+            layout.names_at,
+            layout.ordinals_at,
+            out_buf,
+            layout.strings_at,
+            0u64
+        );
+        match entries_res.status != EXPORT_DIR_OK {
+            true -> make_comp_err(entries_res.status),
+            false -> {
+                let dll_name_at: u64 = entries_res.next_pos;
+                let dll_ok: bool8 = copy_nul_terminated(@COMPONENT_DIRECTORY_NAME[..], 0u64, 19u64, out_buf, dll_name_at, 0u64);
+                match !dll_ok || dll_name_at > 4294967275u64 {
+                    true -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                    false -> {
+                        let total_len: u64 = dll_name_at + 20u64;
+                        let dll_rva: |sec|::OptU32 = directory_rva_of(directory_rva, dll_name_at);
+                        let end_rva: |sec|::OptU32 = directory_rva_of(directory_rva, total_len);
+                        match !dll_rva.some || !end_rva.some {
+                            true -> make_comp_err(EXPORT_DIR_ERR_RVA_OVERFLOW),
+                            false -> {
+                                let count32: u32 = exports.length as u32;
+                                let hdr_res: |cb|::WriteResult = write_export_directory_header(
+                                    out_buf,
+                                    0u64,
+                                    dll_rva.value,
+                                    1u32,
+                                    count32,
+                                    count32,
+                                    layout.functions_rva,
+                                    layout.names_rva,
+                                    layout.ordinals_rva
+                                );
+                                match hdr_res.ok {
+                                    false -> make_comp_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
+                                    true ->
+                                        EmitComponentExportResult {
+                                            status: EXPORT_DIR_OK,
+                                            bytes_written: total_len,
+                                            export_count: count32,
+                                            dll_name_rva: dll_rva.value
                                         }
-                                    }
                                 }
                             }
                         }
@@ -1588,6 +1523,50 @@ public machine emit_component_export_directory(
         }
     }
 
+    machine write_single_component_entry(
+        pool: @[u8],
+        entry: ComponentExportSpec,
+        dir_rva: u32,
+        functions_at: u64,
+        names_at: u64,
+        ordinals_at: u64,
+        buf: @mutable [u8],
+        cur_pos: u64,
+        sorted_idx: u64
+    ) -> ComponentEntriesResult
+        requires sorted_idx <= 65535u64 {
+        let name_off: u64 = entry.name_offset;
+        let name_len: u64 = entry.name_len;
+        match {
+            name_off > pool.length -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
+            name_len > pool.length - name_off -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
+            _ -> {
+                let name_ok: bool8 = copy_nul_terminated(pool, name_off, name_len, buf, cur_pos, 0u64);
+                let fn_rva: |sec|::OptU32 = directory_rva_of(|hdr|::TEXT_RVA, entry.symbol_offset);
+                let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, cur_pos);
+                match {
+                    !name_ok -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
+                    name_len > 4294967294u64 -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
+                    cur_pos > 4294967294u64 - name_len -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
+                    !fn_rva.some || !name_rva.some -> ComponentEntriesResult { status: EXPORT_DIR_ERR_RVA_OVERFLOW, next_pos: 0u64 },
+                    functions_at > 4294967295u64 || names_at > 4294967295u64 || ordinals_at > 4294967295u64 ->
+                        ComponentEntriesResult { status: EXPORT_DIR_ERR_LAYOUT, next_pos: 0u64 },
+                    _ -> {
+                        let delta4: u64 = sorted_idx + sorted_idx + sorted_idx + sorted_idx;
+                        let delta2: u64 = sorted_idx + sorted_idx;
+                        let wr_f: |cb|::WriteResult = |cb|::write_u32(buf, functions_at + delta4, fn_rva.value);
+                        let wr_n: |cb|::WriteResult = |cb|::write_u32(buf, names_at + delta4, name_rva.value);
+                        let wr_o: |cb|::WriteResult = |cb|::write_u16(buf, ordinals_at + delta2, sorted_idx as u16);
+                        match wr_f.ok && wr_n.ok && wr_o.ok {
+                            false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
+                            true -> ComponentEntriesResult { status: EXPORT_DIR_OK, next_pos: cur_pos + name_len + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine write_component_entries(
         pool: @[u8],
         exps: @[ComponentExportSpec],
@@ -1606,55 +1585,24 @@ public machine emit_component_export_directory(
             false -> ComponentEntriesResult { status: EXPORT_DIR_OK, next_pos: cur_pos },
             true -> {
                 let exp_idx: u64 = order[sorted_idx];
-                transition exp_idx < exps.length {
-                    false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES, next_pos: 0u64 },
-                    true -> {
-                        let e: ComponentExportSpec = exps[exp_idx];
-                        let off: u64 = e.name_offset;
-                        let len: u64 = e.name_len;
-                        transition off <= pool.length && len <= pool.length - off {
-                            false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
-                            true -> {
-                                let name_ok: bool8 = copy_nul_terminated(pool, off, len, buf, cur_pos, 0u64);
-                                transition !name_ok || len > 4294967294u64 || cur_pos > 4294967294u64 - len {
-                                    true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
-                                    false -> {
-                                        let fn_rva: |sec|::OptU32 = directory_rva_of(|hdr|::TEXT_RVA, e.symbol_offset);
-                                        let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, cur_pos);
-                                        transition !fn_rva.some || !name_rva.some {
-                                            true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_RVA_OVERFLOW, next_pos: 0u64 },
-                                            false -> {
-                                                transition functions_at > 4294967295u64 || names_at > 4294967295u64 || ordinals_at > 4294967295u64 {
-                                                    true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_LAYOUT, next_pos: 0u64 },
-                                                    false -> {
-                                                        let delta4: u64 = sorted_idx + sorted_idx + sorted_idx + sorted_idx;
-                                                        let delta2: u64 = sorted_idx + sorted_idx;
-                                                        let wr_f: |cb|::WriteResult = |cb|::write_u32(buf, functions_at + delta4, fn_rva.value);
-                                                        let wr_n: |cb|::WriteResult = |cb|::write_u32(buf, names_at + delta4, name_rva.value);
-                                                        let wr_o: |cb|::WriteResult = |cb|::write_u16(buf, ordinals_at + delta2, sorted_idx as u16);
-                                                        match wr_f.ok && wr_n.ok && wr_o.ok {
-                                                            false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
-                                                            true ->
-                                                                write_component_entries(
-                                                                    pool,
-                                                                    exps,
-                                                                    order,
-                                                                    dir_rva,
-                                                                    functions_at,
-                                                                    names_at,
-                                                                    ordinals_at,
-                                                                    buf,
-                                                                    cur_pos + len + 1u64,
-                                                                    sorted_idx + 1u64
-                                                                )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                match exp_idx >= exps.length {
+                    true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES, next_pos: 0u64 },
+                    false -> {
+                        let step: ComponentEntriesResult = write_single_component_entry(
+                            pool,
+                            exps[exp_idx],
+                            dir_rva,
+                            functions_at,
+                            names_at,
+                            ordinals_at,
+                            buf,
+                            cur_pos,
+                            sorted_idx
+                        );
+                        match step.status != EXPORT_DIR_OK {
+                            true -> step,
+                            false ->
+                                write_component_entries(pool, exps, order, dir_rva, functions_at, names_at, ordinals_at, buf, step.next_pos, sorted_idx + 1u64)
                         }
                     }
                 }

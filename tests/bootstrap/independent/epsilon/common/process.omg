@@ -6,7 +6,7 @@ use bytes.omg as byte_buffer;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
@@ -543,7 +543,7 @@ public machine execute_process(
     ) -> |cp|::PipeTransferOutcome
         blocks?
         reaches none {
-        let chunk_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable scratch.run);
+        let chunk_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch.run);
         let capped: u64 = |byte_buffer|::min_u64(max_bytes, chunk_mut.length);
         blocks? |cp|::ConsoleProcessService::read_pipe(pipe, chunk_mut, capped)
     }
@@ -586,7 +586,7 @@ public machine execute_process(
                                 DrainStep { ok: true, progressed: false, buffer: move buffer }
                             },
                             false -> {
-                                let chunk_imm: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@scratch_buf.run);
+                                let chunk_imm: @[u8] = |pages|::as_slice::<u8>(@scratch_buf.run);
                                 let safe_count: u64 = |byte_buffer|::min_u64(read_count, chunk_imm.length);
                                 let pushed: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, @chunk_imm[0..safe_count]);
                                 |byte_buffer|::buffer_close(move scratch_buf);
@@ -675,7 +675,7 @@ public machine execute_process(
                             DrainStep { ok: true, progressed: false, buffer: move buffer }
                         },
                         false -> {
-                            let chunk_imm: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@scratch_buf.run);
+                            let chunk_imm: @[u8] = |pages|::as_slice::<u8>(@scratch_buf.run);
                             let safe_count: u64 = |byte_buffer|::min_u64(read_count, chunk_imm.length);
                             let pushed: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, @chunk_imm[0..safe_count]);
                             match pushed {
@@ -843,7 +843,7 @@ public machine stamp_alpha_seed(
                                 false
                             },
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as seed_buf } -> {
-                                let fp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                                let fp_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                                 let fp_len: u64 = |byte_buffer|::min_u64(full_path.length, fp_raw.length);
                                 let read_res: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@fp_raw[0..fp_len], move seed_buf);
                                 |byte_buffer|::buffer_close(move full_path);
@@ -855,7 +855,7 @@ public machine stamp_alpha_seed(
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_seed } -> {
                                         mutable img: |byte_buffer|::ByteBuffer = move loaded_seed;
                                         let img_len: u64 = img.length;
-                                        let raw_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable img.run);
+                                        let raw_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable img.run);
                                         let valid_len: bool8 = img_len == expected_size && img_len <= raw_slice.length && hole_off <= raw_slice.length
                                             && 4u64 <= raw_slice.length - hole_off && (hole_off + 4u64) <= raw_slice.length && ALPHA_SEED_HOLE_SIZE <= raw_slice.length - hole_off
                                             && tape_bytes.length <= raw_slice.length - (hole_off + 4u64);
@@ -937,7 +937,7 @@ public machine build_delta_native(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_req } -> {
-                    let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_req.run);
+                    let req_raw: @[u8] = |pages|::as_slice::<u8>(@ready_req.run);
                     let req_len: u64 = |byte_buffer|::min_u64(ready_req.length, req_raw.length);
                     let no_args: [@[u8]; 0] = [];
                     let gamma_res: ProcessResult = blocks? execute_process(delta_compiler, @no_args[..], @req_raw[0..req_len], 0u64);
@@ -957,7 +957,7 @@ public machine build_delta_native(
                                 stderr as gamma_err
                             } = move gamma_res;
                             |byte_buffer|::buffer_close(move gamma_err);
-                            let g_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_out.run);
+                            let g_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_out.run);
                             let g_len: u64 = |byte_buffer|::min_u64(gamma_out.length, g_raw.length);
                             let bin_res: ProcessResult = blocks? execute_process(gamma_compiler, @no_args[..], @g_raw[0..g_len], 0u64);
                             |byte_buffer|::buffer_close(move gamma_out);
@@ -976,7 +976,7 @@ public machine build_delta_native(
                                         stderr as bin_err
                                     } = move bin_res;
                                     |byte_buffer|::buffer_close(move bin_err);
-                                    let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_out.run);
+                                    let b_raw: @[u8] = |pages|::as_slice::<u8>(@bin_out.run);
                                     let b_len: u64 = |byte_buffer|::min_u64(bin_out.length, b_raw.length);
                                     let wrote: bool8 = blocks? make_executable_file(output_path, @b_raw[0..b_len], host_kind);
                                     |byte_buffer|::buffer_close(move bin_out);
@@ -1105,7 +1105,7 @@ public machine gamma_backend_source(
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                             },
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as scratch } -> {
-                                let fp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                                let fp_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                                 let fp_len: u64 = |byte_buffer|::min_u64(full_path.length, fp_raw.length);
                                 let read_res: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@fp_raw[0..fp_len], move scratch);
                                 |byte_buffer|::buffer_close(move full_path);
@@ -1122,7 +1122,7 @@ public machine gamma_backend_source(
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_o }
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_o } -> {
-                                                let loaded_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded.run);
+                                                let loaded_raw: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                                                 let loaded_length: u64 = |byte_buffer|::min_u64(loaded.length, loaded_raw.length);
                                                 let appended: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(
                                                     move ready_o,
@@ -1231,7 +1231,7 @@ public machine publisher_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+        let p_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
         let p_len: u64 = |byte_buffer|::min_u64(full_path.length, p_raw.length);
         transition |byte_buffer|::buffer_open(256u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
@@ -1247,7 +1247,7 @@ public machine publisher_source(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as rep_buf } -> {
-                        let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rep_buf.run);
+                        let r_raw: @[u8] = |pages|::as_slice::<u8>(@rep_buf.run);
                         let r_len: u64 = |byte_buffer|::min_u64(rep_buf.length, r_raw.length);
                         let trimmed_end: u64 = trim_trailing_ws_end(@r_raw[0..r_len]);
                         let out_res: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_replace_single(
@@ -1342,7 +1342,7 @@ public machine build_gamma_artifact(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let gn_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_name.run);
+        let gn_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_name.run);
         let gn_len: u64 = |byte_buffer|::min_u64(gamma_name.length, gn_raw.length);
         transition |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
@@ -1358,7 +1358,7 @@ public machine build_gamma_artifact(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_out }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as gamma_path } -> {
-                        let gp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_path.run);
+                        let gp_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_path.run);
                         let gp_len: u64 = |byte_buffer|::min_u64(gamma_path.length, gp_raw.length);
                         let wrote_g: bool8 = blocks? |byte_buffer|::write_file_exact(@gp_raw[0..gp_len], gamma_source);
                         |byte_buffer|::buffer_close(move gamma_path);
@@ -1395,7 +1395,7 @@ public machine build_gamma_artifact(
             stderr as err_buf
         } = move comp_res;
         |byte_buffer|::buffer_close(move err_buf);
-        let bin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
+        let bin_raw: @[u8] = |pages|::as_slice::<u8>(@bin_buf.run);
         let bin_len: u64 = |byte_buffer|::min_u64(bin_buf.length, bin_raw.length);
         let bin_slice: @[u8] = @bin_raw[0..bin_len];
         let valid_native: bool8 = proc_ok && code == 0u32 && is_native_binary_header(host_kind, bin_slice);
@@ -1458,7 +1458,7 @@ public machine build_gamma_artifact(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
-                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_path.run);
+                        let p_raw: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                         let p_len: u64 = |byte_buffer|::min_u64(ready_path.length, p_raw.length);
                         let ok: bool8 = blocks? make_executable_file(@p_raw[0..p_len], binary_bytes, host_kind);
                         |byte_buffer|::buffer_close(move ready_path);
@@ -1500,9 +1500,9 @@ public machine make_temp_dir(
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move base_buffer }
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_name } -> {
-                                    let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@base_buffer.run);
+                                    let base_raw: @[u8] = |pages|::as_slice::<u8>(@base_buffer.run);
                                     let base_length: u64 = |byte_buffer|::min_u64(base_buffer.length, base_raw.length);
-                                    let name_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_name.run);
+                                    let name_raw: @[u8] = |pages|::as_slice::<u8>(@ready_name.run);
                                     let name_length: u64 = |byte_buffer|::min_u64(ready_name.length, name_raw.length);
                                     transition |byte_buffer|::buffer_open(4096u64) {
                                         |byte_buffer|::BufferOpenOutcome::Failed -> {
@@ -1521,7 +1521,7 @@ public machine make_temp_dir(
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_j } ->
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_j },
                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
-                                                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_path.run);
+                                                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                                                     let path_length: u64 = |byte_buffer|::min_u64(ready_path.length, path_raw.length);
                                                     let created: bool8 = blocks? create_dir_checked(@path_raw[0..path_length]);
                                                     transition created {

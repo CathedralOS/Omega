@@ -136,7 +136,7 @@ pub use policy::retained_application::rejoin_retained_application_graph_from_sid
 pub use preparation::SideTablePreparedProduct;
 pub use preparation::prepare_product_from_side_tables;
 use prepared_typed_trees_to_lowered_program::side_table_lowering::LoweredRequirement;
-pub use product_members::CheckedProductMember;
+pub use product_members::{CheckedProductMember, RetainedProductMemberMount};
 pub(super) use provider_binding::collect_user_providers;
 pub use providers::provider_choices::{
     self, SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,

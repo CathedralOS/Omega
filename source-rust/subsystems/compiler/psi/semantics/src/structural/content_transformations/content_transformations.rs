@@ -127,7 +127,7 @@ pub fn content_path<'a>(
         identities
             .text(identity)
             .filter(|name| !name.is_empty())
-            .map(str::to_owned)
+            .map(std::sync::Arc::from)
     };
     path.iter()
         .enumerate()

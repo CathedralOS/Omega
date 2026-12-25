@@ -528,22 +528,7 @@ machine check_framing_and_single_file(
 
     // 3. Valid 16-byte OCREQ header with empty subject/invocation fails Phase 2 at offset 16 (exit 1).
     let empty_sections: [u8; 16] = [
-        79u8,
-        67u8,
-        82u8,
-        69u8,
-        81u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        79u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let empty_outcome: |entry|::StandaloneDispatchOutcome = response_for(@empty_sections[..], false, workspace, response);
     require_ok(empty_outcome.encoded && empty_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && empty_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
@@ -870,38 +855,7 @@ machine check_owner_graph(
     let shared: |entry|::BuildRange = workspace.builds.owners[0u64];
     // Computed independently from the encoded workspace lineage.
     let expected: [u8; 32] = [
-        54,
-        25,
-        213,
-        7,
-        237,
-        235,
-        95,
-        11,
-        149,
-        98,
-        216,
-        98,
-        233,
-        35,
-        246,
-        21,
-        43,
-        149,
-        203,
-        41,
-        116,
-        66,
-        158,
-        254,
-        30,
-        34,
-        80,
-        181,
-        253,
-        10,
-        226,
-        99
+        54, 25, 213, 7, 237, 235, 95, 11, 149, 98, 216, 98, 233, 35, 246, 21, 43, 149, 203, 41, 116, 66, 158, 254, 30, 34, 80, 181, 253, 10, 226, 99
     ];
     require_ok(
         match |suppliers|::acquire(@buffer[..diamond], shared) {
@@ -1001,38 +955,7 @@ machine check_cross_package_and_refusals(
 
     // Both scopes contribute edges even though the supplier key is shared.
     let workspace_key: [u8; 32] = [
-        55,
-        233,
-        9,
-        154,
-        215,
-        245,
-        175,
-        240,
-        12,
-        41,
-        141,
-        207,
-        70,
-        38,
-        168,
-        92,
-        35,
-        226,
-        238,
-        222,
-        199,
-        106,
-        66,
-        124,
-        71,
-        173,
-        19,
-        39,
-        100,
-        69,
-        128,
-        239
+        55, 233, 9, 154, 215, 245, 175, 240, 12, 41, 141, 207, 70, 38, 168, 92, 35, 226, 238, 222, 199, 106, 66, 124, 71, 173, 19, 39, 100, 69, 128, 239
     ];
     require_ok(|entry|::equal_bytes(@workspace.builds.owners[0].key[..], @workspace_key[..]));
     let expected_files: [|tree|::TreeEntryRef; 2] = [
@@ -1054,38 +977,7 @@ machine check_cross_package_and_refusals(
         }
     ];
     let resolution_key: [u8; 32] = [
-        177,
-        161,
-        241,
-        25,
-        154,
-        85,
-        119,
-        120,
-        209,
-        85,
-        113,
-        231,
-        42,
-        155,
-        60,
-        172,
-        65,
-        177,
-        49,
-        219,
-        46,
-        21,
-        142,
-        36,
-        36,
-        242,
-        199,
-        227,
-        179,
-        34,
-        186,
-        179
+        177, 161, 241, 25, 154, 85, 119, 120, 209, 85, 113, 231, 42, 155, 60, 172, 65, 177, 49, 219, 46, 21, 142, 36, 36, 242, 199, 227, 179, 34, 186, 179
     ];
     let expected_edges: [|content|::ResolvedDependencyEdgeRow; 2] = [
         |content|::ResolvedDependencyEdgeRow {
@@ -1212,7 +1104,7 @@ machine check_cross_package_and_refusals(
     require_ok(local_build_out.encoded && local_build_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 }
 
-public data AlphaEntryTestBufs {
+public data AlphaEntryTestBufs [linear] {
     workspace: |entry|::AlphaCompileWorkspace;
     response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
     request_buffer: [u8; 2048];
@@ -1222,8 +1114,23 @@ public data AlphaEntryAggregateTestFn = machine(bufs: @mutable AlphaEntryTestBuf
 
 public machine with_alpha_entry_bufs<const Test: AlphaEntryAggregateTestFn>()
     crashes? Trap {
-    mutable bufs: AlphaEntryTestBufs;
-    Test(@mutable bufs);
+    transition |entry|::allocate_compile_workspace() {
+        |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
+            crash Trap;
+        },
+        |entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as allocated } -> {
+            mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
+            mutable request_buffer: [u8; 2048];
+            mutable bufs: AlphaEntryTestBufs = AlphaEntryTestBufs {
+                workspace: move allocated,
+                response: response,
+                request_buffer: request_buffer
+            };
+            Test(@mutable bufs);
+            let { workspace as used, response as _, request_buffer as _ } = move bufs;
+            |entry|::release_compile_workspace(move used);
+        }
+    }
 }
 
 public trait AlphaEntryAggregateTests {
@@ -1275,10 +1182,12 @@ public machine test_alpha_entry_publication_span(
     satisfies AlphaEntryAggregateTests::run
     crashes? Trap {
     let capacity: u64 = |entry|::ALPHA_PSIART_CAPACITY;
+    require_ok(|entry|::prepare_publication_buffer(@mutable bufs.workspace.compilation));
     let publication: @mutable [u8] = |entry|::publication_buffer(@mutable bufs.workspace.compilation);
     require_ok(capacity > 0 && publication.length == capacity);
     publication[capacity - 1] = 42u8;
-    require_ok(bufs.workspace.compilation.artifact[capacity - 1] == 42u8);
+    let view: @[u8] = |compiler|::artifact_slice(@bufs.workspace.compilation);
+    require_ok(view.length == capacity && view[capacity - 1] == 42u8);
     let oversized: |entry|::StandaloneDispatchOutcome = |entry|::emit_published(capacity + 1, @mutable bufs.workspace.compilation, @mutable bufs.response[..]);
     require_ok(oversized.encoded && oversized.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && oversized.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
     require_ok(bufs.response[8] == |standalone|::HALT_INCOMPLETE && bufs.response[9] == |standalone|::SPACE_NONE && bufs.response[12] == 25u8);
@@ -1491,12 +1400,20 @@ public machine test_alpha_entry_packed_import_chain(
 public machine test_alpha_entry_e2e_compile_and_fail_closed()
     satisfies AlphaEntryTests::run
     crashes? Trap {
-    mutable workspace: |entry|::AlphaCompileWorkspace;
-    mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
-    mutable request_buffer: [u8; 2048];
-    require_ok(|entry|::ALPHA_RESPONSE_CAPACITY == |standalone|::scalar_resource_default_limit(12u32));
-    check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
-    check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
-    check_owner_graph(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
-    check_cross_package_and_refusals(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+    transition |entry|::allocate_compile_workspace() {
+        |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
+            crash Trap;
+        },
+        |entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as allocated } -> {
+            mutable workspace: |entry|::AlphaCompileWorkspace = move allocated;
+            mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
+            mutable request_buffer: [u8; 2048];
+            require_ok(|entry|::ALPHA_RESPONSE_CAPACITY == |standalone|::scalar_resource_default_limit(12u32));
+            check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+            check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+            check_owner_graph(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+            check_cross_package_and_refusals(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+            |entry|::release_compile_workspace(move workspace);
+        }
+    }
 }

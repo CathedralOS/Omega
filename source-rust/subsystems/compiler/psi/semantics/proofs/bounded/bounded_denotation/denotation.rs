@@ -432,7 +432,7 @@ pub(super) struct DenotationTables {
     pub(super) terms: FlatIndexMap<ScalarTerm, u32>,
     pub(super) content_carriers: FlatIndexMap<ContentAlgebra, TermHandle>,
     pub(super) content_families: [Option<u32>; 2],
-    pub(super) content_parameters: FlatIndexMap<String, u32>,
+    pub(super) content_parameters: FlatIndexMap<std::sync::Arc<str>, u32>,
     pub(super) content_terms: FlatIndexMap<(ContentAlgebra, ContentTerm), u32>,
     pub(super) integer: Option<u32>,
     pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,

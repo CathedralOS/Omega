@@ -173,7 +173,7 @@ fn theorem_citation_actual_with_context(
                 .text(expected.type_identity)
                 .filter(|name| !name.is_empty())
                 .ok_or("theorem type has no exact source identity")?
-                .to_owned();
+                .into();
             Ok(ProofTerm::Mathematical {
                 type_identity,
                 proof_evidence,
@@ -524,7 +524,7 @@ pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), 
                 recorded_roles(&citation.derivations, goals)?;
                 let decoded = crate::decode_mathematical_proof_evidence(proof_evidence)
                     .map_err(|_| "theorem supply has no canonical mathematical proof evidence")?;
-                if module.identities.text(expected.type_identity) != Some(type_identity.as_str())
+                if module.identities.text(expected.type_identity) != Some(type_identity.as_ref())
                     || decoded.proof_evidence.level_arity != 0
                     || !decoded.proof_evidence.context.is_empty()
                     || crate::theorem_implication_key(&decoded.arena, &decoded.proof_evidence)

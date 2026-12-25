@@ -23,9 +23,11 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public machine collect_missing_root_providers(
     build: @|sources|::Workspace,
+    build_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     pages: @|sources|::Workspace,
+    pages_pool: @[u8],
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8 {
     let policy: @|providers|::Targeted = @planning.providers;
@@ -35,18 +37,19 @@ public machine collect_missing_root_providers(
     let used: u64 = roots.used as u64;
     transition {
         count == 0 -> true,
-        count > policy.requests.rows.length || length == 0 || length > build.pool.length || import_count > roots.imports.length || used > roots.members.length ->
+        count > policy.requests.rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length ->
             false,
         build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
         pages.packages.count > pages.packages.packages.length -> false,
         _ ->
             collect_missing_rows(
-                @build.pool[..length],
+                @build_pool[..length],
                 build.files[0].source_id.index,
                 @roots.imports[..import_count],
                 @roots.members[..used],
                 policy,
                 pages,
+                pages_pool,
                 extras,
                 0
             )
@@ -59,6 +62,7 @@ public machine collect_missing_root_providers(
         members: @[|ids|::Identifier],
         policy: @|providers|::Targeted,
         pages: @|sources|::Workspace,
+        pages_pool: @[u8],
         extras: @mutable |sources|::ExtraMembers,
         index: u64
     ) -> bool8
@@ -70,22 +74,22 @@ public machine collect_missing_root_providers(
             _ -> {
                 let row: |providers|::Selection = policy.requests.rows[index];
                 transition !|providers|::applies(row, policy.target) {
-                    true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1),
+                    true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1),
                     false -> {
                         let path: @[u8] = |imports|::spelling(source, row.request.provider, @policy.requests.names);
                         mutable selected: |authored|::EntryImports;
                         let ok: bool8 = path.length != 0 && |imports|::request_operand(source, build_id, 1, items, members, path, true, @mutable selected);
                         transition !ok {
-                            true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1),
+                            true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1),
                             false -> {
                                 let limit: u64 = total_pages(pages);
-                                let page_index: u64 = find_operand_page(pages, limit, @selected);
+                                let page_index: u64 = find_operand_page(pages, pages_pool, limit, @selected);
                                 transition page_index < limit {
-                                    true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1),
+                                    true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1),
                                     false -> {
                                         transition enqueue_missing_operand(pages, @selected, extras) {
                                             false -> false,
-                                            true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1)
+                                            true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1)
                                         }
                                     }
                                 }
@@ -232,6 +236,7 @@ machine push_extra(
 
 public machine request_root_providers(
     build: @|sources|::Workspace,
+    build_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     pages: @|sources|::Workspace,
@@ -246,17 +251,18 @@ public machine request_root_providers(
     transition {
         count == 0 -> true,
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection -> false,
-        count > policy.requests.rows.length || length == 0 || length > build.pool.length || import_count > roots.imports.length || used > roots.members.length ->
+        count > policy.requests.rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length ->
             false,
         build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
         _ ->
             request_rows(
-                @build.pool[..length],
+                @build_pool[..length],
                 build.files[0].source_id.index,
                 @roots.imports[..import_count],
                 @roots.members[..used],
                 policy,
                 pages,
+                @page_slabs.product_pool[..],
                 @page_slabs.additional_bindings[..],
                 resolved,
                 0
@@ -270,6 +276,7 @@ public machine request_root_providers(
         members: @[|ids|::Identifier],
         policy: @|providers|::Targeted,
         pages: @|sources|::Workspace,
+        pages_pool: @[u8],
         additional_bindings: @[|resolution|::ResolvedPage],
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
         index: u64
@@ -292,6 +299,7 @@ public machine request_root_providers(
                             row.request.provider,
                             @policy.requests.names,
                             pages,
+                            pages_pool,
                             total_pages(pages),
                             additional_bindings,
                             resolved,
@@ -304,7 +312,7 @@ public machine request_root_providers(
                         };
                     }
                 };
-                request_rows(source, build_id, items, members, policy, pages, additional_bindings, resolved, index + 1)
+                request_rows(source, build_id, items, members, policy, pages, pages_pool, additional_bindings, resolved, index + 1)
             }
         }
     }
@@ -340,6 +348,7 @@ public machine request_root_providers(
 
 public machine bind(
     build: @|sources|::Workspace,
+    build_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     pages: @|sources|::Workspace,
@@ -360,7 +369,7 @@ public machine bind(
         _ -> {
             mutable choices: |declarations|::Choices;
             transition {
-                !collect(build, roots, policy, pages, page_slabs, resolved, @mutable choices, 0) || choices.count > choices.rows.length -> false,
+                !collect(build, build_pool, roots, policy, pages, page_slabs, resolved, @mutable choices, 0) || choices.count > choices.rows.length -> false,
                 !bind_choices(@choices.rows[..choices.count], resolved, typed, program, 0) -> {
                     // A failed later provider must leave no earlier edges.
                     program.boundary_provider_selection_count = 0;
@@ -374,6 +383,7 @@ public machine bind(
 
 machine collect(
     build: @|sources|::Workspace,
+    build_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     policy: @|providers|::Targeted,
     pages: @|sources|::Workspace,
@@ -389,9 +399,9 @@ machine collect(
         index >= policy.requests.rows.length -> false,
         _ -> {
             let row: |providers|::Selection = policy.requests.rows[index];
-            let selected: |declarations|::Resolution = lookup(build, roots, policy, row, pages, page_slabs, resolved);
+            let selected: |declarations|::Resolution = lookup(build, build_pool, roots, policy, row, pages, page_slabs, resolved);
             transition |declarations|::include(choices, policy.target, row, selected) {
-                true -> collect(build, roots, policy, pages, page_slabs, resolved, choices, index + 1),
+                true -> collect(build, build_pool, roots, policy, pages, page_slabs, resolved, choices, index + 1),
                 false -> false
             }
         }
@@ -416,6 +426,7 @@ machine bind_choices(
 
 machine lookup(
     build: @|sources|::Workspace,
+    build_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     policy: @|providers|::Targeted,
     row: |providers|::Selection,
@@ -424,15 +435,17 @@ machine lookup(
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
     let additional_bindings: @[|resolution|::ResolvedPage] = @page_slabs.additional_bindings[..];
-    lookup_in_bindings(build, roots, policy, row, pages, additional_bindings, resolved)
+    lookup_in_bindings(build, build_pool, roots, policy, row, pages, @page_slabs.product_pool[..], additional_bindings, resolved)
 }
 
 machine lookup_in_bindings(
     build: @|sources|::Workspace,
+    build_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     policy: @|providers|::Targeted,
     row: |providers|::Selection,
     pages: @|sources|::Workspace,
+    pages_pool: @[u8],
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
@@ -443,7 +456,7 @@ machine lookup_in_bindings(
     let request: |types|::ProductOperands = row.request;
     let id: u64 = build.files[0].source_id.index;
     transition {
-        length == 0 || length > build.pool.length || build.files[0].source.start != 0 || build.files[0].source.len != length ->
+        length == 0 || length > build_pool.length || build.files[0].source.start != 0 || build.files[0].source.len != length ->
             |declarations|::Resolution::InvalidSubject,
         count > roots.imports.length || used > roots.members.length || n == 0 || n > pages.files.length -> |declarations|::Resolution::InvalidSubject,
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection -> |declarations|::Resolution::InvalidSubject,
@@ -451,7 +464,7 @@ machine lookup_in_bindings(
             |declarations|::Resolution::InvalidSubject,
         request.subject.written.end >= request.provider.written.start -> |declarations|::Resolution::InvalidProvider,
         _ -> {
-            let source: @[u8] = @build.pool[..length];
+            let source: @[u8] = @build_pool[..length];
             let items: @[|syntax|::Row] = @roots.imports[..count];
             let members: @[|ids|::Identifier] = @roots.members[..used];
             let subject_hit: OperandSymbol = resolve_operand(
@@ -462,6 +475,7 @@ machine lookup_in_bindings(
                 request.subject,
                 @policy.requests.names,
                 pages,
+                pages_pool,
                 n,
                 additional_bindings,
                 resolved,
@@ -480,6 +494,7 @@ machine lookup_in_bindings(
                         request.provider,
                         @policy.requests.names,
                         pages,
+                        pages_pool,
                         n,
                         additional_bindings,
                         resolved,
@@ -532,12 +547,13 @@ machine resolve_operand(
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
     pages: @|sources|::Workspace,
+    pages_pool: @[u8],
     limit: u64,
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     kind: u8
 ) -> OperandSymbol {
-    resolve_operand_mode(source, build_id, items, members, operand, names, pages, limit, additional_bindings, resolved, kind, false)
+    resolve_operand_mode(source, build_id, items, members, operand, names, pages, pages_pool, limit, additional_bindings, resolved, kind, false)
 }
 
 machine resolve_operand_mode(
@@ -548,6 +564,7 @@ machine resolve_operand_mode(
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
     pages: @|sources|::Workspace,
+    pages_pool: @[u8],
     limit: u64,
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -573,7 +590,7 @@ machine resolve_operand_mode(
                     transition !|imports|::request_operand(source, build_id, 1, items, members, path, true, @mutable selected) {
                         true -> none,
                         false -> {
-                            let page_index: u64 = find_operand_page(pages, limit, @selected);
+                            let page_index: u64 = find_operand_page(pages, pages_pool, limit, @selected);
                             transition page_index >= limit || page_index > additional_bindings.length {
                                 true -> none,
                                 false -> {
@@ -594,6 +611,7 @@ machine resolve_operand_mode(
 
 machine find_operand_page(
     pages: @|sources|::Workspace,
+    pages_pool: @[u8],
     limit: u64,
     selected: @|authored|::EntryImports
 ) -> u64 {
@@ -620,7 +638,7 @@ machine find_operand_page(
                         true -> limit,
                         false -> {
                             let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: closure.edges[at].target.bytes };
-                            find_unique_page(pages, limit, target_key, false, @selected.paths[path.start..path.start + path.len], 0, limit)
+                            find_unique_page(pages, pages_pool, limit, target_key, false, @selected.paths[path.start..path.start + path.len], 0, limit)
                         }
                     }
                 }
@@ -631,7 +649,7 @@ machine find_operand_page(
             let rel_path: @[u8] = |imports|::selected_path(selected);
             transition rel_path.length == 0 {
                 true -> limit,
-                false -> find_unique_page(pages, limit, pages.files[0].package_identity, is_toolchain, rel_path, 0, limit)
+                false -> find_unique_page(pages, pages_pool, limit, pages.files[0].package_identity, is_toolchain, rel_path, 0, limit)
             }
         },
         _ -> limit
@@ -640,6 +658,7 @@ machine find_operand_page(
 
 machine find_unique_page(
     pages: @|sources|::Workspace,
+    pages_pool: @[u8],
     limit: u64,
     package_key: |provenance|::PackageKeyIdentity,
     is_toolchain: bool8,
@@ -662,12 +681,13 @@ machine find_unique_page(
                         false -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_USER
                     }
             };
-            let matches: bool8 = owner_matches && page_path_matches(file, @pages.pool[..], is_toolchain, rel_path);
+            let matches: bool8 = owner_matches && page_path_matches(file, pages_pool, is_toolchain, rel_path);
             transition {
                 matches && (found != limit || file.source_id.index != index) -> limit,
                 _ ->
                     find_unique_page(
                         pages,
+                        pages_pool,
                         limit,
                         package_key,
                         is_toolchain,

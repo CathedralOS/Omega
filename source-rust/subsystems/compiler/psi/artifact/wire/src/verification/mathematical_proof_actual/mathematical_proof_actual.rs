@@ -119,7 +119,7 @@ fn prepare_mathematical_proof_actual(
     else {
         return Err(MathematicalProofActualError::NotMathematical);
     };
-    if type_identity != expected_source_identity {
+    if type_identity.as_ref() != expected_source_identity {
         return Err(MathematicalProofActualError::SourceCarrierMismatch);
     }
     let decoded = decode_mathematical_proof_evidence(proof_evidence)
@@ -301,7 +301,7 @@ fn theorem_grant_carrier(
     else {
         return Err(Error::SourceCarrierMismatch);
     };
-    if type_identity != identity {
+    if type_identity.as_ref() != identity {
         return Err(Error::SourceCarrierMismatch);
     }
     let trusted = decode_mathematical_proof_evidence(proof_evidence).map_err(Error::Wire)?;
@@ -463,7 +463,7 @@ pub fn verify_module_mathematical_actuals(
                         .identities
                         .text(formal.type_identity)
                         .ok_or(Error::SourceCarrierMismatch)?;
-                    if type_identity != identity {
+                    if type_identity.as_ref() != identity {
                         return Err(Error::SourceCarrierMismatch);
                     }
                     let actual_carrier = find_carrier_by_text(&actual_carriers_by_text, identity)

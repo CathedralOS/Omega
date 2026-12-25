@@ -9,7 +9,7 @@ use {epsilon_bootstrap_common}/process.omg as process_mod;
 use {epsilon_wide_output}/wide_output.omg as wide_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -37,7 +37,7 @@ machine read_joined_file(
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@path_buf.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@path_buf.run);
                     let path_len: u64 = |bytes_mod|::min_u64(path_buf.length, path_raw.length);
                     let loaded: |bytes_mod|::BufferGrowOutcome = blocks? |bytes_mod|::read_file_exact(@path_raw[0..path_len], move output);
                     |bytes_mod|::buffer_close(move path_buf);
@@ -99,7 +99,7 @@ machine verify_both_evaluators_and_record(
         true -> {
             let no_args: [@[u8]; 0] = [];
             let stock_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(stock_exe, @no_args[..], envelope, 0u64);
-            let stock_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@stock_res.stdout.run);
+            let stock_raw: @[u8] = |pages|::as_slice::<u8>(@stock_res.stdout.run);
             let stock_len: u64 = |bytes_mod|::min_u64(stock_res.stdout.length, stock_raw.length);
             let stock_matches: bool8 = match envelope.length > STOCK_INPUT_LIMIT {
                 true -> stock_res.ok && stock_res.exit_code == 253u32 && stock_res.stderr.length == 0u64 && stock_len == 0u64,
@@ -114,7 +114,7 @@ machine verify_both_evaluators_and_record(
                 false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
                 true -> {
                     let wide_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(wide_exe, @no_args[..], envelope, 0u64);
-                    let wide_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@wide_res.stdout.run);
+                    let wide_raw: @[u8] = |pages|::as_slice::<u8>(@wide_res.stdout.run);
                     let wide_len: u64 = |bytes_mod|::min_u64(wide_res.stdout.length, wide_raw.length);
                     let wide_matches: bool8 = wide_res.ok && wide_res.exit_code == 0u32 && wide_res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
                         @wide_raw[0..wide_len],
@@ -271,9 +271,9 @@ machine run_source_payload_case(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let di_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_in_buf.run);
+        let di_raw: @[u8] = |pages|::as_slice::<u8>(@dep_in_buf.run);
         let di_len: u64 = |bytes_mod|::min_u64(dep_in_buf.length, di_raw.length);
-        let co_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@co_buf.run);
+        let co_raw: @[u8] = |pages|::as_slice::<u8>(@co_buf.run);
         let co_len: u64 = |bytes_mod|::min_u64(co_buf.length, co_raw.length);
         let co_slice: @[u8] = @co_raw[0..co_len];
         match |bytes_mod|::buffer_open(di_len +| 8192u64) {
@@ -347,7 +347,7 @@ machine run_source_payload_case(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let probe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@probe_buf.run);
+        let probe_raw: @[u8] = |pages|::as_slice::<u8>(@probe_buf.run);
         let probe_len: u64 = |bytes_mod|::min_u64(probe_buf.length, probe_raw.length);
         let probe_slice: @[u8] = @probe_raw[0..probe_len];
         match product.length >= 40u64 && product.length <= 4294967295u64 {
@@ -362,7 +362,7 @@ machine run_source_payload_case(
                                 |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as env_buf } -> {
-                                let env_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@env_buf.run);
+                                let env_raw: @[u8] = |pages|::as_slice::<u8>(@env_buf.run);
                                 let env_len: u64 = |bytes_mod|::min_u64(env_buf.length, env_raw.length);
                                 let prod_len_u32: u32 = product.length as u32;
                                 let small: u8 = match arena_size <= STOCK_INPUT_LIMIT {
@@ -411,7 +411,7 @@ machine run_source_payload_case(
                                                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                                                     },
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
-                                                        let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exp_buf.run);
+                                                        let exp_raw: @[u8] = |pages|::as_slice::<u8>(@exp_buf.run);
                                                         let exp_len: u64 = |bytes_mod|::min_u64(exp_buf.length, exp_raw.length);
                                                         let out_res: |bytes_mod|::BufferGrowOutcome = blocks? verify_both_evaluators_and_record(
                                                             "deployment stdin view, read and constructor arena admission",
@@ -474,7 +474,7 @@ machine run_directory_deployment_cases(
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ev_buf } -> {
-                    let ev_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ev_buf.run);
+                    let ev_raw: @[u8] = |pages|::as_slice::<u8>(@ev_buf.run);
                     let ev_len: u64 = |bytes_mod|::min_u64(ev_buf.length, ev_raw.length);
                     let eq_closure: bool8 = |bytes_mod|::bytes_equal(@ev_raw[0..ev_len], closure);
                     |bytes_mod|::buffer_close(move ev_buf);
@@ -585,13 +585,13 @@ machine run_directory_deployment_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@prod_buf.run);
+        let p_raw: @[u8] = |pages|::as_slice::<u8>(@prod_buf.run);
         let p_len: u64 = |bytes_mod|::min_u64(prod_buf.length, p_raw.length);
         let product: @[u8] = @p_raw[0..p_len];
-        let e_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@eps_buf.run);
+        let e_raw: @[u8] = |pages|::as_slice::<u8>(@eps_buf.run);
         let e_len: u64 = |bytes_mod|::min_u64(eps_buf.length, e_raw.length);
         let whole_eps: @[u8] = @e_raw[0..e_len];
-        let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@req_buf.run);
+        let r_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
         let r_len: u64 = |bytes_mod|::min_u64(req_buf.length, r_raw.length);
         let whole_req: @[u8] = @r_raw[0..r_len];
         match product.length >= 8u64 && |bytes_mod|::read_u32_le(product, 0u64) == 0u32 && |bytes_mod|::read_u32_le(product, 4u64) == 2u32 && whole_req.length >= 21u64 {
@@ -606,7 +606,7 @@ machine run_directory_deployment_cases(
                                 |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as expected_req } -> {
-                                let er_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@expected_req.run);
+                                let er_raw: @[u8] = |pages|::as_slice::<u8>(@expected_req.run);
                                 let er_len: u64 = |bytes_mod|::min_u64(expected_req.length, er_raw.length);
                                 let req_ok: bool8 = |bytes_mod|::bytes_equal(whole_req, @er_raw[0..er_len]);
                                 |bytes_mod|::buffer_close(move expected_req);
@@ -669,7 +669,7 @@ machine run_directory_deployment_cases(
                                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as altered_buf } -> {
-                                        let alt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@altered_buf.run);
+                                        let alt_raw: @[u8] = |pages|::as_slice::<u8>(@altered_buf.run);
                                         let alt_len: u64 = |bytes_mod|::min_u64(altered_buf.length, alt_raw.length);
                                         let frame_base: [u8; 40] = |wide_mod|::encode_dcout_frame(1u8, 1u8, 5u32, 20u64, 0u64, 0u64);
                                         mutable refusal_frame: [u8; 40] = frame_base;
@@ -838,11 +838,11 @@ machine run_literal_index_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let tmpl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@tmpl_buf.run);
+        let tmpl_raw: @[u8] = |pages|::as_slice::<u8>(@tmpl_buf.run);
         let tmpl_len: u64 = |bytes_mod|::min_u64(tmpl_buf.length, tmpl_raw.length);
-        let esc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@esc_buf.run);
+        let esc_raw: @[u8] = |pages|::as_slice::<u8>(@esc_buf.run);
         let esc_len: u64 = |bytes_mod|::min_u64(esc_buf.length, esc_raw.length);
-        let cont_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@content_buf.run);
+        let cont_raw: @[u8] = |pages|::as_slice::<u8>(@content_buf.run);
         let cont_len: u64 = |bytes_mod|::min_u64(content_buf.length, cont_raw.length);
         let content: @[u8] = @cont_raw[0..cont_len];
         match |bytes_mod|::buffer_open(tmpl_len +| esc_len +| 64u64) {
@@ -896,7 +896,7 @@ machine run_literal_index_cases(
                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as env_buf } -> {
-                        let env_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@env_buf.run);
+                        let env_raw: @[u8] = |pages|::as_slice::<u8>(@env_buf.run);
                         let env_len: u64 = |bytes_mod|::min_u64(env_buf.length, env_raw.length);
                         let expected_stdout: [u8; 5] = [0u8, expected_code, 0u8, 0u8, 0u8];
                         let out_res: |bytes_mod|::BufferGrowOutcome = blocks? verify_both_evaluators_and_record(
@@ -954,7 +954,7 @@ machine run_literal_index_cases(
                                         |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as mod_buf } -> {
-                                        let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@mod_buf.run);
+                                        let m_raw: @[u8] = |pages|::as_slice::<u8>(@mod_buf.run);
                                         let m_len: u64 = |bytes_mod|::min_u64(mod_buf.length, m_raw.length);
                                         let out_res: |bytes_mod|::BufferGrowOutcome = blocks? run_one_literal_variant(
                                             closure,
@@ -991,7 +991,7 @@ machine run_literal_index_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@src_buf.run);
+        let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_len: u64 = |bytes_mod|::min_u64(src_buf.length, s_raw.length);
         let source: @[u8] = @s_raw[0..s_len];
         transition content.length >= 1u64 {
@@ -1181,7 +1181,7 @@ public machine run_evaluator_controls(
                                                 |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out }
                                             },
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as prod_buf } -> {
-                                                let pr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@prod_buf.run);
+                                                let pr_raw: @[u8] = |pages|::as_slice::<u8>(@prod_buf.run);
                                                 let pr_len: u64 = |bytes_mod|::min_u64(prod_buf.length, pr_raw.length);
                                                 let out_res: |bytes_mod|::BufferGrowOutcome = blocks? run_source_payload_case(
                                                     repo_root,

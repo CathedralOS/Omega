@@ -1,3 +1,4 @@
+use {build_evaluation_host_results}/group_streams.omg;
 use {application_test_groups}/admission/registered_sources.omg;
 use {application_test_groups}/admission/product_pages.omg;
 // Both Build modes share discovery and publication. Ordinary builds run
@@ -38,13 +39,15 @@ public machine execute<'a>(
     roster: @|roster|::Plan,
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
+    pages_pool: @[u8],
     product: @|bound|::Workspace,
     parsed_scratch: @mutable [|syntax|::ParsedText],
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
     work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
+    execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -54,7 +57,7 @@ public machine execute<'a>(
     report.count = 0;
     let start: u64 = pages.files[0].source.start;
     let len: u64 = pages.files[0].source.len;
-    transition start > pages.pool.length || len > pages.pool.length - start {
+    transition start > pages_pool.length || len > pages_pool.length - start {
         true -> |test_entries|::GroupRunResult::DiscoveryFailed,
         false ->
             blocks? allocate_and_run(
@@ -62,7 +65,7 @@ public machine execute<'a>(
                 compare,
                 roster,
                 input,
-                @pages.pool[start..start + len],
+                @pages_pool[start..start + len],
                 @product.checked,
                 parsed_scratch,
                 @pages.entry_binding,
@@ -70,7 +73,8 @@ public machine execute<'a>(
                 target,
                 emission,
                 work_budget,
-                execution
+                execution,
+                groups_streams
             )
     }
 }
@@ -80,6 +84,7 @@ data StreamBuffers {
     psi_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
     native_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
     native_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+    dec_scratch: [u8; 1048576];
 }
 
 machine allocate_and_run<'a>(
@@ -95,7 +100,8 @@ machine allocate_and_run<'a>(
     target: u8,
     emission: @mutable |executable|::Workspace,
     work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
+    execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -136,6 +142,7 @@ machine allocate_and_run<'a>(
                                 |db|::as_mut_slice::<u8>(@mutable artifact_buf),
                                 work_budget,
                                 execution,
+                                groups_streams,
                                 slots,
                                 |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
                             );
@@ -164,6 +171,7 @@ machine run_roster<'a>(
     artifact_buf: @mutable [u8],
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations,
     slots: @mutable [StreamBuffers],
     cursor: |roster|::Cursor
 ) -> |test_entries|::GroupRunResult
@@ -206,10 +214,12 @@ machine run_roster<'a>(
                                 artifact_buf,
                                 work_budget,
                                 execution,
+                                groups_streams,
                                 @mutable slots[0].psi_stdout[..],
                                 @mutable slots[0].psi_stderr[..],
                                 @mutable slots[0].native_stdout[..],
-                                @mutable slots[0].native_stderr[..]
+                                @mutable slots[0].native_stderr[..],
+                                @mutable slots[0].dec_scratch[..]
                             )
                     };
                     transition |outcomes|::append(report, after.registration, symbol, verdict) {
@@ -230,6 +240,7 @@ machine run_roster<'a>(
                                 artifact_buf,
                                 work_budget,
                                 execution,
+                                groups_streams,
                                 slots,
                                 |roster|::record(after, symbol, |outcomes|::failure(verdict))
                             )
@@ -248,7 +259,8 @@ machine run_psi_capture(
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     psi_stdout: @mutable [u8],
-    psi_stderr: @mutable [u8]
+    psi_stderr: @mutable [u8],
+    dec_scratch: @mutable [u8]
 ) -> |results|::Psi
     reaches |vm|::OsPageMemory
     terminates?
@@ -265,7 +277,7 @@ machine run_psi_capture(
                 target_name,
                 work_budget,
                 @mutable execution.identities[..],
-                @mutable execution.dec_scratch[..],
+                dec_scratch,
                 @mutable execution.metadata,
                 @mutable execution.tables,
                 @mutable vm,
@@ -296,10 +308,12 @@ machine run_single_entry<'a>(
     artifact_buf: @mutable [u8],
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations,
     psi_stdout: @mutable [u8],
     psi_stderr: @mutable [u8],
     native_stdout: @mutable [u8],
-    native_stderr: @mutable [u8]
+    native_stderr: @mutable [u8],
+    dec_scratch: @mutable [u8]
 ) -> |
     outcomes|::Verdict
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -335,7 +349,8 @@ machine run_single_entry<'a>(
                         work_budget,
                         execution,
                         psi_stdout,
-                        psi_stderr
+                        psi_stderr,
+                        dec_scratch
                     )
             };
             let native: |results|::Native = match {
@@ -350,7 +365,7 @@ machine run_single_entry<'a>(
                         published,
                         @emission.publication,
                         @mutable execution.identities[..],
-                        @mutable execution.dec_scratch[..],
+                        dec_scratch,
                         @mutable execution.metadata,
                         @mutable execution.tables
                     );
@@ -363,7 +378,7 @@ machine run_single_entry<'a>(
                 }
             };
             let failure: |diagnostic|::Failure = |results|::judge(
-                @execution.dependencies.groups.streams,
+                groups_streams,
                 registration,
                 plan,
                 compare,

@@ -8,7 +8,11 @@ use semantic-records/scalars/scalars.omg;
 use semantic-records/scalars/integer_types.omg;
 use semantic-records/proofs/proof_terms.omg;
 use semantic-records/scalars/scalar_terms.omg;
-use semantic-records/scalars/expression_ops.omg;
+use semantic-records/scalars/expression_ops/expression_ops.omg;
+use semantic-records/scalars/expression_ops/scalar_ord.omg as expr_scalar_ord;
+use semantic-records/scalars/expression_ops/scalar_hash.omg as expr_scalar_hash;
+use semantic-records/scalars/expression_ops/integer_math.omg as expr_int_math;
+use semantic-records/scalars/expression_ops/arena_transforms.omg as expr_arena_tx;
 use semantic-records/storage/value_ids.omg;
 use semantic-records/scalars/value_operations.omg;
 use semantic-records/proofs/proof_terms_ops.omg;
@@ -637,7 +641,7 @@ machine test_scalar_cmp(
     let rpath: u64 = require_bound(right_arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
     let rarg: u64 = require_bound(right_arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     let rlimb: u64 = require_bound(right_arena.limb_len, TEST_MAX_SCALAR_LIMBS);
-    |expression_ops|::scalar_term_cmp_into(
+    |expr_scalar_ord|::scalar_term_cmp_into(
         @left_arena.nodes[0u64..lnlen],
         @left_arena.projections[0u64..lproj],
         @left_arena.path_segments[0u64..lpath],
@@ -678,7 +682,7 @@ machine test_scalar_hash(
     let path: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
     let arg: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     let limb: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
-    |expression_ops|::scalar_term_hash_slice(
+    |expr_scalar_hash|::scalar_term_hash_slice(
         @arena.nodes[0u64..nlen],
         @arena.projections[0u64..proj],
         @arena.path_segments[0u64..path],
@@ -714,7 +718,7 @@ machine test_math_cmp(
     let rpath: u64 = require_bound(right_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
     let rarg: u64 = require_bound(right_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     let rlimb: u64 = require_bound(right_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
-    |expression_ops|::integer_math_cmp_into(
+    |expr_int_math|::integer_math_cmp_into(
         @left_math.nodes[0u64..lmlen],
         @left_scalars.nodes[0u64..lnlen],
         @left_scalars.projections[0u64..lproj],
@@ -764,7 +768,7 @@ machine test_math_hash(
     let path: u64 = require_bound(scalar_arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
     let arg: u64 = require_bound(scalar_arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     let limb: u64 = require_bound(scalar_arena.limb_len, TEST_MAX_SCALAR_LIMBS);
-    |expression_ops|::integer_math_hash_slice(
+    |expr_int_math|::integer_math_hash_slice(
         @math_arena.nodes[0u64..mlen],
         @scalar_arena.nodes[0u64..nlen],
         @scalar_arena.projections[0u64..proj],
@@ -793,7 +797,7 @@ machine test_clone_or_sub_scalar_arena(
     let ss: u64 = require_bound(source.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
     let sa: u64 = require_bound(source.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     let sl: u64 = require_bound(source.limb_len, TEST_MAX_SCALAR_LIMBS);
-    |expression_ops|::clone_or_substitute_scalar_arena_into(
+    |expr_arena_tx|::clone_or_substitute_scalar_arena_into(
         @source.nodes[0u64..sn],
         @source.projections[0u64..sp],
         @source.path_segments[0u64..ss],
@@ -829,7 +833,7 @@ machine test_normalize_scalar_arena(
     let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     mutable tmp_limbs: [u64; 128];
     mutable tmp_scratch: [u64; 128];
-    |expression_ops|::normalize_scalar_arena_into(
+    |expr_arena_tx|::normalize_scalar_arena_into(
         @mutable arena.nodes[..],
         nlen,
         @arena.projections[0u64..plen],

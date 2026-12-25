@@ -986,9 +986,43 @@ machine execute_targets(
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<BatchWorkspace> = move owned;
-            let ok: bool8 = blocks? prepare_targets(entry, directory, targets, request, inputs, |vm_pages|::as_mut_slice::<BatchWorkspace>(@mutable storage));
+            let ok: bool8 = blocks? execute_targets_with_storage(
+                entry,
+                directory,
+                targets,
+                request,
+                inputs,
+                |vm_pages|::as_mut_slice::<BatchWorkspace>(@mutable storage)
+            );
             |vm_pages|::release_plain::<BatchWorkspace>(move storage);
             ok
+        }
+    }
+}
+
+machine execute_targets_with_storage(
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    slots: @mutable [BatchWorkspace]
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |build|::allocate_build_buffers() {
+        |build|::BuildBuffersOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            false
+        },
+        |build|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
+            mutable buffers: |build|::BuildBuffers = move owned_buffers;
+            let ran: bool8 = blocks? prepare_targets(entry, directory, targets, request, inputs, slots, @mutable buffers);
+            |build|::release_build_buffers(move buffers);
+            ran
         }
     }
 }
@@ -999,7 +1033,8 @@ machine prepare_targets(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    slots: @mutable [BatchWorkspace]
+    slots: @mutable [BatchWorkspace],
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1018,7 +1053,7 @@ machine prepare_targets(
                     false
                 },
                 |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } ->
-                    blocks? prepare_batch_with_slabs(entry, directory, targets, request, inputs, @mutable slots[0], move owned_slabs)
+                    blocks? prepare_batch_with_slabs(entry, directory, targets, request, inputs, @mutable slots[0], move owned_slabs, buffers)
             }
         }
     }
@@ -1031,7 +1066,8 @@ machine prepare_batch_with_slabs(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    owned_slabs: |page_slabs|::ProjectStorage
+    owned_slabs: |page_slabs|::ProjectStorage,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1047,7 +1083,7 @@ machine prepare_batch_with_slabs(
             crash Trap;
         }
     };
-    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs);
+    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs, buffers);
     |page_slabs|::release_project(move owned_pages);
     built
 }
@@ -1059,7 +1095,8 @@ machine prepare_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1069,7 +1106,7 @@ machine prepare_batch(
     transition {
         !request.input.saved -> {
             mutable none: [|prefix|::IdentitySlot; 1];
-            blocks? prepare_snapshot("", @mutable none[..0], entry, directory, targets, request, inputs, batch, slabs)
+            blocks? prepare_snapshot("", @mutable none[..0], entry, directory, targets, request, inputs, batch, slabs, buffers)
         },
         !request.input.trusted -> {
             |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
@@ -1094,7 +1131,7 @@ machine prepare_batch(
                                     false
                                 },
                                 |index_pages|::Allocation::Ready { index } -> {
-                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, batch, slabs)
+                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, batch, slabs, buffers)
                                 }
                             },
                         false -> false
@@ -1116,7 +1153,8 @@ machine prepare_indexed(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1125,7 +1163,7 @@ machine prepare_indexed(
     crashes? Abort {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |index_pages|::as_mut_slice(@mutable active);
-    let accepted: bool8 = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch, slabs);
+    let accepted: bool8 = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch, slabs, buffers);
     |index_pages|::release(move active);
     accepted
 }
@@ -1139,7 +1177,8 @@ machine prepare_snapshot(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1163,7 +1202,8 @@ machine prepare_snapshot(
                 inputs,
                 batch,
                 slabs,
-                |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission)
+                |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission),
+                buffers
             );
             |page_slabs|::release_emission(move emission);
             ok
@@ -1181,7 +1221,8 @@ machine prepare_snapshot_with_emission(
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
     slabs: @mutable |slab_views|::ProjectSlabs,
-    emissions: @mutable [|executable|::Workspace]
+    emissions: @mutable [|executable|::Workspace],
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1233,7 +1274,8 @@ machine prepare_snapshot_with_emission(
                                         inputs,
                                         @mutable batch.project,
                                         emission,
-                                        slabs
+                                        slabs,
+                                        buffers
                                     ),
                                 |inventory|::Admission::Refused -> false
                             };
@@ -1276,7 +1318,8 @@ machine compile_batch(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1326,7 +1369,8 @@ machine compile_batch(
                                         |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06),
                                         emission,
                                         |db|::as_mut_slice::<u8>(@mutable artifact_buf),
-                                        slabs
+                                        slabs,
+                                        buffers
                                     );
                                     |db|::release::<u8>(move artifact_buf);
                                     |page_slabs|::release_stage06(move stage06);
@@ -1354,7 +1398,8 @@ machine compile_batch_with_artifact(
     workspaces: @mutable [|frontend|::Stage06Workspace],
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1380,7 +1425,8 @@ machine compile_batch_with_artifact(
                 emission,
                 artifact_buf,
                 @mutable unused_retained[..0],
-                slabs
+                slabs,
+                buffers
             )
         },
         true -> {
@@ -1413,7 +1459,8 @@ machine compile_batch_with_artifact(
                                 emission,
                                 artifact_buf,
                                 |db|::as_mut_slice::<u8>(@mutable retained_buf),
-                                slabs
+                                slabs,
+                                buffers
                             );
                             |db|::release::<u8>(move retained_buf);
                             ok
@@ -1439,7 +1486,8 @@ machine compile_batch_with_workspaces(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1477,7 +1525,8 @@ machine compile_batch_with_workspaces(
                         emission,
                         artifact_buf,
                         retained_bytes,
-                        slabs
+                        slabs,
+                        buffers
                     );
                     |db|::release::<u8>(move subject_bytes);
                     ok
@@ -1502,7 +1551,8 @@ machine compile_batch_with_library_bytes(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1541,7 +1591,8 @@ machine compile_batch_with_library_bytes(
                         emission,
                         artifact_buf,
                         retained_bytes,
-                        slabs
+                        slabs,
+                        buffers
                     );
                     |db|::release::<u8>(move library_bytes);
                     ok
@@ -1567,7 +1618,8 @@ machine compile_batch_with_subject(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |slab_views|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1635,6 +1687,7 @@ machine compile_batch_with_subject(
                         artifact_buf,
                         retained_bytes,
                         slabs,
+                        buffers,
                         @mutable failed[..],
                         0,
                         0
@@ -1726,6 +1779,7 @@ machine plan_targets(
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
     slabs: @mutable |slab_views|::ProjectSlabs,
+    buffers: @mutable |build|::BuildBuffers,
     failed: @mutable [bool8],
     index: u64,
     failures: u64
@@ -1777,7 +1831,8 @@ machine plan_targets(
                                         @path[..name_start],
                                         inputs,
                                         @rows[index],
-                                        request
+                                        request,
+                                        buffers
                                     ),
                                 false -> false
                             },
@@ -1844,6 +1899,7 @@ machine plan_targets(
                         artifact_buf,
                         retained_bytes,
                         slabs,
+                        buffers,
                         failed,
                         index + 1,
                         failures
@@ -1867,6 +1923,7 @@ machine plan_targets(
                         artifact_buf,
                         retained_bytes,
                         slabs,
+                        buffers,
                         failed,
                         index + 1,
                         failures + 1
