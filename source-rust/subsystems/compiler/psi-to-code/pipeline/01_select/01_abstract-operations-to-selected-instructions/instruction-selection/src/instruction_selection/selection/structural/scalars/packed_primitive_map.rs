@@ -855,25 +855,25 @@ pub(super) fn packed_reg_equivalent(
 }
 
 // Reports whether the target can lower this packed operation through the
-// register-form path without needing non-baseline SIMD encodings on x86-64.
+// register-form path given the guaranteed/proved x86-64 feature set at the site.
 pub(crate) fn packed_register_path_supported(
     target_env: target::NativeTarget,
+    x86_features: target::X86FeatureSet,
     kind: &LegalizedScalarInstructionKind,
 ) -> bool {
     match target_env.architecture {
         target::Architecture::Aarch64 => true,
         target::Architecture::X86_64 => {
+            let available = x86_features
+                .with_implied()
+                .union(target::X86FeatureSet::BASELINE_X86_64);
             packed_instruction_primitive(kind).is_some_and(|primitive| {
                 // Explicit binary16 assembly has only F16C register forms.
                 matches!(
                     primitive,
                     language_core::sealed_intrinsics::PackedIntegerPrimitive::ConvertF16x4ToF32x4
                         | language_core::sealed_intrinsics::PackedIntegerPrimitive::ConvertF32x4ToF16x4
-                ) || target::check_packed_primitive_for_x86(
-                    primitive,
-                    target::X86FeatureSet::BASELINE_X86_64,
-                )
-                .is_ok()
+                ) || target::check_packed_primitive_for_x86(primitive, available).is_ok()
             })
         }
         target::Architecture::Alpha
@@ -892,8 +892,11 @@ pub(crate) fn packed_consumer_admits_vector(
     target_bytes: u32,
     keys: &selected_instructions::SelectedConstraintKeys,
     target_env: target::NativeTarget,
+    x86_features: target::X86FeatureSet,
 ) -> bool {
-    if !packed_register_path_supported(target_env, &inst.kind) || is_f32x8_op(&inst.kind) {
+    if !packed_register_path_supported(target_env, x86_features, &inst.kind)
+        || is_f32x8_op(&inst.kind)
+    {
         return false;
     }
     let check_arg = |arg: &terminal_psi::StructuralArgument, expected_bytes: u32| -> bool {
@@ -1855,4 +1858,83 @@ pub(super) fn packed_float_reduce_op(
         | F::HighHalfF32x8
         | F::NegF32x8 => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::packed_register_path_supported;
+    use legalized_operations::LegalizedScalarInstructionKind;
+    use semantic_vocabulary::{
+        PackedFloatTernaryOperation, PackedIntegerBinaryOperation, PlaceId, StructuralTypeId,
+    };
+    use target::{NativeTarget, X86FeatureSet, X86TargetFeature};
+    use terminal_psi::{
+        StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
+    };
+
+    fn dummy_result() -> StructuralOperationResult {
+        StructuralOperationResult {
+            place: PlaceId::new(1).unwrap(),
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            claims: Vec::new(),
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+        }
+    }
+
+    fn dummy_arg(id: u64) -> StructuralArgument {
+        StructuralArgument {
+            place: PlaceId::new(id).unwrap(),
+            access: StructuralAccess::SharedBorrow,
+            path: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn x86_packed_register_path_gates_on_available_features() {
+        let min_i32x4 = LegalizedScalarInstructionKind::PackedIntegerBinary {
+            result: dummy_result(),
+            operation: PackedIntegerBinaryOperation::MinI32x4,
+            left: dummy_arg(2),
+            right: dummy_arg(3),
+        };
+        let fma_f32x4 = LegalizedScalarInstructionKind::PackedFloatTernary {
+            result: dummy_result(),
+            operation: PackedFloatTernaryOperation::FmaF32x4,
+            a: dummy_arg(2),
+            b: dummy_arg(3),
+            c: dummy_arg(4),
+        };
+        let add_i16x8 = LegalizedScalarInstructionKind::PackedIntegerBinary {
+            result: dummy_result(),
+            operation: PackedIntegerBinaryOperation::WrappingAddI16x8,
+            left: dummy_arg(2),
+            right: dummy_arg(3),
+        };
+        let x64 = NativeTarget::windows_x64();
+        let baseline = X86FeatureSet::EMPTY;
+        let sse41 = X86FeatureSet::from_feature(X86TargetFeature::Sse4_1);
+        let fma3 = X86FeatureSet::from_feature(X86TargetFeature::Fma3);
+        let avx2 = X86FeatureSet::from_feature(X86TargetFeature::Avx2);
+
+        // SSE2 baseline op is always admitted on x86-64.
+        assert!(packed_register_path_supported(x64, baseline, &add_i16x8));
+        // SSE4.1 `pminsd` requires SSE4.1 (or implying AVX2), never baseline SSE2.
+        assert!(!packed_register_path_supported(x64, baseline, &min_i32x4));
+        assert!(packed_register_path_supported(x64, sse41, &min_i32x4));
+        assert!(packed_register_path_supported(x64, avx2, &min_i32x4));
+        // FMA3 `vfmadd213ps` requires FMA3 specifically (not merely AVX2).
+        assert!(!packed_register_path_supported(x64, baseline, &fma_f32x4));
+        assert!(!packed_register_path_supported(x64, avx2, &fma_f32x4));
+        assert!(packed_register_path_supported(x64, fma3, &fma_f32x4));
+        // AArch64 NEON admits all packed register forms unconditionally.
+        assert!(packed_register_path_supported(
+            NativeTarget::macos_arm64(),
+            baseline,
+            &min_i32x4
+        ));
+    }
 }

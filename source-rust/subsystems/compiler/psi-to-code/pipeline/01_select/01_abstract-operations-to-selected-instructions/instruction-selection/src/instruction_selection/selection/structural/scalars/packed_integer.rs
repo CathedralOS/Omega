@@ -1937,7 +1937,10 @@ pub(crate) fn emit(
         PackedInput::Memory { bytes, .. } => matches!(bytes, 4 | 8 | 16),
     });
     let target_env = builder.environment.target();
-    if packed_register_path_supported(target_env, &row.kind)
+    let x86_features = builder
+        .wide_features
+        .union(builder.x86_deployment_features.with_implied());
+    if packed_register_path_supported(target_env, x86_features, &row.kind)
         && matches!(result_shape.byte_size, 4 | 8 | 16)
         && all_inputs_loadable
         && let Some((reg_kind, reg_key)) = packed_reg_equivalent(kind, builder.constraints)
@@ -2005,6 +2008,7 @@ pub(crate) fn emit(
                                 result_shape.byte_size,
                                 builder.constraints,
                                 target_env,
+                                x86_features,
                             )
                         },
                     ));

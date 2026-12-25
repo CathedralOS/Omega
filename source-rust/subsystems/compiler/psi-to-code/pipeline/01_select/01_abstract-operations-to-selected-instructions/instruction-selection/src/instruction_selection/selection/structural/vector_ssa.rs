@@ -381,11 +381,16 @@ impl VectorSsaPlan {
         // Compute per-block proven features plus whether each block already executes
         // 256-bit AVX/AVX2 packed operations (whose lowering unconditionally emits YMM).
         let base_features = deployment_features.with_implied();
+        let proved_block_features: Vec<X86FeatureSet> = (0..source.blocks.len())
+            .map(|b_idx| {
+                wide_features
+                    .map_or(base_features, |wf| wf.at(b_idx))
+                    .with_implied()
+            })
+            .collect();
         let block_features: Vec<X86FeatureSet> = (0..source.blocks.len())
             .map(|b_idx| {
-                let mut f = wide_features
-                    .map_or(base_features, |wf| wf.at(b_idx))
-                    .with_implied();
+                let mut f = proved_block_features[b_idx];
                 if has_256 {
                     for inst in &source.blocks[b_idx].instructions {
                         if is_int256_op(&inst.kind) {
@@ -1164,7 +1169,9 @@ impl VectorSsaPlan {
                             // 48/64-byte Deinterleave3/4 MemToRegs.
                             if shape.byte_size != 16
                                 || !super::scalars::packed_primitive_map::packed_register_path_supported(
-                                    target_env, &row.kind,
+                                    target_env,
+                                    proved_block_features[block_index],
+                                    &row.kind,
                                 )
                             {
                                 record_rejection(
@@ -2282,7 +2289,10 @@ impl VectorSsaPlan {
                             inst,
                             place,
                             spec,
-                            block_features[block_index],
+                            BlockVectorFeatures {
+                                chunk: block_features[block_index],
+                                proved: proved_block_features[block_index],
+                            },
                             constraints,
                             place_aliasing,
                             &has_view_length,
@@ -2408,14 +2418,14 @@ mod emission;
 #[cfg(test)]
 mod tests;
 
-pub(super) use admission::{argument_projects_vector_chunk_bytes, argument_projects_whole_zero};
 use admission::{
-    element_view_stride, instruction_admits_vector_place, is_defining_mention,
+    BlockVectorFeatures, element_view_stride, instruction_admits_vector_place, is_defining_mention,
     multi_field_vector_record_sources, ordinary_vector_leaf_copy_path, packed_op_uses_zmm,
     projected_element_view_window, staged_scalar_lane_read_chunk, supports_broadcast_gpr,
     supports_materialize_zero, terminator_admits_vector_place, terminator_structural_successors,
     vector_slice_compatible,
 };
+pub(super) use admission::{argument_projects_vector_chunk_bytes, argument_projects_whole_zero};
 #[cfg(test)]
 use emission::avx2_packed_input_chunk_bytes;
 pub(crate) use emission::{

@@ -161,6 +161,11 @@ impl Evidence {
                 | PackedStore64 { .. }
         );
         let width = match kind {
+            CountOnesU32 | CountOnesU64 | Sse42CountOnesU32 | Sse42CountOnesU64
+                if probe.module == "bit_manipulation" =>
+            {
+                128
+            }
             PackedUsdotAddU8I8x16ToI32x4
             | PackedAesEncryptRound
             | PackedAesEncryptLastRound
