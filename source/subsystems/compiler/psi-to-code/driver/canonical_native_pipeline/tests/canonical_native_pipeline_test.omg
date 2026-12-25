@@ -1940,6 +1940,26 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     );
     require_ok(mac_x64.admitted && mac_x64.failed_stage == |driver|::STAGE_NONE && mac_x64.image_byte_length > 0u64);
 
+    // Positive 4: Windows PE64 x86-64.
+    seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    let win_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_x64.admitted && win_x64.failed_stage == |driver|::STAGE_NONE && win_x64.image_byte_length >= 1024u64);
+    require_ok(bufs.image_output[0u64] == 77u8 && bufs.image_output[1u64] == 90u8);
+
     // Negative twin: invalid float sub-op fails closed at Stage 00.
     bufs.ad_ops[4].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
     let bad_float: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(

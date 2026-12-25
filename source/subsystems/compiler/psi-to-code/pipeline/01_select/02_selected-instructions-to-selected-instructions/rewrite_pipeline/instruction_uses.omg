@@ -218,7 +218,7 @@ machine index_instructions(
             match {
                 !removable_row(inst) -> {
                     mark_inputs(trace, u_used, u_pend, inst);
-                    match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                    match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || inst.opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL {
                         false -> {},
                         true -> {
                             let span: |selected_ir|::CallArgumentSpan = inst.arguments;

@@ -6,39 +6,19 @@ use {home_assignment}/solver/recolor.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {home_assignment}/solver/exact_home_solver.omg as exact;
+use {home_assignment}/page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Dynamic page-backed scratch for `allocate_with_buffers` (reusable across batches).
 public data AllocBuffers [linear] {
     maps_initialized: bool8;
-    domain_masks: |dyn|::DynamicBuffer<u64>;
-    copy_peer: |dyn|::DynamicBuffer<u64>;
-    copies: |dyn|::DynamicBuffer<|exact|::SolverEdge>;
-    predecessors: |dyn|::DynamicBuffer<u32>;
-    cursors: |dyn|::DynamicBuffer<u32>;
-    sources: |dyn|::DynamicBuffer<u32>;
-    pending: |dyn|::DynamicBuffer<bool8>;
-    stack: |dyn|::DynamicBuffer<u32>;
-    homes: |dyn|::DynamicBuffer<u64>;
-    domain_of: |dyn|::DynamicBuffer<u64>;
-    vregs: |dyn|::DynamicBuffer<u64>;
-    defined: |dyn|::DynamicBuffer<bool8>;
+    u64_slab: |page_slab|::PageSlab16<u64>;
+    u32_slab: |page_slab|::PageSlab8<u32>;
+    bool_slab: |page_slab|::PageSlab2<bool8>;
+    edge_slab: |page_slab|::PageSlab2<|exact|::SolverEdge>;
     assigned_preg: |dyn|::DynamicBuffer<u8>;
     assigned_spill: |dyn|::DynamicBuffer<u16>;
-    edges: |dyn|::DynamicBuffer<|exact|::SolverEdge>;
-    occupants: |dyn|::DynamicBuffer<u64>;
-    blocked: |dyn|::DynamicBuffer<u64>;
-    offsets: |dyn|::DynamicBuffer<u32>;
-    targets: |dyn|::DynamicBuffer<u32>;
-    sub_offsets: |dyn|::DynamicBuffer<u32>;
-    uses: |dyn|::DynamicBuffer<u64>;
-    kills: |dyn|::DynamicBuffer<u64>;
-    entries: |dyn|::DynamicBuffer<u64>;
-    exits: |dyn|::DynamicBuffer<u64>;
-    conflicts: |dyn|::DynamicBuffer<u64>;
-    crossing: |dyn|::DynamicBuffer<u64>;
-    parameters: |dyn|::DynamicBuffer<u64>;
     placement: |placement|::PlacementBuffers;
 }
 
@@ -51,794 +31,166 @@ public machine release_alloc_buffers(
     bufs: AllocBuffers
 )
     reaches |vm|::OsPageMemory {
-    |placement|::release_placement_buffers(move bufs.placement);
-    |dyn|::release::<u64>(move bufs.domain_masks);
-    |dyn|::release::<u64>(move bufs.copy_peer);
-    |dyn|::release::<|exact|::SolverEdge>(move bufs.copies);
-    |dyn|::release::<u32>(move bufs.predecessors);
-    |dyn|::release::<u32>(move bufs.cursors);
-    |dyn|::release::<u32>(move bufs.sources);
-    |dyn|::release::<bool8>(move bufs.pending);
-    |dyn|::release::<u32>(move bufs.stack);
-    |dyn|::release::<u64>(move bufs.homes);
-    |dyn|::release::<u64>(move bufs.domain_of);
-    |dyn|::release::<u64>(move bufs.vregs);
-    |dyn|::release::<bool8>(move bufs.defined);
-    |dyn|::release::<u8>(move bufs.assigned_preg);
-    |dyn|::release::<u16>(move bufs.assigned_spill);
-    |dyn|::release::<|exact|::SolverEdge>(move bufs.edges);
-    |dyn|::release::<u64>(move bufs.occupants);
-    |dyn|::release::<u64>(move bufs.blocked);
-    |dyn|::release::<u32>(move bufs.offsets);
-    |dyn|::release::<u32>(move bufs.targets);
-    |dyn|::release::<u32>(move bufs.sub_offsets);
-    |dyn|::release::<u64>(move bufs.uses);
-    |dyn|::release::<u64>(move bufs.kills);
-    |dyn|::release::<u64>(move bufs.entries);
-    |dyn|::release::<u64>(move bufs.exits);
-    |dyn|::release::<u64>(move bufs.conflicts);
-    |dyn|::release::<u64>(move bufs.crossing);
-    |dyn|::release::<u64>(move bufs.parameters);
+    let AllocBuffers {
+        maps_initialized,
+        u64_slab,
+        u32_slab,
+        bool_slab,
+        edge_slab,
+        assigned_preg,
+        assigned_spill,
+        placement
+    } = move bufs;
+    |placement|::release_placement_buffers(move placement);
+    |dyn|::release::<u16>(move assigned_spill);
+    |dyn|::release::<u8>(move assigned_preg);
+    |page_slab|::release_slab2::<|exact|::SolverEdge>(move edge_slab);
+    |page_slab|::release_slab2::<bool8>(move bool_slab);
+    |page_slab|::release_slab8::<u32>(move u32_slab);
+    |page_slab|::release_slab16::<u64>(move u64_slab);
 }
 
 public machine alloc_buffers_new(
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|allocation|::MAX_DOMAINS) {
-        |dyn|::CreateOutcome::Failed -> AllocBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as domain_masks } ->
-            match |dyn|::allocate_zeroed::<u64>(|allocation|::MAX_DOMAINS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move domain_masks);
+    match |page_slab|::alloc_slab16::<u64>(
+            (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS) + (|allocation|::SLOT_MATRIX_WORDS) + (|allocation|::SLOT_MATRIX_WORDS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS) + (|allocation|::DOMAIN_WORDS) + (1u64) + (1u64),
+            (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS) + (|allocation|::SLOT_MATRIX_WORDS) + (|allocation|::SLOT_MATRIX_WORDS) + (|selected_ir|::MAX_SELECTED_BLOCKS),
+            (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_TRACKED_VREGS),
+            (|allocation|::MAX_DOMAINS) + (|allocation|::MAX_DOMAINS),
+            |allocation|::MAX_DOMAINS,
+            |allocation|::MAX_DOMAINS,
+            (|allocation|::MAX_DOMAINS) + (|allocation|::SLOT_MATRIX_WORDS),
+            |allocation|::MAX_DOMAINS,
+            |allocation|::SLOT_MATRIX_WORDS,
+            (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::CONFLICT_MATRIX_WORDS),
+            (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS),
+            |selected_ir|::MAX_SELECTED_BLOCKS,
+            |selected_ir|::MAX_SELECTED_BLOCKS,
+            (|allocation|::DOMAIN_WORDS) + (|allocation|::DOMAIN_WORDS),
+            |allocation|::DOMAIN_WORDS,
+            1u64
+        ) {
+        |page_slab|::PageSlab16Outcome::Failed -> {
+            AllocBuffersOutcome::Failed
+        },
+        |page_slab|::PageSlab16Outcome::Ok { slab as v_u64_slab } -> {
+            match |page_slab|::alloc_slab8::<u32>(
+                    (|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|allocation|::MAX_FLOW_EDGES) + (|allocation|::MAX_FLOW_EDGES + 1u64) + (1u64),
+                    (|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES) + (|selected_ir|::MAX_SELECTED_BLOCKS),
+                    (|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|selected_ir|::MAX_SELECTED_BLOCKS),
+                    |selected_ir|::MAX_SELECTED_BLOCKS + 1u64,
+                    |allocation|::MAX_FLOW_EDGES,
+                    (|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|allocation|::MAX_FLOW_EDGES),
+                    |selected_ir|::MAX_SELECTED_BLOCKS + 1u64,
+                    |allocation|::MAX_FLOW_EDGES + 1u64
+                ) {
+                |page_slab|::PageSlab8Outcome::Failed -> {
+                    |page_slab|::release_slab16::<u64>(move v_u64_slab);
                     AllocBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as copy_peer } ->
-                    match |dyn|::allocate_zeroed::<|exact|::SolverEdge>(|allocation|::MAX_SOLVER_COPIES) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move copy_peer);
-                            |dyn|::release(move domain_masks);
+                |page_slab|::PageSlab8Outcome::Ok { slab as v_u32_slab } -> {
+                    match |page_slab|::alloc_slab2::<bool8>(
+                            (|selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_TRACKED_VREGS),
+                            |selected_ir|::MAX_SELECTED_BLOCKS
+                        ) {
+                        |page_slab|::PageSlab2Outcome::Failed -> {
+                            |page_slab|::release_slab8::<u32>(move v_u32_slab);
+                            |page_slab|::release_slab16::<u64>(move v_u64_slab);
                             AllocBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as copies } ->
-                            match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move copies);
-                                    |dyn|::release(move copy_peer);
-                                    |dyn|::release(move domain_masks);
-                                    AllocBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as predecessors } ->
-                                    match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move predecessors);
-                                            |dyn|::release(move copies);
-                                            |dyn|::release(move copy_peer);
-                                            |dyn|::release(move domain_masks);
-                                            AllocBuffersOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as cursors } ->
-                                            alloc_buffers_p2(move domain_masks, move copy_peer, move copies, move predecessors, move cursors)
-                                    }
-                            }
+                        |page_slab|::PageSlab2Outcome::Ok { slab as v_bool_slab } -> {
+                            alloc_buffers_new_s1(move v_u64_slab, move v_u32_slab, move v_bool_slab)
+                        }
                     }
+                }
             }
+        }
     }
 }
 
-machine alloc_buffers_p2(
-    domain_masks: |dyn|::DynamicBuffer<u64>,
-    copy_peer: |dyn|::DynamicBuffer<u64>,
-    copies: |dyn|::DynamicBuffer<|exact|::SolverEdge>,
-    predecessors: |dyn|::DynamicBuffer<u32>,
-    cursors: |dyn|::DynamicBuffer<u32>
+machine alloc_buffers_new_s1(
+    v_u64_slab: |page_slab|::PageSlab16<u64>,
+    v_u32_slab: |page_slab|::PageSlab8<u32>,
+    v_bool_slab: |page_slab|::PageSlab2<bool8>
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(|allocation|::MAX_FLOW_EDGES) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move cursors);
-            |dyn|::release(move predecessors);
-            |dyn|::release(move copies);
-            |dyn|::release(move copy_peer);
-            |dyn|::release(move domain_masks);
+    match |page_slab|::alloc_slab2::<|exact|::SolverEdge>((|allocation|::MAX_SOLVER_COPIES) + (|allocation|::MAX_SOLVER_EDGES), |allocation|::MAX_SOLVER_COPIES) {
+        |page_slab|::PageSlab2Outcome::Failed -> {
+            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+            |page_slab|::release_slab8::<u32>(move v_u32_slab);
+            |page_slab|::release_slab16::<u64>(move v_u64_slab);
             AllocBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as sources } ->
-            match |dyn|::allocate_zeroed::<bool8>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+        |page_slab|::PageSlab2Outcome::Ok { slab as v_edge_slab } -> {
+            match |dyn|::allocate_zeroed::<u8>(|allocation|::MAX_TRACKED_VREGS) {
                 |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move sources);
-                    |dyn|::release(move cursors);
-                    |dyn|::release(move predecessors);
-                    |dyn|::release(move copies);
-                    |dyn|::release(move copy_peer);
-                    |dyn|::release(move domain_masks);
+                    |page_slab|::release_slab2::<|exact|::SolverEdge>(move v_edge_slab);
+                    |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+                    |page_slab|::release_slab8::<u32>(move v_u32_slab);
+                    |page_slab|::release_slab16::<u64>(move v_u64_slab);
                     AllocBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as pending } ->
-                    match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                |dyn|::CreateOutcome::Ok { buffer as v_assigned_preg } -> {
+                    match |dyn|::allocate_zeroed::<u16>(|allocation|::MAX_TRACKED_VREGS) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move pending);
-                            |dyn|::release(move sources);
-                            |dyn|::release(move cursors);
-                            |dyn|::release(move predecessors);
-                            |dyn|::release(move copies);
-                            |dyn|::release(move copy_peer);
-                            |dyn|::release(move domain_masks);
+                            |dyn|::release::<u8>(move v_assigned_preg);
+                            |page_slab|::release_slab2::<|exact|::SolverEdge>(move v_edge_slab);
+                            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+                            |page_slab|::release_slab8::<u32>(move v_u32_slab);
+                            |page_slab|::release_slab16::<u64>(move v_u64_slab);
                             AllocBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as stack } ->
-                            match |dyn|::allocate_zeroed::<u64>(|allocation|::MAX_DOMAINS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move stack);
-                                    |dyn|::release(move pending);
-                                    |dyn|::release(move sources);
-                                    |dyn|::release(move cursors);
-                                    |dyn|::release(move predecessors);
-                                    |dyn|::release(move copies);
-                                    |dyn|::release(move copy_peer);
-                                    |dyn|::release(move domain_masks);
-                                    AllocBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as homes } ->
-                                    match |dyn|::allocate_zeroed::<u64>(|allocation|::MAX_TRACKED_VREGS) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move homes);
-                                            |dyn|::release(move stack);
-                                            |dyn|::release(move pending);
-                                            |dyn|::release(move sources);
-                                            |dyn|::release(move cursors);
-                                            |dyn|::release(move predecessors);
-                                            |dyn|::release(move copies);
-                                            |dyn|::release(move copy_peer);
-                                            |dyn|::release(move domain_masks);
-                                            AllocBuffersOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as domain_of } ->
-                                            alloc_buffers_p3(
-                                                move domain_masks,
-                                                move copy_peer,
-                                                move copies,
-                                                move predecessors,
-                                                move cursors,
-                                                move sources,
-                                                move pending,
-                                                move stack,
-                                                move homes,
-                                                move domain_of
-                                            )
-                                    }
-                            }
+                        |dyn|::CreateOutcome::Ok { buffer as v_assigned_spill } -> {
+                            alloc_buffers_new_s2(
+                                move v_u64_slab,
+                                move v_u32_slab,
+                                move v_bool_slab,
+                                move v_edge_slab,
+                                move v_assigned_preg,
+                                move v_assigned_spill
+                            )
+                        }
                     }
+                }
             }
+        }
     }
 }
 
-machine alloc_buffers_p3(
-    domain_masks: |dyn|::DynamicBuffer<u64>,
-    copy_peer: |dyn|::DynamicBuffer<u64>,
-    copies: |dyn|::DynamicBuffer<|exact|::SolverEdge>,
-    predecessors: |dyn|::DynamicBuffer<u32>,
-    cursors: |dyn|::DynamicBuffer<u32>,
-    sources: |dyn|::DynamicBuffer<u32>,
-    pending: |dyn|::DynamicBuffer<bool8>,
-    stack: |dyn|::DynamicBuffer<u32>,
-    homes: |dyn|::DynamicBuffer<u64>,
-    domain_of: |dyn|::DynamicBuffer<u64>
+machine alloc_buffers_new_s2(
+    v_u64_slab: |page_slab|::PageSlab16<u64>,
+    v_u32_slab: |page_slab|::PageSlab8<u32>,
+    v_bool_slab: |page_slab|::PageSlab2<bool8>,
+    v_edge_slab: |page_slab|::PageSlab2<|exact|::SolverEdge>,
+    v_assigned_preg: |dyn|::DynamicBuffer<u8>,
+    v_assigned_spill: |dyn|::DynamicBuffer<u16>
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|allocation|::MAX_DOMAINS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move domain_of);
-            |dyn|::release(move homes);
-            |dyn|::release(move stack);
-            |dyn|::release(move pending);
-            |dyn|::release(move sources);
-            |dyn|::release(move cursors);
-            |dyn|::release(move predecessors);
-            |dyn|::release(move copies);
-            |dyn|::release(move copy_peer);
-            |dyn|::release(move domain_masks);
+    match |placement|::alloc_placement_buffers() {
+        |placement|::PlacementBuffersOutcome::Failed -> {
+            |dyn|::release::<u16>(move v_assigned_spill);
+            |dyn|::release::<u8>(move v_assigned_preg);
+            |page_slab|::release_slab2::<|exact|::SolverEdge>(move v_edge_slab);
+            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+            |page_slab|::release_slab8::<u32>(move v_u32_slab);
+            |page_slab|::release_slab16::<u64>(move v_u64_slab);
             AllocBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as vregs } ->
-            match |dyn|::allocate_zeroed::<bool8>(|allocation|::MAX_TRACKED_VREGS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move vregs);
-                    |dyn|::release(move domain_of);
-                    |dyn|::release(move homes);
-                    |dyn|::release(move stack);
-                    |dyn|::release(move pending);
-                    |dyn|::release(move sources);
-                    |dyn|::release(move cursors);
-                    |dyn|::release(move predecessors);
-                    |dyn|::release(move copies);
-                    |dyn|::release(move copy_peer);
-                    |dyn|::release(move domain_masks);
-                    AllocBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as defined } ->
-                    match |dyn|::allocate_zeroed::<u8>(|allocation|::MAX_TRACKED_VREGS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move defined);
-                            |dyn|::release(move vregs);
-                            |dyn|::release(move domain_of);
-                            |dyn|::release(move homes);
-                            |dyn|::release(move stack);
-                            |dyn|::release(move pending);
-                            |dyn|::release(move sources);
-                            |dyn|::release(move cursors);
-                            |dyn|::release(move predecessors);
-                            |dyn|::release(move copies);
-                            |dyn|::release(move copy_peer);
-                            |dyn|::release(move domain_masks);
-                            AllocBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as assigned_preg } ->
-                            match |dyn|::allocate_zeroed::<u16>(|allocation|::MAX_TRACKED_VREGS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move assigned_preg);
-                                    |dyn|::release(move defined);
-                                    |dyn|::release(move vregs);
-                                    |dyn|::release(move domain_of);
-                                    |dyn|::release(move homes);
-                                    |dyn|::release(move stack);
-                                    |dyn|::release(move pending);
-                                    |dyn|::release(move sources);
-                                    |dyn|::release(move cursors);
-                                    |dyn|::release(move predecessors);
-                                    |dyn|::release(move copies);
-                                    |dyn|::release(move copy_peer);
-                                    |dyn|::release(move domain_masks);
-                                    AllocBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as assigned_spill } ->
-                                    match |dyn|::allocate_zeroed::<|exact|::SolverEdge>(|allocation|::MAX_SOLVER_EDGES) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move assigned_spill);
-                                            |dyn|::release(move assigned_preg);
-                                            |dyn|::release(move defined);
-                                            |dyn|::release(move vregs);
-                                            |dyn|::release(move domain_of);
-                                            |dyn|::release(move homes);
-                                            |dyn|::release(move stack);
-                                            |dyn|::release(move pending);
-                                            |dyn|::release(move sources);
-                                            |dyn|::release(move cursors);
-                                            |dyn|::release(move predecessors);
-                                            |dyn|::release(move copies);
-                                            |dyn|::release(move copy_peer);
-                                            |dyn|::release(move domain_masks);
-                                            AllocBuffersOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as edges } ->
-                                            alloc_buffers_p4(
-                                                move domain_masks,
-                                                move copy_peer,
-                                                move copies,
-                                                move predecessors,
-                                                move cursors,
-                                                move sources,
-                                                move pending,
-                                                move stack,
-                                                move homes,
-                                                move domain_of,
-                                                move vregs,
-                                                move defined,
-                                                move assigned_preg,
-                                                move assigned_spill,
-                                                move edges
-                                            )
-                                    }
-                            }
-                    }
+        |placement|::PlacementBuffersOutcome::Ok { buffers as v_placement } -> {
+            AllocBuffersOutcome::Ok {
+                buffers: AllocBuffers {
+                    maps_initialized: false,
+                    u64_slab: move v_u64_slab,
+                    u32_slab: move v_u32_slab,
+                    bool_slab: move v_bool_slab,
+                    edge_slab: move v_edge_slab,
+                    assigned_preg: move v_assigned_preg,
+                    assigned_spill: move v_assigned_spill,
+                    placement: move v_placement
+                }
             }
-    }
-}
-
-machine alloc_buffers_p4(
-    domain_masks: |dyn|::DynamicBuffer<u64>,
-    copy_peer: |dyn|::DynamicBuffer<u64>,
-    copies: |dyn|::DynamicBuffer<|exact|::SolverEdge>,
-    predecessors: |dyn|::DynamicBuffer<u32>,
-    cursors: |dyn|::DynamicBuffer<u32>,
-    sources: |dyn|::DynamicBuffer<u32>,
-    pending: |dyn|::DynamicBuffer<bool8>,
-    stack: |dyn|::DynamicBuffer<u32>,
-    homes: |dyn|::DynamicBuffer<u64>,
-    domain_of: |dyn|::DynamicBuffer<u64>,
-    vregs: |dyn|::DynamicBuffer<u64>,
-    defined: |dyn|::DynamicBuffer<bool8>,
-    assigned_preg: |dyn|::DynamicBuffer<u8>,
-    assigned_spill: |dyn|::DynamicBuffer<u16>,
-    edges: |dyn|::DynamicBuffer<|exact|::SolverEdge>
-) -> AllocBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|allocation|::SLOT_MATRIX_WORDS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move edges);
-            |dyn|::release(move assigned_spill);
-            |dyn|::release(move assigned_preg);
-            |dyn|::release(move defined);
-            |dyn|::release(move vregs);
-            |dyn|::release(move domain_of);
-            |dyn|::release(move homes);
-            |dyn|::release(move stack);
-            |dyn|::release(move pending);
-            |dyn|::release(move sources);
-            |dyn|::release(move cursors);
-            |dyn|::release(move predecessors);
-            |dyn|::release(move copies);
-            |dyn|::release(move copy_peer);
-            |dyn|::release(move domain_masks);
-            AllocBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as occupants } ->
-            match |dyn|::allocate_zeroed::<u64>(|allocation|::SLOT_MATRIX_WORDS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move occupants);
-                    |dyn|::release(move edges);
-                    |dyn|::release(move assigned_spill);
-                    |dyn|::release(move assigned_preg);
-                    |dyn|::release(move defined);
-                    |dyn|::release(move vregs);
-                    |dyn|::release(move domain_of);
-                    |dyn|::release(move homes);
-                    |dyn|::release(move stack);
-                    |dyn|::release(move pending);
-                    |dyn|::release(move sources);
-                    |dyn|::release(move cursors);
-                    |dyn|::release(move predecessors);
-                    |dyn|::release(move copies);
-                    |dyn|::release(move copy_peer);
-                    |dyn|::release(move domain_masks);
-                    AllocBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as blocked } ->
-                    match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move blocked);
-                            |dyn|::release(move occupants);
-                            |dyn|::release(move edges);
-                            |dyn|::release(move assigned_spill);
-                            |dyn|::release(move assigned_preg);
-                            |dyn|::release(move defined);
-                            |dyn|::release(move vregs);
-                            |dyn|::release(move domain_of);
-                            |dyn|::release(move homes);
-                            |dyn|::release(move stack);
-                            |dyn|::release(move pending);
-                            |dyn|::release(move sources);
-                            |dyn|::release(move cursors);
-                            |dyn|::release(move predecessors);
-                            |dyn|::release(move copies);
-                            |dyn|::release(move copy_peer);
-                            |dyn|::release(move domain_masks);
-                            AllocBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as offsets } ->
-                            match |dyn|::allocate_zeroed::<u32>(|allocation|::MAX_FLOW_EDGES) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move offsets);
-                                    |dyn|::release(move blocked);
-                                    |dyn|::release(move occupants);
-                                    |dyn|::release(move edges);
-                                    |dyn|::release(move assigned_spill);
-                                    |dyn|::release(move assigned_preg);
-                                    |dyn|::release(move defined);
-                                    |dyn|::release(move vregs);
-                                    |dyn|::release(move domain_of);
-                                    |dyn|::release(move homes);
-                                    |dyn|::release(move stack);
-                                    |dyn|::release(move pending);
-                                    |dyn|::release(move sources);
-                                    |dyn|::release(move cursors);
-                                    |dyn|::release(move predecessors);
-                                    |dyn|::release(move copies);
-                                    |dyn|::release(move copy_peer);
-                                    |dyn|::release(move domain_masks);
-                                    AllocBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as targets } ->
-                                    match |dyn|::allocate_zeroed::<u32>(|allocation|::MAX_FLOW_EDGES + 1u64) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move targets);
-                                            |dyn|::release(move offsets);
-                                            |dyn|::release(move blocked);
-                                            |dyn|::release(move occupants);
-                                            |dyn|::release(move edges);
-                                            |dyn|::release(move assigned_spill);
-                                            |dyn|::release(move assigned_preg);
-                                            |dyn|::release(move defined);
-                                            |dyn|::release(move vregs);
-                                            |dyn|::release(move domain_of);
-                                            |dyn|::release(move homes);
-                                            |dyn|::release(move stack);
-                                            |dyn|::release(move pending);
-                                            |dyn|::release(move sources);
-                                            |dyn|::release(move cursors);
-                                            |dyn|::release(move predecessors);
-                                            |dyn|::release(move copies);
-                                            |dyn|::release(move copy_peer);
-                                            |dyn|::release(move domain_masks);
-                                            AllocBuffersOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as sub_offsets } ->
-                                            alloc_buffers_p5(
-                                                move domain_masks,
-                                                move copy_peer,
-                                                move copies,
-                                                move predecessors,
-                                                move cursors,
-                                                move sources,
-                                                move pending,
-                                                move stack,
-                                                move homes,
-                                                move domain_of,
-                                                move vregs,
-                                                move defined,
-                                                move assigned_preg,
-                                                move assigned_spill,
-                                                move edges,
-                                                move occupants,
-                                                move blocked,
-                                                move offsets,
-                                                move targets,
-                                                move sub_offsets
-                                            )
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine alloc_buffers_p5(
-    domain_masks: |dyn|::DynamicBuffer<u64>,
-    copy_peer: |dyn|::DynamicBuffer<u64>,
-    copies: |dyn|::DynamicBuffer<|exact|::SolverEdge>,
-    predecessors: |dyn|::DynamicBuffer<u32>,
-    cursors: |dyn|::DynamicBuffer<u32>,
-    sources: |dyn|::DynamicBuffer<u32>,
-    pending: |dyn|::DynamicBuffer<bool8>,
-    stack: |dyn|::DynamicBuffer<u32>,
-    homes: |dyn|::DynamicBuffer<u64>,
-    domain_of: |dyn|::DynamicBuffer<u64>,
-    vregs: |dyn|::DynamicBuffer<u64>,
-    defined: |dyn|::DynamicBuffer<bool8>,
-    assigned_preg: |dyn|::DynamicBuffer<u8>,
-    assigned_spill: |dyn|::DynamicBuffer<u16>,
-    edges: |dyn|::DynamicBuffer<|exact|::SolverEdge>,
-    occupants: |dyn|::DynamicBuffer<u64>,
-    blocked: |dyn|::DynamicBuffer<u64>,
-    offsets: |dyn|::DynamicBuffer<u32>,
-    targets: |dyn|::DynamicBuffer<u32>,
-    sub_offsets: |dyn|::DynamicBuffer<u32>
-) -> AllocBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move sub_offsets);
-            |dyn|::release(move targets);
-            |dyn|::release(move offsets);
-            |dyn|::release(move blocked);
-            |dyn|::release(move occupants);
-            |dyn|::release(move edges);
-            |dyn|::release(move assigned_spill);
-            |dyn|::release(move assigned_preg);
-            |dyn|::release(move defined);
-            |dyn|::release(move vregs);
-            |dyn|::release(move domain_of);
-            |dyn|::release(move homes);
-            |dyn|::release(move stack);
-            |dyn|::release(move pending);
-            |dyn|::release(move sources);
-            |dyn|::release(move cursors);
-            |dyn|::release(move predecessors);
-            |dyn|::release(move copies);
-            |dyn|::release(move copy_peer);
-            |dyn|::release(move domain_masks);
-            AllocBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as uses } ->
-            match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move uses);
-                    |dyn|::release(move sub_offsets);
-                    |dyn|::release(move targets);
-                    |dyn|::release(move offsets);
-                    |dyn|::release(move blocked);
-                    |dyn|::release(move occupants);
-                    |dyn|::release(move edges);
-                    |dyn|::release(move assigned_spill);
-                    |dyn|::release(move assigned_preg);
-                    |dyn|::release(move defined);
-                    |dyn|::release(move vregs);
-                    |dyn|::release(move domain_of);
-                    |dyn|::release(move homes);
-                    |dyn|::release(move stack);
-                    |dyn|::release(move pending);
-                    |dyn|::release(move sources);
-                    |dyn|::release(move cursors);
-                    |dyn|::release(move predecessors);
-                    |dyn|::release(move copies);
-                    |dyn|::release(move copy_peer);
-                    |dyn|::release(move domain_masks);
-                    AllocBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as kills } ->
-                    match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move kills);
-                            |dyn|::release(move uses);
-                            |dyn|::release(move sub_offsets);
-                            |dyn|::release(move targets);
-                            |dyn|::release(move offsets);
-                            |dyn|::release(move blocked);
-                            |dyn|::release(move occupants);
-                            |dyn|::release(move edges);
-                            |dyn|::release(move assigned_spill);
-                            |dyn|::release(move assigned_preg);
-                            |dyn|::release(move defined);
-                            |dyn|::release(move vregs);
-                            |dyn|::release(move domain_of);
-                            |dyn|::release(move homes);
-                            |dyn|::release(move stack);
-                            |dyn|::release(move pending);
-                            |dyn|::release(move sources);
-                            |dyn|::release(move cursors);
-                            |dyn|::release(move predecessors);
-                            |dyn|::release(move copies);
-                            |dyn|::release(move copy_peer);
-                            |dyn|::release(move domain_masks);
-                            AllocBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as entries } ->
-                            match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move entries);
-                                    |dyn|::release(move kills);
-                                    |dyn|::release(move uses);
-                                    |dyn|::release(move sub_offsets);
-                                    |dyn|::release(move targets);
-                                    |dyn|::release(move offsets);
-                                    |dyn|::release(move blocked);
-                                    |dyn|::release(move occupants);
-                                    |dyn|::release(move edges);
-                                    |dyn|::release(move assigned_spill);
-                                    |dyn|::release(move assigned_preg);
-                                    |dyn|::release(move defined);
-                                    |dyn|::release(move vregs);
-                                    |dyn|::release(move domain_of);
-                                    |dyn|::release(move homes);
-                                    |dyn|::release(move stack);
-                                    |dyn|::release(move pending);
-                                    |dyn|::release(move sources);
-                                    |dyn|::release(move cursors);
-                                    |dyn|::release(move predecessors);
-                                    |dyn|::release(move copies);
-                                    |dyn|::release(move copy_peer);
-                                    |dyn|::release(move domain_masks);
-                                    AllocBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as exits } ->
-                                    match |dyn|::allocate_zeroed::<u64>(|allocation|::CONFLICT_MATRIX_WORDS) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move exits);
-                                            |dyn|::release(move entries);
-                                            |dyn|::release(move kills);
-                                            |dyn|::release(move uses);
-                                            |dyn|::release(move sub_offsets);
-                                            |dyn|::release(move targets);
-                                            |dyn|::release(move offsets);
-                                            |dyn|::release(move blocked);
-                                            |dyn|::release(move occupants);
-                                            |dyn|::release(move edges);
-                                            |dyn|::release(move assigned_spill);
-                                            |dyn|::release(move assigned_preg);
-                                            |dyn|::release(move defined);
-                                            |dyn|::release(move vregs);
-                                            |dyn|::release(move domain_of);
-                                            |dyn|::release(move homes);
-                                            |dyn|::release(move stack);
-                                            |dyn|::release(move pending);
-                                            |dyn|::release(move sources);
-                                            |dyn|::release(move cursors);
-                                            |dyn|::release(move predecessors);
-                                            |dyn|::release(move copies);
-                                            |dyn|::release(move copy_peer);
-                                            |dyn|::release(move domain_masks);
-                                            AllocBuffersOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as conflicts } ->
-                                            alloc_buffers_p6(
-                                                move domain_masks,
-                                                move copy_peer,
-                                                move copies,
-                                                move predecessors,
-                                                move cursors,
-                                                move sources,
-                                                move pending,
-                                                move stack,
-                                                move homes,
-                                                move domain_of,
-                                                move vregs,
-                                                move defined,
-                                                move assigned_preg,
-                                                move assigned_spill,
-                                                move edges,
-                                                move occupants,
-                                                move blocked,
-                                                move offsets,
-                                                move targets,
-                                                move sub_offsets,
-                                                move uses,
-                                                move kills,
-                                                move entries,
-                                                move exits,
-                                                move conflicts
-                                            )
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine alloc_buffers_p6(
-    domain_masks: |dyn|::DynamicBuffer<u64>,
-    copy_peer: |dyn|::DynamicBuffer<u64>,
-    copies: |dyn|::DynamicBuffer<|exact|::SolverEdge>,
-    predecessors: |dyn|::DynamicBuffer<u32>,
-    cursors: |dyn|::DynamicBuffer<u32>,
-    sources: |dyn|::DynamicBuffer<u32>,
-    pending: |dyn|::DynamicBuffer<bool8>,
-    stack: |dyn|::DynamicBuffer<u32>,
-    homes: |dyn|::DynamicBuffer<u64>,
-    domain_of: |dyn|::DynamicBuffer<u64>,
-    vregs: |dyn|::DynamicBuffer<u64>,
-    defined: |dyn|::DynamicBuffer<bool8>,
-    assigned_preg: |dyn|::DynamicBuffer<u8>,
-    assigned_spill: |dyn|::DynamicBuffer<u16>,
-    edges: |dyn|::DynamicBuffer<|exact|::SolverEdge>,
-    occupants: |dyn|::DynamicBuffer<u64>,
-    blocked: |dyn|::DynamicBuffer<u64>,
-    offsets: |dyn|::DynamicBuffer<u32>,
-    targets: |dyn|::DynamicBuffer<u32>,
-    sub_offsets: |dyn|::DynamicBuffer<u32>,
-    uses: |dyn|::DynamicBuffer<u64>,
-    kills: |dyn|::DynamicBuffer<u64>,
-    entries: |dyn|::DynamicBuffer<u64>,
-    exits: |dyn|::DynamicBuffer<u64>,
-    conflicts: |dyn|::DynamicBuffer<u64>
-) -> AllocBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|allocation|::DOMAIN_WORDS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move conflicts);
-            |dyn|::release(move exits);
-            |dyn|::release(move entries);
-            |dyn|::release(move kills);
-            |dyn|::release(move uses);
-            |dyn|::release(move sub_offsets);
-            |dyn|::release(move targets);
-            |dyn|::release(move offsets);
-            |dyn|::release(move blocked);
-            |dyn|::release(move occupants);
-            |dyn|::release(move edges);
-            |dyn|::release(move assigned_spill);
-            |dyn|::release(move assigned_preg);
-            |dyn|::release(move defined);
-            |dyn|::release(move vregs);
-            |dyn|::release(move domain_of);
-            |dyn|::release(move homes);
-            |dyn|::release(move stack);
-            |dyn|::release(move pending);
-            |dyn|::release(move sources);
-            |dyn|::release(move cursors);
-            |dyn|::release(move predecessors);
-            |dyn|::release(move copies);
-            |dyn|::release(move copy_peer);
-            |dyn|::release(move domain_masks);
-            AllocBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as crossing } ->
-            match |dyn|::allocate_zeroed::<u64>(|allocation|::DOMAIN_WORDS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move crossing);
-                    |dyn|::release(move conflicts);
-                    |dyn|::release(move exits);
-                    |dyn|::release(move entries);
-                    |dyn|::release(move kills);
-                    |dyn|::release(move uses);
-                    |dyn|::release(move sub_offsets);
-                    |dyn|::release(move targets);
-                    |dyn|::release(move offsets);
-                    |dyn|::release(move blocked);
-                    |dyn|::release(move occupants);
-                    |dyn|::release(move edges);
-                    |dyn|::release(move assigned_spill);
-                    |dyn|::release(move assigned_preg);
-                    |dyn|::release(move defined);
-                    |dyn|::release(move vregs);
-                    |dyn|::release(move domain_of);
-                    |dyn|::release(move homes);
-                    |dyn|::release(move stack);
-                    |dyn|::release(move pending);
-                    |dyn|::release(move sources);
-                    |dyn|::release(move cursors);
-                    |dyn|::release(move predecessors);
-                    |dyn|::release(move copies);
-                    |dyn|::release(move copy_peer);
-                    |dyn|::release(move domain_masks);
-                    AllocBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as parameters } ->
-                    match |placement|::alloc_placement_buffers() {
-                        |placement|::PlacementBuffersOutcome::Failed -> {
-                            |dyn|::release(move parameters);
-                            |dyn|::release(move crossing);
-                            |dyn|::release(move conflicts);
-                            |dyn|::release(move exits);
-                            |dyn|::release(move entries);
-                            |dyn|::release(move kills);
-                            |dyn|::release(move uses);
-                            |dyn|::release(move sub_offsets);
-                            |dyn|::release(move targets);
-                            |dyn|::release(move offsets);
-                            |dyn|::release(move blocked);
-                            |dyn|::release(move occupants);
-                            |dyn|::release(move edges);
-                            |dyn|::release(move assigned_spill);
-                            |dyn|::release(move assigned_preg);
-                            |dyn|::release(move defined);
-                            |dyn|::release(move vregs);
-                            |dyn|::release(move domain_of);
-                            |dyn|::release(move homes);
-                            |dyn|::release(move stack);
-                            |dyn|::release(move pending);
-                            |dyn|::release(move sources);
-                            |dyn|::release(move cursors);
-                            |dyn|::release(move predecessors);
-                            |dyn|::release(move copies);
-                            |dyn|::release(move copy_peer);
-                            |dyn|::release(move domain_masks);
-                            AllocBuffersOutcome::Failed
-                        },
-                        |placement|::PlacementBuffersOutcome::Ok { buffers as placement } ->
-                            AllocBuffersOutcome::Ok {
-                                buffers: AllocBuffers {
-                                    maps_initialized: false,
-                                    domain_masks: move domain_masks,
-                                    copy_peer: move copy_peer,
-                                    copies: move copies,
-                                    predecessors: move predecessors,
-                                    cursors: move cursors,
-                                    sources: move sources,
-                                    pending: move pending,
-                                    stack: move stack,
-                                    homes: move homes,
-                                    domain_of: move domain_of,
-                                    vregs: move vregs,
-                                    defined: move defined,
-                                    assigned_preg: move assigned_preg,
-                                    assigned_spill: move assigned_spill,
-                                    edges: move edges,
-                                    occupants: move occupants,
-                                    blocked: move blocked,
-                                    offsets: move offsets,
-                                    targets: move targets,
-                                    sub_offsets: move sub_offsets,
-                                    uses: move uses,
-                                    kills: move kills,
-                                    entries: move entries,
-                                    exits: move exits,
-                                    conflicts: move conflicts,
-                                    crossing: move crossing,
-                                    parameters: move parameters,
-                                    placement: move placement
-                                }
-                            }
-                    }
-            }
+        }
     }
 }
 
@@ -897,41 +249,41 @@ public machine allocate_with_buffers(
         bf_arg_rows,
         vstate,
         @mutable bufs.maps_initialized,
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.domain_masks),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.copy_peer),
-        |dyn|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.copies),
-        |dyn|::as_mut_slice::<u32>(@mutable bufs.predecessors),
-        |dyn|::as_mut_slice::<u32>(@mutable bufs.cursors),
-        |dyn|::as_mut_slice::<u32>(@mutable bufs.sources),
-        |dyn|::as_mut_slice::<bool8>(@mutable bufs.pending),
-        |dyn|::as_mut_slice::<u32>(@mutable bufs.stack),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.homes),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.domain_of),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.vregs),
-        |dyn|::as_mut_slice::<bool8>(@mutable bufs.defined),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.lo.ab.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.lo.ab.right),
+        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.edge_slab.tree.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.lo.ab.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.lo.ab.right),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.lo.cd.left),
+        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.bool_slab.tree.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.lo.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.lo.cd.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.lo.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.hi.ab.left),
+        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.bool_slab.tree.right),
         |dyn|::as_mut_slice::<u8>(@mutable bufs.assigned_preg),
         |dyn|::as_mut_slice::<u16>(@mutable bufs.assigned_spill),
-        |dyn|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.edges),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.occupants),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.blocked),
-        |dyn|::as_mut_slice::<u32>(@mutable bufs.offsets),
-        |dyn|::as_mut_slice::<u32>(@mutable bufs.targets),
-        |dyn|::as_mut_slice::<u32>(@mutable bufs.sub_offsets),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.uses),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.kills),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.entries),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.exits),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.conflicts),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.crossing),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.parameters),
+        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.edge_slab.tree.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.hi.ab.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.hi.cd.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.hi.ab.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.hi.ab.right),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.hi.cd.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.hi.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.lo.ab.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.lo.ab.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.lo.cd.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.lo.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.hi.ab.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.hi.ab.right),
         |dyn|::as_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.placement.domains),
         |dyn|::as_mut_slice::<u32>(@mutable bufs.placement.neighbors),
         |dyn|::as_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.placement.affinities),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.placement.aliases),
-        |dyn|::as_mut_slice::<u16>(@mutable bufs.placement.homes),
-        |dyn|::as_mut_slice::<u16>(@mutable bufs.placement.colors),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.placement.change_domain),
-        |dyn|::as_mut_slice::<u16>(@mutable bufs.placement.change_old_view),
-        |dyn|::as_mut_slice::<u64>(@mutable bufs.placement.membership_epoch)
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.placement.u64_slab.tree.ab.left),
+        |page_slab|::as_mut_slice::<u16>(@mutable bufs.placement.u16_slab.tree.ab.left),
+        |page_slab|::as_mut_slice::<u16>(@mutable bufs.placement.u16_slab.tree.ab.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.placement.u64_slab.tree.ab.right),
+        |page_slab|::as_mut_slice::<u16>(@mutable bufs.placement.u16_slab.tree.c),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.placement.u64_slab.tree.c)
     )
 }

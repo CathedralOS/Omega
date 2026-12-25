@@ -8,7 +8,7 @@ const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
 const EDGES: u64 = 2 * BLOCKS;
 const FLAG_READERS: u64 = (1u64 << (|ir|::SEL_OP_MAT_BOOL as u64)) | (1u64 << (|ir|::SEL_OP_CSEL as u64));
 const SCALAR_COMPARES: u64 = (1u64 << (|ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|ir|::SEL_OP_CMP_RI as u64)) | (1u64 << (|ir|::SEL_OP_CMP_ZERO as u64));
-const FLAG_CLOBBERS: u64 = SCALAR_COMPARES | (1u64 << (|ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|ir|::SEL_OP_TEST_RI as u64)) | (1u64 << (|ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|ir|::SEL_OP_CALL_EXTERNAL as u64));
+const FLAG_CLOBBERS: u64 = SCALAR_COMPARES | (1u64 << (|ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|ir|::SEL_OP_TEST_RI as u64)) | (1u64 << (|ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|ir|::SEL_OP_CALL_EXTERNAL as u64)) | (1u64 << (|ir|::SEL_OP_SCAN_BYTE_SEQUENCE as u64)) | (1u64 << (|ir|::SEL_OP_BYTE_SEQUENCE_EQUAL as u64));
 
 public data Block [copy] {
     first_predecessor: u64;

@@ -7,6 +7,7 @@
 // - `passes/aarch64_fusion_and_memory.omg`: AArch64 shifted/extended ALU/compare/csel fusion and memory rewrites
 // - `passes/trailing_branches_and_cfg.omg`: compaction, use counts, trailing branch fusion, and edge threading
 use passes/constant_track.omg as ctrack;
+use page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use passes/leaf_inline.omg;
@@ -436,7 +437,7 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    let is_call_inst: bool8 = raw_op == |selected_ir|::SEL_OP_CALL_DIRECT || raw_op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                    let is_call_inst: bool8 = raw_op == |selected_ir|::SEL_OP_CALL_DIRECT || raw_op == |selected_ir|::SEL_OP_CALL_EXTERNAL || raw_op == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
                     match constants.rules.call_operands && is_call_inst {
                         true -> {
                             let span: |selected_ir|::CallArgumentSpan = si_instructions[cursor].arguments;
@@ -2662,43 +2663,9 @@ public data RewriteWorkspace {
 }
 
 public data RewriteLocalBuffers [linear] {
+    u16_slab: |page_slab|::PageSlab8<u16>;
     tracks: |dyn|::DynamicBuffer<|ctrack|::VregTrack>;
-    dirty_vregs: |dyn|::DynamicBuffer<u16>;
     incoming: |dyn|::DynamicBuffer<|available|::ConstantFlags>;
-    bv_expressions: |dyn|::DynamicBuffer<u16>;
-    bv_accesses: |dyn|::DynamicBuffer<u16>;
-    bv_defined: |dyn|::DynamicBuffer<u16>;
-    bv_previous: |dyn|::DynamicBuffer<u16>;
-}
-
-public data RewriteAnalysisBuffers [linear] {
-    u_used: |dyn|::DynamicBuffer<bool8>;
-    u_head: |dyn|::DynamicBuffer<u16>;
-    u_defs: |dyn|::DynamicBuffer<|operands|::Definition>;
-    u_pend: |dyn|::DynamicBuffer<u16>;
-    f_blocks: |dyn|::DynamicBuffer<|flags|::Block>;
-    f_prev: |dyn|::DynamicBuffer<u64>;
-    f_queue: |dyn|::DynamicBuffer<u32>;
-    a_defs: |dyn|::DynamicBuffer<|available|::Definition>;
-    a_reached: |dyn|::DynamicBuffer<bool8>;
-    a_input: |dyn|::DynamicBuffer<|available|::Condition>;
-    a_queue: |dyn|::DynamicBuffer<u32>;
-}
-
-public data RewriteCfgBuffers [linear] {
-    dso_last: |dyn|::DynamicBuffer<u32>;
-    dso_dirty: |dyn|::DynamicBuffer<u16>;
-    dso_is_dirty: |dyn|::DynamicBuffer<bool8>;
-    succ_spans: |dyn|::DynamicBuffer<|reachability|::BlockSuccessorSpan>;
-    succ_targets: |dyn|::DynamicBuffer<u32>;
-    uc_inst: |dyn|::DynamicBuffer<u8>;
-    uc_term: |dyn|::DynamicBuffer<u8>;
-    uc_dirty: |dyn|::DynamicBuffer<u16>;
-    uc_mark: |dyn|::DynamicBuffer<bool8>;
-    fw_reach: |dyn|::DynamicBuffer<bool8>;
-    fw_work: |dyn|::DynamicBuffer<u32>;
-    fw_routes: |dyn|::DynamicBuffer<|jumps|::Route>;
-    fw_threaded: |dyn|::DynamicBuffer<bool8>;
 }
 
 data LocalAllocOutcome {
@@ -2706,9 +2673,233 @@ data LocalAllocOutcome {
     case Ok(bufs: RewriteLocalBuffers);
 }
 
+machine release_local_buffers(
+    bufs: RewriteLocalBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let RewriteLocalBuffers { u16_slab, tracks, incoming } = move bufs;
+    |dyn|::release::<|available|::ConstantFlags>(move incoming);
+    |dyn|::release::<|ctrack|::VregTrack>(move tracks);
+    |page_slab|::release_slab8::<u16>(move u16_slab);
+}
+
+machine alloc_local_buffers(
+) -> LocalAllocOutcome
+    reaches |vm|::OsPageMemory {
+    match |page_slab|::alloc_slab8::<u16>(
+            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|selected_ir|::MAX_SELECTED_INSTRUCTIONS) + (1u64) + (1u64) + (1u64),
+            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS),
+            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS),
+            |ctrack|::MAX_REWRITE_VREGS,
+            |ctrack|::MAX_REWRITE_VREGS,
+            (|selected_ir|::MAX_SELECTED_INSTRUCTIONS) + (1u64),
+            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+            1u64
+        ) {
+        |page_slab|::PageSlab8Outcome::Failed -> {
+            LocalAllocOutcome::Failed
+        },
+        |page_slab|::PageSlab8Outcome::Ok { slab as v_u16_slab } -> {
+            match |dyn|::allocate_zeroed::<|ctrack|::VregTrack>(|ctrack|::MAX_REWRITE_VREGS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |page_slab|::release_slab8::<u16>(move v_u16_slab);
+                    LocalAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as v_tracks } -> {
+                    match |dyn|::allocate_zeroed::<|available|::ConstantFlags>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|ctrack|::VregTrack>(move v_tracks);
+                            |page_slab|::release_slab8::<u16>(move v_u16_slab);
+                            LocalAllocOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as v_incoming } -> {
+                            LocalAllocOutcome::Ok {
+                                bufs: RewriteLocalBuffers {
+                                    u16_slab: move v_u16_slab,
+                                    tracks: move v_tracks,
+                                    incoming: move v_incoming
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data RewriteAnalysisBuffers [linear] {
+    u32_slab: |page_slab|::PageSlab2<u32>;
+    u16_slab: |page_slab|::PageSlab2<u16>;
+    bool_slab: |page_slab|::PageSlab2<bool8>;
+    u_defs: |dyn|::DynamicBuffer<|operands|::Definition>;
+    f_blocks: |dyn|::DynamicBuffer<|flags|::Block>;
+    f_prev: |dyn|::DynamicBuffer<u64>;
+    a_defs: |dyn|::DynamicBuffer<|available|::Definition>;
+    a_input: |dyn|::DynamicBuffer<|available|::Condition>;
+}
+
 data AnalysisAllocOutcome {
     case Failed;
     case Ok(bufs: RewriteAnalysisBuffers);
+}
+
+machine release_analysis_buffers(
+    bufs: RewriteAnalysisBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let RewriteAnalysisBuffers {
+        u32_slab,
+        u16_slab,
+        bool_slab,
+        u_defs,
+        f_blocks,
+        f_prev,
+        a_defs,
+        a_input
+    } = move bufs;
+    |dyn|::release::<|available|::Condition>(move a_input);
+    |dyn|::release::<|available|::Definition>(move a_defs);
+    |dyn|::release::<u64>(move f_prev);
+    |dyn|::release::<|flags|::Block>(move f_blocks);
+    |dyn|::release::<|operands|::Definition>(move u_defs);
+    |page_slab|::release_slab2::<bool8>(move bool_slab);
+    |page_slab|::release_slab2::<u16>(move u16_slab);
+    |page_slab|::release_slab2::<u32>(move u32_slab);
+}
+
+machine alloc_analysis_buffers(
+) -> AnalysisAllocOutcome
+    reaches |vm|::OsPageMemory {
+    match |page_slab|::alloc_slab2::<u32>(
+            (|selected_ir|::MAX_SELECTED_BLOCKS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS),
+            |selected_ir|::MAX_SELECTED_BLOCKS
+        ) {
+        |page_slab|::PageSlab2Outcome::Failed -> {
+            AnalysisAllocOutcome::Failed
+        },
+        |page_slab|::PageSlab2Outcome::Ok { slab as v_u32_slab } -> {
+            match |page_slab|::alloc_slab2::<u16>((|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS), |ctrack|::MAX_REWRITE_VREGS) {
+                |page_slab|::PageSlab2Outcome::Failed -> {
+                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                    AnalysisAllocOutcome::Failed
+                },
+                |page_slab|::PageSlab2Outcome::Ok { slab as v_u16_slab } -> {
+                    match |page_slab|::alloc_slab2::<bool8>((|ctrack|::MAX_REWRITE_VREGS) + (|selected_ir|::MAX_SELECTED_BLOCKS), |ctrack|::MAX_REWRITE_VREGS) {
+                        |page_slab|::PageSlab2Outcome::Failed -> {
+                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
+                            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                            AnalysisAllocOutcome::Failed
+                        },
+                        |page_slab|::PageSlab2Outcome::Ok { slab as v_bool_slab } -> {
+                            alloc_analysis_buffers_s1(move v_u32_slab, move v_u16_slab, move v_bool_slab)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine alloc_analysis_buffers_s1(
+    v_u32_slab: |page_slab|::PageSlab2<u32>,
+    v_u16_slab: |page_slab|::PageSlab2<u16>,
+    v_bool_slab: |page_slab|::PageSlab2<bool8>
+) -> AnalysisAllocOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|operands|::Definition>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
+        |dyn|::CreateOutcome::Failed -> {
+            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+            |page_slab|::release_slab2::<u16>(move v_u16_slab);
+            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+            AnalysisAllocOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as v_u_defs } -> {
+            match |dyn|::allocate_zeroed::<|flags|::Block>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|operands|::Definition>(move v_u_defs);
+                    |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+                    |page_slab|::release_slab2::<u16>(move v_u16_slab);
+                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                    AnalysisAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as v_f_blocks } -> {
+                    match |dyn|::allocate_zeroed::<u64>(2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|flags|::Block>(move v_f_blocks);
+                            |dyn|::release::<|operands|::Definition>(move v_u_defs);
+                            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
+                            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                            AnalysisAllocOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as v_f_prev } -> {
+                            alloc_analysis_buffers_s2(move v_u32_slab, move v_u16_slab, move v_bool_slab, move v_u_defs, move v_f_blocks, move v_f_prev)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine alloc_analysis_buffers_s2(
+    v_u32_slab: |page_slab|::PageSlab2<u32>,
+    v_u16_slab: |page_slab|::PageSlab2<u16>,
+    v_bool_slab: |page_slab|::PageSlab2<bool8>,
+    v_u_defs: |dyn|::DynamicBuffer<|operands|::Definition>,
+    v_f_blocks: |dyn|::DynamicBuffer<|flags|::Block>,
+    v_f_prev: |dyn|::DynamicBuffer<u64>
+) -> AnalysisAllocOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|available|::Definition>(|ctrack|::MAX_REWRITE_VREGS) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move v_f_prev);
+            |dyn|::release::<|flags|::Block>(move v_f_blocks);
+            |dyn|::release::<|operands|::Definition>(move v_u_defs);
+            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+            |page_slab|::release_slab2::<u16>(move v_u16_slab);
+            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+            AnalysisAllocOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as v_a_defs } -> {
+            match |dyn|::allocate_zeroed::<|available|::Condition>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|available|::Definition>(move v_a_defs);
+                    |dyn|::release::<u64>(move v_f_prev);
+                    |dyn|::release::<|flags|::Block>(move v_f_blocks);
+                    |dyn|::release::<|operands|::Definition>(move v_u_defs);
+                    |page_slab|::release_slab2::<bool8>(move v_bool_slab);
+                    |page_slab|::release_slab2::<u16>(move v_u16_slab);
+                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                    AnalysisAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as v_a_input } -> {
+                    AnalysisAllocOutcome::Ok {
+                        bufs: RewriteAnalysisBuffers {
+                            u32_slab: move v_u32_slab,
+                            u16_slab: move v_u16_slab,
+                            bool_slab: move v_bool_slab,
+                            u_defs: move v_u_defs,
+                            f_blocks: move v_f_blocks,
+                            f_prev: move v_f_prev,
+                            a_defs: move v_a_defs,
+                            a_input: move v_a_input
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data RewriteCfgBuffers [linear] {
+    u32_slab: |page_slab|::PageSlab3<u32>;
+    u16_slab: |page_slab|::PageSlab2<u16>;
+    u8_slab: |page_slab|::PageSlab2<u8>;
+    bool_slab: |page_slab|::PageSlab4<bool8>;
+    succ_spans: |dyn|::DynamicBuffer<|reachability|::BlockSuccessorSpan>;
+    fw_routes: |dyn|::DynamicBuffer<|jumps|::Route>;
 }
 
 data CfgAllocOutcome {
@@ -2716,454 +2907,114 @@ data CfgAllocOutcome {
     case Ok(bufs: RewriteCfgBuffers);
 }
 
-machine alloc_local_buffers(
-) -> LocalAllocOutcome
-    reaches |vm|::OsPageMemory {
-    let vregs: u64 = |ctrack|::MAX_REWRITE_VREGS;
-    let blks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let insts: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
-    match |dyn|::allocate_zeroed::<|ctrack|::VregTrack>(vregs) {
-        |dyn|::CreateOutcome::Failed -> LocalAllocOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as b_tracks } ->
-            match |dyn|::allocate_zeroed::<u16>(vregs) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|ctrack|::VregTrack>(move b_tracks);
-                    LocalAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as b_dirty } ->
-                    match |dyn|::allocate_zeroed::<|available|::ConstantFlags>(blks) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|ctrack|::VregTrack>(move b_tracks);
-                            |dyn|::release::<u16>(move b_dirty);
-                            LocalAllocOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as b_inc } ->
-                            match |dyn|::allocate_zeroed::<u16>(vregs) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|ctrack|::VregTrack>(move b_tracks);
-                                    |dyn|::release::<u16>(move b_dirty);
-                                    |dyn|::release::<|available|::ConstantFlags>(move b_inc);
-                                    LocalAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as b_expr } ->
-                                    match |dyn|::allocate_zeroed::<u16>(vregs) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|ctrack|::VregTrack>(move b_tracks);
-                                            |dyn|::release::<u16>(move b_dirty);
-                                            |dyn|::release::<|available|::ConstantFlags>(move b_inc);
-                                            |dyn|::release::<u16>(move b_expr);
-                                            LocalAllocOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as b_acc } ->
-                                            match |dyn|::allocate_zeroed::<u16>(vregs) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<|ctrack|::VregTrack>(move b_tracks);
-                                                    |dyn|::release::<u16>(move b_dirty);
-                                                    |dyn|::release::<|available|::ConstantFlags>(move b_inc);
-                                                    |dyn|::release::<u16>(move b_expr);
-                                                    |dyn|::release::<u16>(move b_acc);
-                                                    LocalAllocOutcome::Failed
-                                                },
-                                                |dyn|::CreateOutcome::Ok { buffer as b_def } ->
-                                                    match |dyn|::allocate_zeroed::<u16>(insts) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<|ctrack|::VregTrack>(move b_tracks);
-                                                            |dyn|::release::<u16>(move b_dirty);
-                                                            |dyn|::release::<|available|::ConstantFlags>(move b_inc);
-                                                            |dyn|::release::<u16>(move b_expr);
-                                                            |dyn|::release::<u16>(move b_acc);
-                                                            |dyn|::release::<u16>(move b_def);
-                                                            LocalAllocOutcome::Failed
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as b_prev } ->
-                                                            LocalAllocOutcome::Ok {
-                                                                bufs: RewriteLocalBuffers {
-                                                                    tracks: move b_tracks,
-                                                                    dirty_vregs: move b_dirty,
-                                                                    incoming: move b_inc,
-                                                                    bv_expressions: move b_expr,
-                                                                    bv_accesses: move b_acc,
-                                                                    bv_defined: move b_def,
-                                                                    bv_previous: move b_prev
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine release_local_buffers(
-    bufs: RewriteLocalBuffers
+machine release_cfg_buffers(
+    bufs: RewriteCfgBuffers
 )
     reaches |vm|::OsPageMemory {
-    |dyn|::release::<|ctrack|::VregTrack>(move bufs.tracks);
-    |dyn|::release::<u16>(move bufs.dirty_vregs);
-    |dyn|::release::<|available|::ConstantFlags>(move bufs.incoming);
-    |dyn|::release::<u16>(move bufs.bv_expressions);
-    |dyn|::release::<u16>(move bufs.bv_accesses);
-    |dyn|::release::<u16>(move bufs.bv_defined);
-    |dyn|::release::<u16>(move bufs.bv_previous);
-}
-
-machine alloc_analysis_buffers(
-) -> AnalysisAllocOutcome
-    reaches |vm|::OsPageMemory {
-    let vregs: u64 = |ctrack|::MAX_REWRITE_VREGS;
-    let blks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let insts: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
-    match |dyn|::allocate_zeroed::<bool8>(vregs) {
-        |dyn|::CreateOutcome::Failed -> AnalysisAllocOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as u_used } ->
-            match |dyn|::allocate_zeroed::<u16>(vregs) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<bool8>(move u_used);
-                    AnalysisAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as u_head } ->
-                    match |dyn|::allocate_zeroed::<|operands|::Definition>(insts) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<bool8>(move u_used);
-                            |dyn|::release::<u16>(move u_head);
-                            AnalysisAllocOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as u_defs } ->
-                            match |dyn|::allocate_zeroed::<u16>(vregs) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<bool8>(move u_used);
-                                    |dyn|::release::<u16>(move u_head);
-                                    |dyn|::release::<|operands|::Definition>(move u_defs);
-                                    AnalysisAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as u_pend } ->
-                                    match |dyn|::allocate_zeroed::<|flags|::Block>(blks) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<bool8>(move u_used);
-                                            |dyn|::release::<u16>(move u_head);
-                                            |dyn|::release::<|operands|::Definition>(move u_defs);
-                                            |dyn|::release::<u16>(move u_pend);
-                                            AnalysisAllocOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as f_blocks } ->
-                                            match |dyn|::allocate_zeroed::<u64>(2u64 * blks) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<bool8>(move u_used);
-                                                    |dyn|::release::<u16>(move u_head);
-                                                    |dyn|::release::<|operands|::Definition>(move u_defs);
-                                                    |dyn|::release::<u16>(move u_pend);
-                                                    |dyn|::release::<|flags|::Block>(move f_blocks);
-                                                    AnalysisAllocOutcome::Failed
-                                                },
-                                                |dyn|::CreateOutcome::Ok { buffer as f_prev } ->
-                                                    match |dyn|::allocate_zeroed::<u32>(blks) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<bool8>(move u_used);
-                                                            |dyn|::release::<u16>(move u_head);
-                                                            |dyn|::release::<|operands|::Definition>(move u_defs);
-                                                            |dyn|::release::<u16>(move u_pend);
-                                                            |dyn|::release::<|flags|::Block>(move f_blocks);
-                                                            |dyn|::release::<u64>(move f_prev);
-                                                            AnalysisAllocOutcome::Failed
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as f_queue } ->
-                                                            match |dyn|::allocate_zeroed::<|available|::Definition>(vregs) {
-                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                    |dyn|::release::<bool8>(move u_used);
-                                                                    |dyn|::release::<u16>(move u_head);
-                                                                    |dyn|::release::<|operands|::Definition>(move u_defs);
-                                                                    |dyn|::release::<u16>(move u_pend);
-                                                                    |dyn|::release::<|flags|::Block>(move f_blocks);
-                                                                    |dyn|::release::<u64>(move f_prev);
-                                                                    |dyn|::release::<u32>(move f_queue);
-                                                                    AnalysisAllocOutcome::Failed
-                                                                },
-                                                                |dyn|::CreateOutcome::Ok { buffer as a_defs } ->
-                                                                    match |dyn|::allocate_zeroed::<bool8>(blks) {
-                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                            |dyn|::release::<bool8>(move u_used);
-                                                                            |dyn|::release::<u16>(move u_head);
-                                                                            |dyn|::release::<|operands|::Definition>(move u_defs);
-                                                                            |dyn|::release::<u16>(move u_pend);
-                                                                            |dyn|::release::<|flags|::Block>(move f_blocks);
-                                                                            |dyn|::release::<u64>(move f_prev);
-                                                                            |dyn|::release::<u32>(move f_queue);
-                                                                            |dyn|::release::<|available|::Definition>(move a_defs);
-                                                                            AnalysisAllocOutcome::Failed
-                                                                        },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as a_reached } ->
-                                                                            match |dyn|::allocate_zeroed::<|available|::Condition>(blks) {
-                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                    |dyn|::release::<bool8>(move u_used);
-                                                                                    |dyn|::release::<u16>(move u_head);
-                                                                                    |dyn|::release::<|operands|::Definition>(move u_defs);
-                                                                                    |dyn|::release::<u16>(move u_pend);
-                                                                                    |dyn|::release::<|flags|::Block>(move f_blocks);
-                                                                                    |dyn|::release::<u64>(move f_prev);
-                                                                                    |dyn|::release::<u32>(move f_queue);
-                                                                                    |dyn|::release::<|available|::Definition>(move a_defs);
-                                                                                    |dyn|::release::<bool8>(move a_reached);
-                                                                                    AnalysisAllocOutcome::Failed
-                                                                                },
-                                                                                |dyn|::CreateOutcome::Ok { buffer as a_input } ->
-                                                                                    match |dyn|::allocate_zeroed::<u32>(2u64 * blks) {
-                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                            |dyn|::release::<bool8>(move u_used);
-                                                                                            |dyn|::release::<u16>(move u_head);
-                                                                                            |dyn|::release::<|operands|::Definition>(move u_defs);
-                                                                                            |dyn|::release::<u16>(move u_pend);
-                                                                                            |dyn|::release::<|flags|::Block>(move f_blocks);
-                                                                                            |dyn|::release::<u64>(move f_prev);
-                                                                                            |dyn|::release::<u32>(move f_queue);
-                                                                                            |dyn|::release::<|available|::Definition>(move a_defs);
-                                                                                            |dyn|::release::<bool8>(move a_reached);
-                                                                                            |dyn|::release::<|available|::Condition>(move a_input);
-                                                                                            AnalysisAllocOutcome::Failed
-                                                                                        },
-                                                                                        |dyn|::CreateOutcome::Ok { buffer as a_queue } ->
-                                                                                            AnalysisAllocOutcome::Ok {
-                                                                                                bufs: RewriteAnalysisBuffers {
-                                                                                                    u_used: move u_used,
-                                                                                                    u_head: move u_head,
-                                                                                                    u_defs: move u_defs,
-                                                                                                    u_pend: move u_pend,
-                                                                                                    f_blocks: move f_blocks,
-                                                                                                    f_prev: move f_prev,
-                                                                                                    f_queue: move f_queue,
-                                                                                                    a_defs: move a_defs,
-                                                                                                    a_reached: move a_reached,
-                                                                                                    a_input: move a_input,
-                                                                                                    a_queue: move a_queue
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine release_analysis_buffers(
-    bufs: RewriteAnalysisBuffers
-)
-    reaches |vm|::OsPageMemory {
-    |dyn|::release::<bool8>(move bufs.u_used);
-    |dyn|::release::<u16>(move bufs.u_head);
-    |dyn|::release::<|operands|::Definition>(move bufs.u_defs);
-    |dyn|::release::<u16>(move bufs.u_pend);
-    |dyn|::release::<|flags|::Block>(move bufs.f_blocks);
-    |dyn|::release::<u64>(move bufs.f_prev);
-    |dyn|::release::<u32>(move bufs.f_queue);
-    |dyn|::release::<|available|::Definition>(move bufs.a_defs);
-    |dyn|::release::<bool8>(move bufs.a_reached);
-    |dyn|::release::<|available|::Condition>(move bufs.a_input);
-    |dyn|::release::<u32>(move bufs.a_queue);
+    let RewriteCfgBuffers {
+        u32_slab,
+        u16_slab,
+        u8_slab,
+        bool_slab,
+        succ_spans,
+        fw_routes
+    } = move bufs;
+    |dyn|::release::<|jumps|::Route>(move fw_routes);
+    |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
+    |page_slab|::release_slab4::<bool8>(move bool_slab);
+    |page_slab|::release_slab2::<u8>(move u8_slab);
+    |page_slab|::release_slab2::<u16>(move u16_slab);
+    |page_slab|::release_slab3::<u32>(move u32_slab);
 }
 
 machine alloc_cfg_buffers(
 ) -> CfgAllocOutcome
     reaches |vm|::OsPageMemory {
-    let vregs: u64 = |ctrack|::MAX_REWRITE_VREGS;
-    let blks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let fns: u64 = |selected_ir|::MAX_SELECTED_FUNCTIONS;
-    match |dyn|::allocate_zeroed::<u32>(vregs) {
-        |dyn|::CreateOutcome::Failed -> CfgAllocOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as dso_last } ->
-            match |dyn|::allocate_zeroed::<u16>(vregs) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move dso_last);
+    match |page_slab|::alloc_slab3::<u32>(
+            (|ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS),
+            (|ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS),
+            |ctrack|::MAX_REWRITE_VREGS
+        ) {
+        |page_slab|::PageSlab3Outcome::Failed -> {
+            CfgAllocOutcome::Failed
+        },
+        |page_slab|::PageSlab3Outcome::Ok { slab as v_u32_slab } -> {
+            match |page_slab|::alloc_slab2::<u16>((|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS), |ctrack|::MAX_REWRITE_VREGS) {
+                |page_slab|::PageSlab2Outcome::Failed -> {
+                    |page_slab|::release_slab3::<u32>(move v_u32_slab);
                     CfgAllocOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as dso_dirty } ->
-                    match |dyn|::allocate_zeroed::<bool8>(vregs) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move dso_last);
-                            |dyn|::release::<u16>(move dso_dirty);
+                |page_slab|::PageSlab2Outcome::Ok { slab as v_u16_slab } -> {
+                    match |page_slab|::alloc_slab2::<u8>((|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS), |ctrack|::MAX_REWRITE_VREGS) {
+                        |page_slab|::PageSlab2Outcome::Failed -> {
+                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
+                            |page_slab|::release_slab3::<u32>(move v_u32_slab);
                             CfgAllocOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as dso_is_dirty } ->
-                            match |dyn|::allocate_zeroed::<|reachability|::BlockSuccessorSpan>(blks) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u32>(move dso_last);
-                                    |dyn|::release::<u16>(move dso_dirty);
-                                    |dyn|::release::<bool8>(move dso_is_dirty);
-                                    CfgAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as succ_spans } ->
-                                    match |dyn|::allocate_zeroed::<u32>(2u64 * blks) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<u32>(move dso_last);
-                                            |dyn|::release::<u16>(move dso_dirty);
-                                            |dyn|::release::<bool8>(move dso_is_dirty);
-                                            |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                            CfgAllocOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as succ_targets } ->
-                                            match |dyn|::allocate_zeroed::<u8>(vregs) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<u32>(move dso_last);
-                                                    |dyn|::release::<u16>(move dso_dirty);
-                                                    |dyn|::release::<bool8>(move dso_is_dirty);
-                                                    |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                    |dyn|::release::<u32>(move succ_targets);
-                                                    CfgAllocOutcome::Failed
-                                                },
-                                                |dyn|::CreateOutcome::Ok { buffer as uc_inst } ->
-                                                    match |dyn|::allocate_zeroed::<u8>(vregs) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<u32>(move dso_last);
-                                                            |dyn|::release::<u16>(move dso_dirty);
-                                                            |dyn|::release::<bool8>(move dso_is_dirty);
-                                                            |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                            |dyn|::release::<u32>(move succ_targets);
-                                                            |dyn|::release::<u8>(move uc_inst);
-                                                            CfgAllocOutcome::Failed
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as uc_term } ->
-                                                            match |dyn|::allocate_zeroed::<u16>(vregs) {
-                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                    |dyn|::release::<u32>(move dso_last);
-                                                                    |dyn|::release::<u16>(move dso_dirty);
-                                                                    |dyn|::release::<bool8>(move dso_is_dirty);
-                                                                    |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                                    |dyn|::release::<u32>(move succ_targets);
-                                                                    |dyn|::release::<u8>(move uc_inst);
-                                                                    |dyn|::release::<u8>(move uc_term);
-                                                                    CfgAllocOutcome::Failed
-                                                                },
-                                                                |dyn|::CreateOutcome::Ok { buffer as uc_dirty } ->
-                                                                    match |dyn|::allocate_zeroed::<bool8>(vregs) {
-                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                            |dyn|::release::<u32>(move dso_last);
-                                                                            |dyn|::release::<u16>(move dso_dirty);
-                                                                            |dyn|::release::<bool8>(move dso_is_dirty);
-                                                                            |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                                            |dyn|::release::<u32>(move succ_targets);
-                                                                            |dyn|::release::<u8>(move uc_inst);
-                                                                            |dyn|::release::<u8>(move uc_term);
-                                                                            |dyn|::release::<u16>(move uc_dirty);
-                                                                            CfgAllocOutcome::Failed
-                                                                        },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as uc_mark } ->
-                                                                            match |dyn|::allocate_zeroed::<bool8>(blks) {
-                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                    |dyn|::release::<u32>(move dso_last);
-                                                                                    |dyn|::release::<u16>(move dso_dirty);
-                                                                                    |dyn|::release::<bool8>(move dso_is_dirty);
-                                                                                    |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                                                    |dyn|::release::<u32>(move succ_targets);
-                                                                                    |dyn|::release::<u8>(move uc_inst);
-                                                                                    |dyn|::release::<u8>(move uc_term);
-                                                                                    |dyn|::release::<u16>(move uc_dirty);
-                                                                                    |dyn|::release::<bool8>(move uc_mark);
-                                                                                    CfgAllocOutcome::Failed
-                                                                                },
-                                                                                |dyn|::CreateOutcome::Ok { buffer as fw_reach } ->
-                                                                                    match |dyn|::allocate_zeroed::<u32>(blks) {
-                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                            |dyn|::release::<u32>(move dso_last);
-                                                                                            |dyn|::release::<u16>(move dso_dirty);
-                                                                                            |dyn|::release::<bool8>(move dso_is_dirty);
-                                                                                            |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                                                            |dyn|::release::<u32>(move succ_targets);
-                                                                                            |dyn|::release::<u8>(move uc_inst);
-                                                                                            |dyn|::release::<u8>(move uc_term);
-                                                                                            |dyn|::release::<u16>(move uc_dirty);
-                                                                                            |dyn|::release::<bool8>(move uc_mark);
-                                                                                            |dyn|::release::<bool8>(move fw_reach);
-                                                                                            CfgAllocOutcome::Failed
-                                                                                        },
-                                                                                        |dyn|::CreateOutcome::Ok { buffer as fw_work } ->
-                                                                                            match |dyn|::allocate_zeroed::<|jumps|::Route>(blks) {
-                                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                                    |dyn|::release::<u32>(move dso_last);
-                                                                                                    |dyn|::release::<u16>(move dso_dirty);
-                                                                                                    |dyn|::release::<bool8>(move dso_is_dirty);
-                                                                                                    |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                                                                    |dyn|::release::<u32>(move succ_targets);
-                                                                                                    |dyn|::release::<u8>(move uc_inst);
-                                                                                                    |dyn|::release::<u8>(move uc_term);
-                                                                                                    |dyn|::release::<u16>(move uc_dirty);
-                                                                                                    |dyn|::release::<bool8>(move uc_mark);
-                                                                                                    |dyn|::release::<bool8>(move fw_reach);
-                                                                                                    |dyn|::release::<u32>(move fw_work);
-                                                                                                    CfgAllocOutcome::Failed
-                                                                                                },
-                                                                                                |dyn|::CreateOutcome::Ok { buffer as fw_routes } ->
-                                                                                                    match |dyn|::allocate_zeroed::<bool8>(fns) {
-                                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                                            |dyn|::release::<u32>(move dso_last);
-                                                                                                            |dyn|::release::<u16>(move dso_dirty);
-                                                                                                            |dyn|::release::<bool8>(move dso_is_dirty);
-                                                                                                            |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-                                                                                                            |dyn|::release::<u32>(move succ_targets);
-                                                                                                            |dyn|::release::<u8>(move uc_inst);
-                                                                                                            |dyn|::release::<u8>(move uc_term);
-                                                                                                            |dyn|::release::<u16>(move uc_dirty);
-                                                                                                            |dyn|::release::<bool8>(move uc_mark);
-                                                                                                            |dyn|::release::<bool8>(move fw_reach);
-                                                                                                            |dyn|::release::<u32>(move fw_work);
-                                                                                                            |dyn|::release::<|jumps|::Route>(move fw_routes);
-                                                                                                            CfgAllocOutcome::Failed
-                                                                                                        },
-                                                                                                        |dyn|::CreateOutcome::Ok { buffer as fw_threaded } ->
-                                                                                                            CfgAllocOutcome::Ok {
-                                                                                                                bufs: RewriteCfgBuffers {
-                                                                                                                    dso_last: move dso_last,
-                                                                                                                    dso_dirty: move dso_dirty,
-                                                                                                                    dso_is_dirty: move dso_is_dirty,
-                                                                                                                    succ_spans: move succ_spans,
-                                                                                                                    succ_targets: move succ_targets,
-                                                                                                                    uc_inst: move uc_inst,
-                                                                                                                    uc_term: move uc_term,
-                                                                                                                    uc_dirty: move uc_dirty,
-                                                                                                                    uc_mark: move uc_mark,
-                                                                                                                    fw_reach: move fw_reach,
-                                                                                                                    fw_work: move fw_work,
-                                                                                                                    fw_routes: move fw_routes,
-                                                                                                                    fw_threaded: move fw_threaded
-                                                                                                                }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                        |page_slab|::PageSlab2Outcome::Ok { slab as v_u8_slab } -> {
+                            alloc_cfg_buffers_s1(move v_u32_slab, move v_u16_slab, move v_u8_slab)
+                        }
                     }
+                }
             }
+        }
     }
 }
 
-machine release_cfg_buffers(
-    bufs: RewriteCfgBuffers
-)
+machine alloc_cfg_buffers_s1(
+    v_u32_slab: |page_slab|::PageSlab3<u32>,
+    v_u16_slab: |page_slab|::PageSlab2<u16>,
+    v_u8_slab: |page_slab|::PageSlab2<u8>
+) -> CfgAllocOutcome
     reaches |vm|::OsPageMemory {
-    |dyn|::release::<u32>(move bufs.dso_last);
-    |dyn|::release::<u16>(move bufs.dso_dirty);
-    |dyn|::release::<bool8>(move bufs.dso_is_dirty);
-    |dyn|::release::<|reachability|::BlockSuccessorSpan>(move bufs.succ_spans);
-    |dyn|::release::<u32>(move bufs.succ_targets);
-    |dyn|::release::<u8>(move bufs.uc_inst);
-    |dyn|::release::<u8>(move bufs.uc_term);
-    |dyn|::release::<u16>(move bufs.uc_dirty);
-    |dyn|::release::<bool8>(move bufs.uc_mark);
-    |dyn|::release::<bool8>(move bufs.fw_reach);
-    |dyn|::release::<u32>(move bufs.fw_work);
-    |dyn|::release::<|jumps|::Route>(move bufs.fw_routes);
-    |dyn|::release::<bool8>(move bufs.fw_threaded);
+    match |page_slab|::alloc_slab4::<bool8>(
+            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_FUNCTIONS),
+            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS),
+            |ctrack|::MAX_REWRITE_VREGS,
+            |selected_ir|::MAX_SELECTED_BLOCKS
+        ) {
+        |page_slab|::PageSlab4Outcome::Failed -> {
+            |page_slab|::release_slab2::<u8>(move v_u8_slab);
+            |page_slab|::release_slab2::<u16>(move v_u16_slab);
+            |page_slab|::release_slab3::<u32>(move v_u32_slab);
+            CfgAllocOutcome::Failed
+        },
+        |page_slab|::PageSlab4Outcome::Ok { slab as v_bool_slab } -> {
+            match |dyn|::allocate_zeroed::<|reachability|::BlockSuccessorSpan>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |page_slab|::release_slab4::<bool8>(move v_bool_slab);
+                    |page_slab|::release_slab2::<u8>(move v_u8_slab);
+                    |page_slab|::release_slab2::<u16>(move v_u16_slab);
+                    |page_slab|::release_slab3::<u32>(move v_u32_slab);
+                    CfgAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as v_succ_spans } -> {
+                    match |dyn|::allocate_zeroed::<|jumps|::Route>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|reachability|::BlockSuccessorSpan>(move v_succ_spans);
+                            |page_slab|::release_slab4::<bool8>(move v_bool_slab);
+                            |page_slab|::release_slab2::<u8>(move v_u8_slab);
+                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
+                            |page_slab|::release_slab3::<u32>(move v_u32_slab);
+                            CfgAllocOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as v_fw_routes } -> {
+                            CfgAllocOutcome::Ok {
+                                bufs: RewriteCfgBuffers {
+                                    u32_slab: move v_u32_slab,
+                                    u16_slab: move v_u16_slab,
+                                    u8_slab: move v_u8_slab,
+                                    bool_slab: move v_bool_slab,
+                                    succ_spans: move v_succ_spans,
+                                    fw_routes: move v_fw_routes
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine clear_unreachable_loop(
@@ -5295,36 +5146,36 @@ machine run_rewrite_bound_borrowed(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let tracks: @mutable [|ctrack|::VregTrack] = |dyn|::as_mut_slice::<|ctrack|::VregTrack>(@mutable bufs.local.tracks);
-    let dirty_vregs: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.dirty_vregs);
+    let dirty_vregs: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.ab.left);
     let incoming: @mutable [|available|::ConstantFlags] = |dyn|::as_mut_slice::<|available|::ConstantFlags>(@mutable bufs.local.incoming);
-    let bv_expressions: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_expressions);
-    let bv_accesses: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_accesses);
-    let bv_defined: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_defined);
-    let bv_previous: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_previous);
-    let u_used: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.analysis.u_used);
-    let u_head: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.analysis.u_head);
+    let bv_expressions: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.ab.right);
+    let bv_accesses: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.cd.left);
+    let bv_defined: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.cd.right);
+    let bv_previous: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.hi.ab.left);
+    let u_used: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.analysis.bool_slab.tree.left);
+    let u_head: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.analysis.u16_slab.tree.left);
     let u_defs: @mutable [|operands|::Definition] = |dyn|::as_mut_slice::<|operands|::Definition>(@mutable bufs.analysis.u_defs);
-    let u_pend: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.analysis.u_pend);
+    let u_pend: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.analysis.u16_slab.tree.right);
     let f_blocks: @mutable [|flags|::Block] = |dyn|::as_mut_slice::<|flags|::Block>(@mutable bufs.analysis.f_blocks);
     let f_prev: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.analysis.f_prev);
-    let f_queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.analysis.f_queue);
+    let f_queue: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.analysis.u32_slab.tree.left);
     let a_defs: @mutable [|available|::Definition] = |dyn|::as_mut_slice::<|available|::Definition>(@mutable bufs.analysis.a_defs);
-    let a_reached: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.analysis.a_reached);
+    let a_reached: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.analysis.bool_slab.tree.right);
     let a_input: @mutable [|available|::Condition] = |dyn|::as_mut_slice::<|available|::Condition>(@mutable bufs.analysis.a_input);
-    let a_queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.analysis.a_queue);
-    let dso_last: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cfg.dso_last);
-    let dso_dirty: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.cfg.dso_dirty);
-    let dso_is_dirty: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.dso_is_dirty);
+    let a_queue: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.analysis.u32_slab.tree.right);
+    let dso_last: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.u32_slab.tree.ab.left);
+    let dso_dirty: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.cfg.u16_slab.tree.left);
+    let dso_is_dirty: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.ab.left);
     let succ_spans: @mutable [|reachability|::BlockSuccessorSpan] = |dyn|::as_mut_slice::<|reachability|::BlockSuccessorSpan>(@mutable bufs.cfg.succ_spans);
-    let succ_targets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cfg.succ_targets);
-    let uc_inst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.cfg.uc_inst);
-    let uc_term: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.cfg.uc_term);
-    let uc_dirty: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.cfg.uc_dirty);
-    let uc_mark: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.uc_mark);
-    let fw_reach: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.fw_reach);
-    let fw_work: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cfg.fw_work);
+    let succ_targets: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.u32_slab.tree.ab.right);
+    let uc_inst: @mutable [u8] = |page_slab|::as_mut_slice::<u8>(@mutable bufs.cfg.u8_slab.tree.left);
+    let uc_term: @mutable [u8] = |page_slab|::as_mut_slice::<u8>(@mutable bufs.cfg.u8_slab.tree.right);
+    let uc_dirty: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.cfg.u16_slab.tree.right);
+    let uc_mark: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.ab.right);
+    let fw_reach: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.cd.left);
+    let fw_work: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.u32_slab.tree.c);
     let fw_routes: @mutable [|jumps|::Route] = |dyn|::as_mut_slice::<|jumps|::Route>(@mutable bufs.cfg.fw_routes);
-    let fw_threaded: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.fw_threaded);
+    let fw_threaded: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.cd.right);
     let vregs: u64 = |ctrack|::MAX_REWRITE_VREGS;
     let blks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let insts: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;

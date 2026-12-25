@@ -2,19 +2,16 @@
 // the same typed slices from this adapter and from call-local storage.
 use production.omg;
 use solver/recolor.omg;
+use page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data PlacementBuffers [linear] {
+    u64_slab: |page_slab|::PageSlab3<u64>;
+    u16_slab: |page_slab|::PageSlab3<u16>;
     domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>;
     neighbors: |dyn|::DynamicBuffer<u32>;
     affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>;
-    aliases: |dyn|::DynamicBuffer<u64>;
-    homes: |dyn|::DynamicBuffer<u16>;
-    colors: |dyn|::DynamicBuffer<u16>;
-    change_domain: |dyn|::DynamicBuffer<u64>;
-    change_old_view: |dyn|::DynamicBuffer<u16>;
-    membership_epoch: |dyn|::DynamicBuffer<u64>;
 }
 
 public data PlacementBuffersOutcome {
@@ -26,228 +23,82 @@ public machine release_placement_buffers(
     bufs: PlacementBuffers
 )
     reaches |vm|::OsPageMemory {
-    let PlacementBuffers {
-        domains,
-        neighbors,
-        affinities,
-        aliases,
-        homes,
-        colors,
-        change_domain,
-        change_old_view,
-        membership_epoch
-    } = move bufs;
-    |dyn|::release::<|recolor|::RecolorDomain>(move domains);
-    |dyn|::release::<u32>(move neighbors);
+    let PlacementBuffers { u64_slab, u16_slab, domains, neighbors, affinities } = move bufs;
     |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
-    |dyn|::release::<u64>(move aliases);
-    |dyn|::release::<u16>(move homes);
-    |dyn|::release::<u16>(move colors);
-    |dyn|::release::<u64>(move change_domain);
-    |dyn|::release::<u16>(move change_old_view);
-    |dyn|::release::<u64>(move membership_epoch);
+    |dyn|::release::<u32>(move neighbors);
+    |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+    |page_slab|::release_slab3::<u16>(move u16_slab);
+    |page_slab|::release_slab3::<u64>(move u64_slab);
 }
 
 public machine alloc_placement_buffers(
 ) -> PlacementBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|recolor|::RecolorDomain>(|production|::DOMAIN_LIMIT) {
-        |dyn|::CreateOutcome::Failed -> PlacementBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as domains_buf } -> alloc_placement_step_1(move domains_buf)
+    match |page_slab|::alloc_slab3::<u64>((192u64) + (2048u64) + (|production|::DOMAIN_LIMIT), (192u64) + (2048u64), 192u64) {
+        |page_slab|::PageSlab3Outcome::Failed -> {
+            PlacementBuffersOutcome::Failed
+        },
+        |page_slab|::PageSlab3Outcome::Ok { slab as v_u64_slab } -> {
+            match |page_slab|::alloc_slab3::<u16>(
+                    (|production|::DOMAIN_LIMIT) + (|production|::DOMAIN_LIMIT) + (2048u64),
+                    (|production|::DOMAIN_LIMIT) + (|production|::DOMAIN_LIMIT),
+                    |production|::DOMAIN_LIMIT
+                ) {
+                |page_slab|::PageSlab3Outcome::Failed -> {
+                    |page_slab|::release_slab3::<u64>(move v_u64_slab);
+                    PlacementBuffersOutcome::Failed
+                },
+                |page_slab|::PageSlab3Outcome::Ok { slab as v_u16_slab } -> {
+                    match |dyn|::allocate_zeroed::<|recolor|::RecolorDomain>(|production|::DOMAIN_LIMIT) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |page_slab|::release_slab3::<u16>(move v_u16_slab);
+                            |page_slab|::release_slab3::<u64>(move v_u64_slab);
+                            PlacementBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as v_domains } -> {
+                            alloc_placement_buffers_s1(move v_u64_slab, move v_u16_slab, move v_domains)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-machine alloc_placement_step_1(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
+machine alloc_placement_buffers_s1(
+    v_u64_slab: |page_slab|::PageSlab3<u64>,
+    v_u16_slab: |page_slab|::PageSlab3<u16>,
+    v_domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
 ) -> PlacementBuffersOutcome
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u32>(8192u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
+            |dyn|::release::<|recolor|::RecolorDomain>(move v_domains);
+            |page_slab|::release_slab3::<u16>(move v_u16_slab);
+            |page_slab|::release_slab3::<u64>(move v_u64_slab);
             PlacementBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as neighbors_buf } -> alloc_placement_step_2(move domains_buf, move neighbors_buf)
-    }
-}
-
-machine alloc_placement_step_2(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    neighbors_buf: |dyn|::DynamicBuffer<u32>
-) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
-            |dyn|::release::<u32>(move neighbors_buf);
-            PlacementBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as affinities_buf } -> alloc_placement_step_3(move domains_buf, move neighbors_buf, move affinities_buf)
-    }
-}
-
-machine alloc_placement_step_3(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    neighbors_buf: |dyn|::DynamicBuffer<u32>,
-    affinities_buf: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>
-) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(192u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
-            |dyn|::release::<u32>(move neighbors_buf);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities_buf);
-            PlacementBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as aliases_buf } ->
-            alloc_placement_step_4(move domains_buf, move neighbors_buf, move affinities_buf, move aliases_buf)
-    }
-}
-
-machine alloc_placement_step_4(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    neighbors_buf: |dyn|::DynamicBuffer<u32>,
-    affinities_buf: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
-    aliases_buf: |dyn|::DynamicBuffer<u64>
-) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(|production|::DOMAIN_LIMIT) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
-            |dyn|::release::<u32>(move neighbors_buf);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities_buf);
-            |dyn|::release::<u64>(move aliases_buf);
-            PlacementBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as homes_buf } ->
-            alloc_placement_step_5(move domains_buf, move neighbors_buf, move affinities_buf, move aliases_buf, move homes_buf)
-    }
-}
-
-machine alloc_placement_step_5(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    neighbors_buf: |dyn|::DynamicBuffer<u32>,
-    affinities_buf: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
-    aliases_buf: |dyn|::DynamicBuffer<u64>,
-    homes_buf: |dyn|::DynamicBuffer<u16>
-) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(|production|::DOMAIN_LIMIT) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
-            |dyn|::release::<u32>(move neighbors_buf);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities_buf);
-            |dyn|::release::<u64>(move aliases_buf);
-            |dyn|::release::<u16>(move homes_buf);
-            PlacementBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as colors_buf } ->
-            alloc_placement_step_6(move domains_buf, move neighbors_buf, move affinities_buf, move aliases_buf, move homes_buf, move colors_buf)
-    }
-}
-
-machine alloc_placement_step_6(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    neighbors_buf: |dyn|::DynamicBuffer<u32>,
-    affinities_buf: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
-    aliases_buf: |dyn|::DynamicBuffer<u64>,
-    homes_buf: |dyn|::DynamicBuffer<u16>,
-    colors_buf: |dyn|::DynamicBuffer<u16>
-) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(2048u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
-            |dyn|::release::<u32>(move neighbors_buf);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities_buf);
-            |dyn|::release::<u64>(move aliases_buf);
-            |dyn|::release::<u16>(move homes_buf);
-            |dyn|::release::<u16>(move colors_buf);
-            PlacementBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as change_domain_buf } ->
-            alloc_placement_step_7(
-                move domains_buf,
-                move neighbors_buf,
-                move affinities_buf,
-                move aliases_buf,
-                move homes_buf,
-                move colors_buf,
-                move change_domain_buf
-            )
-    }
-}
-
-machine alloc_placement_step_7(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    neighbors_buf: |dyn|::DynamicBuffer<u32>,
-    affinities_buf: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
-    aliases_buf: |dyn|::DynamicBuffer<u64>,
-    homes_buf: |dyn|::DynamicBuffer<u16>,
-    colors_buf: |dyn|::DynamicBuffer<u16>,
-    change_domain_buf: |dyn|::DynamicBuffer<u64>
-) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(2048u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
-            |dyn|::release::<u32>(move neighbors_buf);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities_buf);
-            |dyn|::release::<u64>(move aliases_buf);
-            |dyn|::release::<u16>(move homes_buf);
-            |dyn|::release::<u16>(move colors_buf);
-            |dyn|::release::<u64>(move change_domain_buf);
-            PlacementBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as change_old_view_buf } ->
-            alloc_placement_step_8(
-                move domains_buf,
-                move neighbors_buf,
-                move affinities_buf,
-                move aliases_buf,
-                move homes_buf,
-                move colors_buf,
-                move change_domain_buf,
-                move change_old_view_buf
-            )
-    }
-}
-
-machine alloc_placement_step_8(
-    domains_buf: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    neighbors_buf: |dyn|::DynamicBuffer<u32>,
-    affinities_buf: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
-    aliases_buf: |dyn|::DynamicBuffer<u64>,
-    homes_buf: |dyn|::DynamicBuffer<u16>,
-    colors_buf: |dyn|::DynamicBuffer<u16>,
-    change_domain_buf: |dyn|::DynamicBuffer<u64>,
-    change_old_view_buf: |dyn|::DynamicBuffer<u16>
-) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|production|::DOMAIN_LIMIT) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move domains_buf);
-            |dyn|::release::<u32>(move neighbors_buf);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities_buf);
-            |dyn|::release::<u64>(move aliases_buf);
-            |dyn|::release::<u16>(move homes_buf);
-            |dyn|::release::<u16>(move colors_buf);
-            |dyn|::release::<u64>(move change_domain_buf);
-            |dyn|::release::<u16>(move change_old_view_buf);
-            PlacementBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as epoch_buf } ->
-            PlacementBuffersOutcome::Ok {
-                buffers: PlacementBuffers {
-                    domains: move domains_buf,
-                    neighbors: move neighbors_buf,
-                    affinities: move affinities_buf,
-                    aliases: move aliases_buf,
-                    homes: move homes_buf,
-                    colors: move colors_buf,
-                    change_domain: move change_domain_buf,
-                    change_old_view: move change_old_view_buf,
-                    membership_epoch: move epoch_buf
+        |dyn|::CreateOutcome::Ok { buffer as v_neighbors } -> {
+            match |dyn|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move v_neighbors);
+                    |dyn|::release::<|recolor|::RecolorDomain>(move v_domains);
+                    |page_slab|::release_slab3::<u16>(move v_u16_slab);
+                    |page_slab|::release_slab3::<u64>(move v_u64_slab);
+                    PlacementBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as v_affinities } -> {
+                    PlacementBuffersOutcome::Ok {
+                        buffers: PlacementBuffers {
+                            u64_slab: move v_u64_slab,
+                            u16_slab: move v_u16_slab,
+                            domains: move v_domains,
+                            neighbors: move v_neighbors,
+                            affinities: move v_affinities
+                        }
+                    }
                 }
             }
+        }
     }
 }

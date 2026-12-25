@@ -598,7 +598,7 @@ machine block_insts_read_vreg(
         false -> false,
         true -> {
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
-            let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+            let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || inst.opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
             let arg_start: u64 = span.start as u64;
             let arg_count: u64 = span.count as u64;
@@ -1050,7 +1050,7 @@ machine build_use_counts_for_range(
                     true -> note_use_vreg(counts, uc_inst, uc_term, uc_dirty, uc_mark, (inst.source_right_vreg as u64), false),
                     false -> {}
                 };
-                match operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                match operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL {
                     true -> {
                         let span: |selected_ir|::CallArgumentSpan = inst.arguments;
                         let arg_start: u64 = span.start as u64;
