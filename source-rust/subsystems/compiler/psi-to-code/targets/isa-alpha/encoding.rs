@@ -490,7 +490,30 @@ impl Tape {
                 continue;
             }
 
-            // 3. Dead-scratch destination forwarding:
+            // 3. Dead-scratch 3-instruction ALU forwarding:
+            //    `Mov/Imm(scratch, lhs); BinOp(scratch, rhs); Mov(target, scratch)` ->
+            //    write `target` directly (1 or 2 instructions) when `scratch` is dead at `index + 3`.
+            if let (Some(second), Some(third)) =
+                (code.get(index + 1).copied(), code.get(index + 2).copied())
+                && let Some((emitted_a, emitted_b)) = try_forward_dead_scratch_alu(
+                    instruction,
+                    second,
+                    third,
+                    &code[index + 3..],
+                    in_runtime_helper,
+                )
+            {
+                update_frame_address_cache(emitted_a, &mut last_r3_disp, &mut last_r8_disp);
+                out.push(emitted_a);
+                if let Some(emitted_b) = emitted_b {
+                    update_frame_address_cache(emitted_b, &mut last_r3_disp, &mut last_r8_disp);
+                    out.push(emitted_b);
+                }
+                index += 3;
+                continue;
+            }
+
+            // 4. Dead-scratch destination forwarding:
             //    `Imm/Mov/Load/LoadByte(scratch, ...); Mov(target, scratch)` -> write `target`
             //    directly when `scratch` is dead at `index + 2`.
             if let Some(Instruction::Mov(move_dst, move_src)) = code.get(index + 1).copied()
@@ -539,6 +562,114 @@ fn update_helper_region(label: Label, in_runtime_helper: &mut bool) {
             *in_runtime_helper = false;
         }
         Label::Block(_, _) | Label::Local(_, _) => {}
+    }
+}
+
+fn try_forward_dead_scratch_alu(
+    first: Instruction,
+    second: Instruction,
+    third: Instruction,
+    after: &[Instruction],
+    in_runtime_helper: bool,
+) -> Option<(Instruction, Option<Instruction>)> {
+    let Instruction::Mov(target, scratch) = third else {
+        return None;
+    };
+    if !is_scratch_or_staging(scratch)
+        || target == scratch
+        || target == super::FRAME
+        || target == super::STRIDE
+        || !is_dead_in_block(scratch, after, in_runtime_helper)
+    {
+        return None;
+    }
+    let (op_dst, op_src, commutative, rebuild): (
+        Register,
+        Register,
+        bool,
+        fn(Register, Register) -> Instruction,
+    ) = match second {
+        Instruction::Add(dst, src) => (dst, src, true, Instruction::Add),
+        Instruction::Mul(dst, src) => (dst, src, true, Instruction::Mul),
+        Instruction::Sub(dst, src) => (dst, src, false, Instruction::Sub),
+        Instruction::Div(dst, src) => (dst, src, false, Instruction::Div),
+        Instruction::Mod(dst, src) => (dst, src, false, Instruction::Mod),
+        Instruction::Label(_)
+        | Instruction::LiteralAddress(_)
+        | Instruction::LiteralBytes { .. }
+        | Instruction::Imm(_, _)
+        | Instruction::Mov(_, _)
+        | Instruction::LoadByte(_, _)
+        | Instruction::StoreByte(_, _)
+        | Instruction::Load(_, _)
+        | Instruction::Store(_, _)
+        | Instruction::Jump(_)
+        | Instruction::JumpZero(_, _)
+        | Instruction::JumpLess(_, _, _)
+        | Instruction::JumpEqual(_, _, _)
+        | Instruction::Call(_)
+        | Instruction::Return
+        | Instruction::Read(_)
+        | Instruction::Write(_)
+        | Instruction::Halt(_)
+        | Instruction::Trap
+        | Instruction::EnterFrame
+        | Instruction::LeaveFrame
+        | Instruction::LocalAddress(_)
+        | Instruction::IncomingStackAddress(_) => return None,
+    };
+    if op_dst != scratch {
+        return None;
+    }
+    match first {
+        Instruction::Mov(init_dst, left) if init_dst == scratch => {
+            let rhs = if op_src == scratch { target } else { op_src };
+            if target == left {
+                Some((rebuild(target, rhs), None))
+            } else if target != rhs {
+                Some((Instruction::Mov(target, left), Some(rebuild(target, rhs))))
+            } else if commutative {
+                Some((rebuild(target, left), None))
+            } else {
+                None
+            }
+        }
+        Instruction::Imm(init_dst, bits)
+            if init_dst == scratch && op_src != scratch && target != op_src =>
+        {
+            Some((
+                Instruction::Imm(target, bits),
+                Some(rebuild(target, op_src)),
+            ))
+        }
+        Instruction::Label(_)
+        | Instruction::LiteralAddress(_)
+        | Instruction::LiteralBytes { .. }
+        | Instruction::Imm(_, _)
+        | Instruction::Mov(_, _)
+        | Instruction::Add(_, _)
+        | Instruction::Sub(_, _)
+        | Instruction::Mul(_, _)
+        | Instruction::Div(_, _)
+        | Instruction::Mod(_, _)
+        | Instruction::LoadByte(_, _)
+        | Instruction::StoreByte(_, _)
+        | Instruction::Load(_, _)
+        | Instruction::Store(_, _)
+        | Instruction::Jump(_)
+        | Instruction::JumpZero(_, _)
+        | Instruction::JumpLess(_, _, _)
+        | Instruction::JumpEqual(_, _, _)
+        | Instruction::Call(_)
+        | Instruction::Return
+        | Instruction::Read(_)
+        | Instruction::Write(_)
+        | Instruction::Halt(_)
+        | Instruction::Trap
+        | Instruction::EnterFrame
+        | Instruction::LeaveFrame
+        | Instruction::LocalAddress(_)
+        | Instruction::IncomingStackAddress(_) => None,
     }
 }
 
