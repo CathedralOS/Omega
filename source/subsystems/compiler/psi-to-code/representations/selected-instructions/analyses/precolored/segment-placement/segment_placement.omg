@@ -167,8 +167,17 @@ machine apply_conflict_edges_loop(
             let match_left: bool8 = entry.left_domain == member && entry.left_view == home;
             let match_right: bool8 = entry.right_domain == member && entry.right_view == home;
             let has_hit: bool8 = match_left || match_right;
-            match !has_hit {
-                true ->
+            let neighbor: u32 = match match_left {
+                true -> entry.right_domain,
+                false -> entry.left_domain
+            };
+            let bad_view: u16 = match match_left {
+                true -> entry.right_view,
+                false -> entry.left_view
+            };
+            let n_idx: u64 = neighbor as u64;
+            match has_hit && n_idx < domain_count && n_idx < retained_masks.length && n_idx < queued.length {
+                false ->
                     apply_conflict_edges_loop(
                         conflicts,
                         conflict_count,
@@ -182,18 +191,11 @@ machine apply_conflict_edges_loop(
                         forced_views,
                         forced_len
                     ),
-                false -> {
-                    let neighbor: u32 = match match_left {
-                        true -> entry.right_domain,
-                        false -> entry.left_domain
-                    };
-                    let bad_view: u16 = match match_left {
-                        true -> entry.right_view,
-                        false -> entry.left_view
-                    };
-                    let n_idx: u64 = neighbor as u64;
-                    match n_idx < domain_count && n_idx < retained_masks.length && n_idx < queued.length {
-                        false ->
+                true -> {
+                    let prev_mask: u64 = retained_masks[n_idx];
+                    // Only active unassigned domains have nonzero mask; already-zeroed masks are inactive.
+                    match prev_mask == 0u64 {
+                        true ->
                             apply_conflict_edges_loop(
                                 conflicts,
                                 conflict_count,
@@ -207,11 +209,35 @@ machine apply_conflict_edges_loop(
                                 forced_views,
                                 forced_len
                             ),
-                        true -> {
-                            let prev_mask: u64 = retained_masks[n_idx];
-                            // Only active unassigned domains have nonzero mask; already-zeroed masks are inactive.
-                            match prev_mask == 0u64 {
-                                true ->
+                        false -> {
+                            let next_mask: u64 = prev_mask & (~bit_u64(bad_view));
+                            retained_masks[n_idx] = next_mask;
+                            transition {
+                                // Sentinel `forced_domains.length + 1` signals stranding.
+                                next_mask == 0u64 -> 18446744073709551615u64,
+                                popcount_u64(next_mask) == 1u64 && !queued[n_idx] ->
+                                    match forced_len < forced_domains.length && forced_len < forced_views.length {
+                                        false -> 18446744073709551615u64,
+                                        true -> {
+                                            queued[n_idx] = true;
+                                            forced_domains[forced_len] = neighbor;
+                                            forced_views[forced_len] = lowest_view(next_mask);
+                                            apply_conflict_edges_loop(
+                                                conflicts,
+                                                conflict_count,
+                                                index + 1u64,
+                                                member,
+                                                home,
+                                                domain_count,
+                                                retained_masks,
+                                                queued,
+                                                forced_domains,
+                                                forced_views,
+                                                forced_len + 1u64
+                                            )
+                                        }
+                                    },
+                                _ ->
                                     apply_conflict_edges_loop(
                                         conflicts,
                                         conflict_count,
@@ -224,56 +250,7 @@ machine apply_conflict_edges_loop(
                                         forced_domains,
                                         forced_views,
                                         forced_len
-                                    ),
-                                false -> {
-                                    let next_mask: u64 = prev_mask & (~bit_u64(bad_view));
-                                    retained_masks[n_idx] = next_mask;
-                                    match next_mask == 0u64 {
-                                        // Sentinel `forced_domains.length + 1` signals stranding.
-                                        true -> 18446744073709551615u64,
-                                        false -> {
-                                            let rem_count: u64 = popcount_u64(next_mask);
-                                            match rem_count == 1u64 && !queued[n_idx] {
-                                                true ->
-                                                    match forced_len < forced_domains.length && forced_len < forced_views.length {
-                                                        false -> 18446744073709551615u64,
-                                                        true -> {
-                                                            queued[n_idx] = true;
-                                                            forced_domains[forced_len] = neighbor;
-                                                            forced_views[forced_len] = lowest_view(next_mask);
-                                                            apply_conflict_edges_loop(
-                                                                conflicts,
-                                                                conflict_count,
-                                                                index + 1u64,
-                                                                member,
-                                                                home,
-                                                                domain_count,
-                                                                retained_masks,
-                                                                queued,
-                                                                forced_domains,
-                                                                forced_views,
-                                                                forced_len + 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    apply_conflict_edges_loop(
-                                                        conflicts,
-                                                        conflict_count,
-                                                        index + 1u64,
-                                                        member,
-                                                        home,
-                                                        domain_count,
-                                                        retained_masks,
-                                                        queued,
-                                                        forced_domains,
-                                                        forced_views,
-                                                        forced_len
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
+                                    )
                             }
                         }
                     }

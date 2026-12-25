@@ -398,47 +398,40 @@ machine select_forward_pass(
             let in0: u64 = dag[index].in0;
             let in1: u64 = dag[index].in1;
             let bop: u8 = dag[index].bin_op;
-            match !allow_fused && nk == NODE_WIDENING && wop == WIDEN_OP_EXTEND && ext == EXT_SIGNED_HALFWORD {
-                true -> {
+            transition {
+                !allow_fused && nk == NODE_WIDENING && wop == WIDEN_OP_EXTEND && ext == EXT_SIGNED_HALFWORD -> {
                     maybe_collapse_u8_to_word(dag, index, in0);
                     select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
                 },
-                false ->
-                    match nk == NODE_BINARY {
-                        true -> {
-                            transition in0 < dag_len && in1 < dag_len {
-                                false -> false,
-                                true ->
-                                    match is_raw_narrow_load(@dag[in0], width) || is_raw_narrow_load(@dag[in1], width) {
-                                        true -> false,
-                                        false -> {
-                                            match allow_fused {
-                                                true -> {
-                                                    let fused: WideningFuseResult = widening_try_fuse(@dag[..], dag_len, bop, in0, in1);
-                                                    match fused.matched && widening_instruction_supported(fused.widen_op, fused.extension, caps) {
-                                                        true -> {
-                                                            dag[index] = WideningDagNode {
-                                                                node_kind: NODE_WIDENING,
-                                                                lane_bytes: 0u8,
-                                                                bin_op: BIN_OTHER,
-                                                                widen_op: fused.widen_op,
-                                                                extension: fused.extension,
-                                                                in0: fused.in0,
-                                                                in1: fused.in1,
-                                                                in2: fused.in2
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
+                nk != NODE_BINARY -> select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused),
+                !(in0 < dag_len && in1 < dag_len) -> false,
+                _ ->
+                    match is_raw_narrow_load(@dag[in0], width) || is_raw_narrow_load(@dag[in1], width) {
+                        true -> false,
+                        false -> {
+                            match allow_fused {
+                                true -> {
+                                    let fused: WideningFuseResult = widening_try_fuse(@dag[..], dag_len, bop, in0, in1);
+                                    match fused.matched && widening_instruction_supported(fused.widen_op, fused.extension, caps) {
+                                        true -> {
+                                            dag[index] = WideningDagNode {
+                                                node_kind: NODE_WIDENING,
+                                                lane_bytes: 0u8,
+                                                bin_op: BIN_OTHER,
+                                                widen_op: fused.widen_op,
+                                                extension: fused.extension,
+                                                in0: fused.in0,
+                                                in1: fused.in1,
+                                                in2: fused.in2
                                             };
-                                            select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
-                                        }
-                                    }
-                            }
-                        },
-                        false -> select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
+                        }
                     }
             }
         }
