@@ -2653,7 +2653,10 @@ machine resolve_exact(
                 let path_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(path);
                 let starts_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(starts);
                 let lengths_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable lengths);
-                let result: ModuleResult = retain_filename_wide_body(bytes, file, owner, local, resolved, seen, index, path_slice, starts_slice, lengths_slice);
+                let result: ModuleResult = match starts_slice.length == lengths_slice.length {
+                    true -> retain_filename_wide_body(bytes, file, owner, local, resolved, seen, index, path_slice, starts_slice, lengths_slice),
+                    false -> ModuleResult::Capacity
+                };
                 |dyn|::release::<u64>(move lengths);
                 result
             }
