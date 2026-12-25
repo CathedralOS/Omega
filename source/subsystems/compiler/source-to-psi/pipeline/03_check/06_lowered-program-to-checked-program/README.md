@@ -26,6 +26,9 @@ The root package keeps its public entry points (`check_lowered.omg`, `proof_read
 across machines. They collect [crash contracts](invocations/crash_contracts.omg), build
 the [control-flow graph](dataflow/machine_graph.omg), compute [dominance](dataflow/ssa.omg)
 and merge [local states](dataflow/local_states.omg) before checking each [block](engine/check_block.omg).
+An unconditional jump to the next block in traversal order can carry the live
+table directly when it is the only incoming edge. Branches and joins still use
+exit snapshots. Both paths check row capacity before checking the block.
 [Verdict checks](engine/verdict_checks.omg) apply the final refusal precedence.
 
 [Instruction checking](engine/check_instruction.omg) dispatches to these checks.
@@ -76,6 +79,10 @@ An opt-out supplies no ordinary progress evidence.
 The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](proofs/bounds/arithmetic/integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
 
 ## Index bounds
+
+Two reads of the same field can differ after a write. Index and call proofs
+use [projection history](proofs/bounds/structural/projection_bounds.omg) to
+check intervening effects before reusing the earlier value.
 
 For each proved index read, write or window, the [checker](bounds/index_bounds.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
 
