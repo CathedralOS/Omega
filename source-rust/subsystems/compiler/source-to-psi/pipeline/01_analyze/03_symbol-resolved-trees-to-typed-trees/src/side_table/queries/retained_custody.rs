@@ -1245,6 +1245,79 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    fn collect_positional_inner_lifetimes(
+        &self,
+        actual: ExpressionHandle,
+        formal_inner_lifetimes: &[&str],
+        target_lifetime: &str,
+        out: &mut Vec<LifetimeBinding>,
+    ) -> bool {
+        if formal_inner_lifetimes.is_empty() {
+            return false;
+        }
+        let unwrapped = self.unwrap_transparent_return_expr(actual);
+        let target_expr =
+            if let ExpressionNode::Borrow(borrow) = self.ast.expressions.expression(unwrapped) {
+                self.unwrap_transparent_return_expr(borrow.target)
+            } else {
+                unwrapped
+            };
+        let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(target_expr)
+        else {
+            return false;
+        };
+        let Some(ident) = self
+            .ast
+            .expressions
+            .identifier_path_members(*members)
+            .last()
+        else {
+            return false;
+        };
+        let binding_name = ident.as_str(self.ast);
+        let Some(&(_, type_ref)) = self
+            .state_binding_type_refs
+            .iter()
+            .rev()
+            .find(|(candidate_name, _)| *candidate_name == binding_name)
+        else {
+            return false;
+        };
+        if !type_ref.is_valid() {
+            return false;
+        }
+        let mut peeled = type_ref;
+        for _ in 0..8 {
+            if let TypeReferenceNode::Constrained { base_type, .. } =
+                self.ast.type_references.type_reference(peeled)
+            {
+                peeled = *base_type;
+            } else {
+                break;
+            }
+        }
+        let inner_ref = if let TypeReferenceNode::Reference { referee, .. } =
+            self.ast.type_references.type_reference(peeled)
+        {
+            *referee
+        } else {
+            peeled
+        };
+        let mut actual_inner_names = Vec::new();
+        Self::collect_written_lifetimes(self.ast, inner_ref, &mut actual_inner_names);
+        if actual_inner_names.len() != formal_inner_lifetimes.len() {
+            return false;
+        }
+        for (position, &formal_name) in formal_inner_lifetimes.iter().enumerate() {
+            if formal_name == target_lifetime
+                && let Some(binding) = self.lifetime_binding(actual_inner_names[position])
+            {
+                Self::push_unique_parameter_lifetime(out, binding);
+            }
+        }
+        true
+    }
+
     pub(super) fn collect_expression_carried_lifetimes(
         &self,
         expression: ExpressionHandle,
@@ -1700,8 +1773,26 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 if on_inner {
-                    self.collect_expression_carried_lifetimes(actual, false, &mut all_lifetimes);
-                    if pins_here {
+                    if !self.collect_positional_inner_lifetimes(
+                        actual,
+                        &param_inner_lifetimes[index],
+                        lifetime,
+                        &mut all_lifetimes,
+                    ) {
+                        self.collect_expression_carried_lifetimes(
+                            actual,
+                            false,
+                            &mut all_lifetimes,
+                        );
+                    }
+                    if pins_here
+                        && !self.collect_positional_inner_lifetimes(
+                            actual,
+                            &param_inner_lifetimes[index],
+                            lifetime,
+                            &mut pinned_lifetimes,
+                        )
+                    {
                         self.collect_expression_carried_lifetimes(
                             actual,
                             false,
