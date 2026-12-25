@@ -1,3 +1,4 @@
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
@@ -39,8 +40,25 @@ public data SelectTestFn = machine(bufs: @mutable SelectTestBufs) reaches |vm|::
 public machine with_select_bufs<const Test: SelectTestFn>()
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: SelectTestBufs;
-    Test(@mutable bufs);
+    match |vm_pages|::allocate_zeroed::<SelectTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable bufs_page: |vm_pages|::PageBuffer<SelectTestBufs> = move raw_bufs;
+            let bufs_slice: @mutable [SelectTestBufs] = |vm_pages|::as_mut_slice::<SelectTestBufs>(@mutable bufs_page);
+            match bufs_slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable bufs_slice[0u64]);
+                    |vm_pages|::release_plain::<SelectTestBufs>(move bufs_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<SelectTestBufs>(move bufs_page);
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
 
 public trait SelectPipelineTests {

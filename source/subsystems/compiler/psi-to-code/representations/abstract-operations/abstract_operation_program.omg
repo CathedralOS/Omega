@@ -341,12 +341,14 @@ public const MAX_ABSTRACT_FACTS: u64 = 8192u64;
 
 // Batch-sized abstract IR used by hosted register-target compilation so
 // CanonicalNativeWorkspace does not hold full 32k/49k tables for a 128-fn batch.
+// Aligned with Stage 01/03 (`MAX_SELECTED_*` / `MAX_BOUND_*`) so large single
+// functions (up to 2,048 blocks / 8,192 ops) do not fail closed in Stage 00.
 public const MAX_BATCH_FUNCTIONS: u64 = 128u64;
-public const MAX_BATCH_BLOCKS: u64 = 1024u64;
-public const MAX_BATCH_OPERATIONS: u64 = 2560u64;
-public const MAX_BATCH_FACTS: u64 = 2560u64;
-public const MAX_BATCH_BINDINGS: u64 = 4096u64;
-public const MAX_BATCH_ARGUMENTS: u64 = 4096u64;
+public const MAX_BATCH_BLOCKS: u64 = 2048u64;
+public const MAX_BATCH_OPERATIONS: u64 = 8192u64;
+public const MAX_BATCH_FACTS: u64 = 8192u64;
+public const MAX_BATCH_BINDINGS: u64 = 16384u64;
+public const MAX_BATCH_ARGUMENTS: u64 = 16384u64;
 // Backend inspection workspaces size raw wire arguments to match the 49,152-op
 // admitted program ceiling with headroom for pre-lowering record arguments.
 // `scalar_inspection` and `psi/artifact/wire` enforce `arguments.length` dynamically.
