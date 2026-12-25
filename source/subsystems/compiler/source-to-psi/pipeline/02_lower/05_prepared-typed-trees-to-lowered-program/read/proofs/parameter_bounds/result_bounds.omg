@@ -9,6 +9,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as pb_lin;
 use read/proofs/parameter_bounds.omg as pb_root;
@@ -1571,11 +1572,29 @@ public machine constrain(
                     pending[id - 1] = true;
                     walk(source, tables, resolved, typed, prepared, target, generation, id, @mutable pending[..], true, program)
                 },
-                false -> {
-                    mutable pending: [bool8; |exprs|::EXPRESSION_CAPACITY];
-                    pending[id - 1] = true;
-                    walk(source, tables, resolved, typed, prepared, target, generation, id, @mutable pending[..], true, program)
-                }
+                false ->
+                    match |dyn|::allocate_zeroed::<bool8>(id) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+                            false
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable pending_buf: |dyn|::DynamicBuffer<bool8> = move buffer;
+                            let slice: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable pending_buf);
+                            let ok: bool8 = match id <= slice.length {
+                                false -> {
+                                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+                                    false
+                                },
+                                true -> {
+                                    slice[id - 1] = true;
+                                    walk(source, tables, resolved, typed, prepared, target, generation, id, slice, true, program)
+                                }
+                            };
+                            |dyn|::release::<bool8>(move pending_buf);
+                            ok
+                        }
+                    }
             }
         }
     }

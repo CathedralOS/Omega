@@ -8379,12 +8379,61 @@ machine vector_control_write_between(
         to_slot >= limit || from_slot >= limit -> true,
         block_has_vector_control_write(program, first_block, to_slot, to_inst_id) -> true,
         from_slot == to_slot -> false,
-        _ -> {
-            mutable visited: [u8; 4096];
-            mutable work: [u32; 4096];
-            visited[to_slot] = 1u8;
-            let pushed: u64 = push_preds(workspace, to_slot, limit, @mutable visited, @mutable work, 0u64);
-            drain(program, workspace, first_block, limit, from_slot, @mutable visited, @mutable work, pushed, 16384u64)
+        _ ->
+            match limit <= 128u64 {
+                true -> {
+                    mutable visited: [u8; 128];
+                    mutable work: [u32; 128];
+                    visited[to_slot] = 1u8;
+                    let pushed: u64 = push_preds(workspace, to_slot, limit, @mutable visited[..], @mutable work[..], 0u64);
+                    drain(program, workspace, first_block, limit, from_slot, @mutable visited[..], @mutable work[..], pushed, limit +| 1u64)
+                },
+                false -> run_dynamic(program, workspace, first_block, limit, from_slot, to_slot, 0u8)
+            }
+    }
+
+    machine run_dynamic(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        first_block: u64,
+        limit: u64,
+        from_slot: u64,
+        to_slot: u64,
+        enter: u8
+    ) -> bool8
+        requires to_slot < limit && from_slot < limit && limit <= |flow|::MAX_MACHINE_BLOCKS && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> run_dynamic(program, workspace, first_block, limit, from_slot, to_slot, 1u8),
+            false ->
+                match |dyn|::allocate_zeroed::<u8>(limit) {
+                    |dyn|::CreateOutcome::Failed -> true,
+                    |dyn|::CreateOutcome::Ok { buffer as visited_buf } -> {
+                        mutable visited_dyn: |dyn|::DynamicBuffer<u8> = move visited_buf;
+                        match |dyn|::allocate_zeroed::<u32>(limit) {
+                            |dyn|::CreateOutcome::Failed -> {
+                                |dyn|::release::<u8>(move visited_dyn);
+                                true
+                            },
+                            |dyn|::CreateOutcome::Ok { buffer as work_buf } -> {
+                                mutable work_dyn: |dyn|::DynamicBuffer<u32> = move work_buf;
+                                let visited: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable visited_dyn);
+                                let work: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable work_dyn);
+                                let res: bool8 = match limit <= visited.length && limit <= work.length {
+                                    false -> true,
+                                    true -> {
+                                        visited[to_slot] = 1u8;
+                                        let pushed: u64 = push_preds(workspace, to_slot, limit, visited, work, 0u64);
+                                        drain(program, workspace, first_block, limit, from_slot, visited, work, pushed, limit +| 1u64)
+                                    }
+                                };
+                                |dyn|::release::<u32>(move work_dyn);
+                                |dyn|::release::<u8>(move visited_dyn);
+                                res
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -8392,12 +8441,12 @@ machine vector_control_write_between(
         workspace: @|flow|::MachineCheckWorkspace,
         block: u64,
         limit: u64,
-        visited: @mutable [u8; 4096],
-        work: @mutable [u32; 4096],
+        visited: @mutable [u8],
+        work: @mutable [u32],
         count: u64
     ) -> u64
-        requires block < limit && limit <= |flow|::MAX_MACHINE_BLOCKS && count <= 4096u64
-        ensures result <= 4096u64 {
+        requires block < limit && limit <= |flow|::MAX_MACHINE_BLOCKS && limit <= visited.length && limit <= work.length && count <= work.length
+        ensures result <= work.length {
         let start: u64 = |flow|::pred_offsets_at(workspace, block);
         let end: u64 = |flow|::pred_offsets_at(workspace, block + 1u64);
         transition start <= end && end <= workspace.pred_sources.length {
@@ -8410,18 +8459,18 @@ machine vector_control_write_between(
             edge: u64,
             end: u64,
             limit: u64,
-            visited: @mutable [u8; 4096],
-            work: @mutable [u32; 4096],
+            visited: @mutable [u8],
+            work: @mutable [u32],
             count: u64
         ) -> u64
-            requires count <= 4096u64 && edge <= end && end <= workspace.pred_sources.length
-            ensures result <= 4096u64
+            requires limit <= visited.length && limit <= work.length && count <= work.length && edge <= end && end <= workspace.pred_sources.length
+            ensures result <= work.length
             terminates by end - edge {
             transition edge == end {
                 true -> count,
                 false -> {
                     let pred: u64 = |flow|::pred_sources_at(workspace, edge);
-                    transition pred < limit && pred < 4096u64 && visited[pred] == 0u8 && count < 4096u64 {
+                    transition pred < limit && visited[pred] == 0u8 && count < work.length {
                         true -> {
                             visited[pred] = 1u8;
                             work[count] = pred as u32;
@@ -8440,12 +8489,12 @@ machine vector_control_write_between(
         first_block: u64,
         limit: u64,
         from_slot: u64,
-        visited: @mutable [u8; 4096],
-        work: @mutable [u32; 4096],
+        visited: @mutable [u8],
+        work: @mutable [u32],
         count: u64,
         fuel: u64
     ) -> bool8
-        requires count <= 4096u64 && limit <= |flow|::MAX_MACHINE_BLOCKS
+        requires limit <= visited.length && limit <= work.length && count <= work.length && limit <= |flow|::MAX_MACHINE_BLOCKS
         terminates by fuel {
         transition {
             count == 0u64 -> false,

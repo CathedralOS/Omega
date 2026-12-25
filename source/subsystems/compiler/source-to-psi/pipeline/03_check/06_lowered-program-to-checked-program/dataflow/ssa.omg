@@ -4,6 +4,7 @@ use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {lowered_program_names}/lowered_types.omg;
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/check_workspace.omg;
 
 const CORRELATED_VALUE_LIMIT: i128 = 1000000000000000000000000i128;
@@ -826,17 +827,17 @@ machine narrow_phi_local_from_edge(
                                     },
                                 false -> {
                                     let arg_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, arg_val - 1u64);
+                                    let merged_range: |cverdict|::Interval = match acc.has_live {
+                                        true -> union_interval(acc.range, arg_range),
+                                        false -> arg_range
+                                    };
                                     match !arg_range.known {
                                         true -> PhiNarrowRange { ok: false, .. },
-                                        false ->
-                                            PhiNarrowRange {
+                                        false -> PhiNarrowRange {
                                                 ok: true,
                                                 pruned: acc.pruned,
                                                 has_live: true,
-                                                range: match acc.has_live {
-                                                    true -> union_interval(acc.range, arg_range),
-                                                    false -> arg_range
-                                                }
+                                                range: merged_range
                                             }
                                     }
                                 }
@@ -919,6 +920,73 @@ machine narrow_correlated_phi_values(
         }
     }
 
+    machine narrow_one_local(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block_start: u64,
+        slot: u64,
+        mid: u64,
+        entry_local_slot: u64,
+        mid_branch: |branch_bounds|::Branch,
+        is_pos: bool8,
+        gp_pos: @mutable |branch_bounds|::BlockSet,
+        gp_neg: @mutable |branch_bounds|::BlockSet,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        states: @mutable |check_workspace|::LocalStateTable
+    )
+        requires mid < |check_workspace|::MAX_MACHINE_BLOCKS && slot < 4294967295u64 {
+        let rhs: u64 = |value_origins|::unique_store(program, (slot + 1u64) as u32) as u64;
+        transition rhs == 0u64 || rhs >(program.inst_count as u64) || rhs > program.insts.length || !|check_workspace|::inst_slot_in_window(
+                workspace,
+                rhs - 1u64
+            ) {
+            true -> {},
+            false -> {
+                let pinst: |lpir|::LoweredInst = |lpir|::insts_at(program, rhs - 1u64);
+                let def_one: u64 = |check_workspace|::val_def_block_at(workspace, rhs - 1u64) as u64;
+                transition pinst.op != |lpir|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > |check_workspace|::MAX_MACHINE_BLOCKS {
+                    true -> {},
+                    false -> {
+                        let join_slot: u64 = def_one - 1u64;
+                        let j_begin: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot);
+                        let j_end: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot + 1u64);
+                        transition join_slot == entry_local_slot || j_begin >= j_end || j_end > |check_workspace|::MAX_MACHINE_EDGES || j_end - j_begin < 2u64
+                                || !|check_workspace|::dominator_blocks_has(workspace, mid, join_slot) {
+                            true -> {},
+                            false -> {
+                                let seed: PhiNarrowRange = PhiNarrowRange { ok: true, .. };
+                                let res: PhiNarrowRange = narrow_phi_local_from_edge(
+                                    program,
+                                    verdict,
+                                    block_start,
+                                    j_begin,
+                                    j_end,
+                                    join_slot + 1u64,
+                                    pinst.type_id,
+                                    mid_branch,
+                                    is_pos,
+                                    seed,
+                                    gp_pos,
+                                    gp_neg,
+                                    workspace
+                                );
+                                match res.ok && res.pruned && res.has_live && res.range.known {
+                                    true ->
+                                        |check_workspace|::set_state_range(
+                                            states,
+                                            slot,
+                                            intersect_interval(|check_workspace|::state_range_at(states, slot), res.range)
+                                        ),
+                                    false -> {}
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine scan_locals(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -950,59 +1018,7 @@ machine narrow_correlated_phi_values(
                 };
                 match carrier_ty != |lowered_types|::TYPE_NONE && slot < 4294967295u64 {
                     false -> {},
-                    true -> {
-                        let rhs: u64 = |value_origins|::unique_store(program, (slot + 1u64) as u32) as u64;
-                        match rhs > 0u64 && rhs <= (program.inst_count as u64) && rhs <= program.insts.length && |check_workspace|::inst_slot_in_window(
-                                workspace,
-                                rhs - 1u64
-                            ) {
-                            false -> {},
-                            true -> {
-                                let pinst: |lpir|::LoweredInst = |lpir|::insts_at(program, rhs - 1u64);
-                                let def_one: u64 = |check_workspace|::val_def_block_at(workspace, rhs - 1u64) as u64;
-                                match pinst.op == |lpir|::OP_BLOCK_PARAM && def_one > 0u64 && def_one <= |check_workspace|::MAX_MACHINE_BLOCKS {
-                                    false -> {},
-                                    true -> {
-                                        let join_slot: u64 = def_one - 1u64;
-                                        let j_begin: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot);
-                                        let j_end: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot + 1u64);
-                                        match join_slot != entry_local_slot && j_begin < j_end && j_end <= |check_workspace|::MAX_MACHINE_EDGES
-                                                && j_end - j_begin >= 2u64 && |check_workspace|::dominator_blocks_has(workspace, mid, join_slot) {
-                                            false -> {},
-                                            true -> {
-                                                let seed: PhiNarrowRange = PhiNarrowRange { ok: true, .. };
-                                                let res: PhiNarrowRange = narrow_phi_local_from_edge(
-                                                    program,
-                                                    verdict,
-                                                    block_start,
-                                                    j_begin,
-                                                    j_end,
-                                                    join_slot + 1u64,
-                                                    pinst.type_id,
-                                                    mid_branch,
-                                                    is_pos,
-                                                    seed,
-                                                    gp_pos,
-                                                    gp_neg,
-                                                    workspace
-                                                );
-                                                match res.ok && res.pruned && res.has_live && res.range.known {
-                                                    true -> {
-                                                        |check_workspace|::set_state_range(
-                                                            states,
-                                                            slot,
-                                                            intersect_interval(|check_workspace|::state_range_at(states, slot), res.range)
-                                                        );
-                                                    },
-                                                    false -> {}
-                                                };
-                                            }
-                                        };
-                                    }
-                                };
-                            }
-                        };
-                    }
+                    true -> narrow_one_local(program, verdict, block_start, slot, mid, entry_local_slot, mid_branch, is_pos, gp_pos, gp_neg, workspace, states)
                 };
                 scan_locals(
                     program,
@@ -1053,6 +1069,49 @@ machine collect_bool_phi_leaves(
     mutable leaves: BoolPhiLeaves = BoolPhiLeaves { ok: true, .. };
     pop_work(program, verdict, block_start, fact, entry_local_slot, workspace, @mutable work_joins, @mutable work_types, 1u64, 16u64, @mutable leaves);
     leaves
+
+    machine record_sub_join_or_leaf(
+        program: @|lpir|::LoweredProgram,
+        sub_is_join: bool8,
+        sub_join: u64,
+        arg_init: u64,
+        gp: u64,
+        join_dest: u64,
+        work_joins: @mutable [u64; 16],
+        work_types: @mutable [u32; 16],
+        wcount: u64,
+        leaves: @mutable BoolPhiLeaves
+    ) -> u64
+        requires wcount <= 16u64
+        ensures result <= 16u64 {
+        transition sub_is_join {
+            true ->
+                match wcount < 16u64 && arg_init > 0u64 && arg_init <= program.insts.length {
+                    true -> {
+                        work_joins[wcount] = sub_join;
+                        work_types[wcount] = |lpir|::insts_at(program, arg_init - 1u64).type_id;
+                        wcount + 1u64
+                    },
+                    false -> {
+                        leaves.ok = false;
+                        wcount
+                    }
+                },
+            false -> {
+                match leaves.count < MAX_BOOL_PHI_LEAVES {
+                    true -> {
+                        leaves.slots[leaves.count] = gp;
+                        leaves.dests[leaves.count] = join_dest;
+                        leaves.count = leaves.count + 1u64;
+                    },
+                    false -> {
+                        leaves.ok = false;
+                    }
+                };
+                wcount
+            }
+        }
+    }
 
     machine scan_preds(
         program: @|lpir|::LoweredProgram,
@@ -1139,33 +1198,18 @@ machine collect_bool_phi_leaves(
                                         let sub_is_join: bool8 = sub_join < |check_workspace|::MAX_MACHINE_BLOCKS && sub_join != entry_local_slot
                                             && sub_join != join_slot && sub_po0 < sub_po1 && sub_po1 <= |check_workspace|::MAX_MACHINE_EDGES && sub_po1 - sub_po0 >= 2u64
                                             && |check_workspace|::dominator_blocks_has(workspace, gp, sub_join);
-                                        let next_wcount: u64 = match sub_is_join {
-                                            true ->
-                                                match wcount < 16u64 {
-                                                    true -> {
-                                                        work_joins[wcount] = sub_join;
-                                                        work_types[wcount] = |lpir|::insts_at(program, arg_init - 1u64).type_id;
-                                                        wcount + 1u64
-                                                    },
-                                                    false -> {
-                                                        leaves.ok = false;
-                                                        wcount
-                                                    }
-                                                },
-                                            false -> {
-                                                match leaves.count < MAX_BOOL_PHI_LEAVES {
-                                                    true -> {
-                                                        leaves.slots[leaves.count] = gp;
-                                                        leaves.dests[leaves.count] = join_dest;
-                                                        leaves.count = leaves.count + 1u64;
-                                                    },
-                                                    false -> {
-                                                        leaves.ok = false;
-                                                    }
-                                                };
-                                                wcount
-                                            }
-                                        };
+                                        let next_wcount: u64 = record_sub_join_or_leaf(
+                                            program,
+                                            sub_is_join,
+                                            sub_join,
+                                            arg_init,
+                                            gp,
+                                            join_dest,
+                                            work_joins,
+                                            work_types,
+                                            wcount,
+                                            leaves
+                                        );
                                         scan_preds(
                                             program,
                                             verdict,
@@ -2190,7 +2234,7 @@ machine walk_block_reaches(
 }
 
 // Isolated behind a 1-step recursion barrier so acyclic inlining does not hoist
-// the 20 KiB full-capacity arrays into `block_reaches`'s 320 B hot prologue.
+// dynamic allocation into `block_reaches`'s 320 B hot prologue.
 machine block_reaches_large(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     target_block: u64,
@@ -2202,11 +2246,47 @@ machine block_reaches_large(
     transition enter == 0u8 {
         true -> block_reaches_large(workspace, target_block, start_block, 1u8),
         false -> {
-            mutable visited: [bool8; |check_workspace|::MAX_MACHINE_BLOCKS];
-            mutable queue: [u32; |check_workspace|::MAX_MACHINE_BLOCKS];
-            visited[start_block] = true;
-            queue[0u64] = start_block as u32;
-            walk_block_reaches(workspace, target_block, @mutable visited[..], @mutable queue[..], 0u64, 1u64) != 0u8
+            let max_end: u64 = match target_block >= start_block {
+                true -> target_block + 1u64,
+                false -> start_block + 1u64
+            };
+            let raw_need: u64 = match workspace.pred_offsets.length >= max_end {
+                true -> workspace.pred_offsets.length,
+                false -> max_end
+            };
+            let needed: u64 = match raw_need <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                true -> raw_need,
+                false -> |check_workspace|::MAX_MACHINE_BLOCKS
+            };
+            transition |dyn|::allocate_zeroed::<bool8>(needed) {
+                |dyn|::CreateOutcome::Failed -> true,
+                |dyn|::CreateOutcome::Ok { buffer as visited_buf } -> {
+                    mutable visited_dyn: |dyn|::DynamicBuffer<bool8> = move visited_buf;
+                    match |dyn|::allocate_zeroed::<u32>(needed) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<bool8>(move visited_dyn);
+                            true
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as queue_buf } -> {
+                            mutable queue_dyn: |dyn|::DynamicBuffer<u32> = move queue_buf;
+                            let visited: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable visited_dyn);
+                            let queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable queue_dyn);
+                            let res: bool8 = match visited.length == queue.length && queue.length <= |check_workspace|::MAX_MACHINE_BLOCKS && start_block < visited.length
+                                    && queue.length >= 1u64 {
+                                false -> true,
+                                true -> {
+                                    visited[start_block] = true;
+                                    queue[0u64] = start_block as u32;
+                                    walk_block_reaches(workspace, target_block, visited, queue, 0u64, 1u64) != 0u8
+                                }
+                            };
+                            |dyn|::release::<u32>(move queue_dyn);
+                            |dyn|::release::<bool8>(move visited_dyn);
+                            res
+                        }
+                    }
+                }
+            }
         }
     }
 }

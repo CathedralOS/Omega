@@ -2,8 +2,9 @@
 // undecided axes. A satisfied row covers every extension of the prefix.
 use read/coverage/coverage_subjects.omg as guards;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {syntax_trees_text}/expressions/values.omg as exprs;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data Prefix [copy] {
     case Impossible;
@@ -39,19 +40,158 @@ public data SmallMatrix {
     meta: MatrixMeta;
 }
 
-public data Matrix {
+public data Matrix [linear] {
     // An axis belongs to one saved subject. Owner zero denotes Bool,
     // where 1 and 2 denote false and true. Other values are case symbols.
-    used: [bool8; |exprs|::SUBJECT_CAPTURE_CAPACITY];
-    owners: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
-    order: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
-    assignment: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    used: |dyn|::DynamicBuffer<bool8>;
+    owners: |dyn|::DynamicBuffer<u32>;
+    order: |dyn|::DynamicBuffer<u32>;
+    assignment: |dyn|::DynamicBuffer<u32>;
     axes: u64;
     // Subjectless transitions obtain axes from their equality guards.
-    guards: [|guards|::Test; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    guards: |dyn|::DynamicBuffer<|guards|::Test>;
     first_stable: u64;
-    terms: [Constraint; |exprs|::MATCH_ARM_CAPACITY];
+    terms: |dyn|::DynamicBuffer<Constraint>;
     count: u64;
+}
+
+public data MatrixCreateOutcome {
+    case Ok(matrix: Matrix);
+    case Failed;
+}
+
+public machine matrix_create(
+    subject_cap: u64,
+    term_cap: u64
+) -> MatrixCreateOutcome
+    reaches |vm|::OsPageMemory {
+    let scap: u64 = match subject_cap < SMALL_SUBJECTS {
+        true -> SMALL_SUBJECTS,
+        false -> subject_cap
+    };
+    let tcap: u64 = match term_cap < SMALL_TERMS {
+        true -> SMALL_TERMS,
+        false -> term_cap
+    };
+    transition |dyn|::allocate_zeroed::<bool8>(scap) {
+        |dyn|::CreateOutcome::Failed -> MatrixCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as used } ->
+            match |dyn|::allocate_zeroed::<u32>(scap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move used);
+                    MatrixCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as owners } -> finish_matrix_create(move used, move owners, scap, tcap)
+            }
+    }
+
+    machine finish_matrix_create(
+        used: |dyn|::DynamicBuffer<bool8>,
+        owners: |dyn|::DynamicBuffer<u32>,
+        scap: u64,
+        tcap: u64
+    ) -> MatrixCreateOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(scap) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<bool8>(move used);
+                |dyn|::release::<u32>(move owners);
+                MatrixCreateOutcome::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as order } ->
+                match |dyn|::allocate_zeroed::<u32>(scap) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<bool8>(move used);
+                        |dyn|::release::<u32>(move owners);
+                        |dyn|::release::<u32>(move order);
+                        MatrixCreateOutcome::Failed
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as assignment } -> finish_matrix_tail(move used, move owners, move order, move assignment, scap, tcap)
+                }
+        }
+    }
+
+    machine finish_matrix_tail(
+        used: |dyn|::DynamicBuffer<bool8>,
+        owners: |dyn|::DynamicBuffer<u32>,
+        order: |dyn|::DynamicBuffer<u32>,
+        assignment: |dyn|::DynamicBuffer<u32>,
+        scap: u64,
+        tcap: u64
+    ) -> MatrixCreateOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<|guards|::Test>(scap) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<bool8>(move used);
+                |dyn|::release::<u32>(move owners);
+                |dyn|::release::<u32>(move order);
+                |dyn|::release::<u32>(move assignment);
+                MatrixCreateOutcome::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as guards } ->
+                match |dyn|::allocate_zeroed::<Constraint>(tcap) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<bool8>(move used);
+                        |dyn|::release::<u32>(move owners);
+                        |dyn|::release::<u32>(move order);
+                        |dyn|::release::<u32>(move assignment);
+                        |dyn|::release::<|guards|::Test>(move guards);
+                        MatrixCreateOutcome::Failed
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as terms } ->
+                        MatrixCreateOutcome::Ok {
+                            matrix: Matrix {
+                                used: move used,
+                                owners: move owners,
+                                order: move order,
+                                assignment: move assignment,
+                                axes: 0u64,
+                                guards: move guards,
+                                first_stable: 0u64,
+                                terms: move terms,
+                                count: 0u64
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine matrix_release(
+    matrix: Matrix
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        used,
+        owners,
+        order,
+        assignment,
+        axes as _,
+        guards,
+        first_stable as _,
+        terms,
+        count as _
+    } = move matrix;
+    |dyn|::release::<bool8>(move used);
+    |dyn|::release::<u32>(move owners);
+    |dyn|::release::<u32>(move order);
+    |dyn|::release::<u32>(move assignment);
+    |dyn|::release::<|guards|::Test>(move guards);
+    |dyn|::release::<Constraint>(move terms);
+}
+
+public machine matrix_ensure_subjects(
+    matrix: @mutable Matrix,
+    min_subjects: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable matrix.used, min_subjects) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable matrix.owners,
+        min_subjects
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable matrix.order, min_subjects) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable matrix.assignment,
+        min_subjects
+    ) && |dyn|::ensure_len_zeroed_in_place::<|guards|::Test>(@mutable matrix.guards, min_subjects)
 }
 
 public machine constrain_in(
@@ -69,7 +209,7 @@ public machine constrain_in(
     let next: u64 = $count;
     let axis: u64 = $axes;
     transition {
-        expected == 0 || at >= |exprs|::SUBJECT_CAPTURE_CAPACITY -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         at >= used.length || at >= owners.length || next >= terms.length -> |ir|::LOWER_REFUSAL_CAPACITY,
         used[at] && owners[at] != owner -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         !used[at] && axis >= order.length -> |ir|::LOWER_REFUSAL_CAPACITY,
@@ -95,18 +235,29 @@ public machine constrain(
     subject: u32,
     owner: u32,
     expected: u32
-) -> u8 {
-    constrain_in(
-        @mutable matrix.used[..],
-        @mutable matrix.owners[..],
-        @mutable matrix.order[..],
-        @mutable matrix.terms[..],
-        @mutable matrix.axes,
-        @mutable matrix.count,
-        subject,
-        owner,
-        expected
-    )
+) -> u8
+    reaches |vm|::OsPageMemory {
+    let at: u64 = subject as u64;
+    let need_subjects: u64 = match at >= matrix.axes {
+        true -> at +| 1u64,
+        false -> matrix.axes +| 1u64
+    };
+    let need_terms: u64 = matrix.count +| 1u64;
+    transition !matrix_ensure_subjects(matrix, need_subjects) || !|dyn|::ensure_len_zeroed_in_place::<Constraint>(@mutable matrix.terms, need_terms) {
+        true -> |ir|::LOWER_REFUSAL_CAPACITY,
+        false ->
+            constrain_in(
+                |dyn|::as_mut_slice::<bool8>(@mutable matrix.used),
+                |dyn|::as_mut_slice::<u32>(@mutable matrix.owners),
+                |dyn|::as_mut_slice::<u32>(@mutable matrix.order),
+                |dyn|::as_mut_slice::<Constraint>(@mutable matrix.terms),
+                @mutable matrix.axes,
+                @mutable matrix.count,
+                subject,
+                owner,
+                expected
+            )
+    }
 }
 
 public machine constrain_small(
@@ -147,7 +298,7 @@ public machine end_row_in(
 public machine end_row(
     matrix: @mutable Matrix
 ) {
-    end_row_in(@mutable matrix.terms[..], matrix.count);
+    end_row_in(|dyn|::as_mut_slice::<Constraint>(@mutable matrix.terms), matrix.count);
 }
 
 public machine end_row_small(
@@ -239,7 +390,17 @@ public machine complete(
     symbols: u64,
     budget: u64
 ) -> u8 {
-    complete_in(@matrix.owners[..], @matrix.order[..], @mutable matrix.assignment[..], @matrix.terms[..], matrix.axes, matrix.count, typed, symbols, budget)
+    complete_in(
+        |dyn|::as_slice::<u32>(@matrix.owners),
+        |dyn|::as_slice::<u32>(@matrix.order),
+        |dyn|::as_mut_slice::<u32>(@mutable matrix.assignment),
+        |dyn|::as_slice::<Constraint>(@matrix.terms),
+        matrix.axes,
+        matrix.count,
+        typed,
+        symbols,
+        budget
+    )
 }
 
 public machine complete_small(

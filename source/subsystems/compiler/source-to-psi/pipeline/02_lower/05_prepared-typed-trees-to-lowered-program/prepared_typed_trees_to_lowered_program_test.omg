@@ -23,6 +23,7 @@ use {stage05_rankings_and_theorems}/rankings.omg;
 use {stage05_storage_shapes_and_witness_stubs}/shapes.omg;
 use {stage05_typing_quotients}/quotients.omg;
 use lower/lower_syntax.omg;
+use read/coverage/finite_coverage.omg as coverage;
 use private_progress.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -1870,6 +1871,137 @@ public machine test_stage05_deep_result_length_field_paths_twins(
                 |ir|::lowered_program_release(move program);
                 code
             }
+        }
+    }
+}
+
+public machine test_stage05_dynamic_worklists_and_coverage_twins_suite()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    require_ok(test_stage05_dynamic_worklists_and_coverage_twins() == 0i32);
+}
+
+public machine test_stage05_dynamic_worklists_and_coverage_twins(
+) -> i32
+    reaches |vm|::OsPageMemory {
+    // 1. Dynamic ExprValueMap.bindings grows past former WORKLIST_CAP (512).
+    let bind_code: i32 = match |lower_syntax|::expr_value_map_create() {
+        |lower_syntax|::ExprValueMapCreateOutcome::Failed -> 10i32,
+        |lower_syntax|::ExprValueMapCreateOutcome::Ok { values as created } -> {
+            mutable values: |lower_syntax|::ExprValueMap = move created;
+            |lower_syntax|::begin_instance(@mutable values, 1u32);
+            let pushed: bool8 = push_bindings(@mutable values, 0u64, 600u64);
+            let v1: u32 = |lower_syntax|::predicate_value(@values, 1u32);
+            let v512: u32 = |lower_syntax|::predicate_value(@values, 512u32);
+            let v513: u32 = |lower_syntax|::predicate_value(@values, 513u32);
+            let v600: u32 = |lower_syntax|::predicate_value(@values, 600u32);
+            let lookups_ok: bool8 = pushed && v1 == 1001u32 && v512 == 1512u32 && v513 == 1513u32 && v600 == 1600u32;
+            let wrong_pop_refused: bool8 = !|lower_syntax|::pop_predicate_binding(@mutable values, 599u32);
+            let popped: bool8 = pop_bindings(@mutable values, 600u64);
+            let empty_ok: bool8 = popped && values.binding_count == 0u64;
+            |lower_syntax|::expr_value_map_release(move values);
+            match {
+                !lookups_ok -> 11i32,
+                !wrong_pop_refused -> 12i32,
+                !empty_ok -> 13i32,
+                _ -> 0i32
+            }
+        }
+    };
+    transition bind_code != 0i32 {
+        true -> bind_code,
+        false ->
+            // 2. Dynamic finite_coverage::Matrix grows past SMALL_SUBJECTS (64) & SMALL_TERMS (256).
+            match |coverage|::matrix_create(64u64, 256u64) {
+                |coverage|::MatrixCreateOutcome::Failed -> 20i32,
+                |coverage|::MatrixCreateOutcome::Ok { matrix as created_m } -> {
+                    mutable matrix: |coverage|::Matrix = move created_m;
+                    let added_subj: bool8 = add_subjects(@mutable matrix, 0u64, 80u64);
+                    let added_extra: bool8 = add_extra_terms(@mutable matrix, 0u64, 220u64);
+                    let added_terms: bool8 = added_subj && added_extra;
+                    let bad_expected_refused: bool8 = |coverage|::constrain(@mutable matrix, 0u32, 0u32, 0u32) == |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                    let shape_ok: bool8 = added_terms && matrix.axes == 80u64 && matrix.count == 300u64;
+                    |coverage|::matrix_release(move matrix);
+                    match {
+                        !shape_ok -> 21i32,
+                        !bad_expected_refused -> 22i32,
+                        _ -> 0i32
+                    }
+                }
+            }
+    }
+
+    machine push_bindings(
+        values: @mutable |lower_syntax|::ExprValueMap,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= 2000u64
+        terminates by limit - index {
+        transition index == limit {
+            true -> true,
+            false ->
+                match |lower_syntax|::push_predicate_binding(values, (index + 1u64) as u32, (index + 1001u64) as u32) {
+                    false -> false,
+                    true -> push_bindings(values, index + 1u64, limit)
+                }
+        }
+    }
+
+    machine pop_bindings(
+        values: @mutable |lower_syntax|::ExprValueMap,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= 2000u64
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> true,
+            false ->
+                match |lower_syntax|::pop_predicate_binding(values, remaining as u32) {
+                    false -> false,
+                    true -> pop_bindings(values, remaining - 1u64)
+                }
+        }
+    }
+
+    machine add_subjects(
+        matrix: @mutable |coverage|::Matrix,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= 2000u64
+        terminates by limit - index {
+        transition index == limit {
+            true -> true,
+            false ->
+                match |coverage|::constrain(matrix, index as u32, 0u32, 1u32) == |ir|::LOWER_REFUSAL_NONE {
+                    false -> false,
+                    true -> {
+                        |coverage|::end_row(matrix);
+                        add_subjects(matrix, index + 1u64, limit)
+                    }
+                }
+        }
+    }
+
+    machine add_extra_terms(
+        matrix: @mutable |coverage|::Matrix,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= 2000u64
+        terminates by limit - index {
+        transition index == limit {
+            true -> true,
+            false ->
+                match |coverage|::constrain(matrix, (index % 80u64) as u32, 0u32, 2u32) == |ir|::LOWER_REFUSAL_NONE {
+                    false -> false,
+                    true -> {
+                        |coverage|::end_row(matrix);
+                        add_extra_terms(matrix, index + 1u64, limit)
+                    }
+                }
         }
     }
 }
