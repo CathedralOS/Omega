@@ -235,6 +235,40 @@ machine check_enclosing_eligible_loop(
     }
 }
 
+machine check_enclosing_shape_parameters(
+    params: @[TypeParamRow],
+    input: MachineShapeInput,
+    effective_reading: u64,
+    own_scan: ParamScanResult
+) -> u64 {
+    let enclosing_bad: bool8 = input.enclosing_param_start > params.length || input.enclosing_param_len > params.length - input.enclosing_param_start
+        || ((input.enclosing_param_len == 0u64) != input.enclosing_span_empty);
+    match enclosing_bad {
+        true -> STATUS_FOREIGN,
+        false -> {
+            let enclosing_end: u64 = input.enclosing_param_start + input.enclosing_param_len;
+            match check_enclosing_eligible_loop(params, input.enclosing_param_start, enclosing_end) {
+                false -> STATUS_UNSERVED,
+                true -> {
+                    let enclosing_scan: ParamScanResult = scan_params_range_loop(params, input.enclosing_param_start, enclosing_end, true, true, true, 0u64);
+                    let total_types: u64 = match own_scan.type_param_count <= 1000000u64 && enclosing_scan.type_param_count <= 1000000u64 {
+                        true -> own_scan.type_param_count + enclosing_scan.type_param_count,
+                        false -> 1000000u64
+                    };
+                    match {
+                        effective_reading == READING_GENERIC_ENTRY && own_scan.all_generic_entry_supported && enclosing_scan.all_generic_entry_supported ->
+                            STATUS_OK,
+                        effective_reading == READING_GENERIC_ENTRY -> STATUS_UNSERVED,
+                        total_types != input.applied_arg_count -> STATUS_FOREIGN,
+                        own_scan.all_applied_supported && enclosing_scan.all_applied_supported -> STATUS_OK,
+                        _ -> STATUS_UNSERVED
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine check_shape_parameters(
     params: @[TypeParamRow],
     input: MachineShapeInput,
@@ -247,68 +281,16 @@ machine check_shape_parameters(
             let own_end: u64 = input.own_param_start + input.own_param_len;
             let own_scan: ParamScanResult = scan_params_range_loop(params, input.own_param_start, own_end, true, true, true, 0u64);
             let uses_enclosing: bool8 = (effective_reading == READING_GENERIC_ENTRY || effective_reading == READING_APPLIED) && input.has_enclosing_conformance;
-            match uses_enclosing {
-                true -> {
-                    let enc_bad: bool8 = input.enclosing_param_start > params.length || input.enclosing_param_len > params.length - input.enclosing_param_start
-                        || ((input.enclosing_param_len == 0u64) != input.enclosing_span_empty);
-                    match enc_bad {
-                        true -> STATUS_FOREIGN,
-                        false -> {
-                            let enc_end: u64 = input.enclosing_param_start + input.enclosing_param_len;
-                            match !check_enclosing_eligible_loop(params, input.enclosing_param_start, enc_end) {
-                                true -> STATUS_UNSERVED,
-                                false -> {
-                                    let enc_scan: ParamScanResult = scan_params_range_loop(params, input.enclosing_param_start, enc_end, true, true, true, 0u64);
-                                    let total_types: u64 = match own_scan.type_param_count <= 1000000u64 && enc_scan.type_param_count <= 1000000u64 {
-                                        true -> own_scan.type_param_count + enc_scan.type_param_count,
-                                        false -> 1000000u64
-                                    };
-                                    match effective_reading == READING_GENERIC_ENTRY {
-                                        true ->
-                                            match own_scan.all_generic_entry_supported && enc_scan.all_generic_entry_supported {
-                                                true -> STATUS_OK,
-                                                false -> STATUS_UNSERVED
-                                            },
-                                        false ->
-                                            match total_types != input.applied_arg_count {
-                                                true -> STATUS_FOREIGN,
-                                                false ->
-                                                    match own_scan.all_applied_supported && enc_scan.all_applied_supported {
-                                                        true -> STATUS_OK,
-                                                        false -> STATUS_UNSERVED
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false ->
-                    match effective_reading == READING_CLOSED || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER {
-                        true ->
-                            match own_scan.all_proof {
-                                true -> STATUS_OK,
-                                false -> STATUS_UNSERVED
-                            },
-                        false ->
-                            match effective_reading == READING_GENERIC_ENTRY {
-                                true ->
-                                    match own_scan.all_generic_entry_supported {
-                                        true -> STATUS_OK,
-                                        false -> STATUS_UNSERVED
-                                    },
-                                false ->
-                                    match own_scan.type_param_count != input.applied_arg_count {
-                                        true -> STATUS_FOREIGN,
-                                        false ->
-                                            match own_scan.all_applied_supported {
-                                                true -> STATUS_OK,
-                                                false -> STATUS_UNSERVED
-                                            }
-                                    }
-                            }
-                    }
+            let closed_like: bool8 = effective_reading == READING_CLOSED || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER;
+            match {
+                uses_enclosing -> check_enclosing_shape_parameters(params, input, effective_reading, own_scan),
+                closed_like && own_scan.all_proof -> STATUS_OK,
+                closed_like -> STATUS_UNSERVED,
+                effective_reading == READING_GENERIC_ENTRY && own_scan.all_generic_entry_supported -> STATUS_OK,
+                effective_reading == READING_GENERIC_ENTRY -> STATUS_UNSERVED,
+                own_scan.type_param_count != input.applied_arg_count -> STATUS_FOREIGN,
+                own_scan.all_applied_supported -> STATUS_OK,
+                _ -> STATUS_UNSERVED
             }
         }
     }
@@ -323,64 +305,28 @@ public machine validate_machine_shape(
         true -> READING_GENERIC_ENTRY,
         false -> input.reading_kind
     };
-    match input.has_app_template && !input.all_states_have_callable_template {
-        true -> STATUS_FOREIGN,
-        false ->
-            match input.has_lexical_region_origin {
-                true -> STATUS_FOREIGN,
-                false -> {
-                    let claim: bool8 = input.mathematical_mode && input.is_admission_claim;
-                    match input.supply_mode != SUPPLY_CHECKED_BODY && !claim {
-                        true -> STATUS_UNSERVED,
-                        false ->
-                            match input.purpose == PURPOSE_PROVIDER_DEFAULTS {
-                                true -> STATUS_VIOLATION,
-                                false ->
-                                    match !claim && (!input.body_is_present || input.body_status != BODY_COMPLETE) {
-                                        true -> STATUS_VIOLATION,
-                                        false ->
-                                            match input.structural_type_equations_pending {
-                                                true -> STATUS_FOREIGN,
-                                                false ->
-                                                    match (input.service_reach_installation_bound || input.service_reach_abstract) && !input.has_conformer_requirement {
-                                                        true -> STATUS_VIOLATION,
-                                                        false -> {
-                                                            let param_status: u64 = check_shape_parameters(params, input, effective_reading);
-                                                            match param_status != STATUS_OK {
-                                                                true -> param_status,
-                                                                false ->
-                                                                    match input.owned_data_count > 0u64 {
-                                                                        true -> STATUS_FOREIGN,
-                                                                        false -> {
-                                                                            let generic_entry: bool8 = effective_reading == READING_GENERIC_ENTRY;
-                                                                            match input.conformance_bounds_count > 0u64 && !generic_entry {
-                                                                                true -> STATUS_UNSERVED,
-                                                                                false -> {
-                                                                                    let satisfies_allowed: bool8 = effective_reading == READING_CLOSED
-                                                                                        || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER
-                                                                                        || effective_reading == READING_GENERIC_ENTRY || (input.rigid_mode
-                                                                                        && effective_reading == READING_APPLIED);
-                                                                                    match input.satisfies_count > 0u64 && !satisfies_allowed {
-                                                                                        true -> STATUS_UNSERVED,
-                                                                                        false ->
-                                                                                            match effective_reading == READING_CLOSED && input.has_conformer_requirement
-                                                                                                    && input.conformer_owner_is_boundary {
-                                                                                                true -> STATUS_VIOLATION,
-                                                                                                false -> STATUS_OK
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-                }
+    let claim: bool8 = input.mathematical_mode && input.is_admission_claim;
+    let generic_entry: bool8 = effective_reading == READING_GENERIC_ENTRY;
+    let satisfies_allowed: bool8 = effective_reading == READING_CLOSED || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER
+        || effective_reading == READING_GENERIC_ENTRY || (input.rigid_mode && effective_reading == READING_APPLIED);
+    match {
+        input.has_app_template && !input.all_states_have_callable_template -> STATUS_FOREIGN,
+        input.has_lexical_region_origin -> STATUS_FOREIGN,
+        input.supply_mode != SUPPLY_CHECKED_BODY && !claim -> STATUS_UNSERVED,
+        input.purpose == PURPOSE_PROVIDER_DEFAULTS -> STATUS_VIOLATION,
+        !claim && (!input.body_is_present || input.body_status != BODY_COMPLETE) -> STATUS_VIOLATION,
+        input.structural_type_equations_pending -> STATUS_FOREIGN,
+        (input.service_reach_installation_bound || input.service_reach_abstract) && !input.has_conformer_requirement -> STATUS_VIOLATION,
+        _ -> {
+            let param_status: u64 = check_shape_parameters(params, input, effective_reading);
+            match {
+                param_status != STATUS_OK -> param_status,
+                input.owned_data_count > 0u64 -> STATUS_FOREIGN,
+                input.conformance_bounds_count > 0u64 && !generic_entry -> STATUS_UNSERVED,
+                input.satisfies_count > 0u64 && !satisfies_allowed -> STATUS_UNSERVED,
+                effective_reading == READING_CLOSED && input.has_conformer_requirement && input.conformer_owner_is_boundary -> STATUS_VIOLATION,
+                _ -> STATUS_OK
             }
+        }
     }
 }
