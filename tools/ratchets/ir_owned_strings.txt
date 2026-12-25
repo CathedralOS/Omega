@@ -2,10 +2,6 @@
 # source-rust/subsystems/compiler and source-rust/subsystems/interpreter.
 # Counts may only fall: use interned StrId/PathId/PropId byte-pool handles.
 # Written by `./target/release/xtask check-rules --update-ir-owned-strings`.
-2 source-rust/subsystems/compiler/build/build-time/invocations.rs
-2 source-rust/subsystems/compiler/build/build-time/scalars/receipts.rs
-1 source-rust/subsystems/compiler/build/build-time/scalars/scalars.rs
-2 source-rust/subsystems/compiler/build/build-time/scalars/scopes.rs
 2 source-rust/subsystems/compiler/build/inputs/build_execution/build_admission.rs
 3 source-rust/subsystems/compiler/build/inputs/build_execution/build_value/activation.rs
 1 source-rust/subsystems/compiler/build/inputs/build_execution/completed_outputs/completed_outputs.rs
@@ -44,12 +40,9 @@
 1 source-rust/subsystems/compiler/build/providers/acceptance.rs
 8 source-rust/subsystems/compiler/build/providers/plans.rs
 2 source-rust/subsystems/compiler/build/providers/selections.rs
-3 source-rust/subsystems/compiler/build/publication/output.rs
-13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/compilation.rs
 11 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/mathematics.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/names.rs

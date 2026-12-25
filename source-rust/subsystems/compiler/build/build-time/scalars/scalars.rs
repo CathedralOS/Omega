@@ -242,7 +242,7 @@ pub(crate) struct ScalarExecutionReceipt {
         semantic_vocabulary::ValueId,
         semantic_vocabulary::ScalarType,
     )>, // Requested entry-local result captures.
-    pub outcome: Result<TerminalScalarValue, String>,
+    pub outcome: Result<TerminalScalarValue, Box<str>>,
     pub usage: terminal_work::WorkUsage, // Metered work charged to the entry's isolated per-entry meter.
 }
 
@@ -280,7 +280,7 @@ pub(crate) fn evaluate_accounted_scope<'artifact, R: TargetImportRealizations>(
                 outcome: result
                     .as_ref()
                     .map(|observed| observed.value.clone())
-                    .map_err(Clone::clone),
+                    .map_err(|error| Box::from(error.as_str())),
                 usage: meter.into_usage(),
             });
             result
