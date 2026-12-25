@@ -52,9 +52,11 @@ public const CLEANUP_RETURN_SCALAR: u8 = 2u8;
 public const CLEANUP_RETURN_STRUCTURAL: u8 = 3u8;
 public const CLEANUP_SUCCESSOR: u8 = 4u8;
 
+// Reserved internal host adapter kinds (240..=255) stay disjoint from
+// `boundaries.omg` `HOST_BOUNDARY_*` constants (`0..=35`).
 public const HOST_ADAPTER_KIND_NONE: u8 = 0u8;
-public const HOST_ADAPTER_KIND_NUMERIC: u8 = 10u8;
-public const HOST_ADAPTER_KIND_C_NUMERIC: u8 = 11u8;
+public const HOST_ADAPTER_KIND_NUMERIC: u8 = 240u8;
+public const HOST_ADAPTER_KIND_C_NUMERIC: u8 = 241u8;
 public const MAX_TMP_ARGS: u64 = 64u64;
 public const MAX_FIELD_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
 public const MAX_ARRAY_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
@@ -7509,7 +7511,8 @@ public machine install_host_boundary_slot(
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     let count: u64 = vm.host_adapter_count;
-    transition boundary_id == 0u64 || adapter_kind == HOST_ADAPTER_KIND_NONE || count == MAX_U64 || find_host_boundary_slot(vm, boundary_id).found {
+    transition boundary_id == 0u64 || adapter_kind == HOST_ADAPTER_KIND_NONE || adapter_kind == HOST_ADAPTER_KIND_NUMERIC || adapter_kind == HOST_ADAPTER_KIND_C_NUMERIC
+            || count == MAX_U64 || find_host_boundary_slot(vm, boundary_id).found {
         true -> false,
         false -> {
             let next_count: u64 = count + 1u64;
