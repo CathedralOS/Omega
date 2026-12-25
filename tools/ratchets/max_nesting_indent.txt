@@ -839,12 +839,8 @@
 92 source/subsystems/compiler/psi/semantics/storage/activation/program-launcher/program_launcher.omg
 88 source/subsystems/compiler/psi/semantics/storage/activation/step-resume/activation_step_resume.omg
 80 source/subsystems/compiler/psi/semantics/storage/activation/storage/activation_storage.omg
-68 source/subsystems/compiler/psi/semantics/storage/plain_affine/claims-and-indices/claims_plan_tables.omg
-52 source/subsystems/compiler/psi/semantics/storage/plain_affine/claims-and-indices/index_relations_and_transfers.omg
 72 source/subsystems/compiler/psi/semantics/storage/plain_affine/liveness-transferred/plain_affine_liveness_transferred.omg
 92 source/subsystems/compiler/psi/semantics/storage/plain_affine/permissions.omg
-56 source/subsystems/compiler/psi/semantics/storage/plain_affine/regions-and-access/access_and_erased.omg
-60 source/subsystems/compiler/psi/semantics/storage/plain_affine/regions-and-access/residence_and_decomposition.omg
 64 source/subsystems/compiler/psi/semantics/storage/plain_affine/walk-and-frontiers/plain_affine_walk.omg
 72 source/subsystems/compiler/psi/semantics/storage/storage-collections/backing.omg
 64 source/subsystems/compiler/psi/semantics/storage/storage-collections/element_representation.omg
