@@ -200,154 +200,154 @@ public machine record_predicate_summary(
                 }
         }
     }
+}
 
-    machine match_elem_cmp(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        param_sym: u32,
-        generation: u32,
-        operator: |exprs|::BinaryOperator,
-        indexed_slot: u64,
-        const_slot: u64,
-        reversed: bool8,
-        program: @mutable |ir|::LoweredProgram
-    ) -> bool8 {
-        let equal: bool8 = operator in |exprs|::BinaryOperator::Equal;
-        let less: bool8 = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
-        let greater: bool8 = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
-        let strict: bool8 = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
-        let lower: bool8 = equal || greater != reversed;
-        let upper: bool8 = equal || less != reversed;
-        transition {
-            !(equal || less || greater) || indexed_slot >= tables.expressions.nodes.length || const_slot >= prepared.expr_const.length -> false,
-            prepared.expr_const[const_slot].kind != |pside|::CONST_UINT -> false,
-            program.predicate_conjunct_count >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
-            _ ->
-                match tables.expressions.nodes[indexed_slot] {
-                    |exprs|::ExpressionNode::Indexed { expression } -> {
-                        let col_idx: u64 = expression.collection.arena_index as u64;
-                        let idx_idx: u64 = expression.index.arena_index as u64;
-                        transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64
-                                && col_idx <= indexed_slot && idx_idx > 0u64 && idx_idx <= indexed_slot && col_idx <= resolved.expr_syms.length
-                                && col_idx <= tables.expressions.nodes.length && idx_idx <= prepared.expr_const.length && resolved.expr_syms[col_idx - 1u64] == param_sym
-                                && tables.expressions.nodes[col_idx - 1u64] in |exprs|::ExpressionNode::Name && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT {
-                            false -> false,
-                            true -> {
-                                let out_slot: u64 = program.predicate_conjunct_count;
-                                program.predicate_conjuncts[out_slot] = |ir|::PredicateElementConjunct {
-                                    element_index: prepared.expr_const[idx_idx - 1u64].u64_val,
-                                    lower: lower,
-                                    upper: upper,
-                                    strict: strict,
-                                    endpoint: prepared.expr_const[const_slot].u64_val
-                                };
-                                program.predicate_conjunct_count = out_slot + 1u64;
-                                true
-                            }
+machine match_elem_cmp(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    param_sym: u32,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    indexed_slot: u64,
+    const_slot: u64,
+    reversed: bool8,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let equal: bool8 = operator in |exprs|::BinaryOperator::Equal;
+    let less: bool8 = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
+    let greater: bool8 = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
+    let strict: bool8 = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
+    let lower: bool8 = equal || greater != reversed;
+    let upper: bool8 = equal || less != reversed;
+    transition {
+        !(equal || less || greater) || indexed_slot >= tables.expressions.nodes.length || const_slot >= prepared.expr_const.length -> false,
+        prepared.expr_const[const_slot].kind != |pside|::CONST_UINT -> false,
+        program.predicate_conjunct_count >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
+        _ ->
+            match tables.expressions.nodes[indexed_slot] {
+                |exprs|::ExpressionNode::Indexed { expression } -> {
+                    let col_idx: u64 = expression.collection.arena_index as u64;
+                    let idx_idx: u64 = expression.index.arena_index as u64;
+                    transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64 && col_idx <= indexed_slot
+                            && idx_idx > 0u64 && idx_idx <= indexed_slot && col_idx <= resolved.expr_syms.length && col_idx <= tables.expressions.nodes.length
+                            && idx_idx <= prepared.expr_const.length && resolved.expr_syms[col_idx - 1u64] == param_sym && tables.expressions.nodes[col_idx - 1u64] in |exprs|::ExpressionNode::Name
+                            && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT {
+                        false -> false,
+                        true -> {
+                            let out_slot: u64 = program.predicate_conjunct_count;
+                            program.predicate_conjuncts[out_slot] = |ir|::PredicateElementConjunct {
+                                element_index: prepared.expr_const[idx_idx - 1u64].u64_val,
+                                lower: lower,
+                                upper: upper,
+                                strict: strict,
+                                endpoint: prepared.expr_const[const_slot].u64_val
+                            };
+                            program.predicate_conjunct_count = out_slot + 1u64;
+                            true
                         }
-                    },
-                    _ -> false
-                }
-        }
+                    }
+                },
+                _ -> false
+            }
     }
+}
 
-    machine collect_elem_conjuncts(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        param_sym: u32,
-        generation: u32,
-        stack: @mutable [u64],
-        byte_length: u64,
-        fuel: u64,
-        program: @mutable |ir|::LoweredProgram
-    ) -> bool8
-        requires byte_length <= stack.length
-        terminates by fuel {
-        transition {
-            byte_length == 0u64 -> true,
-            fuel == 0u64 -> false,
-            _ -> {
-                let slot: u64 = stack[byte_length - 1u64];
-                let next_len: u64 = byte_length - 1u64;
-                transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.call_targets.length || typed.call_targets[slot] != 0 {
-                    true -> false,
-                    false ->
-                        match tables.expressions.nodes[slot] {
-                            |exprs|::ExpressionNode::Binary { expression } -> {
-                                let left_idx: u64 = expression.left.arena_index as u64;
-                                let right_idx: u64 = expression.right.arena_index as u64;
-                                transition {
-                                    expression.negation || expression.left.generation != generation || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot ->
-                                        false,
-                                    expression.operator in |exprs|::BinaryOperator::And ->
-                                        match stack.length >= 2u64 && next_len <= stack.length - 2u64 {
-                                            false -> false,
-                                            true -> {
-                                                stack[next_len] = right_idx - 1u64;
-                                                stack[next_len + 1u64] = left_idx - 1u64;
-                                                collect_elem_conjuncts(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    param_sym,
-                                                    generation,
-                                                    stack,
-                                                    next_len + 2u64,
-                                                    fuel - 1u64,
-                                                    program
-                                                )
-                                            }
-                                        },
-                                    _ -> {
-                                        let matched: bool8 = match_elem_cmp(
-                                            tables,
-                                            resolved,
-                                            prepared,
-                                            param_sym,
-                                            generation,
-                                            expression.operator,
-                                            left_idx - 1u64,
-                                            right_idx - 1u64,
-                                            false,
-                                            program
-                                        ) || match_elem_cmp(
-                                            tables,
-                                            resolved,
-                                            prepared,
-                                            param_sym,
-                                            generation,
-                                            expression.operator,
-                                            right_idx - 1u64,
-                                            left_idx - 1u64,
-                                            true,
-                                            program
-                                        );
-                                        transition matched {
-                                            true ->
-                                                collect_elem_conjuncts(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    param_sym,
-                                                    generation,
-                                                    stack,
-                                                    next_len,
-                                                    fuel - 1u64,
-                                                    program
-                                                ),
-                                            false -> false
+machine collect_elem_conjuncts(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    param_sym: u32,
+    generation: u32,
+    stack: @mutable [u64],
+    byte_length: u64,
+    fuel: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    requires byte_length <= stack.length
+    terminates by fuel {
+    transition {
+        byte_length == 0u64 -> true,
+        fuel == 0u64 -> false,
+        _ -> {
+            let slot: u64 = stack[byte_length - 1u64];
+            let next_len: u64 = byte_length - 1u64;
+            transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.call_targets.length || typed.call_targets[slot] != 0 {
+                true -> false,
+                false ->
+                    match tables.expressions.nodes[slot] {
+                        |exprs|::ExpressionNode::Binary { expression } -> {
+                            let left_idx: u64 = expression.left.arena_index as u64;
+                            let right_idx: u64 = expression.right.arena_index as u64;
+                            transition {
+                                expression.negation || expression.left.generation != generation || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot ->
+                                    false,
+                                expression.operator in |exprs|::BinaryOperator::And ->
+                                    match stack.length >= 2u64 && next_len <= stack.length - 2u64 {
+                                        false -> false,
+                                        true -> {
+                                            stack[next_len] = right_idx - 1u64;
+                                            stack[next_len + 1u64] = left_idx - 1u64;
+                                            collect_elem_conjuncts(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                param_sym,
+                                                generation,
+                                                stack,
+                                                next_len + 2u64,
+                                                fuel - 1u64,
+                                                program
+                                            )
                                         }
+                                    },
+                                _ -> {
+                                    let matched: bool8 = match_elem_cmp(
+                                        tables,
+                                        resolved,
+                                        prepared,
+                                        param_sym,
+                                        generation,
+                                        expression.operator,
+                                        left_idx - 1u64,
+                                        right_idx - 1u64,
+                                        false,
+                                        program
+                                    ) || match_elem_cmp(
+                                        tables,
+                                        resolved,
+                                        prepared,
+                                        param_sym,
+                                        generation,
+                                        expression.operator,
+                                        right_idx - 1u64,
+                                        left_idx - 1u64,
+                                        true,
+                                        program
+                                    );
+                                    transition matched {
+                                        true ->
+                                            collect_elem_conjuncts(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                param_sym,
+                                                generation,
+                                                stack,
+                                                next_len,
+                                                fuel - 1u64,
+                                                program
+                                            ),
+                                        false -> false
                                     }
                                 }
-                            },
-                            _ -> false
-                        }
-                }
+                            }
+                        },
+                        _ -> false
+                    }
             }
         }
     }
