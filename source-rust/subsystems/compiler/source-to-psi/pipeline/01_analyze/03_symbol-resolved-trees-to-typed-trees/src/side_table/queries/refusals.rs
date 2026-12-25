@@ -340,12 +340,12 @@ impl SideTableTyper<'_> {
                                         .find(|(importer, _, target)| {
                                             *importer == source_id && *target == target_source
                                         })
-                                        .map(|(_, alias, _)| alias.as_str())
+                                        .map(|(_, alias, _)| alias.as_ref())
                                 })
                                 .or_else(|| {
                                     aliases()
                                         .find(|(_, _, target)| *target == target_source)
-                                        .map(|(_, alias, _)| alias.as_str())
+                                        .map(|(_, alias, _)| alias.as_ref())
                                 })?;
                             Some(format!("|{alias}|::{base}"))
                         };
@@ -934,7 +934,7 @@ impl SideTableTyper<'_> {
             .domain_names
             .iter()
             .find(|(sym, _)| *sym == domain_sym)
-            .map(|(_, name)| name.clone())
+            .map(|(_, name)| name.as_ref().to_owned())
     }
 
     #[cold]

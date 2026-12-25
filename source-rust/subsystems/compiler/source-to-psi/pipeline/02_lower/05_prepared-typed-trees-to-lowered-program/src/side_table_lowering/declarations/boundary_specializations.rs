@@ -853,7 +853,7 @@ fn resolve_pinned_field_mut_field(
             .resolved
             .file_alias_spellings
             .iter()
-            .filter(|(importer, name, _)| *importer == caller_source_id && name == alias)
+            .filter(|(importer, name, _)| *importer == caller_source_id && name.as_ref() == alias)
             .map(|(_, _, target)| *target);
         let Some(target) = targets.next() else {
             return Err(crate::reject(

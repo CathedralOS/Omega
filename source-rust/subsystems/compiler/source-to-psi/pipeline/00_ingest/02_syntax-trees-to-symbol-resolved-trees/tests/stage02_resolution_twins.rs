@@ -332,10 +332,10 @@ fn fallback_imports_keep_package_instances_and_reject_ambiguous_targets() {
             program.side_table.imports_sibling(importer, helper),
             !ambiguous
         );
-        assert!(aliases.contains(&(importer, "extra".to_owned(), extra)));
+        assert!(aliases.contains(&(importer, Box::from("extra"), extra)));
         assert_eq!(aliases.len(), if ambiguous { 1 } else { 2 });
         assert_eq!(
-            aliases.contains(&(importer, "helper".to_owned(), helper)),
+            aliases.contains(&(importer, Box::from("helper"), helper)),
             !ambiguous
         );
     }

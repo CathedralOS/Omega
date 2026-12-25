@@ -428,7 +428,7 @@ fn project_to_stage02_interface_summary(
         declarations.push(ImportedPublicDeclaration {
             decl_id: decl.decl_id,
             kind,
-            name: name.to_owned(),
+            name: Box::from(name),
             flags: decl.flags,
             abi_hash: decl.abi_hash,
         });
@@ -463,7 +463,7 @@ fn project_to_stage02_interface_summary(
     }
 
     Ok(ImportedInterfaceSummary {
-        package_name: package_name.to_owned(),
+        package_name: Box::from(package_name),
         program_fingerprint: *section.semantic.program_fingerprint.as_bytes(),
         abi_hash: *section.abi_hash.as_bytes(),
         content_sha256: *section.content_sha256.as_bytes(),

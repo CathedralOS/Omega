@@ -661,12 +661,12 @@ impl SymbolTable {
             }
             let scope = index.by_source.entry(binding.reference_source).or_default();
             if let Some(import) = binding.prelude_namespace() {
-                let logical = import.to_owned();
                 let Some(namespace) = SourceLocator::parse(import) else {
                     scope.bindings.push(binding.clone());
                     continue;
                 };
-                let short_name = namespace.terminal().to_owned();
+                let logical = Box::from(import);
+                let short_name = Box::from(namespace.terminal());
                 scope.has_exact_import = true;
                 scope.imports.push(PreparedModuleImport {
                     binding_position: scope.bindings.len(),
@@ -744,7 +744,7 @@ impl SymbolTable {
                         if !self.import_owner_matches(binding, candidate) {
                             return false;
                         }
-                        self.indexed_display_path(candidate) == logical.as_str()
+                        self.indexed_display_path(candidate) == logical.as_ref()
                             || (self.name(candidate) == name
                                 && !self.source_module(binding.declaration_source).is_valid()
                                 && self.symbol_provenance_source_span(candidate).is_some_and(
@@ -830,7 +830,7 @@ impl SymbolTable {
             index.extend_by_path(name, &mut candidate_pool);
             index.extend_domain_leaves(reference_name.terminal(), &mut candidate_pool);
             for scope in import_bindings {
-                if scope.short_name != namespace {
+                if scope.short_name.as_ref() != namespace {
                     continue;
                 }
                 let start = candidate_pool.len();
@@ -893,7 +893,7 @@ impl SymbolTable {
                 && self.is_ambient_toolchain_symbol(candidate);
             let imported_path = import_bindings.iter().any(|scope| {
                 let binding = &source_scope.bindings[scope.binding_position];
-                let logical = scope.logical.as_str();
+                let logical = scope.logical.as_ref();
                 if !self.import_owner_matches(binding, candidate) {
                     return false;
                 }

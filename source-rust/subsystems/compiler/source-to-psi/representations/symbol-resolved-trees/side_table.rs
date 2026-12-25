@@ -74,7 +74,7 @@ impl ResolvedSideTable {
             let mut sources = self
                 .product_aliases
                 .iter()
-                .filter(|row| row.0 == importer && row.1 == alias)
+                .filter(|row| row.0 == importer && row.1.as_ref() == alias)
                 .map(|row| row.2);
             let source = sources.next()?;
             if sources.any(|other| other != source) {
@@ -332,7 +332,7 @@ pub enum ImportedDeclarationKind {
 pub struct ImportedPublicDeclaration {
     pub decl_id: u64,
     pub kind: ImportedDeclarationKind,
-    pub name: String,
+    pub name: Box<str>,
     pub flags: u32,
     pub abi_hash: u64,
 }
@@ -358,7 +358,7 @@ pub struct ImportedMachineSummary {
 /// resolution without lexing, parsing, or body-resolving upstream source files.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ImportedInterfaceSummary {
-    pub package_name: String,
+    pub package_name: Box<str>,
     pub program_fingerprint: [u8; 32],
     pub abi_hash: [u8; 32],
     pub content_sha256: [u8; 32],
@@ -819,7 +819,7 @@ pub struct ResolvedSideTable {
     conformance_members: Vec<(u64, SymbolId)>, // Key packs `(owner.raw() << 32) | ordinal`.
     pub file_aliases: Vec<FileAliasEntry>,
     pub sibling_imports: Vec<(SourceId, SourceId)>,
-    pub product_aliases: Vec<(SourceId, String, SourceId)>,
+    pub product_aliases: Vec<(SourceId, Box<str>, SourceId)>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
     pub build_sources: Vec<SourceId>,
     /// Selected Build-scoped files authenticated against the installed source bytes.
@@ -834,7 +834,7 @@ pub struct ResolvedSideTable {
     pub satisfying_machines: Vec<SymbolId>,
     /// Free binary declarations available for structural laws.
     pub binary_machines: Vec<SymbolId>,
-    pub domain_names: Vec<(SymbolId, String)>, // Sorted by `SymbolId` for binary search.
+    pub domain_names: Vec<(SymbolId, Box<str>)>, // Sorted by `SymbolId` for binary search.
     /// Built-in type symbols in allocation order, excluding lexical shadows.
     pub builtin_types: Vec<SymbolId>,
     pub cast_domains: Vec<(SourceSpan, SymbolId)>,
@@ -860,7 +860,7 @@ pub struct ResolvedSideTable {
     /// Build joins, including two identical headers from different packages.
     pub boundary_members: Vec<(StateSignatureHandle, SymbolId)>,
     /// Authenticated nominal entry identities for selected system methods.
-    pub system_entries: Vec<(StateSignatureHandle, String)>,
+    pub system_entries: Vec<(StateSignatureHandle, Box<str>)>,
     /// The owner and signature ordinal identify a nominal method, even
     /// when another trait has an identical signature.
     pub trait_members: Vec<(SymbolId, SymbolId, u32)>,
@@ -882,7 +882,11 @@ pub struct ResolvedSideTable {
     pub sealed_boundary_intrinsics: Vec<(SymbolId, SealedBoundaryIntrinsic)>,
     /// Canonical bundled-core file aliases resolved by Stage 02:
     /// `(importer_source, alias_spelling, bundled_file)`.
-    pub bundled_file_aliases: Vec<(SourceId, String, language_core::bundled_files::BundledFile)>,
+    pub bundled_file_aliases: Vec<(
+        SourceId,
+        Box<str>,
+        language_core::bundled_files::BundledFile,
+    )>,
     /// Candidate natural-order proof-law machine symbols resolved by Stage 02.
     pub natural_order_lemmas: Vec<(NaturalOrderLemmaKind, SymbolId)>,
     /// Verified upstream Section 6 `.psi` interfaces loaded without parsing upstream bodies.
@@ -899,7 +903,7 @@ pub struct ResolvedSideTable {
     pub registered_test_machines: Vec<SymbolId>,
     /// All resolved file import aliases `(importer_source, alias_spelling, target_source)` for diagnostic disambiguation.
     #[record(skip)]
-    pub file_alias_spellings: Vec<(SourceId, String, SourceId)>,
+    pub file_alias_spellings: Vec<(SourceId, Box<str>, SourceId)>,
 
     // --- Derived lookup indices (omitted from wire encoding and `PartialEq`) ---
     #[record(skip)]
@@ -1084,7 +1088,7 @@ impl ResolvedSideTable {
         self.bundled_file_aliases
             .iter()
             .find_map(|(importer, name, file)| {
-                (*importer == importer_source && name == alias).then_some(*file)
+                (*importer == importer_source && name.as_ref() == alias).then_some(*file)
             })
     }
 
@@ -1538,7 +1542,7 @@ impl ResolvedSideTable {
     pub fn domain_named(&self, symbol: u32, name: &str) -> bool {
         self.domain_names
             .binary_search_by_key(&symbol, |row| row.0.raw())
-            .is_ok_and(|index| self.domain_names[index].1 == name)
+            .is_ok_and(|index| self.domain_names[index].1.as_ref() == name)
     }
 
     pub fn variant_owner(&self, symbol: SymbolId) -> Option<(SymbolId, u32)> {
