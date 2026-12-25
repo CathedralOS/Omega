@@ -85,13 +85,25 @@ public data ModuleInspection {
     case UnsupportedDebugSection;
 }
 
-// Reuse the caller's buffer for both the entry check and execution.
-public machine read_for_execution(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
+machine is_collection_capacity_refusal(
+    inspection: @ModuleInspection
+) -> bool8 {
+    match inspection {
+        ModuleInspection::InvalidCatalog { status,.. } -> status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+        _ -> false
+    }
+}
+
+machine close_for_execution_small(
+    artifact: @[u8],
+    semantic: @[u8],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
     identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable EntryMetadataBuffer,
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     structural_types: @mutable [|structural|::StructuralRow],
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -100,20 +112,25 @@ public machine read_for_execution(
     callable_contracts: @mutable [|callable_contract|::CallableContractRow],
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
-) -> ModuleInspection {
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    read_all(
-        bytes,
-        limits,
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 64];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 64];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 64];
+    mutable descriptor_edges: [u64; 1024];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
+    close_module_in_tables(
+        artifact,
+        semantic,
+        layout,
+        work,
         identities,
-        declaration_scratch,
-        @mutable metadata.entry,
+        count,
+        size,
+        scratch_start,
+        metadata,
         tables,
         @mutable scalar_invariants[..],
         structural_types,
@@ -130,6 +147,353 @@ public machine read_for_execution(
         @mutable descriptor_edges[..],
         @mutable native_layouts[..]
     )
+}
+
+machine close_for_execution_medium(
+    artifact: @[u8],
+    semantic: @[u8],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machines: @mutable [|catalog|::MachineEntryRow]
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 1024];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 1024];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 1024];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 1024];
+    mutable descriptor_edges: [u64; 8192];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 256];
+    close_module_in_tables(
+        artifact,
+        semantic,
+        layout,
+        work,
+        identities,
+        count,
+        size,
+        scratch_start,
+        metadata,
+        tables,
+        @mutable scalar_invariants[..],
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        @mutable unoptimized_behavior[..],
+        callable_contracts,
+        callable_descriptors,
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
+        machines,
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..]
+    )
+}
+
+machine close_for_execution_large(
+    artifact: @[u8],
+    semantic: @[u8],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machines: @mutable [|catalog|::MachineEntryRow]
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    close_module_in_tables(
+        artifact,
+        semantic,
+        layout,
+        work,
+        identities,
+        count,
+        size,
+        scratch_start,
+        metadata,
+        tables,
+        @mutable scalar_invariants[..],
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        @mutable unoptimized_behavior[..],
+        callable_contracts,
+        callable_descriptors,
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
+        machines,
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..]
+    )
+}
+
+machine close_for_execution_tiered(
+    artifact: @[u8],
+    semantic: @[u8],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machines: @mutable [|catalog|::MachineEntryRow]
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    transition {
+        semantic.length <= 32768u64 && count <= 256u64 -> {
+            let small: ModuleInspection = close_for_execution_small(
+                artifact,
+                semantic,
+                layout,
+                work,
+                identities,
+                count,
+                size,
+                scratch_start,
+                metadata,
+                tables,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                callable_contracts,
+                callable_descriptors,
+                machines
+            );
+            transition is_collection_capacity_refusal(@small) {
+                false -> small,
+                true -> {
+                    let medium: ModuleInspection = close_for_execution_medium(
+                        artifact,
+                        semantic,
+                        layout,
+                        work,
+                        identities,
+                        count,
+                        size,
+                        scratch_start,
+                        metadata,
+                        tables,
+                        structural_types,
+                        boundary_machines,
+                        calling_abi_signatures,
+                        calling_policy_requests,
+                        callable_contracts,
+                        callable_descriptors,
+                        machines
+                    );
+                    transition is_collection_capacity_refusal(@medium) {
+                        false -> medium,
+                        true ->
+                            close_for_execution_large(
+                                artifact,
+                                semantic,
+                                layout,
+                                work,
+                                identities,
+                                count,
+                                size,
+                                scratch_start,
+                                metadata,
+                                tables,
+                                structural_types,
+                                boundary_machines,
+                                calling_abi_signatures,
+                                calling_policy_requests,
+                                callable_contracts,
+                                callable_descriptors,
+                                machines
+                            )
+                    }
+                }
+            }
+        },
+        semantic.length <= 524288u64 -> {
+            let medium: ModuleInspection = close_for_execution_medium(
+                artifact,
+                semantic,
+                layout,
+                work,
+                identities,
+                count,
+                size,
+                scratch_start,
+                metadata,
+                tables,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                callable_contracts,
+                callable_descriptors,
+                machines
+            );
+            transition is_collection_capacity_refusal(@medium) {
+                false -> medium,
+                true ->
+                    close_for_execution_large(
+                        artifact,
+                        semantic,
+                        layout,
+                        work,
+                        identities,
+                        count,
+                        size,
+                        scratch_start,
+                        metadata,
+                        tables,
+                        structural_types,
+                        boundary_machines,
+                        calling_abi_signatures,
+                        calling_policy_requests,
+                        callable_contracts,
+                        callable_descriptors,
+                        machines
+                    )
+            }
+        },
+        _ ->
+            close_for_execution_large(
+                artifact,
+                semantic,
+                layout,
+                work,
+                identities,
+                count,
+                size,
+                scratch_start,
+                metadata,
+                tables,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                callable_contracts,
+                callable_descriptors,
+                machines
+            )
+    }
+}
+
+// Reuse the caller's buffer for both the entry check and execution.
+public machine read_for_execution(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machines: @mutable [|catalog|::MachineEntryRow]
+) -> ModuleInspection {
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        @mutable metadata.entry,
+        @mutable tables.goals_scratch[..]
+    );
+    match inspection_records {
+        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+            let start: u64 = layout.sections.semantic_start;
+            let byte_length: u64 = layout.sections.semantic_len;
+            let count: u64 = layout.identity_count;
+            let capacity: u64 = identities.length;
+            transition {
+                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                byte_length == 0u64 ->
+                    ModuleInspection::InvalidCatalog {
+                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                        failed_offset: 0u64
+                    },
+                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                _ -> {
+                    let scratch_start: u64 = capacity - count;
+                    transition {
+                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        _ -> {
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            transition {
+                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
+                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ ->
+                                    close_for_execution_tiered(
+                                        bytes,
+                                        @bytes[start..start + byte_length],
+                                        layout,
+                                        charged.account,
+                                        identities,
+                                        count,
+                                        size,
+                                        scratch_start,
+                                        @metadata.entry,
+                                        tables,
+                                        structural_types,
+                                        boundary_machines,
+                                        calling_abi_signatures,
+                                        calling_policy_requests,
+                                        callable_contracts,
+                                        callable_descriptors,
+                                        machines
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+    }
 }
 
 // Inspect a full Terminal Psi module artifact across all catalog sections
