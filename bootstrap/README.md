@@ -1,40 +1,61 @@
-# Building Omega from the seed
+# Build Omega from the seed
 
-Follow the program each stage can build or run.
+The [Alpha VM](alpha/SEMANTICS.md) runs a [1,773-byte Beta assembler](beta/AUDIT.md).
+Those are the two admitted binary inputs for a given host. Inspect the VM for
+[Linux x86-64, macOS ARM64 or Windows x64](alpha/README.md) and the instruction
+audit of the Beta tape first. Rebuilding Beta checks reproducibility.
+The original Beta tape still needs that independent audit.
 
-[Alpha VM](alpha/) → [Beta assembler](beta/) → [Gamma](gamma/) → [Delta](delta/) → [Epsilon](epsilon/) → [Omega bootstrap compiler](omega/) → [Omega CLI](../source/application/)
+## Run the compiled chain
 
-**The last step is open.** The bootstrap compiler can compile a subset of
-Omega. The regular CLI can compile [standalone scalar programs for Alpha](../source/subsystems/compiler/psi-to-code/targets/isa-alpha/README.md)
-through its shared frontend and Psi pipeline. Building the CLI itself for
-Alpha remains open.
+On Linux x86-64, start at the repository root with an installed Omega CLI
+and a fresh output directory on an executable filesystem. Build the
+[route runner](../tests/bootstrap/route/cli/build.omg) once. Choose either
+command below. The native command completes. The current Alpha command
+reproduces the [tape size refusal](../wiki/development/bootstrap/current-construction.md#alpha-tape-budget).
 
-| Start here | Follow |
-| --- | --- |
-| Trace a language | Open its folder, then choose its interpreter or compiler. |
-| Inspect the trusted inputs | [Alpha semantics](alpha/SEMANTICS.md) and [Beta tape audit](beta/AUDIT.md) |
-| Run a check | [Bootstrap tests](../tests/bootstrap/README.md) and [artifact checks](../tools/bootstrap/README.md) |
-| Verify a claim | [Contract](CONTRACT.md) and [tested routes](../wiki/development/bootstrap/README.md) |
-| Change a stage | [Design and retention criteria](MINIMIZATION.md) |
+```sh
+export OMEGA_REPO_ROOT="$PWD"
+work=$(mktemp -d)
+omega build --build-dir "$work/cli" tests/bootstrap/route/cli/build.omg
+route="$work/cli/omega-program"
 
-## Execution choices
+"$route" "$work/native" --gamma native --delta native --epsilon native --case omega-constructor --profile construction --seconds 7200
+"$route" "$work/alpha" --gamma alpha --delta alpha --epsilon alpha --case omega-constructor --profile construction --seconds 7200
+```
 
-Every tested route starts with the [Alpha VM](alpha/README.md) and the
-separately admitted [Beta compiler tape](beta/AUDIT.md). Beta reproduces its
-own tape and compiles the Beta-written Gamma interpreter. From Gamma onward,
-choose how to run a program at each rung.
+Each run starts cold. The [Linux launcher](../tests/bootstrap/linux_x86_64/README.md)
+embeds the Alpha and Beta inputs. The launcher, kernel and installed CLI used
+to build the runner are host dependencies. The runner frames requests,
+launches programs and records results. Inspect `result.json` in each output
+directory for stage timings, digests and the last completed step.
 
-| Language | Interpret | Compile to Alpha tape | Compile to native Linux x86-64 |
-| --- | --- | --- | --- |
-| [Gamma](gamma/README.md) | Beta-written interpreter on Alpha | Shared Gamma compiler, Alpha backend | Same compiler, Linux backend |
-| [Delta](delta/README.md) | Gamma-written interpreter executes checked Delta | Emit Gamma and compile to Alpha | Emit Gamma and compile to Linux |
-| [Epsilon](epsilon/README.md) | Delta-written evaluator | Emit Delta, then Gamma, then Alpha | Emit Delta, then Gamma, then Linux |
+## Follow the bytes
 
-Delta also has a route that translates the program to Gamma and runs the
-Gamma interpreter on it. That route exercises the Delta compiler. The direct
-Delta interpreter reads the checked Delta expressions itself.
+Lines count newlines in the Linux source inputs for the
+[measured revision](../wiki/development/bootstrap/current-construction.md).
+The counts include shared files in each assembled input.
 
-Each row describes the **program being run**. The compiler's own host is a
-separate choice. For example, a Gamma compiler running on Linux can emit Alpha
-tape. A language's directory holds its implementations once, including those
-shared by multiple outcomes.
+| Input | Lines | What it produces |
+| --- | ---: | --- |
+| [Alpha VM](alpha/alpha_x64_linux.s) | 406 | Executes the admitted Beta tape |
+| [Beta assembler](beta/beta_compiler.beta) | 383 | Rebuilds itself, then assembles the Gamma evaluator |
+| [Gamma evaluator](gamma/interpreter/gamma_evaluator.beta) | 1,662 | Runs the Gamma compiler on its own source |
+| [Gamma compiler](gamma/compiler/) | 1,006 Alpha or 1,204 Linux | Rebuilds twice, then compiles Delta and the Gamma emitted by Delta |
+| [Delta compiler](delta/compiler/) | 3,413 | Translates the Epsilon compiler and its output into Gamma |
+| [Epsilon compiler](epsilon/compiler/) | 14,162 | Translates the Omega bootstrap compiler to Delta |
+| [Omega bootstrap compiler](omega/) | 67,268 | Compiles a one-machine Omega package to Alpha |
+
+Each selector chooses how to run the program at that rung. The Alpha route
+executes generated tapes on the VM. The native route uses the Linux backend
+for speed. The native constructor emits a 22-byte Alpha program which the
+seed runs to exit 42. The pure Alpha route reaches the same Gamma source,
+but the constructor itself exceeds the seed's 16 MiB tape container. [Other routes](../wiki/development/bootstrap/README.md)
+run the Gamma, Delta or Epsilon interpreter to cross-check the compiled paths.
+
+**Product self-hosting remains open.** The bootstrap compiler must still
+build the [ordinary CLI](../source/application/product.omg) for Alpha.
+That CLI must then rebuild the same product reproducibly and pass acceptance
+and refusal tests. See the [construction contract](CONTRACT.md),
+[retention criteria](MINIMIZATION.md), [test map](../tests/bootstrap/README.md)
+and [artifact checks](../tools/bootstrap/README.md).
