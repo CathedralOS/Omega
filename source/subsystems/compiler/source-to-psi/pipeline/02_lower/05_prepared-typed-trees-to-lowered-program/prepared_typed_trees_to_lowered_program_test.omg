@@ -11,6 +11,8 @@ use read/proofs/parameter_bounds.omg as pbounds;
 use read/storage/record_storage.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg as references;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as bp;
 use {stage05_array_storage}/extents.omg;
 use {stage05_callables_and_abis}/callables.omg;
 use {stage05_clauses_stratum_and_content}/content_contracts.omg as content;
@@ -1075,6 +1077,448 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                     !ok3 -> 23i32,
                     !ok4 -> 24i32,
                     !ok5 -> 25i32,
+                    _ -> 0i32
+                };
+                |ir|::lowered_program_release(move program);
+                code
+            }
+        }
+    }
+}
+
+public machine test_stage05_cast_length_and_byte_domain_ensures_twins_suite()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_ok(test_stage05_cast_length_and_byte_domain_ensures_twins() == 0i32);
+}
+
+public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
+) -> i32
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    run_with_resolved()
+
+    machine run_with_resolved(
+    ) -> i32
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        match |rside|::resolved_syntax_side_table_create() {
+            |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> 1i32,
+            |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                |rside|::init_side_table(@mutable resolved);
+                _ = |rside|::ensure_expr_len(@mutable resolved, 32u64);
+                _ = |rside|::ensure_fact_len(@mutable resolved, 16u64);
+                let code: i32 = run_with_typed(@mutable resolved);
+                |rside|::resolved_syntax_side_table_release(move resolved);
+                code
+            }
+        }
+    }
+
+    machine run_with_typed(
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    ) -> i32
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        match |tside|::typed_syntax_side_table_create() {
+            |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> 2i32,
+            |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                |tside|::init_typed_side_table(@mutable typed);
+                _ = |tside|::ensure_expr_len(@mutable typed, 32u64);
+                _ = |tside|::ensure_fact_len(@mutable typed, 16u64);
+                let code: i32 = run_with_prepared(resolved, @mutable typed);
+                |tside|::typed_syntax_side_table_release(move typed);
+                code
+            }
+        }
+    }
+
+    machine run_with_prepared(
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> i32
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        match |pside|::prepared_syntax_side_table_create() {
+            |pside|::PreparedCreateOutcome::Failed -> 3i32,
+            |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                |pside|::init_prepared_side_table(@mutable prepared);
+                _ = |pside|::ensure_expr_len(@mutable prepared, 32u64);
+                let code: i32 = run_with_tables(resolved, typed, @mutable prepared);
+                |pside|::prepared_syntax_side_table_release(move prepared);
+                code
+            }
+        }
+    }
+
+    machine run_with_tables(
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> i32
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        match |trees|::syntax_tree_tables_create() {
+            |trees|::SyntaxTreeTablesCreateOutcome::Failed -> 4i32,
+            |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                |trees|::clear(@mutable tables);
+                let code: i32 = run_with_clauses(@mutable tables, resolved, typed, prepared);
+                |trees|::syntax_tree_tables_release(move tables);
+                code
+            }
+        }
+    }
+
+    machine run_with_clauses(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> i32
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        match |machines|::clause_page_create() {
+            |machines|::ClausePageCreateOutcome::Failed -> 5i32,
+            |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                mutable clauses: |machines|::ClausePage = move clauses_init;
+                let code: i32 = run_cast_and_domain_cases(tables, resolved, typed, prepared, @mutable clauses);
+                |machines|::clause_page_release(move clauses);
+                code
+            }
+        }
+    }
+
+    machine run_cast_and_domain_cases(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        clauses: @mutable |machines|::ClausePage
+    ) -> i32
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        tables.text.sources[0].generation = 1u32;
+
+        let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+        let shared_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_SHARED, 0u32);
+        let arr32_u8: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 32u64 });
+        let arr16_u8: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 16u64 });
+        let mut_arr32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr32_u8, |tside|::REF_ACCESS_MUTABLE, 0u32);
+        let mut_arr16: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr16_u8, |tside|::REF_ACCESS_MUTABLE, 0u32);
+
+        let m_win_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, 1001u32, true, 0u32, 0u64, 1u64);
+        let p_cnt_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_PARAMETER, m_win_sym, 1002u32, true, 0u32, 1u64, 2u64);
+        let m_copy_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, 1003u32, true, 0u32, 2u64, 3u64);
+        let p_buf_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_PARAMETER, m_copy_sym, 1004u32, true, 0u32, 3u64, 4u64);
+        let p_small_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_PARAMETER, m_copy_sym, 1005u32, true, 0u32, 4u64, 5u64);
+        let room_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, 1006u32, true, 0u32, 5u64, 6u64);
+        let storage_f_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_FIELD, room_sym, 1007u32, true, 0u32, 6u64, 7u64);
+        let m_room_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, 1008u32, true, 0u32, 7u64, 8u64);
+        let p_room_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_PARAMETER, m_room_sym, 1009u32, true, 0u32, 8u64, 9u64);
+        let ascii_dom_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, 1010u32, true, 0u32, 9u64, 10u64);
+        let utf8_dom_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, 1011u32, true, 0u32, 10u64, 11u64);
+        let unk_dom_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, 1012u32, true, 0u32, 11u64, 12u64);
+        require_ok(|pside|::ensure_sym_len(prepared, (resolved.symbol_count as u64) + 16u64));
+
+        let room_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, room_sym, 0u32, 0u32);
+        let mut_room_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, room_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+        |pside|::sym_field_offset_set(prepared, (storage_f_sym -| 1u32) as u64, 0u32);
+        |tside|::sym_types_set(typed, (ascii_dom_sym -| 1u32) as u64, arr32_u8);
+        |tside|::sym_types_set(typed, (utf8_dom_sym -| 1u32) as u64, arr32_u8);
+        |tside|::sym_types_set(typed, (unk_dom_sym -| 1u32) as u64, arr32_u8);
+        |tside|::domain_predicates_set(typed, (ascii_dom_sym -| 1u32) as u64, |tside|::DomainPredicate { byte_mask: |bp|::BP_ASCII_ONLY,.. });
+        |tside|::domain_predicates_set(typed, (utf8_dom_sym -| 1u32) as u64, |tside|::DomainPredicate { byte_mask: |bp|::BP_VALID_UTF8,.. });
+        |tside|::domain_predicates_set(typed, (unk_dom_sym -| 1u32) as u64, |tside|::DomainPredicate { byte_mask: 0u8,.. });
+
+        match |ir|::lowered_program_create() {
+            |ir|::LoweredProgramCreateOutcome::Failed -> 6i32,
+            |ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+                mutable program: |ir|::LoweredProgram = move program_init;
+                |ir|::init_lowered_program(@mutable program);
+                let cnt_local: u32 = |ir|::append_local(@mutable program, p_cnt_sym, |tside|::TYPE_I32, true, false);
+                mutable cnt_row: |ir|::LoweredLocal = |ir|::locals_at(@program, (cnt_local -| 1u32) as u64);
+                cnt_row.numeric_policy = 1u8;
+                _ = |ir|::set_locals_at(@mutable program, (cnt_local -| 1u32) as u64, cnt_row);
+                _ = |ir|::set_local_entry_range(@mutable program, (cnt_local -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 32i128 });
+
+                let buf_local: u32 = |ir|::append_local(@mutable program, p_buf_sym, mut_arr32, true, false);
+                let small_local: u32 = |ir|::append_local(@mutable program, p_small_sym, mut_arr16, true, false);
+                let room_local: u32 = |ir|::append_local(@mutable program, p_room_sym, mut_room_ty, true, false);
+
+                _ = |ir|::set_machines_at(
+                    @mutable program,
+                    0u64,
+                    |ir|::LoweredMachine {
+                        sym_id: m_win_sym,
+                        spec_id: 1u32,
+                        param_start: 0u32,
+                        param_count: 1u32,
+                        local_start: 0u32,
+                        local_count: 1u32,
+                        return_type: shared_slice,
+                        ..
+                    }
+                );
+                _ = |ir|::set_machines_at(
+                    @mutable program,
+                    1u64,
+                    |ir|::LoweredMachine {
+                        sym_id: m_copy_sym,
+                        spec_id: 2u32,
+                        param_start: 1u32,
+                        param_count: 2u32,
+                        local_start: 1u32,
+                        local_count: 2u32,
+                        return_type: |tside|::TYPE_UNIT,
+                        ..
+                    }
+                );
+                _ = |ir|::set_machines_at(
+                    @mutable program,
+                    2u64,
+                    |ir|::LoweredMachine {
+                        sym_id: m_room_sym,
+                        spec_id: 3u32,
+                        param_start: 3u32,
+                        param_count: 1u32,
+                        local_start: 3u32,
+                        local_count: 1u32,
+                        return_type: |tside|::TYPE_UNIT,
+                        ..
+                    }
+                );
+                program.machine_count = 3u32;
+
+                // Exprs 0..5: `result.length == count as - Wrapping as u64`
+                let n0: |exprs|::ExpressionNode = s05_make_plain_name(@mutable tables.expressions);
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, n0);
+                |rside|::result_owner_set(resolved, 0u64, m_win_sym);
+                |tside|::expr_types_set(typed, 0u64, shared_slice);
+
+                let m0: u32 = |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: s05_make_handle(1u64),.. });
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Member { slot: m0 });
+                |tside|::expr_types_set(typed, 1u64, |tside|::TYPE_U64);
+
+                let n2: |exprs|::ExpressionNode = s05_make_plain_name(@mutable tables.expressions);
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, n2);
+                |rside|::expr_syms_set(resolved, 2u64, p_cnt_sym);
+                |tside|::expr_types_set(typed, 2u64, |tside|::TYPE_I32);
+
+                let c_rem: u32 = |exprs|::store_cast(
+                    @mutable tables.expressions,
+                    |exprs|::TableCastExpression {
+                        value: s05_make_handle(3u64),
+                        form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE,.. }),
+                        ..
+                    }
+                );
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Cast { slot: c_rem });
+                |tside|::expr_types_set(typed, 3u64, |tside|::TYPE_I32);
+
+                let c_u64: u32 = |exprs|::store_cast(
+                    @mutable tables.expressions,
+                    |exprs|::TableCastExpression {
+                        value: s05_make_handle(4u64),
+                        form: |semantics|::cast_form_value(),
+                        ..
+                    }
+                );
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::Cast { slot: c_u64 });
+                |tside|::expr_types_set(typed, 4u64, |tside|::TYPE_U64);
+
+                |exprs|::expr_nodes_set(
+                    @mutable tables.expressions,
+                    5u64,
+                    |exprs|::ExpressionNode::Binary {
+                        expression: |exprs|::TableBinaryExpression {
+                            operator: |exprs|::BinaryOperator::Equal,
+                            left: s05_make_handle(2u64),
+                            right: s05_make_handle(5u64),
+                            ..
+                        }
+                    }
+                );
+                |tside|::expr_types_set(typed, 5u64, |tside|::TYPE_BOOL);
+
+                // Expr 6: `buffer` (`@mutable [u8; 32]`), Expr 7: `small` (`@mutable [u8; 16]`)
+                let n6: |exprs|::ExpressionNode = s05_make_plain_name(@mutable tables.expressions);
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 6u64, n6);
+                |rside|::expr_syms_set(resolved, 6u64, p_buf_sym);
+                |tside|::expr_types_set(typed, 6u64, mut_arr32);
+
+                let n7: |exprs|::ExpressionNode = s05_make_plain_name(@mutable tables.expressions);
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 7u64, n7);
+                |rside|::expr_syms_set(resolved, 7u64, p_small_sym);
+                |tside|::expr_types_set(typed, 7u64, mut_arr16);
+
+                // Expr 8: `out_room`, Expr 9: `out_room.storage`
+                let n8: |exprs|::ExpressionNode = s05_make_plain_name(@mutable tables.expressions);
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 8u64, n8);
+                |rside|::expr_syms_set(resolved, 8u64, p_room_sym);
+                |tside|::expr_types_set(typed, 8u64, mut_room_ty);
+
+                let m9: u32 = |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: s05_make_handle(9u64),.. });
+                |exprs|::expr_nodes_set(@mutable tables.expressions, 9u64, |exprs|::ExpressionNode::Member { slot: m9 });
+                |tside|::member_fields_set(typed, 9u64, storage_f_sym);
+                |tside|::expr_types_set(typed, 9u64, arr32_u8);
+                tables.expressions.count = 10u64;
+
+                // Fact 0: `result.length == count as - Wrapping as u64`
+                |machines|::clause_facts_set(clauses, 0u64, |machines|::ProofFact::Expression { value: s05_make_handle(6u64) });
+                |tside|::fact_values_set(typed, 0u64, s05_make_handle(6u64));
+                |rside|::scalar_guarantee_owner_set(resolved, 0u64, m_win_sym);
+
+                // Fact 1: `buffer in Ascii` (positive)
+                |machines|::clause_facts_set(
+                    clauses,
+                    1u64,
+                    |machines|::ProofFact::Membership {
+                        test: |exprs|::TableMembershipExpression { value: s05_make_handle(7u64), .. }
+                    }
+                );
+                |tside|::fact_values_set(typed, 1u64, s05_make_handle(7u64));
+                |tside|::fact_targets_set(typed, 1u64, ascii_dom_sym);
+                |rside|::fact_syms_set(resolved, 1u64, ascii_dom_sym);
+                |rside|::scalar_guarantee_owner_set(resolved, 1u64, m_copy_sym);
+
+                // Fact 2: `out_room.storage in Utf8` (positive)
+                |machines|::clause_facts_set(
+                    clauses,
+                    2u64,
+                    |machines|::ProofFact::Membership {
+                        test: |exprs|::TableMembershipExpression { value: s05_make_handle(10u64), .. }
+                    }
+                );
+                |tside|::fact_values_set(typed, 2u64, s05_make_handle(10u64));
+                |tside|::fact_targets_set(typed, 2u64, utf8_dom_sym);
+                |rside|::fact_syms_set(resolved, 2u64, utf8_dom_sym);
+                |rside|::scalar_guarantee_owner_set(resolved, 2u64, m_room_sym);
+
+                // Fact 3: `buffer in UnknownDomain` (negative)
+                |machines|::clause_facts_set(
+                    clauses,
+                    3u64,
+                    |machines|::ProofFact::Membership {
+                        test: |exprs|::TableMembershipExpression { value: s05_make_handle(7u64), .. }
+                    }
+                );
+                |tside|::fact_values_set(typed, 3u64, s05_make_handle(7u64));
+                |tside|::fact_targets_set(typed, 3u64, unk_dom_sym);
+                |rside|::fact_syms_set(resolved, 3u64, unk_dom_sym);
+                |rside|::scalar_guarantee_owner_set(resolved, 3u64, m_copy_sym);
+
+                // Fact 4: `small in Ascii` (negative: carrier `[u8; 16] != [u8; 32]`)
+                |machines|::clause_facts_set(
+                    clauses,
+                    4u64,
+                    |machines|::ProofFact::Membership {
+                        test: |exprs|::TableMembershipExpression { value: s05_make_handle(8u64), .. }
+                    }
+                );
+                |tside|::fact_values_set(typed, 4u64, s05_make_handle(8u64));
+                |tside|::fact_targets_set(typed, 4u64, ascii_dom_sym);
+                |rside|::fact_syms_set(resolved, 4u64, ascii_dom_sym);
+                |rside|::scalar_guarantee_owner_set(resolved, 4u64, m_copy_sym);
+                clauses.fact_count = 5u32;
+
+                // 1. Positive: `result.length == count as - Wrapping as u64` with `count >= 0`
+                |pbounds|::lower(
+                    @($tables),
+                    @($resolved),
+                    @($typed),
+                    @($prepared),
+                    @($clauses),
+                    s05_make_span(1u64, 1u64),
+                    |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+                    @mutable program
+                );
+                let id0: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(@program, 0u64);
+                let ok1: bool8 = !|ir|::residual_ensures_at(@program, 0u64) && program.result_field_identity_count == 1u64 && id0.owner == 0u64
+                    && id0.result_is_length && id0.parameter == cnt_local && !id0.source_has_field;
+
+                // 2. Negative twin: `count` can be negative (`Bounded(-1, 32)`) -> fails closed
+                _ = |ir|::set_local_entry_range(@mutable program, (cnt_local -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: -1i128, maximum: 32i128 });
+                |pbounds|::lower(
+                    @($tables),
+                    @($resolved),
+                    @($typed),
+                    @($prepared),
+                    @($clauses),
+                    s05_make_span(1u64, 1u64),
+                    |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+                    @mutable program
+                );
+                let ok2: bool8 = |ir|::residual_ensures_at(@program, 0u64) && program.result_field_identity_count == 1u64;
+
+                // 3. Positive: `ensures buffer in Ascii`
+                |pbounds|::lower(
+                    @($tables),
+                    @($resolved),
+                    @($typed),
+                    @($prepared),
+                    @($clauses),
+                    s05_make_span(2u64, 1u64),
+                    |pbounds|::Target::Machine { machine_index: 1u64, postcondition: true },
+                    @mutable program
+                );
+                let b0: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(@program, 0u64);
+                let ok3: bool8 = !|ir|::residual_ensures_at(@program, 1u64) && program.ensures_field_bound_count == 1u64 && b0.owner == 1u64 && b0.param_local == buf_local
+                    && b0.prefix_depth == 0u64 && b0.byte_domain_mask == |bp|::BP_ASCII_ONLY;
+
+                // 4. Positive: `ensures out_room.storage in Utf8`
+                |pbounds|::lower(
+                    @($tables),
+                    @($resolved),
+                    @($typed),
+                    @($prepared),
+                    @($clauses),
+                    s05_make_span(3u64, 1u64),
+                    |pbounds|::Target::Machine { machine_index: 2u64, postcondition: true },
+                    @mutable program
+                );
+                let b1: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(@program, 1u64);
+                let ok4: bool8 = !|ir|::residual_ensures_at(@program, 2u64) && program.ensures_field_bound_count == 2u64 && b1.owner == 2u64 && b1.param_local == room_local
+                    && b1.prefix_depth == 1u64 && b1.prefix_offsets[0] == 0u32 && b1.byte_domain_mask == |bp|::BP_VALID_UTF8;
+
+                // 5. Negative twin: `buffer in UnknownDomain` fails closed
+                |pbounds|::lower(
+                    @($tables),
+                    @($resolved),
+                    @($typed),
+                    @($prepared),
+                    @($clauses),
+                    s05_make_span(4u64, 1u64),
+                    |pbounds|::Target::Machine { machine_index: 1u64, postcondition: true },
+                    @mutable program
+                );
+                let ok5: bool8 = |ir|::residual_ensures_at(@program, 1u64) && program.ensures_field_bound_count == 2u64;
+
+                // 6. Negative twin: carrier mismatch (`[u8; 16]` vs `[u8; 32]`) fails closed
+                _ = |ir|::set_residual_ensures(@mutable program, 1u64, false);
+                |pbounds|::lower(
+                    @($tables),
+                    @($resolved),
+                    @($typed),
+                    @($prepared),
+                    @($clauses),
+                    s05_make_span(5u64, 1u64),
+                    |pbounds|::Target::Machine { machine_index: 1u64, postcondition: true },
+                    @mutable program
+                );
+                let ok6: bool8 = small_local != 0u32 && |ir|::residual_ensures_at(@program, 1u64) && program.ensures_field_bound_count == 2u64;
+
+                let code: i32 = match {
+                    !ok1 -> 31i32,
+                    !ok2 -> 32i32,
+                    !ok3 -> 33i32,
+                    !ok4 -> 34i32,
+                    !ok5 -> 35i32,
+                    !ok6 -> 36i32,
                     _ -> 0i32
                 };
                 |ir|::lowered_program_release(move program);

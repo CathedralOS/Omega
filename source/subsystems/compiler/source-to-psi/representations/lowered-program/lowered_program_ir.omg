@@ -772,6 +772,7 @@ public const MAX_ENSURES_FIELD_BOUNDS: u64 = 4096u64;
 public data EnsuresFieldBound [copy] {
     owner: u64;
     is_length: bool8;
+    byte_domain_mask: u8;
     param_local: u32;
     result_peer: u32;
     prefix_offsets: [u32; 8];

@@ -650,8 +650,26 @@ machine proves_slice_length_identity(
         @facts.pool,
         |ir|::locals_at(program, param_slot).type_id as u32
     ) == |types|::TY_KIND_REFERENCE;
-    let param_ok: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && (!|ir|::locals_at(program, param_slot).is_mutable || (goal.source_has_field
-        && param_is_ref && (param_field_unmodified(program, start, start, end, goal.parameter, check_field_pos) || ((last.op == |ir|::OP_CALL
+    let param_scalar_ok: bool8 = match goal.source_has_field {
+        true -> true,
+        false ->
+            match goal.parameter > 0u32 && param_slot < program.locals.length {
+                false -> false,
+                true -> {
+                    let pty: u32 = |ir|::locals_at(program, param_slot).type_id as u32;
+                    let is_int: bool8 = |types|::type_kind(@facts.pool, pty) == |types|::TY_KIND_INT && |types|::type_data_b(@facts.pool, pty) > 0u32
+                        && |types|::type_data_b(@facts.pool, pty) <= 64u32;
+                    let is_signed: bool8 = is_int && |types|::type_data_a(@facts.pool, pty) == 1u32;
+                    let nonneg: bool8 = match |ir|::local_entry_range_at(program, param_slot) {
+                        |ir|::EntryRange::Bounded { minimum,.. } -> minimum >= 0i128,
+                        |ir|::EntryRange::Unrestricted -> false
+                    };
+                    is_int && (!is_signed || nonneg)
+                }
+            }
+    };
+    let param_ok: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && param_scalar_ok && (!|ir|::locals_at(program, param_slot).is_mutable
+        || (goal.source_has_field && param_is_ref && (param_field_unmodified(program, start, start, end, goal.parameter, check_field_pos) || ((last.op == |ir|::OP_CALL
         || last.op == |ir|::OP_BOUNDARY_CALL) && param_field_unmodified_before_call(program, start, start, end - 1u64, goal.parameter, check_field_pos, last)))));
     transition !return_ok || !param_ok || !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) {
         true -> false,
