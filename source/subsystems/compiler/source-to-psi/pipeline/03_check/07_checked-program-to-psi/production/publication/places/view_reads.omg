@@ -173,9 +173,11 @@ machine emit_element_view(
                                         true -> 0,
                                         false -> declared
                                     };
-                                    let tag: u8 = match declared != 0 && (length || read || subslice || record != 0) {
-                                        true -> |structural|::OP_ELEMENT_VIEW_LENGTH,
-                                        false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
+                                    let tag: u8 = match {
+                                        declared != 0 && (length || read || subslice || record != 0) -> |structural|::OP_ELEMENT_VIEW_LENGTH,
+                                        length && source.seg_count != 0 && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, ty)) == |typed_table|::TY_KIND_ARRAY ->
+                                            |structural|::OP_FIXED_ARRAY_LENGTH,
+                                        _ -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
                                     };
                                     let storage: u64 = source.storage;
                                     let byte: bool8 = (predicate || read || (subslice && !mutable_subslice)) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;

@@ -50,7 +50,7 @@ public machine read_collection(
     let source_ok: bool8 = match element_view_read {
         false ->
             |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source) == |err|::CODEC_OK && (source.access == |tags|::ACCESS_SHARED_BORROW
-                || source.access == |tags|::ACCESS_MUTABLE_BORROW) && source.path.len == 0,
+                || source.access == |tags|::ACCESS_MUTABLE_BORROW) && (source.path.len == 0 || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH),
         true -> {
             let first_word: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
             source.place = |local_records|::local_id(locals, first_word.value);
@@ -93,16 +93,13 @@ public machine read_collection(
                                             operation.left = place;
                                             operation.constant = home.view_stride;
                                             operation.constant_high = field.byte_offset;
-                                            |scalar|::alloc_runtime_index(
-                                                runtime_indices,
-                                                @mutable operation.runtime_index_slot,
-                                                |scalar|::RuntimeIndex {
-                                                    value: index.value,
-                                                    measurement: length.value,
-                                                    obligation: obligation.value,
-                                                    ..
-                                                }
-                                            )
+                                            let rt_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+                                                value: index.value,
+                                                measurement: length.value,
+                                                obligation: obligation.value,
+                                                ..
+                                            };
+                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index)
                                         }
                                     }
                                 }
@@ -149,6 +146,19 @@ public machine read_collection(
                     operation.constant = 1;
                     true
                 },
+                operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH && source.path.len != 0 -> {
+                    let member: |local_records|::Member = |local_records|::copy_member(locals, place, @source.path);
+                    transition home.live && !home.byte_view && member.storage != 0 && member.array_rank == 1 && (member.array_dims[0] as u64) > 0 {
+                        false -> false,
+                        true -> {
+                            cursor_position.offset = reader.offset;
+                            operation.kind = |scalar|::INTEGER_CONSTANT;
+                            operation.left = 0;
+                            operation.constant = member.array_dims[0] as u64;
+                            true
+                        }
+                    }
+                },
                 operation.kind != |structural|::OP_FIXED_ARRAY_LENGTH || home.byte_view || (home.record_element == 0 && !|local_records|::live_array(locals, place)) ->
                     false,
                 _ -> {
@@ -160,6 +170,63 @@ public machine read_collection(
                     };
                     operation.constant = home.extent;
                     true
+                }
+            }
+        }
+    }
+}
+
+public machine read_byte_equal(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let left_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    mutable left_source: |operands|::StructuralArgument;
+    let left_ok: bool8 = left_mode.status == |err|::CODEC_OK && left_mode.value == 2u8 && |local_records|::read_argument(
+        locals,
+        @mutable reader,
+        bytes,
+        @mutable left_source
+    ) == |err|::CODEC_OK && left_source.access == |tags|::ACCESS_SHARED_BORROW && left_source.path.len == 0;
+    let left_length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let right_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    mutable right_source: |operands|::StructuralArgument;
+    let right_ok: bool8 = right_mode.status == |err|::CODEC_OK && right_mode.value == 2u8 && |local_records|::read_argument(
+        locals,
+        @mutable reader,
+        bytes,
+        @mutable right_source
+    ) == |err|::CODEC_OK && right_source.access == |tags|::ACCESS_SHARED_BORROW && right_source.path.len == 0;
+    let right_length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let left_place: u64 = left_source.place;
+    let right_place: u64 = right_source.place;
+    transition {
+        !left_ok || !right_ok || left_place == 0 || left_place > locals.count || left_place > locals.slots.length || right_place == 0 || right_place > locals.count || right_place > locals.slots.length ->
+            false,
+        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        left_length.status != |err|::CODEC_OK || left_length.value == 0u64 || right_length.status != |err|::CODEC_OK || right_length.value == 0u64 -> false,
+        _ -> {
+            let left_home: |local_records|::Place = locals.slots[left_place - 1];
+            let right_home: |local_records|::Place = locals.slots[right_place - 1];
+            let left_valid: bool8 = left_home.live && left_home.byte_view && left_home.count == 2 && (!left_home.byte_literal || !locals.closed
+                || |sets|::contains (locals.copies, left_place)) && |scalar|::same_type(view_scalar_type(left_home), |scalar|::unsigned_type(8));
+            let right_valid: bool8 = right_home.live && right_home.byte_view && right_home.count == 2 && (!right_home.byte_literal || !locals.closed
+                || |sets|::contains (locals.copies, right_place)) && |scalar|::same_type(view_scalar_type(right_home), |scalar|::unsigned_type(8));
+            transition !left_valid || !right_valid {
+                true -> false,
+                false -> {
+                    pos.offset = reader.offset;
+                    op.left = left_place;
+                    op.right = right_place;
+                    |scalar|::alloc_runtime_index(
+                        runtime_indices,
+                        @mutable op.runtime_index_slot,
+                        |scalar|::RuntimeIndex { measurement: left_length.value, end: right_length.value, .. }
+                    )
                 }
             }
         }
@@ -215,64 +282,6 @@ public machine read_byte_predicate(
 // operands `(left_place, left_length)` and `(right_place, right_length)`.
 // Stores `left_place`/`right_place` in `op.left`/`op.right` and both lengths
 // in the cold `RuntimeIndex` (`measurement = left_len`, `end = right_len`).
-public machine read_byte_equal(
-    bytes: @[u8],
-    cursor_position: @mutable |cursor|::Cursor,
-    operation: @mutable |scalar|::ScalarOperation,
-    locals: @|local_records|::Locals,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
-) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
-    let left_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-    mutable left_source: |operands|::StructuralArgument;
-    let left_ok: bool8 = left_mode.status == |err|::CODEC_OK && left_mode.value == 2u8 && |local_records|::read_argument(
-        locals,
-        @mutable reader,
-        bytes,
-        @mutable left_source
-    ) == |err|::CODEC_OK && left_source.access == |tags|::ACCESS_SHARED_BORROW && left_source.path.len == 0;
-    let left_len: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-    let right_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-    mutable right_source: |operands|::StructuralArgument;
-    let right_ok: bool8 = right_mode.status == |err|::CODEC_OK && right_mode.value == 2u8 && |local_records|::read_argument(
-        locals,
-        @mutable reader,
-        bytes,
-        @mutable right_source
-    ) == |err|::CODEC_OK && right_source.access == |tags|::ACCESS_SHARED_BORROW && right_source.path.len == 0;
-    let right_len: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-    let left_place: u64 = left_source.place;
-    let right_place: u64 = right_source.place;
-    transition {
-        !left_ok || !right_ok || left_place == 0 || left_place > locals.count || left_place > locals.slots.length -> false,
-        right_place == 0 || right_place > locals.count || right_place > locals.slots.length -> false,
-        !|scalar|::is_boolean(operation.result.scalar_type) -> false,
-        left_len.status != |err|::CODEC_OK || left_len.value == 0u64 -> false,
-        right_len.status != |err|::CODEC_OK || right_len.value == 0u64 -> false,
-        _ -> {
-            let left_home: |local_records|::Place = locals.slots[left_place - 1];
-            let right_home: |local_records|::Place = locals.slots[right_place - 1];
-            transition {
-                !left_home.live || !left_home.byte_view || left_home.count != 2 -> false,
-                !right_home.live || !right_home.byte_view || right_home.count != 2 -> false,
-                left_home.byte_literal && locals.closed && !|sets|::contains (locals.copies, left_place) -> false,
-                right_home.byte_literal && locals.closed && !|sets|::contains (locals.copies, right_place) -> false,
-                !|scalar|::same_type(view_scalar_type(left_home), |scalar|::unsigned_type(8)) -> false,
-                !|scalar|::same_type(view_scalar_type(right_home), |scalar|::unsigned_type(8)) -> false,
-                _ -> {
-                    cursor_position.offset = reader.offset;
-                    operation.left = left_place;
-                    operation.right = right_place;
-                    |scalar|::alloc_runtime_index(
-                        runtime_indices,
-                        @mutable operation.runtime_index_slot,
-                        |scalar|::RuntimeIndex { measurement: left_len.value, end: right_len.value, .. }
-                    )
-                }
-            }
-        }
-    }
-}
 
 public machine write_element_view(
     bytes: @[u8],
@@ -323,18 +332,15 @@ public machine write_element_view(
                                             operation.right = value.value;
                                             operation.constant = home.view_stride;
                                             operation.constant_high = field.byte_offset;
-                                            |scalar|::alloc_runtime_index(
-                                                runtime_indices,
-                                                @mutable operation.runtime_index_slot,
-                                                |scalar|::RuntimeIndex {
-                                                    value: index.value,
-                                                    measurement: length.value,
-                                                    obligation: obligation.value,
-                                                    field: field_slot +| 1,
-                                                    projected_bytes: field.byte_size,
-                                                    ..
-                                                }
-                                            )
+                                            let rt_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+                                                value: index.value,
+                                                measurement: length.value,
+                                                obligation: obligation.value,
+                                                field: field_slot +| 1,
+                                                projected_bytes: field.byte_size,
+                                                ..
+                                            };
+                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index)
                                         }
                                     }
                                 }

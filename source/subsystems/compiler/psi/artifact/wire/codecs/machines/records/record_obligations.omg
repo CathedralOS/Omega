@@ -245,7 +245,8 @@ public machine proves(
         store && !writes(body, table, arguments, params, prior, operation, @mutable fields[..check.count], check.preceding_ops) -> false,
         (!store || check.selected != 0) && !bind(body, table, arguments, params, @prior[..prior.length - check.preceding_ops], operation, @mutable fields[..check.count], 0) ->
             false,
-        store || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> preserved(bytes, body, check, @fields[..check.count]),
+        store || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+            preserved(bytes, body, check, @fields[..check.count], operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL),
         _ -> span.start < span.end && |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
     }
 
@@ -294,7 +295,12 @@ public machine proves(
         transition {
             index == fields.length -> true,
             fields[index].value.ty.tag != 0 -> bind(body, table, arguments, params, prior, operation, fields, index + 1),
-            slot >= body.layout.field_keys.length || slot >= body.layout.fields.length || body.layout.field_keys[slot].depth == 0 -> false,
+            slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
+            body.layout.field_keys[slot].depth == 0 ->
+                match operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL {
+                    true -> bind(body, table, arguments, params, prior, operation, fields, index + 1),
+                    false -> false
+                },
             _ -> {
                 let ty: |scalar|::ScalarType = body.layout.fields[slot];
                 let term: |conditions|::Term = match operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL {
@@ -341,7 +347,7 @@ public machine restores(
     transition {
         check.clauses.end == 0 && !overlaps(@body.layout.domains, check.first, check.count, body.layout.domains.count) -> true,
         check.count > fields.length || changed >= check.count -> false,
-        _ -> replace(@mutable fields[..check.count], changed, 0, value) && preserved(bytes, body, check, @fields[..check.count])
+        _ -> replace(@mutable fields[..check.count], changed, 0, value) && preserved(bytes, body, check, @fields[..check.count], false)
     }
 }
 
@@ -367,7 +373,8 @@ machine preserved(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
     check: Obligation,
-    writes: @[|predicates|::Field]
+    writes: @[|predicates|::Field],
+    zeroed: bool8
 ) -> bool8 {
     mutable fields: [|predicates|::Field; 64];
     let root: |homes|::Domain = |homes|::Domain {
@@ -376,7 +383,7 @@ machine preserved(
         clauses: check.clauses,
         ..
     };
-    verify(bytes, body, root, check.selected, check.first, writes, @mutable fields[..], body.layout.domains.count)
+    verify(bytes, body, root, check.selected, check.first, writes, @mutable fields[..], body.layout.domains.count, zeroed)
 
     machine verify(
         bytes: @[u8],
@@ -386,7 +393,8 @@ machine preserved(
         first: u64,
         writes: @[|predicates|::Field],
         fields: @mutable [|predicates|::Field],
-        remaining: u64
+        remaining: u64,
+        zeroed: bool8
     ) -> bool8
         terminates by remaining {
         let start: u64 = domain.first -| first;
@@ -395,7 +403,14 @@ machine preserved(
             remaining > body.layout.domains.rows.length -> false,
             domain.first >= first && start < writes.length && span.end != 0 && !holds(bytes, body, domain, selected, @writes[start..], fields) -> false,
             remaining == 0 -> true,
-            _ -> verify(bytes, body, body.layout.domains.rows[remaining - 1], 0, first, writes, fields, remaining - 1)
+            _ -> {
+                let next_domain: |homes|::Domain = body.layout.domains.rows[remaining - 1];
+                let next_selected: u64 = match zeroed {
+                    true -> next_domain.zero_case,
+                    false -> 0
+                };
+                verify(bytes, body, next_domain, next_selected, first, writes, fields, remaining - 1, zeroed)
+            }
         }
     }
 
@@ -456,6 +471,10 @@ machine standing(
             let ty: |scalar|::ScalarType = body.layout.fields[slot];
             mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
             transition {
+                selected != 0 && key.depth == 0 -> {
+                    fields[index] = |predicates|::Field { .. };
+                    standing(clauses, body, domain, selected, writes, fields, index + 1)
+                },
                 domain.prefix >= key.depth || key.depth > key.ids.length -> false,
                 !relative(@mutable key, domain.prefix, 0) -> false,
                 _ -> {

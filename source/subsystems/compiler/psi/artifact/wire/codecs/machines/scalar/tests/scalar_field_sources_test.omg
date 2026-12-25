@@ -659,6 +659,7 @@ public machine test_nested_declaration_checks_only_its_own_fields()
         first: 4,
         count: 1,
         prefix: 1,
+        zero_case: 0,
         clauses: |inputs|::RequirementSpan { start: 0, end: bound.length }
     };
     mutable locals: |homes|::Locals;

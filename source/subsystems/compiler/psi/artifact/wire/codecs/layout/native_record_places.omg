@@ -316,6 +316,7 @@ public data CaseFields [copy] {
     case_id: u64;
     count: u64;
     width: u64;
+    is_array_element: bool8;
 }
 
 public const VIEW_FIELD_MAX_DEPTH: u64 = 8u64;
@@ -424,6 +425,7 @@ public data Member [copy] {
     id: u64;
     identity: u64;
     storage: u64;
+    element_storage: u64;
     first: u64;
     width: u64;
     next: u64;
@@ -434,6 +436,8 @@ public data Member [copy] {
     byte_view: bool8;
     first_case: u64;
     case_count: u64;
+    element_first_case: u64;
+    element_case_count: u64;
 }
 
 // Flattening a record preserves each nested declaration's own domain.
@@ -443,6 +447,7 @@ public data Domain [copy] {
     first: u64;
     count: u64;
     prefix: u64;
+    zero_case: u64;
     clauses: |inputs|::RequirementSpan;
 }
 
@@ -1097,7 +1102,7 @@ machine read_parameter_layout(
             home.primitive = records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
             let ok: bool8 = read_slots(bytes, records, @records[row], locals, true, array_access(parameter.access, parameter.multiplicity));
             home.nested_case_mask = match ok && home.case_count == 0 {
-                true -> case_range_mask(case_start, locals.case_count),
+                true -> non_array_case_range_mask(locals, case_start, locals.case_count),
                 false -> 0
             };
             ok
@@ -1366,7 +1371,7 @@ machine read_places(
         place.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
         let ok_storage: bool8 = read_storage(bytes, records, place, locals, 0);
         place.nested_case_mask = match ok_storage && place.case_count == 0 {
-            true -> case_range_mask(case_start, locals.case_count),
+            true -> non_array_case_range_mask(locals, case_start, locals.case_count),
             false -> 0
         };
         transition !ok_storage || locals.total < place.first {
@@ -2103,13 +2108,30 @@ public machine live_sum(
         && (owns_root(locals, place) || |sets|::contains (locals.copies, place) || |sets|::contains (locals.readable_parameters, place))
 }
 
-machine case_range_mask(
+machine non_array_case_range_mask(
+    locals: @Locals,
     first: u64,
     end: u64
 ) -> u64 {
-    transition {
-        end <= first || end - first > 64 || first > 64 - (end - first) -> 0,
-        _ -> (18446744073709551615u64 >>% (64 -| (end - first))) <<% first
+    scan(locals, first, end, 0u64)
+
+    machine scan(
+        locals: @Locals,
+        index: u64,
+        end: u64,
+        mask: u64
+    ) -> u64
+        terminates by end -| index {
+        transition {
+            index >= end || index >= locals.cases.length || index >= 64 -> mask,
+            _ -> {
+                let next_mask: u64 = match locals.cases[index].is_array_element {
+                    true -> mask,
+                    false -> mask | (1u64 <<% index)
+                };
+                scan(locals, index + 1, end, next_mask)
+            }
+        }
     }
 }
 
@@ -2283,6 +2305,21 @@ public machine case_fields(
 
 // Every element has the same enclosing field path and a distinct
 // index. A predicate on a scalar field cannot select an array element.
+machine mark_array_element_cases(
+    locals: @mutable Locals,
+    index: u64,
+    end: u64
+)
+    terminates by end -| index {
+    transition {
+        index >= end || index >= locals.cases.length -> {},
+        _ -> {
+            locals.cases[index].is_array_element = true;
+            mark_array_element_cases(locals, index + 1, end)
+        }
+    }
+}
+
 machine reserve_array_field(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -2322,6 +2359,7 @@ machine reserve_array_field(
                     locals.members[member_slot].array_rank = 1u8;
                     locals.members[member_slot].array_dims[0] = extent as u16;
                     locals.members[member_slot].storage = row.header.type_id;
+                    locals.members[member_slot].element_storage = records[record_target].header.type_id;
                     locals.members[member_slot].nested = true;
                     ok_elem && locals.case_count == start_cases && locals.domains.count == start_domains && width > 0 && extent <= locals.scalars.length / width
                         && total <= locals.scalars.length -| first && repeat_fields(locals, width, total -| width)
@@ -2330,12 +2368,16 @@ machine reserve_array_field(
                     let start_cases: u64 = locals.case_count;
                     let start_domains: u64 = locals.domains.count;
                     let ok_sum: bool8 = read_flat_sum_body(bytes, @records[sum_target], records, locals, key);
-                    locals.case_count = start_cases;
+                    let elem_cases: u64 = locals.case_count -| start_cases;
+                    mark_array_element_cases(locals, start_cases, locals.case_count);
                     let width: u64 = locals.total -| first;
                     let total: u64 = extent *| width;
                     locals.members[member_slot].array_rank = 1u8;
                     locals.members[member_slot].array_dims[0] = extent as u16;
                     locals.members[member_slot].storage = row.header.type_id;
+                    locals.members[member_slot].element_storage = records[sum_target].header.type_id;
+                    locals.members[member_slot].element_first_case = start_cases;
+                    locals.members[member_slot].element_case_count = elem_cases;
                     locals.members[member_slot].nested = true;
                     ok_sum && locals.domains.count == start_domains && width > 0 && extent <= locals.scalars.length / width && total <= locals.scalars.length -| first
                         && repeat_fields(locals, width, total -| width)
@@ -2459,14 +2501,21 @@ machine retain_domain(
     clauses: |inputs|::RequirementSpan,
     first: u64,
     count: u64,
-    prefix: u64
+    prefix: u64,
+    zero_case: u64
 ) -> bool8 {
     let at: u64 = domains.count;
     transition {
         clauses.end == 0 -> true,
         at >= domains.rows.length -> false,
         _ -> {
-            domains.rows[at] = Domain { first: first, count: count, prefix: prefix, clauses: clauses };
+            domains.rows[at] = Domain {
+                first: first,
+                count: count,
+                prefix: prefix,
+                zero_case: zero_case,
+                clauses: clauses
+            };
             domains.count = at + 1;
             true
         }
@@ -2566,7 +2615,11 @@ machine read_fields(
                         let end_scalars: u64 = locals.total;
                         locals.members[parent].width = end_scalars -| start;
                         locals.members[parent].next = slot;
-                        transition padded && retain_domain(@mutable locals.domains, current.clauses, start, end_scalars -| start, depth) {
+                        let zero_case: u64 = match locals.members[parent].case_count != 0 && locals.members[parent].first_case < locals.cases.length {
+                            true -> locals.cases[locals.members[parent].first_case].case_id,
+                            false -> 0
+                        };
+                        transition padded && retain_domain(@mutable locals.domains, current.clauses, start, end_scalars -| start, depth, zero_case) {
                             false -> false,
                             true -> walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth - 1, saved, budget - 1)
                         }
@@ -3064,6 +3117,27 @@ public machine copy_member(
                     index + 1 == path.len -> {
                         row.first = row.first -| base;
                         row
+                    },
+                    index + 1 < path.len && index + 1 < path.segments.length && path.segments[index + 1].tag == |places|::SEG_FIXED_INDEX -> {
+                        let extent: u64 = row.array_dims[0] as u64;
+                        let elem_index: u64 = path.segments[index + 1].u64_a;
+                        let elem_width: u64 = match extent > 0 && row.width % extent == 0 {
+                            true -> row.width / extent,
+                            false -> 0
+                        };
+                        transition {
+                            row.array_rank != 1 || extent == 0 || elem_width == 0 || elem_index >= extent || row.element_storage == 0 -> Member { .. },
+                            index + 2 == path.len -> {
+                                row.first = (row.first +| (elem_index *| elem_width)) -| base;
+                                row.width = elem_width;
+                                row.storage = row.element_storage;
+                                row.first_case = row.element_first_case;
+                                row.case_count = row.element_case_count;
+                                row.array_rank = 0u8;
+                                row
+                            },
+                            _ -> Member { .. }
+                        }
                     },
                     !row.nested -> Member { .. },
                     _ -> descend(locals, path, row.child, row.first +| row.width, base, index + 1)
@@ -4097,6 +4171,19 @@ public machine cleanup(
 
 // A whole store either establishes a vacant local or replaces a live
 // value. Both use the same operand and destination path encoding.
+public machine path_prefix_all_fields(
+    path: @|places|::StructuralPathList,
+    count: u64,
+    index: u64
+) -> bool8
+    terminates by count -| index {
+    transition {
+        index >= count -> true,
+        index >= path.segments.length || path.segments[index].tag != |places|::SEG_FIELD -> false,
+        _ -> path_prefix_all_fields(path, count, index + 1)
+    }
+}
+
 public machine read_store(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -4107,25 +4194,46 @@ public machine read_store(
     transition {
         cursor_position.offset == 0 || locals.discard != 0 -> false,
         |stores|::decode_store_structural_field(@mutable reader, bytes, store) != |codec|::CODEC_OK -> false,
-        store.streaming || store.field != 0 -> false,
-        store.path.len != 0 && (store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE || store.path.len != 1 || (store.path.segments[0].tag != |places|::SEG_FIXED_INDEX && store.path.segments[0].tag != |places|::SEG_RUNTIME_INDEX && store.path.segments[0].tag != |places|::SEG_FIELD)) ->
-            false,
+        store.streaming || store.field != 0 || store.path.len > store.path.segments.length -> false,
         _ -> {
-            store.destination = local_id(locals, store.destination);
-            store.value.place = local_id(locals, store.value.place);
-            cursor_position.offset = reader.offset;
-            let dest: u64 = store.destination;
-            transition {
-                dest == 0 || dest > locals.slots.length -> false,
-                store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX -> replace_record_element_runtime(locals, dest, @store.value),
-                store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIELD -> replace_record_field(locals, dest, @store.path, @store.value),
-                store.path.len == 1 -> replace_record_element(locals, dest, store.path.segments[0].u64_a, @store.value),
-                store.disposition == |storage|::DISPOSITION_REPLACE_DISCARDABLE -> replace_record(locals, dest, @store.value),
-                store.disposition != |storage|::DISPOSITION_VACANT || dest != locals.vacant || !transfer(locals, dest, @store.value) -> false,
-                _ -> {
-                    locals.vacant = 0;
-                    locals.discard = dest;
-                    true
+            let last_tag: u8 = match store.path.len > 0 && store.path.len <= store.path.segments.length {
+                true -> store.path.segments[store.path.len - 1].tag,
+                false -> 0u8
+            };
+            let is_single_index: bool8 = store.path.len == 1 && (last_tag == |places|::SEG_FIXED_INDEX || last_tag == |places|::SEG_RUNTIME_INDEX);
+            let is_field_chain: bool8 = store.path.len >= 1 && path_prefix_all_fields(@store.path, store.path.len, 0);
+            let is_field_fixed_index: bool8 = store.path.len >= 2 && last_tag == |places|::SEG_FIXED_INDEX && path_prefix_all_fields(
+                @store.path,
+                store.path.len - 1,
+                0
+            );
+            let is_field_runtime_index: bool8 = store.path.len >= 2 && last_tag == |places|::SEG_RUNTIME_INDEX && path_prefix_all_fields(
+                @store.path,
+                store.path.len - 1,
+                0
+            );
+            transition store.path.len != 0 && (store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE || (!is_single_index && !is_field_chain
+                    && !is_field_fixed_index && !is_field_runtime_index)) {
+                true -> false,
+                false -> {
+                    store.destination = local_id(locals, store.destination);
+                    store.value.place = local_id(locals, store.value.place);
+                    cursor_position.offset = reader.offset;
+                    let dest: u64 = store.destination;
+                    transition {
+                        dest == 0 || dest > locals.slots.length -> false,
+                        is_field_runtime_index -> replace_record_field_element_runtime(locals, dest, @store.path, @store.value),
+                        is_field_chain || is_field_fixed_index -> replace_record_field(locals, dest, @store.path, @store.value),
+                        store.path.len == 1 && last_tag == |places|::SEG_RUNTIME_INDEX -> replace_record_element_runtime(locals, dest, @store.value),
+                        store.path.len == 1 -> replace_record_element(locals, dest, store.path.segments[0].u64_a, @store.value),
+                        store.disposition == |storage|::DISPOSITION_REPLACE_DISCARDABLE -> replace_record(locals, dest, @store.value),
+                        store.disposition != |storage|::DISPOSITION_VACANT || dest != locals.vacant || !transfer(locals, dest, @store.value) -> false,
+                        _ -> {
+                            locals.vacant = 0;
+                            locals.discard = dest;
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -4142,7 +4250,7 @@ public machine replace_record_element_runtime(
         dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
         is_shared(locals, dest) || is_write_only(locals, dest) -> false,
-        !stable_record(locals, source) || borrowed_parameter(locals, source) -> false,
+        (!stable_record(locals, source) && !live_sum(locals, source)) || borrowed_parameter(locals, source) -> false,
         _ -> {
             let target: Place = locals.slots[dest - 1];
             let value: Place = locals.slots[source - 1];
@@ -4164,9 +4272,75 @@ public machine replace_record_element_runtime(
                     target.live && !target.primitive && target.referent == 0 && target.case_count == 0 && target.record_element != 0 && target.rank <= 1
                         && target.fields_per_element > 0 && target.extent > 0 && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (!locals.closed
                         || |sets|::contains (locals.copies, dest)) && value.live && !value.primitive && !value.byte_view && value.referent == 0
-                        && value.extent == 0 && value.case_count == 0 && value.storage == target.record_element && value.count == target.fields_per_element
-                        && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_record(locals, source, argument.access)
+                        && value.extent == 0 && value.storage == target.record_element && value.count == target.fields_per_element && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                        && pass_record(locals, source, argument.access)
             }
+        }
+    }
+}
+
+public machine replace_record_field_element_runtime(
+    locals: @mutable Locals,
+    dest: u64,
+    path: @|places|::StructuralPathList,
+    argument: @|operands|::StructuralArgument
+) -> bool8 {
+    let source: u64 = argument.place;
+    transition {
+        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
+            false,
+        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        path.len < 2 || path.len > path.segments.length || path.segments[path.len - 1].tag != |places|::SEG_RUNTIME_INDEX || !path_prefix_all_fields(path, path.len - 1, 0) ->
+            false,
+        is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !owns_root(locals, dest) && !|sets|::contains (locals.writable_parameters, dest)) ->
+            false,
+        (!stable_record(locals, source) && !live_sum(locals, source)) || borrowed_parameter(locals, source) -> false,
+        _ -> {
+            mutable prefix: |places|::StructuralPathList = |places|::StructuralPathList { len: path.len - 1, .. };
+            copy_prefix_segments(path, @mutable prefix, path.len - 1, 0);
+            let member: Member = copy_member(locals, dest, @prefix);
+            let target: Place = locals.slots[dest - 1];
+            let value: Place = locals.slots[source - 1];
+            let extent: u64 = member.array_dims[0] as u64;
+            let elem_width: u64 = match extent > 0 && member.width % extent == 0 {
+                true -> member.width / extent,
+                false -> 0
+            };
+            target.live && target.case_count == 0 && !target.primitive && !target.byte_view && target.referent == 0 && member.array_rank == 1
+                && extent > 0 && elem_width > 0 && member.element_storage != 0 && member.first <= target.count && member.width <= target.count - member.first
+                && (!locals.closed || |sets|::contains (locals.copies, dest)) && value.live && !value.primitive && !value.byte_view && value.referent == 0
+                && value.extent == 0 && value.storage == member.element_storage && value.count == elem_width && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                && pass_record(locals, source, argument.access) && mark_field_element_range(locals, dest, member.first, member.width)
+        }
+    }
+
+    machine copy_prefix_segments(
+        source_path: @|places|::StructuralPathList,
+        dest_path: @mutable |places|::StructuralPathList,
+        count: u64,
+        index: u64
+    )
+        terminates by count -| index {
+        transition {
+            index >= count || index >= source_path.segments.length || index >= dest_path.segments.length -> {},
+            _ -> {
+                dest_path.segments[index] = source_path.segments[index];
+                copy_prefix_segments(source_path, dest_path, count, index + 1)
+            }
+        }
+    }
+
+    machine mark_field_element_range(
+        locals: @mutable Locals,
+        dest: u64,
+        first: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            !mark_write(locals, dest, first +| (remaining -| 1)) -> false,
+            _ -> mark_field_element_range(locals, dest, first, remaining - 1)
         }
     }
 }
@@ -4183,7 +4357,7 @@ public machine replace_record_element(
             false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
         is_shared(locals, dest) || is_write_only(locals, dest) -> false,
-        !stable_record(locals, source) || borrowed_parameter(locals, source) -> false,
+        (!stable_record(locals, source) && !live_sum(locals, source)) || borrowed_parameter(locals, source) -> false,
         _ -> {
             let target: Place = locals.slots[dest - 1];
             let value: Place = locals.slots[source - 1];
@@ -4211,7 +4385,8 @@ public machine replace_record_field(
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
         is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !live_sum(locals, dest) && !owns_root(locals, dest) && !|sets|::contains (locals.writable_parameters, dest)) ->
             false,
-        (!stable_record(locals, source) && !live_array(locals, source) && !live_sum(locals, source)) || borrowed_parameter(locals, source) -> false,
+        (!stable_record(locals, source) && !live_array(locals, source) && !live_sum(locals, source) && !(owns_root(locals, source) && locals.slots[source - 1].live && !locals.slots[source - 1].byte_literal && locals.slots[source - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[source - 1].count > 0)) || borrowed_parameter(locals, source) ->
+            false,
         _ -> {
             let member: Member = copy_member(locals, dest, path);
             let target: Place = locals.slots[dest - 1];

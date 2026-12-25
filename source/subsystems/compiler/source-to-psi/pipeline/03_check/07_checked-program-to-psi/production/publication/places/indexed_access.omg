@@ -1,3 +1,4 @@
+use production/values/collection_views.omg;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/structure/block_state.omg;
@@ -240,6 +241,71 @@ machine emit_measured_read(
             mutable next: |block_state|::MachineBlockState = state;
             next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
             emit_measured_scalar(slot, scalar, operation, next, workspace)
+        }
+    }
+}
+
+// Whole-view byte equality measures each operand in source order and
+// passes both measurements into OP_BYTE_SEQUENCE_EQUAL (wire tag 105).
+public machine emit_byte_sequence_equal(
+    slot: u64,
+    left_source: |projection|::Place,
+    right_source: |projection|::Place,
+    result_type: |scalar_body|::ScalarType,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    let left_arg: u64 = workspace.input.struct_arg_count;
+    let left_len: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+        id: state.next_value_id,
+        scalar_type: |scalar_body|::unsigned_type(64)
+    };
+    transition {
+        left_source.id == 0 || right_source.id == 0 || left_arg >= workspace.input.struct_args.length || !|scalar_body|::is_boolean(result_type) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        !|collection_views|::measure_with_access(@mutable workspace.input, left_source, |declaration|::ACCESS_SHARED_BORROW, |structural|::OP_BYTE_SEQUENCE_LENGTH, state.next_op_id, left_len) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> {
+            let after_left: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                state,
+                |block_state|::increment_u64_clamped(state.next_op_id),
+                |block_state|::increment_u64_clamped(state.next_value_id)
+            );
+            let right_arg: u64 = workspace.input.struct_arg_count;
+            let right_len: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: after_left.next_value_id,
+                scalar_type: |scalar_body|::unsigned_type(64)
+            };
+            transition right_arg >= workspace.input.struct_args.length || !|collection_views|::measure_with_access(
+                    @mutable workspace.input,
+                    right_source,
+                    |declaration|::ACCESS_SHARED_BORROW,
+                    |structural|::OP_BYTE_SEQUENCE_LENGTH,
+                    after_left.next_op_id,
+                    right_len
+                ) {
+                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                false -> {
+                    let after_right: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                        after_left,
+                        |block_state|::increment_u64_clamped(after_left.next_op_id),
+                        |block_state|::increment_u64_clamped(after_left.next_value_id)
+                    );
+                    let op: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+                        op_tag: |structural|::OP_BYTE_SEQUENCE_EQUAL,
+                        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                        first_a: left_arg as u32,
+                        count_a: 1,
+                        first_b: right_arg as u32,
+                        count_b: 1,
+                        id_a: left_len.id,
+                        id_b: right_len.id,
+                        ..
+                    };
+                    emit_measured_scalar(slot, result_type, op, after_right, workspace)
+                }
+            }
         }
     }
 }

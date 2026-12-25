@@ -258,42 +258,70 @@ public machine read_operands(
                                 false -> true,
                                 true -> {
                                     let target: |local_records|::Place = locals.slots[store.destination - 1];
-                                    let fixed_indexed: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
-                                    let runtime_indexed: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX;
-                                    let field_replace: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIELD;
-                                    transition runtime_indexed {
-                                        true -> {
+                                    let last_tag: u8 = match store.path.len > 0 && store.path.len <= store.path.segments.length {
+                                        true -> store.path.segments[store.path.len - 1].tag,
+                                        false -> 0u8
+                                    };
+                                    let fixed_indexed: bool8 = store.path.len == 1 && last_tag == |places|::SEG_FIXED_INDEX;
+                                    let runtime_indexed: bool8 = store.path.len == 1 && last_tag == |places|::SEG_RUNTIME_INDEX;
+                                    let field_runtime_indexed: bool8 = store.path.len >= 2 && store.path.len <= store.path.segments.length && last_tag == |places|::SEG_RUNTIME_INDEX
+                                        && |local_records|::path_prefix_all_fields(@store.path, store.path.len - 1, 0);
+                                    let field_replace: bool8 = store.path.len >= 1 && store.path.len <= store.path.segments.length && ((last_tag == |places|::SEG_FIELD
+                                        && |local_records|::path_prefix_all_fields(@store.path, store.path.len, 0)) || (store.path.len >= 2 && last_tag == |places|::SEG_FIXED_INDEX
+                                        && |local_records|::path_prefix_all_fields(@store.path, store.path.len - 1, 0)));
+                                    transition {
+                                        field_runtime_indexed -> {
+                                            locals.ordered = locals.ordered || !entry;
+                                            let last_idx: u64 = store.path.len - 1;
+                                            mutable prefix_path: |places|::StructuralPathList = store.path;
+                                            prefix_path.len = last_idx;
+                                            let replaced: |local_records|::Member = |local_records|::copy_member(locals, store.destination, @prefix_path);
+                                            let extent: u64 = replaced.array_dims[0] as u64;
+                                            let elem_width: u64 = match extent > 0 && replaced.width % extent == 0 {
+                                                true -> replaced.width / extent,
+                                                false -> 0
+                                            };
+                                            let idx_val: u64 = store.path.segments[last_idx].u64_a;
+                                            let obl_id: u64 = store.path.segments[last_idx].u64_b;
+                                            operation.constant = elem_width;
+                                            operation.constant_high = replaced.first;
+                                            let rt_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+                                                value: idx_val,
+                                                obligation: obl_id,
+                                                extent: extent,
+                                                field: replaced.first +| 1,
+                                                ..
+                                            };
+                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index) && idx_val != 0
+                                                && obl_id != 0 && replaced.array_rank == 1 && extent > 0 && elem_width > 0 && replaced.element_storage != 0
+                                                && (entry || |sets|::contains (locals.addressed, store.destination))
+                                        },
+                                        runtime_indexed && target.byte_view -> {
                                             locals.ordered = locals.ordered || !entry;
                                             let idx_val: u64 = store.path.segments[0].u64_a;
                                             let obl_id: u64 = store.path.segments[0].u64_b;
-                                            transition target.byte_view {
-                                                true -> {
-                                                    operation.constant = target.view_stride;
-                                                    operation.constant_high = target.view_field_count;
-                                                    |scalar|::alloc_runtime_index(
-                                                        runtime_indices,
-                                                        @mutable operation.runtime_index_slot,
-                                                        |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. }
-                                                    ) && idx_val != 0 && obl_id != 0 && |byte_views|::view_copy_fields_match(
-                                                        locals,
-                                                        layout,
-                                                        target,
-                                                        store.value.place,
-                                                        0
-                                                    )
-                                                },
-                                                false -> {
-                                                    operation.constant = target.fields_per_element;
-                                                    operation.constant_high = 0;
-                                                    |scalar|::alloc_runtime_index(
-                                                        runtime_indices,
-                                                        @mutable operation.runtime_index_slot,
-                                                        |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, extent: target.extent, .. }
-                                                    ) && idx_val != 0 && obl_id != 0 && target.extent != 0 && target.fields_per_element > 0
-                                                }
-                                            }
+                                            operation.constant = target.view_stride;
+                                            operation.constant_high = target.view_field_count;
+                                            let rt_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. };
+                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index) && idx_val != 0
+                                                && obl_id != 0 && |byte_views|::view_copy_fields_match(locals, layout, target, store.value.place, 0)
                                         },
-                                        false -> {
+                                        runtime_indexed -> {
+                                            locals.ordered = locals.ordered || !entry;
+                                            let idx_val: u64 = store.path.segments[0].u64_a;
+                                            let obl_id: u64 = store.path.segments[0].u64_b;
+                                            operation.constant = target.fields_per_element;
+                                            operation.constant_high = 0;
+                                            let rt_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+                                                value: idx_val,
+                                                obligation: obl_id,
+                                                extent: target.extent,
+                                                ..
+                                            };
+                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index) && idx_val != 0
+                                                && obl_id != 0 && target.extent != 0 && target.fields_per_element > 0
+                                        },
+                                        _ -> {
                                             let replaced: |local_records|::Member = match field_replace {
                                                 true -> |local_records|::copy_member(locals, store.destination, @store.path),
                                                 false -> |local_records|::Member { .. }
@@ -342,12 +370,10 @@ public machine read_operands(
                 || !|local_records|::open_view_aliases(locals, operation.left, false)),
         |local_records|::has_open_views(locals) && locals.open_reference == 0 && (operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) ->
             match {
-                operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL ->
-                    |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices),
-                operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL ->
-                    |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices),
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE ->
                     |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices),
+                operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL ->
+                    |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices),
                 _ -> |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices)
             } && (operation.left == 0 || (|local_records|::is_open_view(locals, operation.left) && !|local_records|::has_child_view(
                 locals,
@@ -502,10 +528,15 @@ public machine read_operands(
             let field: bool8 = path.len != 0 && (path.segments[0].tag == |places|::SEG_FIELD || (path.len >= 2 && path.segments[0].tag == |places|::SEG_CASE));
             let runtime_view_copy: bool8 = path.len == 1 && path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source_id > 0 && source_id <= locals.slots.length
                 && locals.slots[source_id - 1].live && locals.slots[source_id - 1].byte_view && locals.slots[source_id - 1].view_field_count > 0;
+            let runtime_array_copy: bool8 = path.len == 1 && path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source_id > 0 && source_id <= locals.slots.length
+                && locals.slots[source_id - 1].live && !locals.slots[source_id - 1].byte_view && locals.slots[source_id - 1].record_element != 0
+                && locals.slots[source_id - 1].extent > 0;
+            let field_runtime_copy: bool8 = path.len >= 2 && path.len <= path.segments.length && path.segments[path.len - 1].tag == |places|::SEG_RUNTIME_INDEX
+                && |local_records|::path_prefix_all_fields(@path, path.len - 1, 0) && source_id > 0 && source_id <= locals.slots.length;
             transition {
                 source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || source_id == produced.prefix.slot_id -> false,
                 // A live slot alone can belong to a sibling branch.
-                !field && !runtime_view_copy && !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) && !|local_records|::live_array(locals, source_id) ->
+                !field && !runtime_view_copy && !runtime_array_copy && !field_runtime_copy && !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) && !|local_records|::live_array(locals, source_id) ->
                     false,
                 _ -> {
                     locals.ordered = locals.ordered || !entry;
@@ -531,6 +562,59 @@ public machine read_operands(
                                 && !home.byte_view && home.referent == 0 && home.extent == 0 && home.case_count == 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
                                 && home.storage != 0 && home.storage == src_home.element_storage && home.count == src_home.view_field_count && home.count > 0
                                 && |byte_views|::view_copy_fields_match(locals, layout, src_home, operation.left, 0)
+                        },
+                        runtime_array_copy -> {
+                            let src_home: |local_records|::Place = locals.slots[source_id - 1];
+                            let fields: |inputs|::RecordResult = |field_layout|::record_result(layout, operation.left, operation.left, home);
+                            let idx_val: u64 = path.segments[0].u64_a;
+                            let obl_id: u64 = path.segments[0].u64_b;
+                            operation.constant = fields.count;
+                            operation.constant_high = 0;
+                            |scalar|::alloc_runtime_index(
+                                runtime_indices,
+                                @mutable operation.runtime_index_slot,
+                                |scalar|::RuntimeIndex {
+                                    value: idx_val,
+                                    obligation: obl_id,
+                                    extent: src_home.extent,
+                                    ..
+                                }
+                            ) && idx_val != 0 && obl_id != 0 && src_home.rank <= 1 && src_home.extent > 0 && src_home.fields_per_element > 0 && !|local_records|::is_write_only(
+                                locals,
+                                source_id
+                            ) && !|local_records|::open_view_aliases(locals, source_id, true) && home.live && !home.byte_view && home.referent == 0
+                                && home.extent == 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && fields.storage != 0 && fields.storage == src_home.record_element
+                                && fields.count == src_home.fields_per_element && (home.case_count == 0 || |local_records|::bind_sum(locals, operation.left))
+                        },
+                        field_runtime_copy -> {
+                            let last_idx: u64 = path.len - 1;
+                            mutable prefix_path: |places|::StructuralPathList = path;
+                            prefix_path.len = last_idx;
+                            let member: |local_records|::Member = |local_records|::copy_member(locals, source_id, @prefix_path);
+                            let fields: |inputs|::RecordResult = |field_layout|::record_result(layout, operation.left, operation.left, home);
+                            let extent: u64 = member.array_dims[0] as u64;
+                            let elem_width: u64 = match extent > 0 && member.width % extent == 0 {
+                                true -> member.width / extent,
+                                false -> 0
+                            };
+                            let idx_val: u64 = path.segments[last_idx].u64_a;
+                            let obl_id: u64 = path.segments[last_idx].u64_b;
+                            operation.constant = fields.count;
+                            operation.constant_high = member.first;
+                            |scalar|::alloc_runtime_index(
+                                runtime_indices,
+                                @mutable operation.runtime_index_slot,
+                                |scalar|::RuntimeIndex {
+                                    value: idx_val,
+                                    obligation: obl_id,
+                                    extent: extent,
+                                    field: member.first +| 1,
+                                    ..
+                                }
+                            ) && idx_val != 0 && obl_id != 0 && member.array_rank == 1 && extent > 0 && elem_width > 0 && member.element_storage != 0
+                                && home.live && !home.byte_view && home.referent == 0 && home.extent == 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                                && fields.storage != 0 && fields.storage == member.element_storage && fields.count == elem_width && (home.case_count == 0
+                                || |local_records|::bind_sum(locals, operation.left))
                         },
                         !home.byte_view && |local_records|::open_view_aliases(locals, source_id, true) -> false,
                         home.byte_view && path.len != 0 && !field -> false,

@@ -42,16 +42,69 @@ machine sum_payload_range(
             let clauses: |inputs|::RequirementSpan = layout.place_requirements[place - 1];
             let slot: u64 = (layout.first[place - 1] as u64) +| position;
             transition {
-                clauses.start >= clauses.end || clauses.end > bytes.length || slot >= layout.field_cases.length || slot >= layout.field_keys.length -> known,
+                slot >= layout.field_cases.length || slot >= layout.field_keys.length -> known,
                 _ -> {
                     let case_id: u64 = layout.field_cases[slot];
                     let field_key: |local_records|::FieldKey = layout.field_keys[slot];
-                    transition case_id == 0 || field_key.depth != 1 || field_key.ids[0] == 0 {
-                        true -> known,
-                        false -> intersect_bound(|record_rules|::payload_range(@bytes[clauses.start..clauses.end], case_id, field_key.ids[0], ty), known)
+                    transition {
+                        case_id == 0 -> known,
+                        clauses.start < clauses.end && clauses.end <= bytes.length && field_key.depth == 1 && field_key.ids[0] != 0 ->
+                            intersect_bound(|record_rules|::payload_range(@bytes[clauses.start..clauses.end], case_id, field_key.ids[0], ty), known),
+                        _ -> nested_sum_payload_range(bytes, layout, slot, case_id, @field_key, ty, known, 0, layout.domains.count)
                     }
                 }
             }
+        }
+    }
+}
+
+// Pick the innermost covering domain (strictly largest prefix) so a nested
+// sum payload checks its own variant's requirements with the payload field id.
+machine nested_sum_payload_range(
+    bytes: @[u8],
+    layout: @|scalar|::FieldLayout,
+    slot: u64,
+    case_id: u64,
+    field_key: @|local_records|::FieldKey,
+    ty: |scalar|::ScalarType,
+    known: |ranges|::ScalarInterval,
+    index: u64,
+    best_index: u64
+) -> |ranges|::ScalarInterval
+    terminates by layout.domains.count -| index {
+    transition {
+        index >= layout.domains.count || index >= layout.domains.rows.length -> {
+            transition best_index < layout.domains.count && best_index < layout.domains.rows.length {
+                false -> known,
+                true -> {
+                    let chosen: |local_records|::Domain = layout.domains.rows[best_index];
+                    let prefix: u64 = chosen.prefix;
+                    transition prefix >= field_key.depth || prefix >= field_key.ids.length || chosen.clauses.start >= chosen.clauses.end || chosen.clauses.end > bytes.length {
+                        true -> known,
+                        false -> {
+                            let field_id: u64 = field_key.ids[prefix];
+                            transition field_id == 0 {
+                                true -> known,
+                                false ->
+                                    intersect_bound(
+                                        |record_rules|::payload_range(@bytes[chosen.clauses.start..chosen.clauses.end], case_id, field_id, ty),
+                                        known
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let domain: |local_records|::Domain = layout.domains.rows[index];
+            let covers: bool8 = domain.first <= slot && slot < domain.first +| domain.count && domain.prefix < field_key.depth && domain.prefix < field_key.ids.length
+                && field_key.ids[domain.prefix] != 0 && domain.clauses.start < domain.clauses.end && domain.clauses.end <= bytes.length;
+            let next_best: u64 = match covers && (best_index >= layout.domains.count || best_index >= layout.domains.rows.length || domain.prefix > layout.domains.rows[best_index].prefix) {
+                true -> index,
+                false -> best_index
+            };
+            nested_sum_payload_range(bytes, layout, slot, case_id, field_key, ty, known, index + 1, next_best)
         }
     }
 }

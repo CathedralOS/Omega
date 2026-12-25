@@ -3,18 +3,20 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use codecs/layout/place_set.omg as sets;
 use codecs/machines/scalar_machine_body.omg as body;
+use codecs/machines/scalar/storage/scalar_element_views.omg as element_views;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/records/field_sources.omg as sources;
 use {wire}/cursor.omg;
+use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
-use codecs/machines/scalar/storage/scalar_element_views.omg as element_views;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as fixtures;
 
 public trait ScalarElementViewsTests {
@@ -1509,4 +1511,135 @@ public machine test_byte_equal_decode_and_fail_closed()
     operation.result.scalar_type = |body|::unsigned_type(64);
     bad_pos.offset = 0u64;
     |fixtures|::require_true(!|element_views|::read_byte_equal(@wire[..], @mutable bad_pos, @mutable operation, @locals, @mutable pool));
+}
+
+public machine test_byte_sequence_equal_encodes_decodes_and_rejects_invalid()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 4;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 2,
+        byte_view: true,
+        element: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 8,
+            ..
+        },
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        first: 2,
+        count: 2,
+        byte_view: true,
+        element: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 8,
+            ..
+        },
+        ..
+    };
+    let left_arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    let right_arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    mutable buf: [u8; 64];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: 0 };
+    |fixtures|::require_true(|structural|::encode_byte_sequence_equal(@mutable writer, @mutable buf[..], @left_arg, 10, @right_arg, 11) == 0u8);
+    |fixtures|::require_true(buf[0] == |structural|::OP_BYTE_SEQUENCE_EQUAL);
+
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 1 };
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 41,
+        kind: |structural|::OP_BYTE_SEQUENCE_EQUAL,
+        result: |body|::ScalarValue { id: 42, scalar_type: |body|::boolean_type() },
+        ..
+    };
+    |fixtures|::require_true(|element_views|::read_byte_equal(@buf[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    |fixtures|::require_true(pos.offset == writer.offset && op.left == 1 && op.right == 2);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).measurement == 10 && |body|::get_runtime_index(
+        @rt_pool,
+        op.runtime_index_slot
+    ).end == 11);
+
+    // Negative twins: zero length refuses encode; non-boolean result and non-byte-view refuse decode.
+    mutable bad_writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: 0 };
+    |fixtures|::require_true(|structural|::encode_byte_sequence_equal(@mutable bad_writer, @mutable buf[..], @left_arg, 0, @right_arg, 11) != 0u8);
+    pos.offset = 1;
+    mutable bad_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 43,
+        kind: |structural|::OP_BYTE_SEQUENCE_EQUAL,
+        result: |body|::ScalarValue { id: 44, scalar_type: |body|::unsigned_type(64) },
+        ..
+    };
+    |fixtures|::require_true(!|element_views|::read_byte_equal(@buf[..], @mutable pos, @mutable bad_op, @locals, @mutable rt_pool));
+    locals.slots[1].byte_view = false;
+    pos.offset = 1;
+    |fixtures|::require_true(!|element_views|::read_byte_equal(@buf[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+}
+
+public machine test_projected_fixed_array_length_twins()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 4;
+    locals.member_count = 1;
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 10,
+        identity: 10,
+        storage: 20,
+        element_storage: 15,
+        first: 0,
+        width: 4,
+        next: 1,
+        array_rank: 1u8,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        nested: true,
+        ..
+    };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 4,
+        storage: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    // Wire: place=1(8B), access=SHARED(1B), path_len=1(4B), SEG_FIELD(1B), field_id=10(4B) = 18B.
+    mutable wire: [u8; 18];
+    wire[0] = 1u8;
+    wire[8] = |tags|::ACCESS_SHARED_BORROW;
+    wire[9] = 1u8;
+    wire[13] = |places|::SEG_FIELD;
+    wire[14] = 10u8;
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0 };
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 51,
+        kind: |structural|::OP_FIXED_ARRAY_LENGTH,
+        result: |body|::ScalarValue { id: 52, scalar_type: |body|::unsigned_type(64) },
+        ..
+    };
+    // Positive twin: projected fixed array length yields array_dims[0] == 2.
+    |fixtures|::require_true(|element_views|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    |fixtures|::require_true(pos.offset == wire.length && op.kind == |body|::INTEGER_CONSTANT && op.constant == 2);
+
+    // Negative twin: non-array field (array_rank == 0) refuses.
+    locals.members[0].array_rank = 0u8;
+    pos.offset = 0;
+    op = |body|::ScalarOperation {
+        id: 53,
+        kind: |structural|::OP_FIXED_ARRAY_LENGTH,
+        result: |body|::ScalarValue { id: 54, scalar_type: |body|::unsigned_type(64) },
+        ..
+    };
+    |fixtures|::require_true(!|element_views|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
 }

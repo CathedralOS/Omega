@@ -120,7 +120,14 @@ machine check_payload_store(
     locals.case_count = 2;
     locals.copies = |sets|::single(1);
     locals.cases[0] = |homes|::CaseFields { case_id: 1, bit: 1, .. };
-    locals.cases[1] = |homes|::CaseFields { case_id: 2, bit: 2, place_start: 4, count: 1, width: 1 };
+    locals.cases[1] = |homes|::CaseFields {
+        case_id: 2,
+        bit: 2,
+        place_start: 4,
+        count: 1,
+        width: 1,
+        is_array_element: false
+    };
     locals.slots[0] = |homes|::Place {
         live: true,
         first: 3,

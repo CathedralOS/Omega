@@ -50,7 +50,11 @@ public machine field_layout(
                 };
                 match place.case_count != 0 {
                     true -> mark_cases(locals, out, place.first_case, place.case_count),
-                    false -> {}
+                    false ->
+                        match place.nested_case_mask != 0 {
+                            true -> mark_nested_cases(locals, out, place.nested_case_mask, 0),
+                            false -> {}
+                        }
                 };
                 places(locals, out, index + 1)
             }
@@ -70,6 +74,31 @@ public machine field_layout(
                 let variant: |local_records|::CaseFields = locals.cases[case_index];
                 mark_case_fields(out, variant.place_start, variant.case_id, variant.width);
                 mark_cases(locals, out, case_index + 1, remaining - 1)
+            }
+        }
+    }
+
+    machine mark_nested_cases(
+        locals: @|local_records|::Locals,
+        out: @mutable |scalar|::FieldLayout,
+        mask: u64,
+        case_index: u64
+    )
+        terminates by locals.case_count -| case_index {
+        transition case_index >= locals.case_count || case_index >= locals.cases.length || case_index >= 64 {
+            true -> {},
+            false -> {
+                match (mask & (1u64 <<% case_index)) != 0 {
+                    true -> {
+                        let variant: |local_records|::CaseFields = locals.cases[case_index];
+                        match variant.is_array_element {
+                            true -> {},
+                            false -> mark_case_fields(out, variant.place_start, variant.case_id, variant.width)
+                        };
+                    },
+                    false -> {}
+                };
+                mark_nested_cases(locals, out, mask, case_index + 1)
             }
         }
     }

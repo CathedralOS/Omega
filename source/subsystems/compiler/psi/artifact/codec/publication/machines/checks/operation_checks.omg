@@ -725,6 +725,16 @@ machine validate_one_struct_op(
                                     ) && |sop_enc|::byte_predicate_tag(sop.id_a) != 0 && sop.id_b != 0 && sop.id_c == 0 && sop.id_d == 0 && ca == 1
                                         && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
                                         && measured_source(input, first_op, preceding, sop, |sop_enc|::OP_BYTE_SEQUENCE_LENGTH),
+                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_EQUAL ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(
+                                        operation.result.scalar_type,
+                                        |scalar|::boolean_type()
+                                    ) && sop.id_a != 0 && sop.id_b != 0 && sop.id_c == 0 && sop.id_d == 0 && ca == 1 && cb == 1 && |operand_paths|::materialize_struct_arg(
+                                        input,
+                                        fa,
+                                        @mutable sarg
+                                    ) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW && |operand_paths|::materialize_struct_arg(input, fb, @mutable sarg)
+                                        && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW,
                                 sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE ->
                                     ca == 1 && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && valid_byte_access(
                                         input,

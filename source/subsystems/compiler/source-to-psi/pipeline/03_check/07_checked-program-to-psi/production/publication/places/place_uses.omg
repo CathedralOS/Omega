@@ -149,37 +149,7 @@ machine mark_value_uses(
                                     }
                             }
                         },
-                        false ->
-                            match (instruction.op == |lowered_ir|::OP_DEREF || (instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(
-                                    @typed.pool,
-                                    instruction.type_id as u32
-                                ))) {
-                                true -> mark(needed, instruction.arg_a),
-                                false ->
-                                    match (instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE) {
-                                        true -> mark(needed, instruction.arg_b),
-                                        false ->
-                                            match (instruction.op == |lowered_ir|::OP_INDEX_WRITE) {
-                                                true -> {
-                                                    match instruction.imm_u64 <= 4294967295 {
-                                                        true -> mark(needed, instruction.imm_u64 as u32),
-                                                        false -> {}
-                                                    };
-                                                    match instruction.arg_a > 0 && instruction.arg_a as u64 <= index {
-                                                        true -> {
-                                                            let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
-                                                            match source.op == |lowered_ir|::OP_LOAD_LOCAL {
-                                                                true -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
-                                                                false -> {}
-                                                            }
-                                                        },
-                                                        false -> {}
-                                                    }
-                                                },
-                                                false -> {}
-                                            }
-                                    }
-                            }
+                        false -> mark_other_instruction(typed, program, needed, last_storage_use, index, instruction)
                     }
                 },
                 false -> {}
@@ -191,6 +161,45 @@ machine mark_value_uses(
             };
             let selected: bool8 = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
             mark_value_uses(typed, program, needed, last_storage_use, index + 1, has_callback || selected)
+        }
+    }
+
+    machine mark_other_instruction(
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        needed: @mutable [bool8],
+        last_storage_use: @mutable [u32],
+        index: u64,
+        instruction: |lowered_ir|::LoweredInst
+    )
+        requires index < |lowered_ir|::MAX_LOWERED_INSTS {
+        let is_nominal_cast: bool8 = instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id as u32);
+        match instruction.op == |lowered_ir|::OP_DEREF || is_nominal_cast {
+            true -> mark(needed, instruction.arg_a),
+            false ->
+                match instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE {
+                    true -> mark(needed, instruction.arg_b),
+                    false ->
+                        match instruction.op == |lowered_ir|::OP_INDEX_WRITE {
+                            true -> {
+                                match instruction.imm_u64 <= 4294967295 {
+                                    true -> mark(needed, instruction.imm_u64 as u32),
+                                    false -> {}
+                                };
+                                match instruction.arg_a > 0 && instruction.arg_a as u64 <= index && (instruction.arg_a as u64) - 1 < program.insts.length {
+                                    true -> {
+                                        let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
+                                        match source.op == |lowered_ir|::OP_LOAD_LOCAL {
+                                            true -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
+                                            false -> {}
+                                        }
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false -> {}
+                        }
+                }
         }
     }
 
@@ -331,7 +340,7 @@ machine observes_place(
     let after: u64 = next +| 1;
     transition {
         next >= program.insts.length || next >= program.inst_count as u64 || program.insts[next].arg_a as u64 != next -> false,
-        program.insts[next].op == |lowered_ir|::OP_STORAGE_ALIGNMENT -> true,
+        program.insts[next].op == |lowered_ir|::OP_STORAGE_ALIGNMENT || program.insts[next].op == |lowered_ir|::OP_COLLECTION_LENGTH -> true,
         program.insts[next].op != |lowered_ir|::OP_BORROW || after >= program.insts.length || after >= program.inst_count as u64 -> false,
         _ -> program.insts[after].op == |lowered_ir|::OP_STORAGE_ADDRESS && program.insts[after].arg_a as u64 == after
     }

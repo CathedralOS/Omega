@@ -122,6 +122,7 @@ machine supported_boolean_operation(
                 // Logical operands contribute truth independently. Equality
                 // requires identical stored carriers, regardless of result width.
                 boolean(typed, lhs) && boolean(typed, rhs) -> logical || (equality && lhs == rhs),
+                shared_bytes(@typed.pool, lhs) && shared_bytes(@typed.pool, rhs) -> equality,
                 logical -> false,
                 lhs == |tside|::TYPE_ADDRESS || rhs == |tside|::TYPE_ADDRESS -> lhs == rhs && (equality || order),
                 lhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, rhs),
