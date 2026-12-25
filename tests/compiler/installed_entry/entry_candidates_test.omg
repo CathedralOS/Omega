@@ -1,10 +1,10 @@
 use {checked_program}/checked_program_verdict.omg as checked;
-use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/stages/lower_source_batch.omg as batch;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
-use {compiler_source_to_psi}/driver/source_batch/byte_domains.omg;
+use {compiler_source_to_psi}/driver/source_batch/support/byte_domains.omg;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_realization.omg as realized;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
@@ -18,7 +18,7 @@ use {compiler_source_to_psi}/driver/source_batch/entry/entry_storage.omg as stor
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
 use {compiler_facade_installed_entry}/entry_candidates.omg as installed;
-use {compiler_source_to_psi}/driver/source_batch/import_path.omg;
+use {compiler_source_to_psi}/driver/source_batch/support/import_path.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_inputs_package_selection_and_generated}/installed_contracts.omg as embedded;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_calling.omg as calling;
