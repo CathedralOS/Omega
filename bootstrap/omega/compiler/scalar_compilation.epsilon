@@ -4236,14 +4236,14 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::NegativeI32Literal -> self.tape.emit_imm(0, self.value_payloads[expression], -1)
         OmegaCheckedValueKind::NullaryCase -> self.emit_case_value(expression)
         OmegaCheckedValueKind::CaseMembership -> self.emit_case_membership(
-            self.parser.expressions[expression].payload0, self.value_payloads[expression])
+            self.parser.expressions[expression].payload0, self.value_payloads[expression], OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::CaseLiteral -> self.emit_record_literal(expression)
         OmegaCheckedValueKind::Call -> call(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::BooleanBinary -> self.emit_boolean_binary(expression,
             self.parser.binary_expressions[self.value_payloads[expression]], 0, OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::ProcessTerminal -> self.emit_process_terminal(self.value_payloads[expression])
         OmegaCheckedValueKind::NullarySumComparison -> self.emit_nullary_sum_comparison(expression,
-            self.parser.binary_expressions[self.value_payloads[expression]])
+            self.parser.binary_expressions[self.value_payloads[expression]], OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::SignedComparison -> self.emit_boolean_binary(expression,
             self.parser.binary_expressions[self.value_payloads[expression]], 1, OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::LogicalNot -> logical_not()
@@ -4292,7 +4292,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::CaseArmBody -> self.emit_case_arm_body(self.parser.expressions[expression])
         OmegaCheckedValueKind::MatchExpr -> self.emit_match_expr(expression)
         OmegaCheckedValueKind::JoinedMatchValue -> 1
-        OmegaCheckedValueKind::MatchPatternTest -> self.emit_match_pattern_test(expression)
+        OmegaCheckedValueKind::MatchPatternTest -> self.emit_match_pattern_test(expression, OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::IoIntrinsic -> self.emit_io_intrinsic(expression, self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> self.emit_word_operation(expression)
         OmegaCheckedValueKind::ZeroValue -> self.emit_zero_value(expression)
@@ -4412,7 +4412,7 @@ machine OmegaScalarCompiler::emit_word_operands(
 // at its evaluation point; a right-side call can mutate the left place or
 // reuse a callee's result backing. Never retain that address as the value.
 machine OmegaScalarCompiler::emit_nullary_sum_comparison(
-    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax, destination: OmegaBooleanDestination
 ) -> i32 {
     transition (self.emit_value(row.left) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1) &&
@@ -4426,18 +4426,37 @@ machine OmegaScalarCompiler::emit_nullary_sum_comparison(
     }
     machine compare() {
         transition row.operator {
-            OmegaBinaryOperatorKind::Equal -> self.emit_comparison_result(16, 0, 2, 1)
-            OmegaBinaryOperatorKind::NotEqual -> self.emit_comparison_result(16, 0, 2, 0)
+            OmegaBinaryOperatorKind::Equal -> self.emit_comparison_use(16, 0, 2, 1, destination)
+            OmegaBinaryOperatorKind::NotEqual -> self.emit_comparison_use(16, 0, 2, 0, destination)
             _ -> self.tape.fail_internal(expression)
         }
     }
 }
 
-machine OmegaScalarCompiler::emit_case_membership(@mutable self, subject: i32, ordinal: i32) -> i32 {
-    transition (self.emit_value(subject) == 1) &&
-        (self.tape.emit_rr(10, 0, 0) == 1) && (self.tape.emit_imm(2, ordinal, 0) == 1) {
-        true -> self.emit_comparison_result(16, 0, 2, 1)
+machine OmegaScalarCompiler::emit_case_membership(
+    @mutable self, subject: i32, ordinal: i32, destination: OmegaBooleanDestination
+) -> i32 {
+    transition (self.emit_value(subject) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) {
+        true -> compare()
         _ -> 0
+    }
+    machine compare() {
+        transition destination {
+            OmegaBooleanDestination::Branch{truth, label} -> branch(truth, label)
+            OmegaBooleanDestination::Value -> emit_cmp()
+        }
+    }
+    machine branch(truth: i32, label: i32) {
+        transition ordinal {
+            0 -> self.tape.emit_rx_label(14 - truth, 0, label)
+            _ -> emit_cmp()
+        }
+    }
+    machine emit_cmp() {
+        transition self.tape.emit_imm(2, ordinal, 0) {
+            1 -> self.emit_comparison_use(16, 0, 2, 1, destination)
+            _ -> 0
+        }
     }
 }
 
@@ -4820,19 +4839,42 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         }
     }
     machine integer_guard(cursor: i32, subject: i32, row_index: i32, next: i32, value: OmegaIntegerGuard) {
+        transition (value.low == 0) && (value.high == 0) {
+            true -> zero_guard(cursor, subject, row_index, next)
+            _ -> nonzero_integer_guard(cursor, subject, row_index, next, value)
+        }
+    }
+    machine zero_guard(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        transition self.tape.emit_rx_label(14, 0, next) {
+            1 -> guard_cond(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine nonzero_integer_guard(cursor: i32, subject: i32, row_index: i32, next: i32, value: OmegaIntegerGuard) {
         transition (self.tape.emit_imm(2, value.low, value.high) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) {
-            true -> branch(cursor, subject, row_index, next, 1)
+            (self.emit_comparison_use(16, 0, 2, 1, OmegaBooleanDestination::Branch(0, next)) == 1) {
+            true -> guard_cond(cursor, subject, row_index, next)
             _ -> 0
         }
     }
     machine case_guard(cursor: i32, subject: i32, row_index: i32, next: i32) {
         // The subject has already been copied once. Read its captured case,
         // not the original place, and compare against the checked owner ordinal.
-        transition (self.tape.emit_rr(10, 0, 0) == 1) &&
-            (self.tape.emit_imm(2, self.case_guard_ordinals[row_index], 0) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) {
-            true -> branch(cursor, subject, row_index, next, 1)
+        transition self.tape.emit_rr(10, 0, 0) {
+            1 -> case_ordinal(cursor, subject, row_index, next, self.case_guard_ordinals[row_index])
+            _ -> 0
+        }
+    }
+    machine case_ordinal(cursor: i32, subject: i32, row_index: i32, next: i32, ordinal: i32) {
+        transition ordinal {
+            0 -> zero_guard(cursor, subject, row_index, next)
+            _ -> nonzero_case_guard(cursor, subject, row_index, next, ordinal)
+        }
+    }
+    machine nonzero_case_guard(cursor: i32, subject: i32, row_index: i32, next: i32, ordinal: i32) {
+        transition (self.tape.emit_imm(2, ordinal, 0) == 1) &&
+            (self.emit_comparison_use(16, 0, 2, 1, OmegaBooleanDestination::Branch(0, next)) == 1) {
+            true -> guard_cond(cursor, subject, row_index, next)
             _ -> 0
         }
     }
@@ -4851,8 +4893,8 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
     }
     machine guard_cond_emit(cursor: i32, subject: i32, row_index: i32, next: i32, gcond: i32) {
         self.emission_resource = 12;
-        transition (self.emit_value(gcond) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
-            true -> target(cursor, subject, row_index, next)
+        transition self.emit_condition(gcond, 0, next) {
+            1 -> target(cursor, subject, row_index, next)
             _ -> 0
         }
     }
@@ -9198,7 +9240,7 @@ machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> 
     transition (self.tape.emit_imm(0, self.value_payloads[expression], 0) == 1) &&
         (self.emit_cell_address(1, address) == 1) &&
         (self.tape.emit_rr(11, 1, 0) == 1) &&
-        (self.emit_cell_address(0, address) == 1) {
+        (self.tape.emit_rr(2, 0, 1) == 1) {
         true -> 1
         _ -> 0
     }
@@ -11785,8 +11827,14 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
 
 // Register 0 holds the checked collection address and register 2 its in-range selector.
 machine OmegaScalarCompiler::emit_element_address(@mutable self, stride: i32) -> i32 {
-    return (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, 2, 1) == 1) &&
-        (self.tape.emit_rr(3, 0, 2) == 1);
+    transition stride {
+        1 -> self.tape.emit_rr(3, 0, 2)
+        _ -> scale()
+    }
+    machine scale() {
+        return (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, 2, 1) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1);
+    }
 }
 
 // Forward the incoming address and keep its referent lent while later arguments evaluate.
@@ -12212,7 +12260,9 @@ machine OmegaScalarCompiler::emit_match_expr(@mutable self, expression: i32) -> 
     }
 }
 
-machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_match_pattern_test(
+    @mutable self, expression: i32, destination: OmegaBooleanDestination
+) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.payload2 {
         1 -> capture(row.payload0, row.payload1)
@@ -12225,15 +12275,11 @@ machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: 
         }
     }
     machine compare(subject: i32, pattern: i32) {
-        let matched: i32 = self.tape.new_label();
-        let done: i32 = self.tape.new_label();
-        return (matched >= 0) && (done >= 0) &&
-            (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_value_load(294912 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
-            (self.tape.emit_rx_label(13, 0, matched) == 1) &&
-            (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
-            (self.tape.define_label(matched) == 1) && (self.tape.emit_imm(0, 1, 0) == 1) &&
-            (self.tape.define_label(done) == 1);
+        transition (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(294912 + subject) == 1) {
+            true -> self.emit_comparison_use(16, 0, 2, 1, destination)
+            _ -> 0
+        }
     }
 }
 

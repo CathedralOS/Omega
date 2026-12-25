@@ -10,6 +10,14 @@ machine OmegaScalarCompiler::emit_condition(@mutable self, expression: i32, trut
         OmegaCheckedValueKind::BooleanBinary -> binary(0)
         OmegaCheckedValueKind::SignedComparison -> binary(1)
         OmegaCheckedValueKind::LogicalNot -> self.emit_condition(self.value_payloads[expression], 1 - truth, label)
+        OmegaCheckedValueKind::CaseMembership -> self.emit_case_membership(
+            self.parser.expressions[expression].payload0, self.value_payloads[expression],
+            OmegaBooleanDestination::Branch(truth, label))
+        OmegaCheckedValueKind::NullarySumComparison -> self.emit_nullary_sum_comparison(
+            expression, self.parser.binary_expressions[self.value_payloads[expression]],
+            OmegaBooleanDestination::Branch(truth, label))
+        OmegaCheckedValueKind::MatchPatternTest -> self.emit_match_pattern_test(
+            expression, OmegaBooleanDestination::Branch(truth, label))
         _ -> value()
     }
     machine binary(signed_order: i32) {
