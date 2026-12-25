@@ -1270,8 +1270,8 @@ public machine admits(
                     positive,
                     negative
                 )),
-            |ir|::ScalarGuard::LengthBound { value, collection, strict } if collection.field == 0 ->
-                guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && ((!strict && |result_field_limit|::argument_bound(
+            |ir|::ScalarGuard::LengthBound { value, collection, strict } ->
+                guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && ((collection.field == 0 && ((!strict && |result_field_limit|::argument_bound(
                     program,
                     facts,
                     workspace,
@@ -1288,6 +1288,20 @@ public machine admits(
                     facts,
                     history,
                     verdict,
+                    caller_machine_idx,
+                    call,
+                    value,
+                    collection,
+                    strict,
+                    branches,
+                    positive,
+                    negative
+                ))) || length_bound_extra_holds(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    workspace,
                     caller_machine_idx,
                     call,
                     value,
@@ -3181,7 +3195,11 @@ machine matches_u64_max_sub(
     ).minimum == 18446744073709551615i128 && |checks|::value_range_at(verdict, left_id - 1u64).maximum == 18446744073709551615i128;
     let rhs_raw: u32 = unwrap_u64_address_cast(program, sub_row.arg_b);
     let rhs_local: u32 = stable_or_param_local(program, rhs_raw);
-    sub_row.op == |ir|::OP_SUB && is_u64_max && (rhs_raw == other_val || (other_local != 0u32 && rhs_local == other_local))
+    sub_row.op == |ir|::OP_SUB && is_u64_max && (rhs_raw == other_val || (other_local != 0u32 && rhs_local == other_local) || same_immutable_field_read(
+        program,
+        rhs_raw,
+        other_val
+    ))
 }
 
 machine edge_atom_no_wrap(
@@ -3199,20 +3217,10 @@ machine edge_atom_no_wrap(
     let ok_le: bool8 = (is_positive && (operation == |ir|::OP_LE || operation == |ir|::OP_LT)) || (!is_positive && (operation == |ir|::OP_GT || operation == |ir|::OP_GE));
     let lhs_raw: u32 = unwrap_u64_address_cast(program, edge_left);
     let lhs_local: u32 = stable_or_param_local(program, lhs_raw);
-    let match_lr: bool8 = (lhs_raw == left_val || (left_local != 0u32 && lhs_local == left_local)) && matches_u64_max_sub(
-        program,
-        verdict,
-        edge_right,
-        right_val,
-        right_local
-    );
-    let match_rl: bool8 = (lhs_raw == right_val || (right_local != 0u32 && lhs_local == right_local)) && matches_u64_max_sub(
-        program,
-        verdict,
-        edge_right,
-        left_val,
-        left_local
-    );
+    let match_lr: bool8 = (lhs_raw == left_val || (left_local != 0u32 && lhs_local == left_local) || same_immutable_field_read(program, lhs_raw, left_val))
+        && matches_u64_max_sub(program, verdict, edge_right, right_val, right_local);
+    let match_rl: bool8 = (lhs_raw == right_val || (right_local != 0u32 && lhs_local == right_local) || same_immutable_field_read(program, lhs_raw, right_val))
+        && matches_u64_max_sub(program, verdict, edge_right, left_val, left_local);
     ok_le && (match_lr || match_rl)
 }
 
@@ -8893,7 +8901,7 @@ machine field_no_wrap_call_holds(
                 let slot: u64 = remaining - 1u64;
                 let edge: |bounds|::Branch = branches[slot];
                 let hit: bool8 = |bounds|::has_block(edge_set, slot) && (
-                    match is_positive {
+                    field_no_wrap_walk(program, verdict, edge, is_positive, b_loc, b_fld, l_loc, l_fld) || match is_positive {
                         true ->
                             ((edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT) && check_le_max_sub(
                                 program,
@@ -8939,6 +8947,94 @@ machine field_no_wrap_call_holds(
                 match hit {
                     true -> true,
                     false -> field_no_wrap_by_branch(program, verdict, b_loc, b_fld, l_loc, l_fld, branches, edge_set, slot, is_positive)
+                }
+            }
+        }
+    }
+
+    machine field_no_wrap_walk(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        edge: |bounds|::Branch,
+        is_positive: bool8,
+        b_loc: u32,
+        b_fld: u32,
+        l_loc: u32,
+        l_fld: u32
+    ) -> bool8 {
+        mutable stack: [EgConjunctItem; 16];
+        let n: u64 = eg_seed_branch(edge, is_positive, @mutable stack[..]);
+        n > 0u64 && fnw_drain(program, verdict, @mutable stack[..], n, 32u64, b_loc, b_fld, l_loc, l_fld)
+    }
+
+    machine fnw_drain(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        stack: @mutable [EgConjunctItem],
+        count: u64,
+        fuel: u64,
+        b_loc: u32,
+        b_fld: u32,
+        l_loc: u32,
+        l_fld: u32
+    ) -> bool8
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 || count > stack.length {
+            true -> false,
+            false -> {
+                let item: EgConjunctItem = stack[count - 1u64];
+                let rest: u64 = count - 1u64;
+                let inst: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, item.expr_id));
+                let pos_hit: bool8 = item.truth && (((inst.op == |ir|::OP_LE || inst.op == |ir|::OP_LT) && check_le_max_sub(
+                    program,
+                    verdict,
+                    inst.arg_a,
+                    inst.arg_b,
+                    b_loc,
+                    b_fld,
+                    l_loc,
+                    l_fld
+                )) || ((inst.op == |ir|::OP_GE || inst.op == |ir|::OP_GT) && check_le_max_sub(
+                    program,
+                    verdict,
+                    inst.arg_b,
+                    inst.arg_a,
+                    b_loc,
+                    b_fld,
+                    l_loc,
+                    l_fld
+                )));
+                let neg_hit: bool8 = !item.truth && (((inst.op == |ir|::OP_GT || inst.op == |ir|::OP_GE) && check_le_max_sub(
+                    program,
+                    verdict,
+                    inst.arg_a,
+                    inst.arg_b,
+                    b_loc,
+                    b_fld,
+                    l_loc,
+                    l_fld
+                )) || ((inst.op == |ir|::OP_LT || inst.op == |ir|::OP_LE) && check_le_max_sub(
+                    program,
+                    verdict,
+                    inst.arg_b,
+                    inst.arg_a,
+                    b_loc,
+                    b_fld,
+                    l_loc,
+                    l_fld
+                )));
+                transition {
+                    pos_hit || neg_hit -> true,
+                    inst.op == |ir|::OP_LOG_NOT && inst.arg_a != 0u32 && rest < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: !item.truth };
+                        fnw_drain(program, verdict, stack, rest + 1u64, fuel - 1u64, b_loc, b_fld, l_loc, l_fld)
+                    },
+                    ((item.truth && inst.op == |ir|::OP_LOG_AND) || (!item.truth && inst.op == |ir|::OP_LOG_OR)) && inst.arg_a != 0u32 && inst.arg_b != 0u32 && stack.length >= 2u64 && rest <= stack.length - 2u64 -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: item.truth };
+                        stack[rest + 1u64] = EgConjunctItem { expr_id: inst.arg_b, truth: item.truth };
+                        fnw_drain(program, verdict, stack, rest + 2u64, fuel - 1u64, b_loc, b_fld, l_loc, l_fld)
+                    },
+                    _ -> fnw_drain(program, verdict, stack, rest, fuel - 1u64, b_loc, b_fld, l_loc, l_fld)
                 }
             }
         }
@@ -9517,6 +9613,132 @@ machine eg_extract_field_val(
     }
 }
 
+machine eg_same_scalar_leaf(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    a: u32,
+    b: u32
+) -> bool8 {
+    let ap: u32 = eg_peel_widening(program, facts, a);
+    let bp: u32 = eg_peel_widening(program, facts, b);
+    let ai: |ir|::LoweredInst = instruction(program, ap);
+    let bi: |ir|::LoweredInst = instruction(program, bp);
+    let al: u32 = stable_or_param_local(program, ap);
+    let bl: u32 = stable_or_param_local(program, bp);
+    let same_const: bool8 = (ai.op == |ir|::OP_CONST_UINT && bi.op == |ir|::OP_CONST_UINT && ai.imm_u64 == bi.imm_u64) || (ai.op == |ir|::OP_CONST_INT
+        && bi.op == |ir|::OP_CONST_INT && ai.imm_u64 == bi.imm_u64);
+    let same_fr: bool8 = ai.op == |ir|::OP_FIELD_READ && bi.op == |ir|::OP_FIELD_READ && ai.imm_u64 == bi.imm_u64 && ai.arg_b == bi.arg_b && (ai.arg_a == bi.arg_a
+        || (|bounds|::stable_local(program, ai.arg_a) != 0u32 && |bounds|::stable_local(program, ai.arg_a) == |bounds|::stable_local(program, bi.arg_a)));
+    let same_cl: bool8 = ai.op == |ir|::OP_COLLECTION_LENGTH && bi.op == |ir|::OP_COLLECTION_LENGTH && (ai.arg_a == bi.arg_a || (stable_window_collection_local(
+        program,
+        facts,
+        ai.arg_a
+    ) != 0u32 && stable_window_collection_local(program, facts, ai.arg_a) == stable_window_collection_local(program, facts, bi.arg_a)));
+    a != 0u32 && b != 0u32 && (ap == bp || (al != 0u32 && al == bl) || same_const || same_fr || same_cl || |projections|::same_path(
+        program,
+        history,
+        ap,
+        bp,
+        0u64,
+        program.insts.length
+    ))
+}
+
+machine eg_peel_borrow_or_load(
+    program: @|ir|::LoweredProgram,
+    val: u32
+) -> u32 {
+    let u: u32 = |bounds|::unique_immutable_init(program, val);
+    let inst: |ir|::LoweredInst = instruction(program, u);
+    match inst.op == |ir|::OP_BORROW {
+        true -> |bounds|::unique_immutable_init(program, inst.arg_a),
+        false -> u
+    }
+}
+
+machine eg_matches_rec_local(
+    program: @|ir|::LoweredProgram,
+    expr_rec: u32,
+    target_rec: u32
+) -> bool8 {
+    let er: u32 = eg_peel_borrow_or_load(program, expr_rec);
+    let tr: u32 = eg_peel_borrow_or_load(program, target_rec);
+    let el: u32 = stable_or_param_local(program, er);
+    let tl: u32 = stable_or_param_local(program, tr);
+    let eli: u32 = match instruction(program, er).op == |ir|::OP_PARAM {
+        true -> instruction(program, er).arg_a,
+        false -> |bounds|::loaded_local(program, er)
+    };
+    let tli: u32 = match instruction(program, tr).op == |ir|::OP_PARAM {
+        true -> instruction(program, tr).arg_a,
+        false -> |bounds|::loaded_local(program, tr)
+    };
+    er != 0u32 && tr != 0u32 && (er == tr || (el != 0u32 && el == tl) || (eli != 0u32 && eli == tli))
+}
+
+machine eg_call_is_dyn_len_of(
+    program: @|ir|::LoweredProgram,
+    call_inst: |ir|::LoweredInst,
+    target_arg: u32,
+    outer_field_zero_based: u32,
+    has_outer: bool8
+) -> bool8 {
+    let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+    let abase: u64 = call_inst.arg_b as u64;
+    transition call_inst.op != |ir|::OP_CALL || cid == 0u64 || cid > program.machines.length || abase >= program.args.length || abase >= program.arg_count {
+        true -> false,
+        false -> {
+            let m: |ir|::LoweredMachine = program.machines[cid - 1u64];
+            let arg0: u32 = program.args[abase];
+            let arg_inner: u32 = eg_peel_borrow_or_load(program, arg0);
+            let ai: |ir|::LoweredInst = instruction(program, arg_inner);
+            let is_len_rfi: bool8 = eg_callee_returns_field1(program, cid - 1u64);
+            let rec_ok: bool8 = match has_outer {
+                false -> eg_matches_rec_local(program, arg_inner, target_arg),
+                true ->
+                    ai.op == |ir|::OP_FIELD_READ && ai.imm_u64 == 0u64 && ai.arg_b == outer_field_zero_based && eg_matches_rec_local(
+                        program,
+                        ai.arg_a,
+                        target_arg
+                    )
+            };
+            m.param_count == 1u32 && is_len_rfi && rec_ok
+        }
+    }
+
+    machine eg_callee_returns_field1(
+        program: @|ir|::LoweredProgram,
+        owner: u64
+    ) -> bool8 {
+        let lim: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+            true -> program.result_field_identity_count,
+            false -> program.result_field_identities.length
+        };
+        scan_rfi(program, owner, 0u64, lim)
+    }
+
+    machine scan_rfi(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.result_field_identities.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false -> {
+                let r: |ir|::ResultFieldIdentity = program.result_field_identities[idx];
+                match r.owner == owner && !r.result_is_length && r.position == 0u32 && r.source_has_field && r.source_position == 1u32 {
+                    true -> true,
+                    false -> scan_rfi(program, owner, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
 machine eg_same_value_or_field(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -9535,15 +9757,35 @@ machine eg_same_value_or_field(
             let col_loc: u32 = stable_window_collection_local(program, facts, target_arg);
             ei.op == |ir|::OP_COLLECTION_LENGTH && (ei.arg_a == target_arg || (col_loc != 0u32 && stable_window_collection_local(program, facts, ei.arg_a) == col_loc))
         },
+        target_is_len && target_field != 0u32 && target_field < 65536u32 -> {
+            let recv_i: |ir|::LoweredInst = instruction(program, eg_peel_borrow_or_load(program, ei.arg_a));
+            ei.op == |ir|::OP_COLLECTION_LENGTH && recv_i.op == |ir|::OP_FIELD_READ && recv_i.imm_u64 == 0u64 && recv_i.arg_b == target_field - 1u32
+                && eg_matches_rec_local(program, recv_i.arg_a, target_arg)
+        },
+        target_field >= 65536u32 -> {
+            let outer_1: u32 = target_field & 65535u32;
+            let inner_1: u32 = (target_field >> 16u32) & 65535u32;
+            let inner_ok: bool8 = outer_1 > 0u32 && inner_1 > 0u32;
+            let direct_d2: bool8 = match inner_ok && ei.op == |ir|::OP_FIELD_READ && ei.imm_u64 == 0u64 && ei.arg_b == inner_1 - 1u32 {
+                false -> false,
+                true -> {
+                    let oi: |ir|::LoweredInst = instruction(program, eg_peel_borrow_or_load(program, ei.arg_a));
+                    oi.op == |ir|::OP_FIELD_READ && oi.imm_u64 == 0u64 && oi.arg_b == outer_1 - 1u32 && eg_matches_rec_local(program, oi.arg_a, target_arg)
+                }
+            };
+            let call_d2: bool8 = inner_ok && inner_1 == 2u32 && eg_call_is_dyn_len_of(program, ei, target_arg, outer_1 - 1u32, true);
+            direct_d2 || call_d2
+        },
         target_field != 0u32 -> {
             let direct_val: u32 = eg_extract_field_val(program, target_arg, target_field);
-            let field_read_match: bool8 = ei.op == |ir|::OP_FIELD_READ && ei.imm_u64 == 0u64 && ei.arg_b == target_field - 1u32 && (ei.arg_a == target_arg
-                || (|bounds|::stable_local(program, ei.arg_a) != 0u32 && |bounds|::stable_local(program, ei.arg_a) == |bounds|::stable_local(
+            let field_read_match: bool8 = ei.op == |ir|::OP_FIELD_READ && ei.imm_u64 == 0u64 && ei.arg_b == target_field - 1u32 && eg_matches_rec_local(
                 program,
+                ei.arg_a,
                 target_arg
-            )));
+            );
+            let call_d1: bool8 = target_field == 2u32 && eg_call_is_dyn_len_of(program, ei, target_arg, 0u32, false);
             transition {
-                field_read_match -> true,
+                field_read_match || call_d1 -> true,
                 direct_val == 0u32 -> false,
                 _ -> eg_same_value_or_field(program, facts, history, ep, direct_val, 0u32, false)
             }
@@ -9551,23 +9793,25 @@ machine eg_same_value_or_field(
         _ -> {
             let tp: u32 = eg_peel_widening(program, facts, target_arg);
             let ti: |ir|::LoweredInst = instruction(program, tp);
-            let element: u32 = |bounds|::stable_local(program, ep);
-            let tl: u32 = |bounds|::stable_local(program, tp);
-            let same_const: bool8 = (ei.op == |ir|::OP_CONST_UINT && ti.op == |ir|::OP_CONST_UINT && ei.imm_u64 == ti.imm_u64) || (ei.op == |ir|::OP_CONST_INT
-                && ti.op == |ir|::OP_CONST_INT && ei.imm_u64 == ti.imm_u64);
-            let same_field_read: bool8 = ei.op == |ir|::OP_FIELD_READ && ti.op == |ir|::OP_FIELD_READ && ei.imm_u64 == ti.imm_u64 && ei.arg_b == ti.arg_b
-                && (ei.arg_a == ti.arg_a || (|bounds|::stable_local(program, ei.arg_a) != 0u32 && |bounds|::stable_local(program, ei.arg_a) == |bounds|::stable_local(
+            let same_bin: bool8 = (ei.op == |ir|::OP_ADD || ei.op == |ir|::OP_SUB) && ei.op == ti.op && ei.imm_u64 == ti.imm_u64 && ((eg_same_scalar_leaf(
                 program,
+                facts,
+                history,
+                ei.arg_a,
+                ti.arg_a
+            ) && eg_same_scalar_leaf(program, facts, history, ei.arg_b, ti.arg_b)) || (ei.op == |ir|::OP_ADD && eg_same_scalar_leaf(
+                program,
+                facts,
+                history,
+                ei.arg_a,
+                ti.arg_b
+            ) && eg_same_scalar_leaf(program, facts, history, ei.arg_b, ti.arg_a)));
+            let same_deref: bool8 = ei.op == |ir|::OP_DEREF && (eg_matches_rec_local(program, ei.arg_a, tp) || (ti.op == |ir|::OP_DEREF && eg_matches_rec_local(
+                program,
+                ei.arg_a,
                 ti.arg_a
             )));
-            ep == tp || (element != 0u32 && element == tl) || same_const || same_field_read || |projections|::same_path(
-                program,
-                history,
-                ep,
-                tp,
-                0u64,
-                program.insts.length
-            )
+            eg_same_scalar_leaf(program, facts, history, ep, tp) || same_bin || same_deref
         }
     }
 }
@@ -9878,7 +10122,34 @@ machine ordered_extra_holds(
                 && record_invariant_ordered_holds(program, facts, low_arg, up_arg, upper.field);
             let rub_ok: bool8 = !direct_br && !step_ok && !iv_ok && !inv_ok && carrier == |types|::TYPE_U64 && !lower.is_length && !upper.is_length
                 && lower.field == 0u32 && ordered_via_result_upper(program, facts, history, verdict, low_arg, up_arg, upper.field, branches, positive, negative);
-            direct_br || step_ok || iv_ok || inv_ok || rub_ok
+            let caller_ord_ok: bool8 = !direct_br && !step_ok && !iv_ok && !inv_ok && !rub_ok && caller_machine_idx != 0u32 && caller_ordered_guard_holds(
+                program,
+                facts,
+                history,
+                caller_machine_idx,
+                low_arg,
+                lower.field,
+                lower.is_length,
+                up_arg,
+                upper.field,
+                upper.is_length
+            );
+            let deref_ord_ok: bool8 = !direct_br && !step_ok && !iv_ok && !inv_ok && !rub_ok && !caller_ord_ok && upper.field != 0u32 && !upper.is_length
+                && deref_struct_ordered_holds(
+                program,
+                facts,
+                history,
+                caller_machine_idx,
+                low_arg,
+                lower.field,
+                lower.is_length,
+                up_arg,
+                upper.field,
+                branches,
+                positive,
+                negative
+            );
+            direct_br || step_ok || iv_ok || inv_ok || rub_ok || caller_ord_ok || deref_ord_ok
         }
     }
 
@@ -10159,7 +10430,76 @@ machine diff_bound_extra_holds(
                 upper.field,
                 upper.is_length
             );
-            iv_sum_ok || br_ok || step_ok
+            let zero_lo_ok: bool8 = !iv_sum_ok && !br_ok && !step_ok && !lower.is_length && l_iv.known && l_iv.minimum == 0i128 && l_iv.maximum == 0i128
+                && (eg_branch_proves_ordered(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                true,
+                v_arg,
+                value.field,
+                value.is_length,
+                u_arg,
+                upper.field,
+                upper.is_length,
+                false
+            ) || eg_branch_proves_ordered(
+                program,
+                facts,
+                history,
+                branches,
+                negative,
+                false,
+                v_arg,
+                value.field,
+                value.is_length,
+                u_arg,
+                upper.field,
+                upper.is_length,
+                false
+            ) || (v_iv.known && u_iv.known && v_iv.maximum <= u_iv.minimum) || eg_same_value_or_field(
+                program,
+                facts,
+                history,
+                v_arg,
+                u_arg,
+                upper.field,
+                upper.is_length
+            ) || caller_ordered_guard_holds(
+                program,
+                facts,
+                history,
+                caller_machine_idx,
+                v_arg,
+                value.field,
+                value.is_length,
+                u_arg,
+                upper.field,
+                upper.is_length
+            ));
+            let pass3_ok: bool8 = !iv_sum_ok && !br_ok && !step_ok && !zero_lo_ok && db_pass3_holds(
+                program,
+                facts,
+                history,
+                verdict,
+                workspace,
+                caller_machine_idx,
+                v_arg,
+                value.field,
+                value.is_length,
+                l_arg,
+                lower.field,
+                lower.is_length,
+                u_arg,
+                upper.field,
+                upper.is_length,
+                branches,
+                positive,
+                negative
+            );
+            iv_sum_ok || br_ok || step_ok || zero_lo_ok || pass3_ok
         }
     }
 
@@ -10830,7 +11170,29 @@ machine sub_const_upper_extra_holds(
                 upper.is_length,
                 delta
             ) || scu_scan(program, facts, history, verdict, branches, negative, false, v_arg, value.field, u_arg, upper.field, upper.is_length, delta));
-            iv_ok || win_ok || br_ok
+            let fixed_u: |checks|::Interval = match !iv_ok && upper.is_length && upper.field == 0u32 {
+                true -> eg_fixed_array_len_iv(program, facts, u_arg),
+                false -> |checks|::Interval { .. }
+            };
+            let fixed_iv_ok: bool8 = !iv_ok && v_iv.known && fixed_u.known && v_iv.minimum >= 0i128 && fixed_u.minimum >= (delta as i128) && v_iv.maximum <= fixed_u.minimum -% (delta as i128);
+            let chain_ok: bool8 = !iv_ok && !fixed_iv_ok && !win_ok && !br_ok && scu_pass3_holds(
+                program,
+                facts,
+                history,
+                verdict,
+                workspace,
+                caller_machine_idx,
+                v_arg,
+                value.field,
+                u_arg,
+                upper.field,
+                upper.is_length,
+                delta,
+                branches,
+                positive,
+                negative
+            );
+            iv_ok || fixed_iv_ok || win_ok || br_ok || chain_ok
         }
     }
 
@@ -11411,13 +11773,37 @@ machine lr_const_sum_upper_holds(
         lb_len: bool8,
         right_const: u64
     ) -> bool8 {
-        let la_loc: u32 = lr_subject_loc(program, facts, la_arg, la_len);
-        let lb_loc: u32 = lr_subject_loc(program, facts, lb_arg, lb_len);
+        let la_init: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, eg_peel_widening(program, facts, la_arg)));
+        let lb_init: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, eg_peel_widening(program, facts, lb_arg)));
+        let la_as_len: bool8 = !la_len && la_field == 0u32 && la_init.op == |ir|::OP_COLLECTION_LENGTH;
+        let lb_as_len: bool8 = !lb_len && lb_field == 0u32 && lb_init.op == |ir|::OP_COLLECTION_LENGTH;
+        let la_eff_len: bool8 = la_len || la_as_len;
+        let lb_eff_len: bool8 = lb_len || lb_as_len;
+        let la_loc: u32 = match la_as_len {
+            true -> stable_window_collection_local(program, facts, la_init.arg_a),
+            false -> lr_subject_loc(program, facts, la_arg, la_len)
+        };
+        let lb_loc: u32 = match lb_as_len {
+            true -> stable_window_collection_local(program, facts, lb_init.arg_a),
+            false -> lr_subject_loc(program, facts, lb_arg, lb_len)
+        };
         let limit: u64 = match program.guard_count <= program.guards.length {
             true -> program.guard_count,
             false -> program.guards.length
         };
-        la_loc != 0u32 && lb_loc != 0u32 && scan_cg(program, caller_machine_idx, la_loc, la_field, la_len, lb_loc, lb_field, lb_len, right_const, 0u64, limit)
+        la_loc != 0u32 && lb_loc != 0u32 && scan_cg(
+            program,
+            caller_machine_idx,
+            la_loc,
+            la_field,
+            la_eff_len,
+            lb_loc,
+            lb_field,
+            lb_eff_len,
+            right_const,
+            0u64,
+            limit
+        )
     }
 
     machine scan_cg(
@@ -11458,6 +11844,1246 @@ machine lr_const_sum_upper_holds(
                 transition hit {
                     true -> true,
                     false -> scan_cg(program, caller_machine_idx, la_loc, la_field, la_len, lb_loc, lb_field, lb_len, right_const, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Shard 1 Pass 3 helpers: fixed-array intervals, generic Ordered inheritance,
+// unmodified OP_DEREF destructuring, field LengthBound, DifferenceBound
+// telescoping/sum-upper/recursive-half, and SubConstUpper call-offset chaining.
+// ============================================================================
+
+machine eg_fixed_array_len_iv(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    arg: u32
+) -> |checks|::Interval {
+    let raw: u32 = eg_peel_borrow_or_load(program, arg);
+    let inst: |ir|::LoweredInst = instruction(program, raw);
+    let inner_ty: u32 = |types|::reference_carrier(@facts.pool, inst.type_id as u32);
+    let kind: u8 = |types|::type_kind(@facts.pool, inner_ty);
+    transition kind == |types|::TY_KIND_ARRAY {
+        true -> {
+            let n: i128 = |types|::type_data_b(@facts.pool, inner_ty) as i128;
+            |checks|::Interval { known: true, minimum: n, maximum: n }
+        },
+        false ->
+            match inst.op == |ir|::OP_COLLECTION_WINDOW && inst.arg_b == 0u32 && inst.imm_u64 == 0u64 {
+                true -> {
+                    let base_ty: u32 = |types|::reference_carrier(@facts.pool, instruction(program, inst.arg_a).type_id as u32);
+                    match |types|::type_kind(@facts.pool, base_ty) == |types|::TY_KIND_ARRAY {
+                        true -> {
+                            let n2: i128 = |types|::type_data_b(@facts.pool, base_ty) as i128;
+                            |checks|::Interval { known: true, minimum: n2, maximum: n2 }
+                        },
+                        false -> |checks|::Interval { .. }
+                    }
+                },
+                false -> |checks|::Interval { .. }
+            }
+    }
+}
+
+machine eg_subject_matches_arg(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    subj: |ir|::GuardSubject,
+    arg: u32,
+    field: u32,
+    is_len: bool8
+) -> bool8 {
+    let ap: u32 = eg_peel_widening(program, facts, arg);
+    let ai: |ir|::LoweredInst = instruction(program, ap);
+    let peeled_b: u32 = eg_peel_borrow_or_load(program, ap);
+    let arg_loc: u32 = match is_len && field == 0u32 {
+        true -> stable_window_collection_local(program, facts, ap),
+        false -> stable_or_param_local(program, peeled_b)
+    };
+    let arg_loaded: u32 = match instruction(program, peeled_b).op == |ir|::OP_PARAM {
+        true -> instruction(program, peeled_b).arg_a,
+        false -> |bounds|::loaded_local(program, peeled_b)
+    };
+    let same_loc: bool8 = subj.local != 0u32 && ((arg_loc != 0u32 && subj.local == arg_loc) || (arg_loaded != 0u32 && subj.local == arg_loaded));
+    let direct: bool8 = same_loc && subj.field == field && subj.is_length == is_len;
+    let len_as_scalar: bool8 = !is_len && field == 0u32 && subj.is_length && subj.field == 0u32 && ai.op == |ir|::OP_COLLECTION_LENGTH && stable_window_collection_local(
+        program,
+        facts,
+        ai.arg_a
+    ) == subj.local;
+    let fr_as_scalar: bool8 = !is_len && field == 0u32 && !subj.is_length && subj.field != 0u32 && subj.field < 65536u32 && ai.op == |ir|::OP_FIELD_READ
+        && ai.imm_u64 == 0u64 && ai.arg_b == subj.field - 1u32 && (|bounds|::stable_local(program, eg_peel_borrow_or_load(program, ai.arg_a)) == subj.local
+        || |bounds|::loaded_local(program, eg_peel_borrow_or_load(program, ai.arg_a)) == subj.local);
+    let deref_as_scalar: bool8 = !is_len && field == 0u32 && !subj.is_length && subj.field == 0u32 && ai.op == |ir|::OP_DEREF && |bounds|::loaded_local(
+        program,
+        eg_peel_borrow_or_load(program, ai.arg_a)
+    ) == subj.local;
+    direct || len_as_scalar || fr_as_scalar || deref_as_scalar
+}
+
+machine caller_ordered_guard_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    caller_machine_idx: u32,
+    low_arg: u32,
+    low_field: u32,
+    low_len: bool8,
+    up_arg: u32,
+    up_field: u32,
+    up_len: bool8
+) -> bool8 {
+    let lim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    caller_machine_idx != 0u32 && low_arg != 0u32 && up_arg != 0u32 && scan_ord(
+        program,
+        facts,
+        caller_machine_idx,
+        low_arg,
+        low_field,
+        low_len,
+        up_arg,
+        up_field,
+        up_len,
+        0u64,
+        lim
+    )
+
+    machine scan_ord(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        low_arg: u32,
+        low_field: u32,
+        low_len: bool8,
+        up_arg: u32,
+        up_field: u32,
+        up_len: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.guards.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[idx];
+                let hit: bool8 = g.machine_id == caller_machine_idx && match g.predicate {
+                    |ir|::ScalarGuard::Ordered { lower as gl, upper as gu, upper_prefix } ->
+                        upper_prefix == 0u32 && eg_subject_matches_arg(program, facts, gl, low_arg, low_field, low_len) && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gu,
+                            up_arg,
+                            up_field,
+                            up_len
+                        ),
+                    |ir|::ScalarGuard::SubConstUpper { value as gv, upper as gu, delta } ->
+                        delta >= 1u64 && eg_subject_matches_arg(program, facts, gv, low_arg, low_field, low_len) && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gu,
+                            up_arg,
+                            up_field,
+                            up_len
+                        ),
+                    |ir|::ScalarGuard::LengthBound { value as gv, collection as gc,.. } ->
+                        up_len && eg_subject_matches_arg(program, facts, gv, low_arg, low_field, low_len) && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gc,
+                            up_arg,
+                            up_field,
+                            false
+                        ),
+                    |ir|::ScalarGuard::Alternative { .. } -> false,
+                    |ir|::ScalarGuard::Affine { .. } -> false,
+                    |ir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |ir|::ScalarGuard::Window { .. } -> false,
+                    |ir|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |ir|::ScalarGuard::NotEqual { .. } -> false,
+                    |ir|::ScalarGuard::NoWrap { .. } -> false,
+                    |ir|::ScalarGuard::LinearRelation { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_ord(program, facts, caller_machine_idx, low_arg, low_field, low_len, up_arg, up_field, up_len, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
+machine deref_struct_ordered_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    caller_machine_idx: u32,
+    low_arg: u32,
+    low_field: u32,
+    low_len: bool8,
+    up_arg: u32,
+    up_field: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let up_u: u32 = eg_unwrap_imm(program, up_arg, 4u8);
+    let up_i: |ir|::LoweredInst = instruction(program, up_u);
+    let is_fr: bool8 = up_i.op == |ir|::OP_FIELD_READ && up_i.imm_u64 == 0u64 && up_i.arg_b < 65534u32 && up_field > 0u32 && up_field < 65535u32;
+    let src_u: u32 = match is_fr {
+        true -> eg_unwrap_imm(program, up_i.arg_a, 4u8),
+        false -> 0u32
+    };
+    let src_i: |ir|::LoweredInst = instruction(program, src_u);
+    let ptr_loc: u32 = match src_i.op == |ir|::OP_DEREF {
+        true -> |bounds|::loaded_local(program, src_i.arg_a),
+        false -> 0u32
+    };
+    transition !is_fr || ptr_loc == 0u32 || !eg_ptr_unwritten_before(program, caller_machine_idx, ptr_loc, src_u) {
+        true -> false,
+        false -> {
+            let d2_field: u32 = (up_i.arg_b + 1u32) | (up_field << 16u32);
+            eg_branch_proves_ordered(program, facts, history, branches, positive, true, low_arg, low_field, low_len, src_i.arg_a, d2_field, false, false)
+                || eg_branch_proves_ordered(
+                program,
+                facts,
+                history,
+                branches,
+                negative,
+                false,
+                low_arg,
+                low_field,
+                low_len,
+                src_i.arg_a,
+                d2_field,
+                false,
+                false
+            )
+        }
+    }
+
+    machine eg_unwrap_imm(
+        program: @|ir|::LoweredProgram,
+        val: u32,
+        fuel: u8
+    ) -> u32
+        terminates by fuel {
+        transition fuel == 0u8 || val == 0u32 {
+            true -> val,
+            false -> {
+                let inst: |ir|::LoweredInst = instruction(program, val);
+                transition inst.op == |ir|::OP_LOAD_LOCAL {
+                    false -> val,
+                    true -> {
+                        let loc: u64 = inst.arg_a as u64;
+                        let rhs: u32 = match loc > 0u64 && loc <= program.locals.length && !program.locals[loc - 1u64].is_mutable && !program.locals[loc - 1u64].is_param {
+                            true -> |value_origins|::unique_store(program, inst.arg_a),
+                            false -> 0u32
+                        };
+                        transition rhs != 0u32 && rhs != val {
+                            true -> eg_unwrap_imm(program, rhs, fuel - 1u8),
+                            false -> val
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine eg_ptr_unwritten_before(
+        program: @|ir|::LoweredProgram,
+        caller_machine_idx: u32,
+        ptr_loc: u32,
+        deref_inst_id: u32
+    ) -> bool8 {
+        let midx: u64 = (caller_machine_idx as u64) -| 1u64;
+        transition caller_machine_idx == 0u32 || midx >= program.machines.length || deref_inst_id == 0u32 {
+            true -> false,
+            false -> {
+                let m: |ir|::LoweredMachine = program.machines[midx];
+                let bstart: u64 = m.block_start as u64;
+                let bend: u64 = bstart +| (m.block_count as u64);
+                bstart <= bend && bend <= program.blocks.length && scan_b(program, bstart, bend, ptr_loc, deref_inst_id)
+            }
+        }
+    }
+
+    machine scan_b(
+        program: @|ir|::LoweredProgram,
+        b: u64,
+        bend: u64,
+        ptr_loc: u32,
+        limit_id: u32
+    ) -> bool8
+        requires b <= bend && bend <= program.
+        blocks.length
+        terminates by bend - b {
+        transition b == bend {
+            true -> true,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[b];
+                let istart: u64 = blk.inst_start as u64;
+                let iend: u64 = istart +| (blk.inst_count as u64);
+                transition istart <= iend && iend <= program.insts.length && scan_i(program, istart, iend, ptr_loc, limit_id) {
+                    false -> false,
+                    true -> scan_b(program, b + 1u64, bend, ptr_loc, limit_id)
+                }
+            }
+        }
+    }
+
+    machine scan_i(
+        program: @|ir|::LoweredProgram,
+        i: u64,
+        iend: u64,
+        ptr_loc: u32,
+        limit_id: u32
+    ) -> bool8
+        requires i <= iend && iend <= program.insts.length
+        terminates by iend - i {
+        transition i == iend || (i + 1u64) >= (limit_id as u64) {
+            true -> true,
+            false -> {
+                let inst: |ir|::LoweredInst = program.insts[i];
+                let bad: bool8 = (inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == ptr_loc) || ((inst.op == |ir|::OP_FIELD_WRITE || inst.op == |ir|::OP_INDEX_WRITE)
+                    && |bounds|::loaded_local(program, inst.arg_a) == ptr_loc) || (inst.op == |ir|::OP_BORROW && (inst.arg_b != 0u32 || inst.imm_u64 != 0u64)
+                    && |bounds|::loaded_local(program, inst.arg_a) == ptr_loc) || (inst.op == |ir|::OP_CALL && eg_call_passes_loc(program, inst, ptr_loc));
+                transition bad {
+                    true -> false,
+                    false -> scan_i(program, i + 1u64, iend, ptr_loc, limit_id)
+                }
+            }
+        }
+    }
+
+    machine eg_call_passes_loc(
+        program: @|ir|::LoweredProgram,
+        call_inst: |ir|::LoweredInst,
+        ptr_loc: u32
+    ) -> bool8 {
+        let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+        let abase: u64 = call_inst.arg_b as u64;
+        transition cid == 0u64 || cid > program.machines.length {
+            true -> true,
+            false -> {
+                let pc: u64 = program.machines[cid - 1u64].param_count as u64;
+                let aend: u64 = abase +| pc;
+                transition abase > aend || aend > program.args.length {
+                    true -> true,
+                    false -> scan_args(program, abase, aend, ptr_loc)
+                }
+            }
+        }
+    }
+
+    machine scan_args(
+        program: @|ir|::LoweredProgram,
+        idx: u64,
+        end: u64,
+        ptr_loc: u32
+    ) -> bool8
+        requires idx <= end && end <= program.args.length
+        terminates by end - idx {
+        transition idx == end {
+            true -> false,
+            false ->
+                match |bounds|::loaded_local(program, eg_peel_borrow_or_load(program, program.args[idx])) == ptr_loc {
+                    true -> true,
+                    false -> scan_args(program, idx + 1u64, end, ptr_loc)
+                }
+        }
+    }
+}
+
+machine length_bound_extra_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    call: |ir|::LoweredInst,
+    value: |ir|::GuardSubject,
+    collection: |ir|::GuardSubject,
+    strict: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let v_arg: u32 = actual(program, call, value);
+    let c_arg: u32 = actual(program, call, collection);
+    transition v_arg == 0u32 || c_arg == 0u32 {
+        true -> false,
+        false -> {
+            let br_ok: bool8 = eg_branch_proves_ordered(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                true,
+                v_arg,
+                value.field,
+                false,
+                c_arg,
+                collection.field,
+                true,
+                strict
+            ) || eg_branch_proves_ordered(program, facts, history, branches, negative, false, v_arg, value.field, false, c_arg, collection.field, true, strict);
+            let caller_ok: bool8 = !br_ok && caller_machine_idx != 0u32 && caller_lb_holds(
+                program,
+                facts,
+                caller_machine_idx,
+                v_arg,
+                value.field,
+                c_arg,
+                collection.field,
+                strict
+            );
+            let v_iv: |checks|::Interval = eg_interval_of_subject(program, verdict, workspace, v_arg, value.field, false);
+            let c_iv: |checks|::Interval = match collection.field == 0u32 {
+                true -> {
+                    let direct_len: |checks|::Interval = |flow|::collection_length_at(workspace, (c_arg as u64) - 1u64);
+                    match direct_len.known {
+                        true -> direct_len,
+                        false -> eg_fixed_array_len_iv(program, facts, c_arg)
+                    }
+                },
+                false -> eg_field_array_len_iv(program, facts, c_arg, collection.field)
+            };
+            let iv_ok: bool8 = !br_ok && !caller_ok && v_iv.known && c_iv.known && match strict {
+                true -> v_iv.maximum < c_iv.minimum,
+                false -> v_iv.maximum <= c_iv.minimum
+            };
+            br_ok || caller_ok || iv_ok
+        }
+    }
+
+    machine eg_field_array_len_iv(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        rec_arg: u32,
+        field_1based: u32
+    ) -> |checks|::Interval {
+        let fval: u32 = eg_extract_field_val(program, rec_arg, field_1based);
+        match fval != 0u32 {
+            true -> eg_fixed_array_len_iv(program, facts, fval),
+            false -> |checks|::Interval { .. }
+        }
+    }
+
+    machine caller_lb_holds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        v_arg: u32,
+        v_field: u32,
+        c_arg: u32,
+        c_field: u32,
+        need_strict: bool8
+    ) -> bool8 {
+        let lim: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        scan_lb(program, facts, caller_machine_idx, v_arg, v_field, c_arg, c_field, need_strict, 0u64, lim)
+    }
+
+    machine scan_lb(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        v_arg: u32,
+        v_field: u32,
+        c_arg: u32,
+        c_field: u32,
+        need_strict: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.guards.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[idx];
+                let hit: bool8 = g.machine_id == caller_machine_idx && match g.predicate {
+                    |ir|::ScalarGuard::LengthBound { value as gv, collection as gc, strict as gs } ->
+                        (!need_strict || gs) && eg_subject_matches_arg(program, facts, gv, v_arg, v_field, false) && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gc,
+                            c_arg,
+                            c_field,
+                            false
+                        ),
+                    |ir|::ScalarGuard::SubConstUpper { value as gv, upper as gu, delta } ->
+                        delta >= 1u64 && gu.is_length && eg_subject_matches_arg(program, facts, gv, v_arg, v_field, false) && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gu,
+                            c_arg,
+                            c_field,
+                            true
+                        ),
+                    |ir|::ScalarGuard::Ordered { .. } -> false,
+                    |ir|::ScalarGuard::Alternative { .. } -> false,
+                    |ir|::ScalarGuard::Affine { .. } -> false,
+                    |ir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |ir|::ScalarGuard::Window { .. } -> false,
+                    |ir|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |ir|::ScalarGuard::NotEqual { .. } -> false,
+                    |ir|::ScalarGuard::NoWrap { .. } -> false,
+                    |ir|::ScalarGuard::LinearRelation { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_lb(program, facts, caller_machine_idx, v_arg, v_field, c_arg, c_field, need_strict, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
+data EgOffsetChain [copy] {
+    base: u32;
+    delta: u64;
+}
+
+machine eg_peel_const_offset(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    val: u32,
+    acc: u64,
+    fuel: u8
+) -> EgOffsetChain
+    terminates by fuel {
+    transition fuel == 0u8 || val == 0u32 {
+        true -> EgOffsetChain { base: val, delta: acc },
+        false -> {
+            let u: u32 = |bounds|::unique_immutable_init(program, val);
+            let inst: |ir|::LoweredInst = instruction(program, u);
+            transition {
+                inst.op == |ir|::OP_ADD && inst.imm_u64 == 0u64 && inst.arg_a != 0u32 && inst.arg_b != 0u32 -> {
+                    let b_id: u64 = inst.arg_b as u64;
+                    let a_id: u64 = inst.arg_a as u64;
+                    let biv: |checks|::Interval = match b_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, b_id - 1u64) {
+                        true -> |checks|::value_range_at(verdict, b_id - 1u64),
+                        false -> |checks|::Interval { .. }
+                    };
+                    let aiv: |checks|::Interval = match a_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, a_id - 1u64) {
+                        true -> |checks|::value_range_at(verdict, a_id - 1u64),
+                        false -> |checks|::Interval { .. }
+                    };
+                    match {
+                        biv.known && biv.minimum == biv.maximum && biv.minimum >= 0i128 && biv.minimum <= 1048576i128 && acc <= 1048576u64 ->
+                            eg_peel_const_offset(program, verdict, inst.arg_a, acc + (biv.minimum as u64), fuel - 1u8),
+                        aiv.known && aiv.minimum == aiv.maximum && aiv.minimum >= 0i128 && aiv.minimum <= 1048576i128 && acc <= 1048576u64 ->
+                            eg_peel_const_offset(program, verdict, inst.arg_b, acc + (aiv.minimum as u64), fuel - 1u8),
+                        _ -> EgOffsetChain { base: u, delta: acc }
+                    }
+                },
+                inst.op == |ir|::OP_CALL -> {
+                    let step: EgOffsetChain = eg_call_const_offset(program, inst);
+                    match step.base != 0u32 && step.delta <= 1048576u64 && acc <= 1048576u64 {
+                        true -> eg_peel_const_offset(program, verdict, step.base, acc + step.delta, fuel - 1u8),
+                        false -> EgOffsetChain { base: u, delta: acc }
+                    }
+                },
+                _ -> EgOffsetChain { base: u, delta: acc }
+            }
+        }
+    }
+
+    machine eg_call_const_offset(
+        program: @|ir|::LoweredProgram,
+        call_inst: |ir|::LoweredInst
+    ) -> EgOffsetChain {
+        let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+        let abase: u64 = call_inst.arg_b as u64;
+        let lim: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
+            true -> program.result_upper_bound_count,
+            false -> program.result_upper_bounds.length
+        };
+        transition cid == 0u64 || cid > program.machines.length {
+            true -> EgOffsetChain { .. },
+            false -> scan_rub_off(program, cid - 1u64, program.machines[cid - 1u64], abase, 0u64, lim)
+        }
+    }
+
+    machine scan_rub_off(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        callee: |ir|::LoweredMachine,
+        abase: u64,
+        idx: u64,
+        lim: u64
+    ) -> EgOffsetChain
+        requires idx <= lim && lim <= program.result_upper_bounds.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> EgOffsetChain { .. },
+            false -> {
+                let r: |ir|::ResultUpperBound = program.result_upper_bounds[idx];
+                let ok: bool8 = r.owner == owner && !r.is_length && r.field_offset == 0u32 && !r.has_sentinel && r.sub_param_local == 0u32 && r.param_local > 0u32
+                    && r.offset <= 1048576u64;
+                let pslot: u64 = (r.param_local as u64) -| 1u64;
+                let pstart: u64 = callee.param_start as u64;
+                let aidx: u64 = abase +| (pslot -| pstart);
+                match ok && pslot >= pstart && pslot -| pstart < (callee.param_count as u64) && aidx < program.args.length && aidx < program.arg_count {
+                    true -> EgOffsetChain { base: program.args[aidx], delta: r.offset },
+                    false -> scan_rub_off(program, owner, callee, abase, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
+machine scu_pass3_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    v_arg: u32,
+    v_field: u32,
+    u_arg: u32,
+    u_field: u32,
+    u_len: bool8,
+    delta: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let ch: EgOffsetChain = match v_field == 0u32 {
+        true -> eg_peel_const_offset(program, verdict, v_arg, 0u64, 12u8),
+        false -> EgOffsetChain { base: v_arg, delta: 0u64 }
+    };
+    let eff_v: u32 = match ch.base != 0u32 {
+        true -> ch.base,
+        false -> v_arg
+    };
+    let eff_delta: u64 = match ch.delta <= 1048576u64 && delta <= 1048576u64 {
+        true -> delta + ch.delta,
+        false -> 0u64
+    };
+    transition eff_delta == 0u64 {
+        true -> false,
+        false -> {
+            let caller_ok: bool8 = caller_machine_idx != 0u32 && caller_scu_holds(
+                program,
+                facts,
+                caller_machine_idx,
+                eff_v,
+                v_field,
+                u_arg,
+                u_field,
+                u_len,
+                eff_delta
+            );
+            let strict_br_ok: bool8 = !caller_ok && eff_delta == 1u64 && (eg_branch_proves_ordered(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                true,
+                eff_v,
+                v_field,
+                false,
+                u_arg,
+                u_field,
+                u_len,
+                true
+            ) || eg_branch_proves_ordered(program, facts, history, branches, negative, false, eff_v, v_field, false, u_arg, u_field, u_len, true));
+            let win_ok: bool8 = !caller_ok && !strict_br_ok && caller_machine_idx != 0u32 && v_field == 0u32 && u_field == 0u32 && u_len && |collection_bounds|::fits_window(
+                program,
+                caller_machine_idx,
+                peel_call_offset_operand(program, facts, verdict, eff_v),
+                stable_window_collection_local(program, facts, u_arg),
+                eff_delta
+            );
+            caller_ok || strict_br_ok || win_ok
+        }
+    }
+
+    machine caller_scu_holds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        eff_v: u32,
+        v_field: u32,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        need_delta: u64
+    ) -> bool8 {
+        let lim: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        scan_scu(program, facts, caller_machine_idx, eff_v, v_field, u_arg, u_field, u_len, need_delta, 0u64, lim)
+    }
+
+    machine scan_scu(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        eff_v: u32,
+        v_field: u32,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        need_delta: u64,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.guards.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[idx];
+                let hit: bool8 = g.machine_id == caller_machine_idx && match g.predicate {
+                    |ir|::ScalarGuard::SubConstUpper { value as gv, upper as gu, delta as gd } ->
+                        gd >= need_delta && eg_subject_matches_arg(program, facts, gv, eff_v, v_field, false) && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gu,
+                            u_arg,
+                            u_field,
+                            u_len
+                        ),
+                    |ir|::ScalarGuard::Window { start, buffer, count } ->
+                        count >= need_delta && v_field == 0u32 && u_field == 0u32 && u_len && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            |ir|::GuardSubject { local: start, .. },
+                            eff_v,
+                            0u32,
+                            false
+                        ) && eg_subject_matches_arg(program, facts, |ir|::GuardSubject { local: buffer, is_length: true,.. }, u_arg, 0u32, true),
+                    |ir|::ScalarGuard::LengthBound { value as gv, collection as gc, strict as gs } ->
+                        gs && need_delta == 1u64 && u_len && eg_subject_matches_arg(program, facts, gv, eff_v, v_field, false) && eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gc,
+                            u_arg,
+                            u_field,
+                            false
+                        ),
+                    |ir|::ScalarGuard::Ordered { .. } -> false,
+                    |ir|::ScalarGuard::Alternative { .. } -> false,
+                    |ir|::ScalarGuard::Affine { .. } -> false,
+                    |ir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |ir|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |ir|::ScalarGuard::NotEqual { .. } -> false,
+                    |ir|::ScalarGuard::NoWrap { .. } -> false,
+                    |ir|::ScalarGuard::LinearRelation { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_scu(program, facts, caller_machine_idx, eff_v, v_field, u_arg, u_field, u_len, need_delta, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
+machine db_pass3_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    v_arg: u32,
+    v_field: u32,
+    v_len: bool8,
+    l_arg: u32,
+    l_field: u32,
+    l_len: bool8,
+    u_arg: u32,
+    u_field: u32,
+    u_len: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let vp: u32 = eg_peel_widening(program, facts, v_arg);
+    let vi: |ir|::LoweredInst = instruction(program, vp);
+    let tele_ok: bool8 = v_field == 0u32 && !v_len && vi.op == |ir|::OP_SUB && vi.imm_u64 == 0u64 && eg_same_value_or_field(
+        program,
+        facts,
+        history,
+        vi.arg_b,
+        l_arg,
+        l_field,
+        l_len
+    ) && (eg_same_value_or_field(program, facts, history, vi.arg_a, u_arg, u_field, u_len) || eg_branch_proves_ordered(
+        program,
+        facts,
+        history,
+        branches,
+        positive,
+        true,
+        vi.arg_a,
+        0u32,
+        false,
+        u_arg,
+        u_field,
+        u_len,
+        false
+    ) || eg_branch_proves_ordered(program, facts, history, branches, negative, false, vi.arg_a, 0u32, false, u_arg, u_field, u_len, false) || caller_ordered_guard_holds(
+        program,
+        facts,
+        history,
+        caller_machine_idx,
+        vi.arg_a,
+        0u32,
+        false,
+        u_arg,
+        u_field,
+        u_len
+    ));
+    let sum_br_ok: bool8 = !tele_ok && (db_sum_br_set(
+        program,
+        facts,
+        history,
+        branches,
+        positive,
+        true,
+        v_arg,
+        v_field,
+        v_len,
+        l_arg,
+        l_field,
+        l_len,
+        u_arg,
+        u_field,
+        u_len
+    ) || db_sum_br_set(program, facts, history, branches, negative, false, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len));
+    let rec_ok: bool8 = !tele_ok && !sum_br_ok && caller_machine_idx != 0u32 && v_field == 0u32 && !v_len && l_field == 0u32 && !l_len && db_recursive_bsearch_holds(
+        program,
+        facts,
+        history,
+        verdict,
+        caller_machine_idx,
+        vp,
+        l_arg,
+        u_arg,
+        u_field,
+        u_len
+    );
+    let caller_db_ok: bool8 = !tele_ok && !sum_br_ok && !rec_ok && caller_machine_idx != 0u32 && db_caller_direct_holds(
+        program,
+        facts,
+        caller_machine_idx,
+        v_arg,
+        v_field,
+        v_len,
+        l_arg,
+        l_field,
+        l_len,
+        u_arg,
+        u_field,
+        u_len
+    );
+    tele_ok || sum_br_ok || rec_ok || caller_db_ok
+
+    machine db_sum_atom(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        op: u8,
+        arg_a: u32,
+        arg_b: u32,
+        truth: bool8,
+        v_arg: u32,
+        v_field: u32,
+        v_len: bool8,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        let is_le: bool8 = (truth && (op == |ir|::OP_LE || op == |ir|::OP_LT)) || (!truth && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+        let is_ge: bool8 = (truth && (op == |ir|::OP_GE || op == |ir|::OP_GT)) || (!truth && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+        let is_eq: bool8 = truth && op == |ir|::OP_EQ;
+        let lhs_s: u32 = match is_ge {
+            true -> arg_b,
+            false -> arg_a
+        };
+        let rhs_s: u32 = match is_ge {
+            true -> arg_a,
+            false -> arg_b
+        };
+        let sum_i: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, lhs_s));
+        let ok_sum: bool8 = (is_le || is_ge || is_eq) && sum_i.op == |ir|::OP_ADD && sum_i.imm_u64 == 0u64 && eg_same_value_or_field(
+            program,
+            facts,
+            history,
+            rhs_s,
+            u_arg,
+            u_field,
+            u_len
+        );
+        ok_sum && ((eg_same_value_or_field(program, facts, history, sum_i.arg_a, v_arg, v_field, v_len) && eg_same_value_or_field(
+            program,
+            facts,
+            history,
+            sum_i.arg_b,
+            l_arg,
+            l_field,
+            l_len
+        )) || (eg_same_value_or_field(program, facts, history, sum_i.arg_a, l_arg, l_field, l_len) && eg_same_value_or_field(
+            program,
+            facts,
+            history,
+            sum_i.arg_b,
+            v_arg,
+            v_field,
+            v_len
+        )))
+    }
+
+    machine db_sum_br_set(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        truth: bool8,
+        v_arg: u32,
+        v_field: u32,
+        v_len: bool8,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        loop_sum(program, facts, history, branches, set, 0u64, set.limit, truth, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len)
+    }
+
+    machine loop_sum(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        slot: u64,
+        limit: u64,
+        truth: bool8,
+        v_arg: u32,
+        v_field: u32,
+        v_len: bool8,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8
+        requires slot <= limit
+        terminates by limit - slot {
+        transition slot == limit || slot >= branches.length {
+            true -> false,
+            false -> {
+                let b: |bounds|::Branch = branches[slot];
+                let hit: bool8 = |bounds|::has_block(set, slot) && (db_sum_atom(
+                    program,
+                    facts,
+                    history,
+                    b.op,
+                    b.left_value,
+                    b.right_value,
+                    truth,
+                    v_arg,
+                    v_field,
+                    v_len,
+                    l_arg,
+                    l_field,
+                    l_len,
+                    u_arg,
+                    u_field,
+                    u_len
+                ) || walk_sum(program, facts, history, b, truth, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len));
+                match hit {
+                    true -> true,
+                    false ->
+                        loop_sum(
+                            program,
+                            facts,
+                            history,
+                            branches,
+                            set,
+                            slot + 1u64,
+                            limit,
+                            truth,
+                            v_arg,
+                            v_field,
+                            v_len,
+                            l_arg,
+                            l_field,
+                            l_len,
+                            u_arg,
+                            u_field,
+                            u_len
+                        )
+                }
+            }
+        }
+    }
+
+    machine walk_sum(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        b: |bounds|::Branch,
+        truth: bool8,
+        v_arg: u32,
+        v_field: u32,
+        v_len: bool8,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        mutable stack: [EgConjunctItem; 16];
+        let n: u64 = eg_seed_branch(b, truth, @mutable stack[..]);
+        n > 0u64 && drain_sum(program, facts, history, @mutable stack[..], n, 32u64, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len)
+    }
+
+    machine drain_sum(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        stack: @mutable [EgConjunctItem],
+        count: u64,
+        fuel: u64,
+        v_arg: u32,
+        v_field: u32,
+        v_len: bool8,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 || count > stack.length {
+            true -> false,
+            false -> {
+                let item: EgConjunctItem = stack[count - 1u64];
+                let rest: u64 = count - 1u64;
+                let inst: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, item.expr_id));
+                let hit: bool8 = db_sum_atom(
+                    program,
+                    facts,
+                    history,
+                    inst.op,
+                    inst.arg_a,
+                    inst.arg_b,
+                    item.truth,
+                    v_arg,
+                    v_field,
+                    v_len,
+                    l_arg,
+                    l_field,
+                    l_len,
+                    u_arg,
+                    u_field,
+                    u_len
+                );
+                transition {
+                    hit -> true,
+                    inst.op == |ir|::OP_LOG_NOT && inst.arg_a != 0u32 && rest < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: !item.truth };
+                        drain_sum(program, facts, history, stack, rest + 1u64, fuel - 1u64, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len)
+                    },
+                    ((item.truth && inst.op == |ir|::OP_LOG_AND) || (!item.truth && inst.op == |ir|::OP_LOG_OR)) && inst.arg_a != 0u32 && inst.arg_b != 0u32 && stack.length >= 2u64 && rest <= stack.length - 2u64 -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: item.truth };
+                        stack[rest + 1u64] = EgConjunctItem { expr_id: inst.arg_b, truth: item.truth };
+                        drain_sum(program, facts, history, stack, rest + 2u64, fuel - 1u64, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len)
+                    },
+                    _ -> drain_sum(program, facts, history, stack, rest, fuel - 1u64, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len)
+                }
+            }
+        }
+    }
+
+    machine db_recursive_bsearch_holds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        vp: u32,
+        l_arg: u32,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        let vi: |ir|::LoweredInst = instruction(program, vp);
+        let lp: u32 = eg_peel_widening(program, facts, l_arg);
+        let li: |ir|::LoweredInst = instruction(program, lp);
+        let shrink_src: u32 = match (vi.op == |ir|::OP_DIV || vi.op == |ir|::OP_SHR || vi.op == |ir|::OP_SUB) && vi.imm_u64 == 0u64 {
+            true -> vi.arg_a,
+            false -> 0u32
+        };
+        let case_a: bool8 = shrink_src != 0u32 && db_caller_direct_holds(
+            program,
+            facts,
+            caller_machine_idx,
+            shrink_src,
+            0u32,
+            false,
+            lp,
+            0u32,
+            false,
+            u_arg,
+            u_field,
+            u_len
+        );
+        let case_b: bool8 = !case_a && vi.op == |ir|::OP_SUB && vi.imm_u64 == 0u64 && li.op == |ir|::OP_ADD && li.imm_u64 == 0u64 && ((eg_same_value_or_field(
+            program,
+            facts,
+            history,
+            vi.arg_b,
+            li.arg_b,
+            0u32,
+            false
+        ) && db_caller_direct_holds(program, facts, caller_machine_idx, vi.arg_a, 0u32, false, li.arg_a, 0u32, false, u_arg, u_field, u_len))
+            || (eg_same_value_or_field(program, facts, history, vi.arg_b, li.arg_a, 0u32, false) && db_caller_direct_holds(
+            program,
+            facts,
+            caller_machine_idx,
+            vi.arg_a,
+            0u32,
+            false,
+            li.arg_b,
+            0u32,
+            false,
+            u_arg,
+            u_field,
+            u_len
+        )));
+        let case_c: bool8 = match !case_a && !case_b && vi.op == |ir|::OP_SUB && vi.imm_u64 == 0u64 && li.op == |ir|::OP_ADD && li.imm_u64 == 0u64
+                && eg_same_value_or_field(program, facts, history, vi.arg_b, li.arg_b, 0u32, false) {
+            false -> false,
+            true -> {
+                let vi2: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, vi.arg_a));
+                let li2: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, li.arg_a));
+                vi2.op == |ir|::OP_SUB && vi2.imm_u64 == 0u64 && li2.op == |ir|::OP_ADD && li2.imm_u64 == 0u64 && eg_same_value_or_field(
+                    program,
+                    facts,
+                    history,
+                    vi2.arg_b,
+                    li2.arg_b,
+                    0u32,
+                    false
+                ) && db_caller_direct_holds(program, facts, caller_machine_idx, vi2.arg_a, 0u32, false, li2.arg_a, 0u32, false, u_arg, u_field, u_len)
+            }
+        };
+        case_a || case_b || case_c
+    }
+
+    machine db_caller_direct_holds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        v_arg: u32,
+        v_field: u32,
+        v_len: bool8,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        let lim: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        scan_db(program, facts, caller_machine_idx, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len, 0u64, lim)
+    }
+
+    machine scan_db(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        v_arg: u32,
+        v_field: u32,
+        v_len: bool8,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.guards.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[idx];
+                let hit: bool8 = g.machine_id == caller_machine_idx && match g.predicate {
+                    |ir|::ScalarGuard::DifferenceBound { value as gv, lower as gl, upper as gu } ->
+                        eg_subject_matches_arg(program, facts, gu, u_arg, u_field, u_len) && ((eg_subject_matches_arg(program, facts, gv, v_arg, v_field, v_len)
+                            && eg_subject_matches_arg(program, facts, gl, l_arg, l_field, l_len)) || (eg_subject_matches_arg(
+                            program,
+                            facts,
+                            gv,
+                            l_arg,
+                            l_field,
+                            l_len
+                        ) && eg_subject_matches_arg(program, facts, gl, v_arg, v_field, v_len))),
+                    |ir|::ScalarGuard::LinearRelation { left_a as ga, left_b as gb, right as gr, right_const as gc,.. } ->
+                        gc == 0u64 && gr.local != 0u32 && eg_subject_matches_arg(program, facts, gr, u_arg, u_field, u_len) && ((eg_subject_matches_arg(
+                            program,
+                            facts,
+                            ga,
+                            v_arg,
+                            v_field,
+                            v_len
+                        ) && eg_subject_matches_arg(program, facts, gb, l_arg, l_field, l_len)) || (eg_subject_matches_arg(
+                            program,
+                            facts,
+                            ga,
+                            l_arg,
+                            l_field,
+                            l_len
+                        ) && eg_subject_matches_arg(program, facts, gb, v_arg, v_field, v_len))),
+                    |ir|::ScalarGuard::Ordered { .. } -> false,
+                    |ir|::ScalarGuard::Alternative { .. } -> false,
+                    |ir|::ScalarGuard::Affine { .. } -> false,
+                    |ir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |ir|::ScalarGuard::LengthBound { .. } -> false,
+                    |ir|::ScalarGuard::Window { .. } -> false,
+                    |ir|::ScalarGuard::NotEqual { .. } -> false,
+                    |ir|::ScalarGuard::NoWrap { .. } -> false,
+                    |ir|::ScalarGuard::SubConstUpper { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_db(program, facts, caller_machine_idx, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len, idx + 1u64, lim)
                 }
             }
         }

@@ -83,4 +83,5 @@ machine build(
     _ = builder.tests.group::<|shard1_tests|::Shard1InvocationsTests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass2GuardsTests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass2OrderTests::run>();
+    _ = builder.tests.group::<|shard1_tests|::Shard1Pass3Tests::run>();
 }
