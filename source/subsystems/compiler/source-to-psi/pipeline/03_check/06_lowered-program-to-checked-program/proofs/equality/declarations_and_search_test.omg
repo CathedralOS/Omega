@@ -4,7 +4,7 @@
 
 use abstraction.omg;
 use rearrangement.omg;
-use declarations_and_search.omg as equality_core;
+use declarations.omg as equality_core;
 use finite_sum.omg;
 use product_identity.omg as product_id;
 use search.omg;

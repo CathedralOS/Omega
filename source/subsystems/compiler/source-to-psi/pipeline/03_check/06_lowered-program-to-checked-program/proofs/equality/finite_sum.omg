@@ -2,7 +2,7 @@
 // mirroring Rust `src/proofs/equality/finite_sum.rs`.
 
 use abstraction.omg;
-use declarations_and_search.omg as ds;
+use declarations.omg as ds;
 use search.omg;
 
 // ---------------------------------------------------------------------------
