@@ -79,9 +79,9 @@ public machine alpha_decode_identity_tier(
 // before each batch so programs with >4096 or >65536 call sites never cap out.
 const INITIAL_CALL_PATCH_CAPACITY: u64 = 256u64;
 
-// Demand-zeroed OS-page backing for program-wide and per-batch scalar type pools.
-// 1 MiB supports 65,536 functions averaging 16 scalar parameter/result slots each.
-const INPUT_TYPE_POOL_BYTES: u64 = 1048576u64;
+// Demand-zeroed OS-page floor for per-batch scalar type pools. Larger artifacts
+// size their DynamicBuffer<u8> directly from `artifact_bytes.length` with zero
+// arbitrary 1 MiB ceiling.
 const BATCH_TYPE_POOL_BYTES: u64 = 65536u64;
 const PARAMETER_MOVE_CAPACITY: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS;
 
@@ -122,6 +122,7 @@ machine failed_alpha(
 }
 
 data AlphaAdmittedBuffers [linear] {
+    type_buf: |dyn|::DynamicBuffer<u8>;
     slab: |page_slab|::PageHetero8<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>;
 }
 
@@ -134,9 +135,13 @@ machine alloc_admitted_buffers(
     type_pool_bytes: u64
 ) -> AlphaAdmittedBuffersOutcome
     reaches |vm|::OsPageMemory
-    requires type_pool_bytes >= 1u64 && type_pool_bytes <= INPUT_TYPE_POOL_BYTES {
-    match |page_slab|::alloc_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(
-            type_pool_bytes,
+    requires type_pool_bytes >= 1u64 {
+    match |dyn|::allocate_zeroed::<u8>(type_pool_bytes) {
+        |dyn|::CreateOutcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw_type_buf } ->
+            match |page_slab|::alloc_hetero8::<u8,
+        |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(
+            1u64,
             |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
             |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
             |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
@@ -145,8 +150,14 @@ machine alloc_admitted_buffers(
             |abstract_ir|::MAX_ABSTRACT_BLOCKS,
             |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         ) {
-        |page_slab|::PageHetero8Outcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
-        |page_slab|::PageHetero8Outcome::Ok { slab } -> AlphaAdmittedBuffersOutcome::Ok { bufs: AlphaAdmittedBuffers { slab: move slab } }
+            |page_slab|::PageHetero8Outcome::Failed -> {
+                |dyn|::release::<u8>(move raw_type_buf);
+                AlphaAdmittedBuffersOutcome::Failed
+            },
+            |page_slab|::PageHetero8Outcome::Ok { slab } -> AlphaAdmittedBuffersOutcome::Ok {
+                bufs: AlphaAdmittedBuffers { type_buf: move raw_type_buf, slab: move slab }
+            }
+        }
     }
 }
 
@@ -154,7 +165,8 @@ machine release_admitted_buffers(
     bufs: AlphaAdmittedBuffers
 )
     reaches |vm|::OsPageMemory {
-    let AlphaAdmittedBuffers { slab } = move bufs;
+    let AlphaAdmittedBuffers { type_buf, slab } = move bufs;
+    |dyn|::release::<u8>(move type_buf);
     |page_slab|::release_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(move slab);
 }
 
@@ -266,9 +278,9 @@ public machine compile_psiart_v4_to_alpha(
     transition artifact_bytes.length < 16u64 {
         true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
         false -> {
-            let type_pool_bytes: u64 = match artifact_bytes.length <= 65536u64 {
+            let type_pool_bytes: u64 = match artifact_bytes.length <= BATCH_TYPE_POOL_BYTES {
                 true -> BATCH_TYPE_POOL_BYTES,
-                false -> INPUT_TYPE_POOL_BYTES
+                false -> artifact_bytes.length
             };
             match alloc_admitted_buffers(type_pool_bytes) {
                 AlphaAdmittedBuffersOutcome::Failed -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
@@ -290,7 +302,7 @@ machine compile_with_admitted_buffers(
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
     reaches |vm|::OsPageMemory {
-    let input_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable admitted_bufs.slab.tree.lo.lo.a);
+    let input_types: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable admitted_bufs.type_buf);
     let input_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_bufs.slab.tree.lo.lo.b);
     let input_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable admitted_bufs.slab.tree.lo.hi.a);
     let evidence_indices: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable admitted_bufs.slab.tree.lo.hi.b);

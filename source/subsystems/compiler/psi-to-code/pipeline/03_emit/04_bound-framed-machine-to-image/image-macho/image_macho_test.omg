@@ -229,6 +229,28 @@ public machine test_macho_isa_and_container_plan(
     assert_true(p2.linkedit_offset == page * 2u64);
     assert_true(p2.code_signature_offset == page * 2u64 + 16u64);
 
+    // Positive twin: a text section above 64 MiB (100 MiB) plans cleanly within the 256 MiB code-signature limit.
+    let inp_100m: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
+        text_len: 104857600u64,
+        data_len: 0u64,
+        bss_size: 0u64,
+        bss_alignment: 1u64,
+        import_count: 0u64,
+        rebase_size: 0u64,
+        bind_size: 0u64,
+        dylib_count: 1u64,
+        dylib_commands_size: 56u64,
+        code_signature_identifier_len: 13u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 0u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    };
+    let p_100m: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp_100m);
+    assert_true(p_100m.ok && p_100m.code_signature_offset <= 268435456u64);
+
     // Negative twin: code_signature_offset exceeding 256 MiB fails closed with ok == false instead of clamping.
     let inp_over: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
         text_len: 67108864u64,

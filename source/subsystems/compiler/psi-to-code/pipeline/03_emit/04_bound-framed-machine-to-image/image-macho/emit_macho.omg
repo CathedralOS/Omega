@@ -415,15 +415,15 @@ public machine emit_macho_executable_image(
     isa: u8,
     out: @mutable [u8]
 ) -> MachoEmitResult
-    requires text_bytes.length <= 67108864u64
-        && data_bytes.length <= 67108864u64
-        && bss_size <= 67108864u64
+    requires text_bytes.length <= 268435456u64
+        && data_bytes.length <= 268435456u64
+        && bss_size <= 268435456u64
         && bss_alignment >= 1u64
         && bss_alignment <= 65536u64
-        && rebase_bytes.length <= 67108864u64
-        && bind_bytes.length <= 67108864u64
-        && symtab_bytes.length <= 67108864u64
-        && strtab_bytes.length <= 67108864u64
+        && rebase_bytes.length <= 268435456u64
+        && bind_bytes.length <= 268435456u64
+        && symtab_bytes.length <= 268435456u64
+        && strtab_bytes.length <= 268435456u64
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && code_sig_identifier.length >= 1u64
