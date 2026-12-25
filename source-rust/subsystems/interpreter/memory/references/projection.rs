@@ -298,22 +298,21 @@ impl TerminalExecution<'_> {
         place: PlaceId,
         path: &[StructuralPathSegment],
         expected: StructuralTypeId,
-    ) -> Result<
-        (
-            TerminalStructuralValue,
-            Option<semantic_vocabulary::StructuralFieldId>,
-        ),
-        TerminalInterpretError,
-    > {
+    ) -> Result<(TerminalStructuralValue, Option<super::ReferenceByteRegion>), TerminalInterpretError>
+    {
         let expected = self.structural_declaration(expected)?;
-        self.resolve_live_projection_with_leaf_type(
+        let projected = self.resolve_live_projection_with_leaf_type(
             place,
             path,
             StructuralAccess::SharedBorrow,
             Some(expected.id),
             |field| field.leaf_copy_type(Some(expected)),
-        )
-        .map(|projection| (projection.value, projection.endpoint_field))
+        )?;
+        let byte_region = match projected.byte_region {
+            Some(region) => Some(region),
+            None => self.reference_byte_region(&projected.value)?,
+        };
+        Ok((projected.value, byte_region))
     }
 
     pub(crate) fn resolve_live_projection_with_leaf_type(
