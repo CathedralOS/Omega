@@ -7291,3 +7291,68 @@ fn pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs
         typed.typing_diagnostics()
     );
 }
+
+#[test]
+fn multi_lifetime_pinned_referent_matches_slots_positionally() {
+    let prelude = r#"
+        data Io<'src, 'out> { src: @'src [u8]; out: @'out mutable [u8]; }
+        machine forward<'x, 'y>(io: @mutable Io<'x, 'y>, flag: u64) {}
+        machine conflate<'x>(io: @mutable Io<'x, 'x>, flag: u64) {}
+        machine forward_with_extra<'x, 'y>(io: @mutable Io<'x, 'y>, extra: @'x [u8]) {}
+    "#;
+
+    // Positive 1: forwarding `@mutable Io<'a, 'b>` into distinct slots `<'x, 'y>` passes.
+    let valid_param = format!(
+        "{prelude}
+        machine ok_param<'a, 'b>(io: @mutable Io<'a, 'b>, flag: u64) {{
+            forward(io, flag);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&valid_param);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    // Positive 2: borrowing a local `mutable local_io: Io<'a, 'b>` into distinct slots passes.
+    let valid_local = format!(
+        "{prelude}
+        machine ok_local<'a, 'b>(src: @'a [u8], out: @'b mutable [u8], flag: u64) {{
+            mutable local_io: Io<'a, 'b> = Io {{ src: src, out: out }};
+            forward(@mutable local_io, flag);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&valid_local);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    // Negative 1: conflating distinct slots into `<'x>` must still fail closed.
+    let invalid_conflate = format!(
+        "{prelude}
+        machine bad_conflate<'a, 'b>(io: @mutable Io<'a, 'b>, flag: u64) {{
+            conflate(io, flag);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&invalid_conflate);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "conflated multi-lifetime pinned referent must fail closed: {:?}",
+        typed.typing_diagnostics()
+    );
+
+    // Negative 2: mismatching an extra argument against the pinned slot `'x` must still fail closed.
+    let invalid_extra = format!(
+        "{prelude}
+        machine bad_extra<'a, 'b>(io: @mutable Io<'a, 'b>, extra: @'b [u8]) {{
+            forward_with_extra(io, extra);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&invalid_extra);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "mismatched extra argument against pinned slot must fail closed: {:?}",
+        typed.typing_diagnostics()
+    );
+}
