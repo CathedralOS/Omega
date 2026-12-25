@@ -29,7 +29,7 @@ public machine build_rung_packet(
     mutable scratch: |buffer_lib|::ByteBuffer = move output;
     |buffer_lib|::buffer_clear(@mutable scratch);
     let subj_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
-    let include_core: bool8 = rung_index == 1u64 || rung_index >= 5u64;
+    let include_core: bool8 = rung_index <= 1u64 || rung_index >= 5u64;
     match blocks? rung_driver_source(root_slice, rung_index, move scratch) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move buffer },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as driver } -> {
@@ -114,7 +114,7 @@ machine rung_driver_source(
         2u64 ->
             append_grow_slice(
                 move header_5,
-                "mutable ids: [u64; 2] = [1u64, 2u64];\n    match |subject|::validate_ordered_record_inventory(@ids[0..2], @ids[0..2]) == 0u32"
+                "let rec: |subject|::NativeRecordLayout = |subject|::NativeRecordLayout { record_id: 7u64, data_identity: 1u32, policy_identity: 0u32, semantic_identity: 0u32, fields_start: 0u64, fields_len: 0u64, realizations_start: 0u64, realizations_len: 0u64 };\n    mutable records: [|subject|::NativeRecordLayout; 1] = [rec];\n    mutable reals: [|subject|::NativeLayoutRealization; 1];\n    let found: u64 = |subject|::find_native_record(@records[..], 1u64, 7u64);\n    let target: |subject|::ForTargetResult = |subject|::native_layout_for_target(rec, @reals[0..0], 1u64);\n    match found == 0u64 && target.status == |subject|::FOR_TARGET_OK_NONE"
             ),
         3u64 ->
             append_grow_slice(
@@ -130,8 +130,16 @@ machine rung_driver_source(
                 "mutable workspace: |subject|::ParsedText;\n    let source: @[u8] = \"machine answer() -> u8 { 42u8 }\";\n    let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);\n    match parsed in |subject|::ParseResult::Complete"
             ),
         8u64 -> append_grow_slice(move header_5, "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
-        9u64 -> append_grow_slice(move header_5, "mutable text: [u8; 3] = [77u8, 0u8, 0u8];\n    mutable spans: [|subject|::NameSpan; 1];\n    let stored: |subject|::PushTextEntryOutcome =\n        |subject|::push_name(@mutable text[..], 1u64, @mutable spans[..], 0u64, \"ok\");\n    let full: |subject|::InternTextOutcome = |subject|::intern_text(@mutable text[..], 2u64, \"no\");\n    mutable pieces: [|subject|::ClausePiece; 1] = [|subject|::ClausePiece::Formal { position: 0u32 }];\n    mutable output: [u8; 2];\n    let rendered: |subject|::RenderClauseOutcome = |subject|::render_authored(\n        @text[..], 3u64, @spans[..], 1u64, @pieces[..], 1u64, @mutable output[..]);\n    match stored.ok && stored.next_count == 1u64 && stored.next_text_len == 3u64 &&\n        rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&\n        spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&\n        text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"),
-        10u64 -> append_grow_slice(move header_5, "mutable sites: |subject|::SiteMatches;\n    sites.owner = 7u64;\n    sites.work.limit = 2u64;\n    |subject|::observe_operation(@mutable sites, 64u64, 0u64);\n    let word: |subject|::OperationWord = sites.dense_operations[1u64];\n    match word.owner == 7u64 && word.present == 1u64 && word.sealed == 0u64 && sites.work.used == 1u64"),
+        9u64 ->
+            append_grow_slice(
+                move header_5,
+                "mutable text: [u8; 3] = [77u8, 0u8, 0u8];\n    mutable spans: [|subject|::NameSpan; 1];\n    let stored: |subject|::PushTextEntryOutcome =\n        |subject|::push_name(@mutable text[..], 1u64, @mutable spans[..], 0u64, \"ok\");\n    let full: |subject|::InternTextOutcome = |subject|::intern_text(@mutable text[..], 2u64, \"no\");\n    mutable pieces: [|subject|::ClausePiece; 1] = [|subject|::ClausePiece::Formal { position: 0u32 }];\n    mutable output: [u8; 2];\n    let rendered: |subject|::RenderClauseOutcome = |subject|::render_authored(\n        @text[..], 3u64, @spans[..], 1u64, @pieces[..], 1u64, @mutable output[..]);\n    match stored.ok && stored.next_count == 1u64 && stored.next_text_len == 3u64 &&\n        rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&\n        spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&\n        text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"
+            ),
+        10u64 ->
+            append_grow_slice(
+                move header_5,
+                "mutable sites: |subject|::SiteMatches;\n    mutable op_index: |subject|::SiteOperationIndex;\n    sites.owner = 7u64;\n    sites.work.limit = 2u64;\n    |subject|::observe_operation(@mutable sites, @mutable op_index.dense_operations[..], @mutable op_index.sparse_operations[..], @mutable op_index.sparse_sealed[..], 64u64, 0u64);\n    let word: |subject|::OperationWord = op_index.dense_operations[1u64];\n    match word.owner == 7u64 && word.present == 1u64 && word.sealed == 0u64 && sites.work.used == 1u64"
+            ),
         _ -> invalid_rung(move header_5)
     };
     append_grow_slice(move body_res, " { true -> 42u8, _ -> 1u8 }\n}\n")
@@ -234,46 +242,8 @@ machine append_standalone_request_check(
         crashes? Trap
         crashes? Abort {
         let expected_ocout: [u8; 40] = [
-            255u8,
-            79u8,
-            67u8,
-            79u8,
-            85u8,
-            84u8,
-            1u8,
-            0u8,
-            1u8,
-            1u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            3u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            255u8, 79u8, 67u8, 79u8, 85u8, 84u8, 1u8, 0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         transition req_bytes.length >= 4u64 {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_buffer },
@@ -414,7 +384,8 @@ public machine append_unit_origin(
     let row: u64 = view.package_offset +| (owner *| |wire_v2|::PACKAGE_ROW_BYTES);
     transition {
         owner == 0u64 -> append_grow_slice(move output, "<driver>"),
-        owner >= view.package_count || row > 0xFFFFFFFFFFFFFFFBu64 || packet.length < 12u64 || row > packet.length - 12u64 -> append_grow_slice(move output, path),
+        owner >= view.package_count || row > 0xFFFFFFFFFFFFFFFBu64 || packet.length < 12u64 || row > packet.length - 12u64 ->
+            append_grow_slice(move output, path),
         _ -> {
             let start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, row) as u64);
             let end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, row + 4u64) as u64);
