@@ -383,16 +383,29 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     // Scoped field scans: indexed sequential type narrows to [fields_start..all_fields_end];
     // unindexed or non-sequential types fall back to [0..field_map_count].
     bufs.vm.field_map_count = 4u64;
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_owner_types, 4u64));
+    |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::FieldMeta>(@mutable bufs.vm.field_meta, 4u64));
     |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_case_ids, 4u64));
     |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.vm.field_identities, 4u64));
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_target_types, 4u64));
-    let owners: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.field_owner_types);
-    |fixtures|::require_ok(owners.length >= 4u64);
-    owners[0] = 1u64;
-    owners[1] = 2u64;
-    owners[2] = 2u64;
-    owners[3] = 11u64;
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
+        @mutable bufs.vm.field_meta,
+        0u64,
+        |storage|::FieldMeta { owner_type: 1u64, target_type: 101u64, .. }
+    ));
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
+        @mutable bufs.vm.field_meta,
+        1u64,
+        |storage|::FieldMeta { owner_type: 2u64, target_type: 202u64, .. }
+    ));
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
+        @mutable bufs.vm.field_meta,
+        2u64,
+        |storage|::FieldMeta { owner_type: 2u64, target_type: 203u64, .. }
+    ));
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
+        @mutable bufs.vm.field_meta,
+        3u64,
+        |storage|::FieldMeta { owner_type: 11u64, target_type: 303u64, .. }
+    ));
     let cases: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.field_case_ids);
     |fixtures|::require_ok(cases.length >= 4u64);
     cases[0] = 0u64;
@@ -405,12 +418,6 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     idents[1] = 20u32;
     idents[2] = 21u32;
     idents[3] = 30u32;
-    let targets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.field_target_types);
-    |fixtures|::require_ok(targets.length >= 4u64);
-    targets[0] = 101u64;
-    targets[1] = 202u64;
-    targets[2] = 203u64;
-    targets[3] = 303u64;
 
     bufs.vm.structural_type_count = 2u64;
     |fixtures|::set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 1u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });

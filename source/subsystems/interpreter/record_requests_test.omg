@@ -743,6 +743,165 @@ public machine test_verified_request_binding_resumes_and_refuses_mismatch(
     calls[1].boundary_id = 13;
     let changed: |requests|::Pending = begin_pair(bufs, @calls[..]);
     |fixtures|::require_ok(changed.serial != 0);
-    bufs.semantic[0] = 1;
+    let sem_mut: @mutable [u8] = @mutable bufs.semantic[..];
+    sem_mut[0] = 1u8;
     |fixtures|::require_ok(|eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |eng|::VerifiedBindingResult::Refused);
+}
+
+public machine test_prepared_bound_record_starts_and_refuses_unprepared(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap {
+    let calls: [|requests|::Site; 1] = [site()];
+    let empty_spans: [|views|::FieldSpan; 0] = [];
+    let empty_inputs: |eng|::RecordInputs = |eng|::RecordInputs { .. };
+    mutable binding: [u8; 32];
+    mutable bad_fp: [u8; 32];
+    bad_fp[0] = 1u8;
+    mutable decl_scratch: [u8; 256];
+    mutable meta_buf: |mi|::EntryMetadataBuffer;
+    // Negative 1: invalid artifact fails closed in prepare_bound_record and leaves prepared_record clear.
+    let bad_prep: |eng|::RecordPreparation = |eng|::prepare_bound_record(
+        "not-psi",
+        bad_fp,
+        1u64,
+        @mutable bufs.identities[..],
+        @mutable decl_scratch[..],
+        @mutable meta_buf,
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    |fixtures|::require_ok(bad_prep in |eng|::RecordPreparation::Stopped && bufs.vm.prepared_record.machine_id == 0u64);
+    // Negative 2: starting without preparation refuses fail-closed.
+    let unprepared: |eng|::RecordStart = |eng|::start_prepared_record_with_requests(
+        @bufs.semantic[..],
+        1u64,
+        31u64,
+        empty_inputs,
+        @empty_spans[..],
+        "",
+        @calls[..],
+        100u64,
+        @bufs.tables,
+        @bufs.catalog_bufs,
+        @mutable bufs.vm,
+        @mutable binding
+    );
+    match unprepared {
+        |eng|::RecordStart::Requested { .. } -> {
+            crash Trap;
+        },
+        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |eng|::RunEvent::NoTargetEntry && binding[0] == 0u8)
+    };
+    // Build a valid record entry (`machine_id = 1`, `receiver_type = 31`, 1 selected request at `op 202`).
+    let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW, 0);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: end, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let st_rows: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    st_rows[0].header.type_id = 31;
+    st_rows[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    st_rows[0].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let m_rows: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    m_rows[0].contract.parameter_order_count = 1;
+    m_rows[0].contract.parameter_order_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
+    m_rows[0].contract.structural_parameter_count = 1;
+    m_rows[0].contract.structural_parameters_start = writer.offset;
+    |fixtures|::write_record_parameter(@mutable writer, @mutable bufs.semantic[..], 31, 0, |tags|::ACCESS_MUTABLE_BORROW);
+    m_rows[0].contract.published_service_ceiling_start = writer.offset;
+    m_rows[0].contract.published_service_ceiling_count = 1;
+    m_rows[0].contract.published_synchronous_entry_count = 1;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    m_rows[0].contract.end = writer.offset;
+    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
+    summary.counts.structural_type_count = 1;
+    summary.sections.semantic_len = writer.offset;
+    // Negative 3: wrong bound_entry refuses and consumes preparation.
+    bufs.vm.waiting.summary = summary;
+    bufs.vm.prepared_record = |st|::PreparedRecord {
+        machine_id: 1u64,
+        record_type: bufs.semantic.length,
+        context_type: 0u64
+    };
+    let wrong_entry: |eng|::RecordStart = |eng|::start_prepared_record_with_requests(
+        @bufs.semantic[..],
+        99u64,
+        31u64,
+        empty_inputs,
+        @empty_spans[..],
+        "",
+        @calls[..],
+        100u64,
+        @bufs.tables,
+        @bufs.catalog_bufs,
+        @mutable bufs.vm,
+        @mutable binding
+    );
+    match wrong_entry {
+        |eng|::RecordStart::Requested { .. } -> {
+            crash Trap;
+        },
+        |eng|::RecordStart::Finished { invocation } ->
+            |fixtures|::require_ok(invocation.event in |eng|::RunEvent::NoTargetEntry && bufs.vm.prepared_record.machine_id == 0u64)
+    };
+    // Positive: prepared start launches, populates out_binding, and resumes cleanly without verify_request_binding.
+    bufs.vm.waiting.summary = summary;
+    bufs.vm.prepared_record = |st|::PreparedRecord {
+        machine_id: 1u64,
+        record_type: bufs.semantic.length,
+        context_type: 0u64
+    };
+    let first: |requests|::Pending = require_request(|eng|::start_prepared_record_with_requests(
+        @bufs.semantic[..],
+        1u64,
+        31u64,
+        empty_inputs,
+        @empty_spans[..],
+        "",
+        @calls[..],
+        100u64,
+        @bufs.tables,
+        @bufs.catalog_bufs,
+        @mutable bufs.vm,
+        @mutable binding
+    ));
+    |fixtures|::require_ok(first.site.operation_id == 202 && first.receiver_root != 0u64 && bufs.vm.prepared_record.machine_id == 0u64);
+    let reply1: |requests|::Response = |requests|::Response::Opaque {
+        reply: |requests|::Reply { serial: first.serial, result_type: 22, identity: 801 }
+    };
+    match |eng|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply1, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) {
+        |eng|::RecordStart::Requested { .. } -> {
+            crash Trap;
+        },
+        |eng|::RecordStart::Finished { invocation } ->
+            |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == first.receiver_root)
+    };
+    // Negative 4: second start after consumption refuses fail-closed.
+    let reused: |eng|::RecordStart = |eng|::start_prepared_record_with_requests(
+        @bufs.semantic[..],
+        1u64,
+        31u64,
+        empty_inputs,
+        @empty_spans[..],
+        "",
+        @calls[..],
+        100u64,
+        @bufs.tables,
+        @bufs.catalog_bufs,
+        @mutable bufs.vm,
+        @mutable binding
+    );
+    match reused {
+        |eng|::RecordStart::Requested { .. } -> {
+            crash Trap;
+        },
+        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |eng|::RunEvent::NoTargetEntry)
+    };
 }

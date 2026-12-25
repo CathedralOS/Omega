@@ -335,7 +335,7 @@ public machine test_load_provider_boundary_positive_and_fail_closed_twins(
     expect_true(bufs.vm.owned_provider_count == 1u64);
     let installed_lookup: |st|::IndexLookupResult = |st|::find_owned_provider_by_era_pin(@bufs.vm, 1u64);
     expect_true(installed_lookup.found && installed_lookup.index == 0u64);
-    let slots_ro: @[|st|::OwnedProviderSlot] = |dyn|::as_slice::<|st|::OwnedProviderSlot>(@bufs.vm.owned_providers);
+    let slots_ro: @[|st|::OwnedProviderSlot] = |st|::opt_as_slice::<|st|::OwnedProviderSlot>(@bufs.vm.owned_providers);
     expect_true(slots_ro.length >= 1u64 && slots_ro[0u64].exported_machine_id == 444u64 && !slots_ro[0u64].retired);
 
     // 2. Negative twin A: description for image A paired with image B fails closed with Trap (0 installed).

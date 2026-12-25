@@ -230,9 +230,9 @@ machine eval_canonical_path(
                 true -> {
                     let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, place.type_id, 8u64);
                     let field: u64 = declared_field_slot(vm, owner, 0u64, leaf.value);
-                    let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
+                    let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
                     let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
-                    match field < vm.field_map_count && field < zeros_ro.length && field < idents_ro.length && same_scalar_type(zeros_ro[field], expected) {
+                    match field < vm.field_map_count && field < meta_ro.length && field < idents_ro.length && same_scalar_type(meta_ro[field].zero, expected) {
                         true ->
                             PathRead {
                                 status: |codec|::CODEC_OK,
@@ -278,27 +278,9 @@ machine eval_canonical_path_general(
     };
     transition leaf.status == |codec|::CODEC_OK && seg_ok && count_res.value <= segments.length {
         true -> {
-            let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
+            let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
             let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
-            let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
-            let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
-            project(
-                stypes,
-                vm,
-                zeros_ro,
-                idents_ro,
-                targets_ro,
-                shared_ro,
-                place,
-                @segments[..count_res.value],
-                0,
-                |st|::empty_path(),
-                place.type_id,
-                0,
-                false,
-                leaf.value,
-                expected
-            )
+            project(stypes, vm, meta_ro, idents_ro, place, @segments[..count_res.value], 0, |st|::empty_path(), place.type_id, 0, false, leaf.value, expected)
         },
         false -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. }
     }
@@ -330,10 +312,8 @@ machine eval_canonical_path_general(
     machine project(
         stypes: @[|structural|::StructuralRow],
         vm: @|st|::InterpreterState,
-        zeros_ro: @[|vals|::ScalarVal],
+        meta_ro: @[|st|::FieldMeta],
         idents_ro: @[u32],
-        targets_ro: @[u64],
-        shared_ro: @[u64],
         place: @|st|::PlaceBinding,
         segments: @[|fields|::CanonicalStructuralSegment],
         index: u64,
@@ -358,7 +338,7 @@ machine eval_canonical_path_general(
             depth >= |st|::MAX_PATH_DEPTH -> invalid,
             index >= segments.length -> {
                 let field: u64 = declared_field_slot(vm, owner, selected, leaf);
-                match field < vm.field_map_count && field < zeros_ro.length && field < idents_ro.length && same_scalar_type(zeros_ro[field], expected) {
+                match field < vm.field_map_count && field < meta_ro.length && field < idents_ro.length && same_scalar_type(meta_ro[field].zero, expected) {
                     true -> PathRead {
                             status: |codec|::CODEC_OK,
                             path: |idx|::scalar_field_path(path, selected != 0, idents_ro[field] as u64),
@@ -372,33 +352,16 @@ machine eval_canonical_path_general(
                 transition {
                     segment.tag == |fields|::SEG_FIELD -> {
                         let field: u64 = declared_field_slot(vm, owner, selected, segment.value);
-                        transition field < vm.field_map_count && field < targets_ro.length && field < shared_ro.length && field < idents_ro.length {
+                        transition field < vm.field_map_count && field < meta_ro.length && field < idents_ro.length {
                             false -> invalid,
                             true -> {
-                                let child: u64 = match targets_ro[field] != 0 {
-                                    true -> targets_ro[field],
-                                    false -> shared_ro[field]
+                                let child: u64 = match meta_ro[field].target_type != 0 {
+                                    true -> meta_ro[field].target_type,
+                                    false -> meta_ro[field].shared_byte_type
                                 };
                                 let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, idents_ro[field] as u64);
                                 match child != 0 {
-                                    true ->
-                                        project(
-                                            stypes,
-                                            vm,
-                                            zeros_ro,
-                                            idents_ro,
-                                            targets_ro,
-                                            shared_ro,
-                                            place,
-                                            segments,
-                                            index + 1,
-                                            next,
-                                            child,
-                                            0,
-                                            saw_case,
-                                            leaf,
-                                            expected
-                                        ),
+                                    true -> project(stypes, vm, meta_ro, idents_ro, place, segments, index + 1, next, child, 0, saw_case, leaf, expected),
                                     false -> invalid
                                 }
                             }
@@ -409,24 +372,7 @@ machine eval_canonical_path_general(
                         let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, owner);
                         let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_INDEX, segment.value);
                         match segment.value < shape.extent {
-                            true ->
-                                project(
-                                    stypes,
-                                    vm,
-                                    zeros_ro,
-                                    idents_ro,
-                                    targets_ro,
-                                    shared_ro,
-                                    place,
-                                    segments,
-                                    index + 1,
-                                    next,
-                                    shape.element,
-                                    0,
-                                    saw_case,
-                                    leaf,
-                                    expected
-                                ),
+                            true -> project(stypes, vm, meta_ro, idents_ro, place, segments, index + 1, next, shape.element, 0, saw_case, leaf, expected),
                             false -> invalid
                         }
                     },
@@ -438,48 +384,14 @@ machine eval_canonical_path_general(
                             false -> path
                         };
                         match active.found && active.case_id == segment.value {
-                            true ->
-                                project(
-                                    stypes,
-                                    vm,
-                                    zeros_ro,
-                                    idents_ro,
-                                    targets_ro,
-                                    shared_ro,
-                                    place,
-                                    segments,
-                                    index + 1,
-                                    next,
-                                    owner,
-                                    segment.value,
-                                    true,
-                                    leaf,
-                                    expected
-                                ),
+                            true -> project(stypes, vm, meta_ro, idents_ro, place, segments, index + 1, next, owner, segment.value, true, leaf, expected),
                             false -> invalid
                         }
                     },
                     segment.tag == |fields|::SEG_REFERENT -> {
                         let target: u64 = |idx|::unwrap_ref_type_loop(stypes, current, 1);
                         match target != current {
-                            true ->
-                                project(
-                                    stypes,
-                                    vm,
-                                    zeros_ro,
-                                    idents_ro,
-                                    targets_ro,
-                                    shared_ro,
-                                    place,
-                                    segments,
-                                    index + 1,
-                                    path,
-                                    target,
-                                    0,
-                                    saw_case,
-                                    leaf,
-                                    expected
-                                ),
+                            true -> project(stypes, vm, meta_ro, idents_ro, place, segments, index + 1, path, target, 0, saw_case, leaf, expected),
                             false -> invalid
                         }
                     },
@@ -753,17 +665,17 @@ machine eval_structural_arguments_loop(
         true -> true,
         false -> {
             let has_quals: bool8 = vm.has_place_quals;
-            let base_ok: bool8 = match total <= |dyn|::len::<|st|::PlaceBinding>(@vm.tmp_places) && total <= |dyn|::len::<u64>(@vm.tmp_ids) {
+            let base_ok: bool8 = match total <= |dyn|::len::<|st|::PlaceBinding>(@vm.tmp_places) && total <= |st|::opt_len::<u64>(@vm.tmp_ids) {
                 true -> true,
                 false ->
-                    |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, total) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                    |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, total) && |st|::opt_ensure_len_zeroed_in_place::<u64>(
                         @mutable vm.tmp_ids,
                         total
                     )
             };
-            let quals_ok: bool8 = !has_quals || match total <= |dyn|::len::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals) {
+            let quals_ok: bool8 = !has_quals || match total <= |st|::opt_len::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals) {
                 true -> true,
-                false -> |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, total)
+                false -> |st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, total)
             };
             transition base_ok && quals_ok {
                 false -> false,
@@ -797,25 +709,22 @@ machine eval_structural_arguments_loop(
                             false -> |st|::PlaceQualificationSpans { .. }
                         };
                         let tmp_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                        let tmp_id: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_ids);
-                        transition index < tmp_pl.length && index < tmp_id.length {
+                        transition index < tmp_pl.length {
                             false -> false,
                             true -> {
                                 tmp_pl[index] = arg_binding;
-                                tmp_id[index] = src_pid;
-                                match has_quals {
+                                transition |st|::opt_set_at::<u64>(@mutable vm.tmp_ids, index, src_pid) {
+                                    false -> false,
                                     true -> {
-                                        let tmp_q: @mutable [|st|::PlaceQualificationSpans] = |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals);
-                                        match index < tmp_q.length {
+                                        match has_quals {
                                             true -> {
-                                                tmp_q[index] = carried;
+                                                _ = |st|::opt_set_at::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, index, carried);
                                             },
                                             false -> {}
                                         };
-                                    },
-                                    false -> {}
-                                };
-                                eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index + 1u64, total)
+                                        eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index + 1u64, total)
+                                    }
+                                }
                             }
                         }
                     }
@@ -898,16 +807,16 @@ machine declared_field_slot(
     field_id: u64
 ) -> u64 {
     let range: |st|::FieldRange = |st|::field_scan_range(vm, owner_type);
-    let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
+    let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
     let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
     let limit_a: u64 = match range.end <= vm.field_map_count {
         true -> range.end,
         false -> vm.field_map_count
     };
-    let limit_b: u64 = match limit_a <= owners.length {
+    let limit_b: u64 = match limit_a <= meta.length {
         true -> limit_a,
-        false -> owners.length
+        false -> meta.length
     };
     let limit_c: u64 = match limit_b <= case_ids.length {
         true -> limit_b,
@@ -919,11 +828,11 @@ machine declared_field_slot(
     };
     transition range.start <= limit {
         false -> |st|::MAX_U64,
-        true -> lookup(owners, case_ids, field_ids, owner_type, case_id, field_id, range.start, limit)
+        true -> lookup(meta, case_ids, field_ids, owner_type, case_id, field_id, range.start, limit)
     }
 
     machine lookup(
-        owners: @[u64],
+        meta: @[|st|::FieldMeta],
         case_ids: @[u64],
         field_ids: @[u64],
         owner_type: u64,
@@ -932,12 +841,12 @@ machine declared_field_slot(
         index: u64,
         end: u64
     ) -> u64
-        requires index <= end && end <= owners.length && end <= case_ids.length && end <= field_ids.length
+        requires index <= end && end <= meta.length && end <= case_ids.length && end <= field_ids.length
         terminates by end - index {
         transition {
             index >= end -> |st|::MAX_U64,
-            owners[index] == owner_type && case_ids[index] == case_id && field_ids[index] == field_id -> index,
-            _ -> lookup(owners, case_ids, field_ids, owner_type, case_id, field_id, index + 1u64, end)
+            meta[index].owner_type == owner_type && case_ids[index] == case_id && field_ids[index] == field_id -> index,
+            _ -> lookup(meta, case_ids, field_ids, owner_type, case_id, field_id, index + 1u64, end)
         }
     }
 }
@@ -984,16 +893,16 @@ machine byte_leaf(
     let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, ty, 8);
     let slot: u64 = declared_field_slot(vm, owner, 0, leaf);
-    let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
+    let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
     transition {
-        owner == 0 || slot >= vm.field_map_count || slot >= shared_ro.length || slot >= idents_ro.length || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH ->
-            invalid,
-        view_store && shared_ro[slot] == 0 -> invalid,
-        _ -> PathRead {
+        owner == 0 || slot >= vm.field_map_count || slot >= meta_ro.length || slot >= idents_ro.length || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH -> invalid,
+        view_store && meta_ro[slot].shared_byte_type == 0 -> invalid,
+        _ ->
+            PathRead {
                 status: |codec|::CODEC_OK,
                 path: |st|::path_append(prefix, |st|::SEG_KIND_FIELD, idents_ro[slot] as u64),
-                type_id: shared_ro[slot]
+                type_id: meta_ro[slot].shared_byte_type
             }
     }
 }
@@ -1150,9 +1059,8 @@ machine collect_unresolved_fields_loop(
     transition scan_idx == limit {
         true -> pending_count,
         false -> {
-            let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
-            let widths_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_widths);
-            match scan_idx < targets_ro.length && scan_idx < widths_ro.length && targets_ro[scan_idx] != 0u64 && widths_ro[scan_idx] == 0u64 {
+            let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+            match scan_idx < meta_ro.length && meta_ro[scan_idx].target_type != 0u64 && meta_ro[scan_idx].width == 0u64 {
                 true -> {
                     pending[pending_count] = scan_idx;
                     collect_unresolved_fields_loop(vm, pending, scan_idx + 1u64, pending_count + 1u64, limit)
@@ -1180,23 +1088,24 @@ machine resolve_pending_fields_pass_loop(
         true -> kept,
         false -> {
             let raw_idx: u64 = pending[cursor];
-            let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
-            transition raw_idx < targets_ro.length {
+            let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+            transition raw_idx < meta_ro.length {
                 false -> resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count),
                 true -> {
-                    let target: u64 = targets_ro[raw_idx];
+                    let target: u64 = meta_ro[raw_idx].target_type;
                     let child: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, target, target, 1u64, |st|::MAX_PATH_DEPTH);
                     let stride: u64 = match child.record_bytes == 0u64 {
                         true -> child.element_bytes as u64,
                         false -> child.record_bytes
                     };
                     let size: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, child.cells_per_element, stride, 1u64);
-                    let widths_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_widths);
-                    let layouts_mut: @mutable [|st|::ScalarViewLayout] = |dyn|::as_mut_slice::<|st|::ScalarViewLayout>(@mutable vm.field_layouts);
-                    match size.ok && size.value != 0u64 && raw_idx < widths_mut.length && raw_idx < layouts_mut.length {
+                    let meta_now: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+                    match size.ok && size.value != 0u64 && raw_idx < meta_now.length {
                         true -> {
-                            widths_mut[raw_idx] = size.value;
-                            layouts_mut[raw_idx] = child;
+                            mutable updated_meta: |st|::FieldMeta = meta_now[raw_idx];
+                            updated_meta.width = size.value;
+                            updated_meta.layout = child;
+                            _ = |st|::opt_set_at::<|st|::FieldMeta>(@mutable vm.field_meta, raw_idx, updated_meta);
                             resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count)
                         },
                         false -> {

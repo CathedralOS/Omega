@@ -75,7 +75,7 @@ machine place_id_at(
     index: u64
 ) -> u64
     reaches none {
-    let items: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_ids);
+    let items: @[u64] = |st|::opt_as_slice::<u64>(@vm.tmp_ids);
     match index < items.length {
         true -> items[index],
         false -> 0u64
@@ -223,13 +223,18 @@ machine copy_out_into_buf(
     transition |dyn|::ensure_len_zeroed_in_place::<u8>(destination, count) {
         false -> false,
         true -> {
-            let source: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
             let out: @mutable [u8] = |dyn|::as_mut_slice::<u8>(destination);
-            transition count <= source.length && count <= out.length {
-                false -> false,
-                true -> {
-                    copy_bytes_loop(out, source, count, 0u64);
-                    true
+            transition @vm.out_buf.inner {
+                |st|::OptionalBufferInner::Empty -> count == 0u64,
+                |st|::OptionalBufferInner::Live { buffer } -> {
+                    let source: @[u8] = |dyn|::as_slice::<u8>(buffer);
+                    transition count <= source.length && count <= out.length {
+                        false -> false,
+                        true -> {
+                            copy_bytes_loop(out, source, count, 0u64);
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -322,7 +327,7 @@ machine exec_path_into_output(
                 |dyn|::CreateOutcome::Ok { buffer as init_buf } -> {
                     mutable path_buf: |dyn|::DynamicBuffer<u8> = move init_buf;
                     let copied: bool8 = copy_out_into_buf(vm, @mutable path_buf, path_len);
-                    let ensured: bool8 = copied && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity);
+                    let ensured: bool8 = copied && |st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity);
                     let result: i64 = match ensured {
                         false -> 0i64 - |pfs|::EINVAL,
                         true -> run_path_into_out_buf(vm, filesystem, host_kind, scalar_count, @path_buf, path_len, capacity)
@@ -348,10 +353,30 @@ machine run_path_into_out_buf(
     let first_arg: i32 = scalar_i32(vm, 0u64);
     let second_arg: i64 = scalar_i64(vm, 1u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
-    let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-    transition path_len <= path_ro.length && capacity <= out_mut.length {
-        false -> 0i64 - |pfs|::EINVAL,
-        true -> run_path_into_out_slot(filesystem, host_kind, scalar_count, first_arg, second_arg, @path_ro[0u64..path_len], @mutable out_mut[0u64..capacity])
+    transition @mutable vm.out_buf.inner {
+        |st|::OptionalBufferInner::Empty -> {
+            mutable empty_out: [u8; 0] = [];
+            transition path_len <= path_ro.length && capacity == 0u64 {
+                false -> 0i64 - |pfs|::EINVAL,
+                true -> run_path_into_out_slot(filesystem, host_kind, scalar_count, first_arg, second_arg, @path_ro[0u64..path_len], @mutable empty_out[..])
+            }
+        },
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
+            transition path_len <= path_ro.length && capacity <= out_mut.length {
+                false -> 0i64 - |pfs|::EINVAL,
+                true ->
+                    run_path_into_out_slot(
+                        filesystem,
+                        host_kind,
+                        scalar_count,
+                        first_arg,
+                        second_arg,
+                        @path_ro[0u64..path_len],
+                        @mutable out_mut[0u64..capacity]
+                    )
+            }
+        }
     }
 }
 
@@ -442,10 +467,19 @@ machine run_two_path_op(
     let second_arg: i32 = scalar_i32(vm, 1u64);
     let a2: i64 = scalar_i64(vm, 2u64);
     let first_ro: @[u8] = |dyn|::as_slice::<u8>(first_buf);
-    let second_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-    transition first_len <= first_ro.length && second_len <= second_ro.length {
+    transition first_len <= first_ro.length && second_len <= |st|::opt_len::<u8>(@vm.out_buf) {
         false -> 0i64 - |pfs|::EINVAL,
-        true -> run_two_path_slot(filesystem, host_kind, scalar_count, first_arg, second_arg, a2, @first_ro[0u64..first_len], @second_ro[0u64..second_len])
+        true ->
+            run_two_path_slot(
+                filesystem,
+                host_kind,
+                scalar_count,
+                first_arg,
+                second_arg,
+                a2,
+                @first_ro[0u64..first_len],
+                |st|::opt_slice_prefix::<u8>(@vm.out_buf, second_len)
+            )
     }
 }
 
@@ -483,19 +517,43 @@ machine exec_fd_read_op(
     let out_id: u64 = place_id_at(vm, 0u64);
     let capacity: u64 = place_capacity(out_place);
     let writable: bool8 = out_place.access != |tags|::ACCESS_SHARED_BORROW && out_place.kind != |st|::PLACE_BYTES_SEMANTIC && out_id != 0u64;
-    transition scalar_count >= 1u64 && structural_count >= 1u64 && writable && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity) {
+    transition scalar_count >= 1u64 && structural_count >= 1u64 && writable && |st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
         true -> {
             let fd: i32 = scalar_i32(vm, 0u64);
             let arg1: i64 = scalar_i64(vm, 1u64);
-            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
+            let result: i64 = run_fd_read_into_out_opt(filesystem, host_kind, scalar_count, fd, arg1, @mutable vm.out_buf, capacity);
+            transition result == 0i64 - |pfs|::EINVAL && capacity > |st|::opt_len::<u8>(@vm.out_buf) {
+                true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
+                false -> finish_buffer_write(vm, out_place, out_id, has_sres, sres_id, sres_ty, result)
+            }
+        }
+    }
+}
+
+machine run_fd_read_into_out_opt(
+    filesystem: @mutable |pfs|::PrivateFilesystem,
+    host_kind: u8,
+    scalar_count: u64,
+    fd: i32,
+    arg1: i64,
+    out_buf: @mutable |st|::OptionalBuffer<u8>,
+    capacity: u64
+) -> i64
+    reaches |vmem|::OsPageMemory {
+    transition @mutable out_buf.inner {
+        |st|::OptionalBufferInner::Empty -> {
+            mutable empty_out: [u8; 0] = [];
+            transition capacity == 0u64 {
+                false -> 0i64 - |pfs|::EINVAL,
+                true -> dispatch_fd_read(filesystem, host_kind, scalar_count, fd, arg1, @mutable empty_out[..])
+            }
+        },
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
             transition capacity <= out_mut.length {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
-                true -> {
-                    let destination: @mutable [u8] = @mutable out_mut[0u64..capacity];
-                    let result: i64 = dispatch_fd_read(filesystem, host_kind, scalar_count, fd, arg1, destination);
-                    finish_buffer_write(vm, out_place, out_id, has_sres, sres_id, sres_ty, result)
-                }
+                false -> 0i64 - |pfs|::EINVAL,
+                true -> dispatch_fd_read(filesystem, host_kind, scalar_count, fd, arg1, @mutable out_mut[0u64..capacity])
             }
         }
     }
@@ -548,11 +606,10 @@ machine exec_fd_write_op(
             let fd: i32 = scalar_i32(vm, 0u64);
             let arg1: i64 = scalar_i64(vm, 1u64);
             let data_len: u64 = vm.out_len;
-            let data_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-            transition data_len <= data_ro.length {
+            transition data_len <= |st|::opt_len::<u8>(@vm.out_buf) {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 116u8 }),
                 true -> {
-                    let data: @[u8] = @data_ro[0u64..data_len];
+                    let data: @[u8] = |st|::opt_slice_prefix::<u8>(@vm.out_buf, data_len);
                     let result: i64 = dispatch_fd_write(filesystem, host_kind, scalar_count, fd, arg1, data);
                     store_fs_result(vm, has_sres, sres_id, sres_ty, result)
                 }
