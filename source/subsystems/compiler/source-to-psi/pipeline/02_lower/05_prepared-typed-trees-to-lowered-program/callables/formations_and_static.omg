@@ -479,6 +479,166 @@ machine compare_params_step(
     }
 }
 
+machine formation_err(
+    defect_code: u64,
+    failure_count: u64,
+    unique_types_visited: u64
+) -> FormationCheckResult {
+    FormationCheckResult {
+        defect_code: defect_code,
+        failure_count: failure_count,
+        unique_types_visited: unique_types_visited
+    }
+}
+
+machine mark_return_types(
+    required_spec: CallableShapeSpec,
+    actual_spec: CallableShapeSpec,
+    initial_bitset: TypeVisitBitset
+) -> MarkTypeResult {
+    let after_req: MarkTypeResult = match required_spec.has_return_type {
+        false -> MarkTypeResult { ok: true, bitset: initial_bitset },
+        true -> mark_type_visited(initial_bitset, required_spec.return_type_id)
+    };
+    match after_req.ok && actual_spec.has_return_type {
+        false -> after_req,
+        true -> mark_type_visited(after_req.bitset, actual_spec.return_type_id)
+    }
+}
+
+machine compare_bound_callable_shapes(
+    required_spec: CallableShapeSpec,
+    actual_spec: CallableShapeSpec,
+    occurrence_count: u64,
+    filtered_count: u64,
+    visited_count: u64,
+    projected_scratch: @[SignatureParameterSpec],
+    visible_scratch: @[SignatureParameterSpec],
+    failures_out: @mutable [FormationFailureRow]
+) -> FormationCheckResult
+    requires occurrence_count <= projected_scratch.length
+    requires filtered_count <= visible_scratch.length {
+    mutable fail_count: u64 = 0u64;
+    mutable cap_err: bool8 = false;
+    match required_spec.generic_arity != actual_spec.generic_arity {
+        false -> {},
+        true ->
+            match fail_count < failures_out.length {
+                false -> {
+                    cap_err = true;
+                },
+                true -> {
+                    failures_out[fail_count] = FormationFailureRow {
+                        cause_tag: CAUSE_GENERIC_ARITY,
+                        position: 0u64,
+                        actual_arity: actual_spec.generic_arity,
+                        expected_type_id: 0u64,
+                        actual_type_id: 0u64
+                    };
+                    fail_count = fail_count + 1u64;
+                }
+            }
+    };
+    match cap_err {
+        true -> formation_err(DEFECT_CAPACITY_EXCEEDED, fail_count, visited_count),
+        false -> {
+            match filtered_count == occurrence_count {
+                false ->
+                    match fail_count < failures_out.length {
+                        false -> {
+                            cap_err = true;
+                        },
+                        true -> {
+                            failures_out[fail_count] = FormationFailureRow {
+                                cause_tag: CAUSE_PARAMETER_ARITY,
+                                position: 0u64,
+                                actual_arity: filtered_count,
+                                expected_type_id: 0u64,
+                                actual_type_id: 0u64
+                            };
+                            fail_count = fail_count + 1u64;
+                        }
+                    },
+                true -> {
+                    let cmp_res: CompareParamsResult = compare_params_step(projected_scratch, visible_scratch, occurrence_count, 0u64, fail_count, failures_out);
+                    fail_count = cmp_res.failure_count;
+                    match cmp_res.defect_code == DEFECT_OK {
+                        true -> {},
+                        false -> {
+                            cap_err = true;
+                        }
+                    };
+                }
+            };
+            let ret_match: bool8 = (required_spec.has_return_type == actual_spec.has_return_type) && (!required_spec.has_return_type || required_spec.return_type_id == actual_spec.return_type_id);
+            match {
+                cap_err -> formation_err(DEFECT_CAPACITY_EXCEEDED, fail_count, visited_count),
+                ret_match -> formation_err(DEFECT_OK, fail_count, visited_count),
+                !(fail_count < failures_out.length) -> formation_err(DEFECT_CAPACITY_EXCEEDED, fail_count, visited_count),
+                _ -> {
+                    failures_out[fail_count] = FormationFailureRow {
+                        cause_tag: CAUSE_RETURN_TYPE,
+                        position: 0u64,
+                        actual_arity: 0u64,
+                        expected_type_id: required_spec.return_type_id,
+                        actual_type_id: actual_spec.return_type_id
+                    };
+                    formation_err(DEFECT_OK, fail_count + 1u64, visited_count)
+                }
+            }
+        }
+    }
+}
+
+machine resolve_and_compare_callable_shape(
+    required_spec: CallableShapeSpec,
+    occurrence_count: u64,
+    actual_spec: CallableShapeSpec,
+    actual_params: @[SignatureParameterSpec],
+    actual_param_count: u64,
+    projected_scratch: @[SignatureParameterSpec],
+    visible_scratch: @mutable [SignatureParameterSpec],
+    failures_out: @mutable [FormationFailureRow]
+) -> FormationCheckResult
+    requires actual_param_count <= actual_params.length
+    requires occurrence_count <= projected_scratch.length {
+    let filtered: FilterVisibleResult = filter_visible_actual_step(actual_params, actual_param_count, 0u64, 0u64, visible_scratch);
+    match filtered.ok {
+        false -> formation_err(DEFECT_CAPACITY_EXCEEDED, 0u64, 0u64),
+        true -> {
+            let bitset0: TypeVisitBitset = empty_type_visit_bitset();
+            let res_req: MarkTypeResult = resolve_param_types_step(projected_scratch, occurrence_count, 0u64, bitset0);
+            match {
+                !res_req.ok -> formation_err(DEFECT_UNRESOLVED_TYPE, 0u64, res_req.bitset.visited_count),
+                !(filtered.count <= visible_scratch.length) -> formation_err(DEFECT_CAPACITY_EXCEEDED, 0u64, res_req.bitset.visited_count),
+                _ -> {
+                    let res_act: MarkTypeResult = resolve_param_types_step(@visible_scratch[..], filtered.count, 0u64, res_req.bitset);
+                    match res_act.ok {
+                        false -> formation_err(DEFECT_UNRESOLVED_TYPE, 0u64, res_act.bitset.visited_count),
+                        true -> {
+                            let res_ret: MarkTypeResult = mark_return_types(required_spec, actual_spec, res_act.bitset);
+                            match res_ret.ok {
+                                false -> formation_err(DEFECT_UNRESOLVED_TYPE, 0u64, res_ret.bitset.visited_count),
+                                true ->
+                                    compare_bound_callable_shapes(
+                                        required_spec,
+                                        actual_spec,
+                                        occurrence_count,
+                                        filtered.count,
+                                        res_ret.bitset.visited_count,
+                                        projected_scratch,
+                                        @visible_scratch[..],
+                                        failures_out
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Checks one bound callable's calling shape against its projected boundary requirement.
 public machine check_bound_callable_shape(
     schema_is_boundary: bool8,
@@ -499,11 +659,7 @@ public machine check_bound_callable_shape(
     requires actual_param_count <= actual_params.length
     requires occurrence_count <= projected_scratch.length {
     match schema_is_boundary {
-        false -> FormationCheckResult {
-                defect_code: DEFECT_NOT_BOUNDARY,
-                failure_count: 0u64,
-                unique_types_visited: 0u64
-            },
+        false -> formation_err(DEFECT_NOT_BOUNDARY, 0u64, 0u64),
         true -> {
             let proj_defect: u64 = project_visible_parameters_step(
                 required_params,
@@ -515,229 +671,30 @@ public machine check_bound_callable_shape(
                 0u64,
                 projected_scratch
             );
-            match proj_defect == DEFECT_OK {
-                false -> FormationCheckResult {
-                        defect_code: proj_defect,
-                        failure_count: 0u64,
-                        unique_types_visited: 0u64
-                    },
-                true -> {
-                    match actual_spec.has_entry {
-                        false -> {
-                            match 0u64 < failures_out.length {
-                                false -> FormationCheckResult {
-                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
-                                        failure_count: 0u64,
-                                        unique_types_visited: 0u64
-                                    },
-                                true -> {
-                                    failures_out[0u64] = FormationFailureRow {
-                                        cause_tag: CAUSE_NO_ENTRY,
-                                        position: 0u64,
-                                        actual_arity: 0u64,
-                                        expected_type_id: 0u64,
-                                        actual_type_id: 0u64
-                                    };
-                                    FormationCheckResult {
-                                        defect_code: DEFECT_OK,
-                                        failure_count: 1u64,
-                                        unique_types_visited: 0u64
-                                    }
-                                }
-                            }
-                        },
-                        true -> {
-                            let filtered: FilterVisibleResult = filter_visible_actual_step(actual_params, actual_param_count, 0u64, 0u64, visible_scratch);
-                            match filtered.ok {
-                                false -> FormationCheckResult {
-                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
-                                        failure_count: 0u64,
-                                        unique_types_visited: 0u64
-                                    },
-                                true -> {
-                                    let bitset0: TypeVisitBitset = empty_type_visit_bitset();
-                                    let res_req: MarkTypeResult = resolve_param_types_step(projected_scratch, occurrence_count, 0u64, bitset0);
-                                    match res_req.ok {
-                                        false ->
-                                            FormationCheckResult {
-                                                defect_code: DEFECT_UNRESOLVED_TYPE,
-                                                failure_count: 0u64,
-                                                unique_types_visited: res_req.bitset.visited_count
-                                            },
-                                        true -> {
-                                            match filtered.count <= visible_scratch.length {
-                                                false ->
-                                                    FormationCheckResult {
-                                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
-                                                        failure_count: 0u64,
-                                                        unique_types_visited: res_req.bitset.visited_count
-                                                    },
-                                                true -> {
-                                                    let res_act: MarkTypeResult = resolve_param_types_step(
-                                                        visible_scratch,
-                                                        filtered.count,
-                                                        0u64,
-                                                        res_req.bitset
-                                                    );
-                                                    match res_act.ok {
-                                                        false ->
-                                                            FormationCheckResult {
-                                                                defect_code: DEFECT_UNRESOLVED_TYPE,
-                                                                failure_count: 0u64,
-                                                                unique_types_visited: res_act.bitset.visited_count
-                                                            },
-                                                        true -> {
-                                                            mutable bitset_ret: TypeVisitBitset = res_act.bitset;
-                                                            mutable ret_ok: bool8 = true;
-                                                            match required_spec.has_return_type {
-                                                                false -> {},
-                                                                true -> {
-                                                                    let rr: MarkTypeResult = mark_type_visited(bitset_ret, required_spec.return_type_id);
-                                                                    ret_ok = rr.ok;
-                                                                    bitset_ret = rr.bitset;
-                                                                }
-                                                            };
-                                                            match ret_ok && actual_spec.has_return_type {
-                                                                false -> {},
-                                                                true -> {
-                                                                    let ra: MarkTypeResult = mark_type_visited(bitset_ret, actual_spec.return_type_id);
-                                                                    ret_ok = ra.ok;
-                                                                    bitset_ret = ra.bitset;
-                                                                }
-                                                            };
-                                                            match ret_ok {
-                                                                false ->
-                                                                    FormationCheckResult {
-                                                                        defect_code: DEFECT_UNRESOLVED_TYPE,
-                                                                        failure_count: 0u64,
-                                                                        unique_types_visited: bitset_ret.visited_count
-                                                                    },
-                                                                true -> {
-                                                                    mutable fail_count: u64 = 0u64;
-                                                                    mutable cap_err: bool8 = false;
-                                                                    match required_spec.generic_arity == actual_spec.generic_arity {
-                                                                        true -> {},
-                                                                        false -> {
-                                                                            match fail_count < failures_out.length {
-                                                                                false -> {
-                                                                                    cap_err = true;
-                                                                                },
-                                                                                true -> {
-                                                                                    failures_out[fail_count] = FormationFailureRow {
-                                                                                        cause_tag: CAUSE_GENERIC_ARITY,
-                                                                                        position: 0u64,
-                                                                                        actual_arity: actual_spec.generic_arity,
-                                                                                        expected_type_id: 0u64,
-                                                                                        actual_type_id: 0u64
-                                                                                    };
-                                                                                    fail_count = fail_count + 1u64;
-                                                                                }
-                                                                            };
-                                                                        }
-                                                                    };
-                                                                    match cap_err {
-                                                                        true ->
-                                                                            FormationCheckResult {
-                                                                                defect_code: DEFECT_CAPACITY_EXCEEDED,
-                                                                                failure_count: fail_count,
-                                                                                unique_types_visited: bitset_ret.visited_count
-                                                                            },
-                                                                        false -> {
-                                                                            match filtered.count == occurrence_count {
-                                                                                false -> {
-                                                                                    match fail_count < failures_out.length {
-                                                                                        false -> {
-                                                                                            cap_err = true;
-                                                                                        },
-                                                                                        true -> {
-                                                                                            failures_out[fail_count] = FormationFailureRow {
-                                                                                                cause_tag: CAUSE_PARAMETER_ARITY,
-                                                                                                position: 0u64,
-                                                                                                actual_arity: filtered.count,
-                                                                                                expected_type_id: 0u64,
-                                                                                                actual_type_id: 0u64
-                                                                                            };
-                                                                                            fail_count = fail_count + 1u64;
-                                                                                        }
-                                                                                    };
-                                                                                },
-                                                                                true -> {
-                                                                                    let cmp_res: CompareParamsResult = compare_params_step(
-                                                                                        projected_scratch,
-                                                                                        visible_scratch,
-                                                                                        occurrence_count,
-                                                                                        0u64,
-                                                                                        fail_count,
-                                                                                        failures_out
-                                                                                    );
-                                                                                    fail_count = cmp_res.failure_count;
-                                                                                    match cmp_res.defect_code == DEFECT_OK {
-                                                                                        true -> {},
-                                                                                        false -> {
-                                                                                            cap_err = true;
-                                                                                        }
-                                                                                    };
-                                                                                }
-                                                                            };
-                                                                            match cap_err {
-                                                                                true ->
-                                                                                    FormationCheckResult {
-                                                                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
-                                                                                        failure_count: fail_count,
-                                                                                        unique_types_visited: bitset_ret.visited_count
-                                                                                    },
-                                                                                false -> {
-                                                                                    let ret_match: bool8 = (required_spec.has_return_type == actual_spec.has_return_type)
-                                                                                        && (!required_spec.has_return_type || required_spec.return_type_id == actual_spec.return_type_id);
-                                                                                    match ret_match {
-                                                                                        true ->
-                                                                                            FormationCheckResult {
-                                                                                                defect_code: DEFECT_OK,
-                                                                                                failure_count: fail_count,
-                                                                                                unique_types_visited: bitset_ret.visited_count
-                                                                                            },
-                                                                                        false -> {
-                                                                                            match fail_count < failures_out.length {
-                                                                                                false ->
-                                                                                                    FormationCheckResult {
-                                                                                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
-                                                                                                        failure_count: fail_count,
-                                                                                                        unique_types_visited: bitset_ret.visited_count
-                                                                                                    },
-                                                                                                true -> {
-                                                                                                    failures_out[fail_count] = FormationFailureRow {
-                                                                                                        cause_tag: CAUSE_RETURN_TYPE,
-                                                                                                        position: 0u64,
-                                                                                                        actual_arity: 0u64,
-                                                                                                        expected_type_id: required_spec.return_type_id,
-                                                                                                        actual_type_id: actual_spec.return_type_id
-                                                                                                    };
-                                                                                                    FormationCheckResult {
-                                                                                                        defect_code: DEFECT_OK,
-                                                                                                        failure_count: fail_count + 1u64,
-                                                                                                        unique_types_visited: bitset_ret.visited_count
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            match {
+                proj_defect != DEFECT_OK -> formation_err(proj_defect, 0u64, 0u64),
+                !actual_spec.has_entry && !(0u64 < failures_out.length) -> formation_err(DEFECT_CAPACITY_EXCEEDED, 0u64, 0u64),
+                !actual_spec.has_entry -> {
+                    failures_out[0u64] = FormationFailureRow {
+                        cause_tag: CAUSE_NO_ENTRY,
+                        position: 0u64,
+                        actual_arity: 0u64,
+                        expected_type_id: 0u64,
+                        actual_type_id: 0u64
+                    };
+                    formation_err(DEFECT_OK, 1u64, 0u64)
+                },
+                _ ->
+                    resolve_and_compare_callable_shape(
+                        required_spec,
+                        occurrence_count,
+                        actual_spec,
+                        actual_params,
+                        actual_param_count,
+                        @projected_scratch[..],
+                        visible_scratch,
+                        failures_out
+                    )
             }
         }
     }
@@ -1091,79 +1048,75 @@ public machine insert_record_binding(
     };
     let slot_count: u64 = slots.length;
     let schema_res: BinarySearchResult = schema_bsearch_step(@schemas[..], 0u64, schema_count, declaration);
-    match schema_res.found && schema_res.position < schema_count {
-        false -> InsertBindingResult {
-                status: BINDING_STATUS_MISSING_SCHEMA,
-                new_binding_count: binding_limit,
-                assigned_ordinal: 0u64
-            },
-        true -> {
-            let existing_index: u64 = match table.using_open_slots {
+    let existing_index: u64 = match schema_res.found && schema_res.position < schema_count {
+        false -> binding_limit,
+        true ->
+            match table.using_open_slots {
                 false -> find_binding_inline_step(0u64, binding_limit, @record_bindings[..], parameter),
                 true -> {
                     let start_slot: u64 = record_binding_key_hash(parameter) % slot_count;
                     find_binding_open_step(0u64, start_slot, slot_count, binding_limit, @record_bindings[..], @slots[..], parameter)
                 }
-            };
-            match existing_index < binding_limit {
-                true -> InsertBindingResult {
-                        status: BINDING_STATUS_DUPLICATE_PARAMETER,
+            }
+    };
+    match {
+        !(schema_res.found && schema_res.position < schema_count) ->
+            InsertBindingResult {
+                status: BINDING_STATUS_MISSING_SCHEMA,
+                new_binding_count: binding_limit,
+                assigned_ordinal: 0u64
+            },
+        existing_index < binding_limit ->
+            InsertBindingResult {
+                status: BINDING_STATUS_DUPLICATE_PARAMETER,
+                new_binding_count: binding_limit,
+                assigned_ordinal: 0u64
+            },
+        !(binding_limit < record_bindings.length) ->
+            InsertBindingResult {
+                status: BINDING_STATUS_CAPACITY_EXCEEDED,
+                new_binding_count: binding_limit,
+                assigned_ordinal: 0u64
+            },
+        _ -> {
+            let current_schema: SchemaHeaderRow = schemas[schema_res.position];
+            let assigned_ordinal: u64 = current_schema.binding_count;
+            match assigned_ordinal < MAX_U64_COUNT {
+                false -> InsertBindingResult {
+                        status: BINDING_STATUS_CAPACITY_EXCEEDED,
                         new_binding_count: binding_limit,
                         assigned_ordinal: 0u64
                     },
-                false ->
-                    match binding_limit < record_bindings.length {
-                        false -> InsertBindingResult {
-                                status: BINDING_STATUS_CAPACITY_EXCEEDED,
-                                new_binding_count: binding_limit,
-                                assigned_ordinal: 0u64
-                            },
-                        true -> {
-                            let current_schema: SchemaHeaderRow = schemas[schema_res.position];
-                            let assigned_ordinal: u64 = current_schema.binding_count;
-                            match assigned_ordinal < MAX_U64_COUNT {
-                                false ->
-                                    InsertBindingResult {
-                                        status: BINDING_STATUS_CAPACITY_EXCEEDED,
-                                        new_binding_count: binding_limit,
-                                        assigned_ordinal: 0u64
-                                    },
-                                true -> {
-                                    schemas[schema_res.position] = SchemaHeaderRow {
-                                        declaration: current_schema.declaration,
-                                        binding_count: assigned_ordinal + 1u64
-                                    };
-                                    record_bindings[binding_limit] = RecordBindingLocation {
-                                        parameter: parameter,
-                                        schema: declaration,
-                                        binding_ordinal: assigned_ordinal
-                                    };
-                                    let next_count: u64 = binding_limit + 1u64;
-                                    table.binding_count = next_count;
-                                    match table.using_open_slots {
-                                        false ->
-                                            match next_count > RECORD_BINDING_INLINE_LIMIT {
-                                                true -> {
-                                                    _ = clear_binding_slots_step(0u64, slot_count, slots);
-                                                    _ = rebuild_binding_slots_step(0u64, next_count, slot_count, @record_bindings[..], slots);
-                                                    table.using_open_slots = true;
-                                                },
-                                                false -> {}
-                                            },
-                                        true -> {
-                                            let start_slot: u64 = record_binding_key_hash(parameter) % slot_count;
-                                            _ = place_binding_slot_step(0u64, start_slot, slot_count, binding_limit, slots);
-                                        }
-                                    };
-                                    InsertBindingResult {
-                                        status: BINDING_STATUS_OK,
-                                        new_binding_count: next_count,
-                                        assigned_ordinal: assigned_ordinal
-                                    }
-                                }
-                            }
-                        }
+                true -> {
+                    schemas[schema_res.position] = SchemaHeaderRow {
+                        declaration: current_schema.declaration,
+                        binding_count: assigned_ordinal + 1u64
+                    };
+                    record_bindings[binding_limit] = RecordBindingLocation {
+                        parameter: parameter,
+                        schema: declaration,
+                        binding_ordinal: assigned_ordinal
+                    };
+                    let next_count: u64 = binding_limit + 1u64;
+                    table.binding_count = next_count;
+                    match {
+                        table.using_open_slots -> {
+                            let start_slot: u64 = record_binding_key_hash(parameter) % slot_count;
+                            _ = place_binding_slot_step(0u64, start_slot, slot_count, binding_limit, slots);
+                        },
+                        next_count > RECORD_BINDING_INLINE_LIMIT -> {
+                            _ = clear_binding_slots_step(0u64, slot_count, slots);
+                            _ = rebuild_binding_slots_step(0u64, next_count, slot_count, @record_bindings[..], slots);
+                            table.using_open_slots = true;
+                        },
+                        _ -> {}
+                    };
+                    InsertBindingResult {
+                        status: BINDING_STATUS_OK,
+                        new_binding_count: next_count,
+                        assigned_ordinal: assigned_ordinal
                     }
+                }
             }
         }
     }
