@@ -28,7 +28,7 @@ pub use service_roles::AcceptedSemanticBindingRole;
 pub struct AcceptedSemanticBinding {
     role: AcceptedSemanticBindingRole,
     package: PackageKeyIdentity,
-    declaration_path: String, // Non-empty, no control characters.
+    declaration_path: Box<str>, // Non-empty, no control characters.
     normalized_schema_digest: ServiceSchemaDigest,
     selected_provider_plan_digest: Option<ProviderPlanDigest>, // `Some` iff role is `ConsoleIo` or `ProcessExitExitProcessI32`.
     terminal_authority_permissions: Vec<ServiceTerminalAuthorityPermission>, // Strictly sorted by requirement identity text; no duplicates.
@@ -39,7 +39,7 @@ impl AcceptedSemanticBinding {
     pub fn new(
         role: AcceptedSemanticBindingRole,
         package: PackageKeyIdentity,
-        declaration_path: impl Into<String>,
+        declaration_path: impl Into<Box<str>>,
         normalized_schema_digest: ServiceSchemaDigest,
         selected_provider_plan_digest: ProviderPlanDigest,
     ) -> Result<Self, &'static str> {
@@ -69,7 +69,7 @@ impl AcceptedSemanticBinding {
     pub fn new_service(
         role: AcceptedSemanticBindingRole,
         package: PackageKeyIdentity,
-        declaration_path: impl Into<String>,
+        declaration_path: impl Into<Box<str>>,
         normalized_schema_digest: ServiceSchemaDigest,
     ) -> Result<Self, &'static str> {
         if !matches!(
@@ -181,7 +181,7 @@ impl AcceptedSemanticBinding {
     fn from_wire_parts(
         role: AcceptedSemanticBindingRole,
         package: PackageKeyIdentity,
-        declaration_path: String,
+        declaration_path: Box<str>,
         normalized_schema_digest: ServiceSchemaDigest,
         selected_provider_plan_digest: Option<ProviderPlanDigest>,
         terminal_authority_permissions: Vec<ServiceTerminalAuthorityPermission>,
@@ -305,7 +305,7 @@ impl record_storage::Record for AcceptedSemanticBinding {
         input.record(|input| {
             let role = AcceptedSemanticBindingRole::read(input)?;
             let package = PackageKeyIdentity::read(input)?;
-            let declaration_path = String::read(input)?;
+            let declaration_path = Box::<str>::read(input)?;
             let normalized_schema_digest = ServiceSchemaDigest::read(input)?;
             let selected_provider_plan_digest = Option::<ProviderPlanDigest>::read(input)?;
             let terminal_authority_permissions =
