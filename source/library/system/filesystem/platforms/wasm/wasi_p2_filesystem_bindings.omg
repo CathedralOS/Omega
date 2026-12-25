@@ -1,3 +1,4 @@
+use filesystem/platforms/wasm/wasm32_wasi_p2/filesystem_io.omg as wasm32_wasi_p2_fs_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use filesystem/filesystem.omg;
 use filesystem/platforms/wasm/wasm32_wasi_p2/filesystem_impl.omg as wasm32_wasi_p2_filesystem_impl;
@@ -6,7 +7,7 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|filesystem|::Filesystem, |wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2Filesystem>(builder, wasm32_wasi_p2);
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::get_directories>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::get_directories>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -16,7 +17,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::drop_descriptor>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::drop_descriptor>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -26,7 +27,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::drop_dir_stream>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::drop_dir_stream>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -36,7 +37,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::open_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::open_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -46,7 +47,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::open_at_query>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::open_at_query>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -56,7 +57,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_desc>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::read_desc>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -66,7 +67,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::write_desc>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::write_desc>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -76,7 +77,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::sync_desc>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::sync_desc>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -86,7 +87,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::sync_data_desc>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::sync_data_desc>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -96,7 +97,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::set_size_desc>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::set_size_desc>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -106,7 +107,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::stat_desc>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::stat_desc>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -116,7 +117,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::stat_desc_for_write>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::stat_desc_for_write>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -126,7 +127,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::stat_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::stat_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -136,7 +137,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::create_directory_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::create_directory_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -146,7 +147,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::unlink_file_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::unlink_file_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -156,7 +157,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::remove_directory_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::remove_directory_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -166,7 +167,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::rename_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::rename_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -176,7 +177,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::symlink_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::symlink_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -186,7 +187,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::link_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::link_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -196,7 +197,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::readlink_at>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::readlink_at>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -206,7 +207,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::set_times_desc>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::set_times_desc>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -216,7 +217,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_directory>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::read_directory>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -226,7 +227,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_directory_entry>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::read_directory_entry>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -236,14 +237,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_u32>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::read_u32>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "__omega_cabi_mem", name: "read_u32" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::copy_bytes>(
+    Build::bind_native::<|wasm32_wasi_p2_fs_io|::Wasm32WasiP2FsIo::copy_bytes>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {

@@ -1,0 +1,174 @@
+use {omega}/language/core/process/program_launch.omg as authority;
+
+// Native Win32 (`kernel32.dll`) child process and handle imports.
+boundary trait WindowsConsoleProcessIo {
+    machine get_last_error(
+    ) -> u32
+        reaches none;
+
+    machine get_std_handle(
+        std_id: u32
+    ) -> u64
+        reaches none;
+
+    machine open_nul_device(
+        path: @[u16; 4],
+        desired_access: u32,
+        share_mode: u32,
+        security_attrs: @[u64; 3],
+        creation_disposition: u32,
+        flags_and_attributes: u32,
+        template: u64
+    ) -> u64
+        requires template == 0
+        reaches none
+        blocks?;
+
+    machine create_process_inherit<const CmdCap: u64>(
+        app_name: u64,
+        cmd_line: @mutable [u16; CmdCap],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: u64,
+        current_dir: u64,
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+        requires CmdCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && environment == 0 && current_dir == 0
+        reaches |authority|::ProgramLaunch
+        blocks?;
+
+    machine create_process_cwd<const CmdCap: u64, const CwdCap: u64>(
+        app_name: u64,
+        cmd_line: @mutable [u16; CmdCap],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: u64,
+        current_dir: @[u16; CwdCap],
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+        requires CmdCap > 0 && CwdCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && environment == 0
+        reaches |authority|::ProgramLaunch
+        blocks?;
+
+    machine create_process_env<const CmdCap: u64, const EnvCap: u64>(
+        app_name: u64,
+        cmd_line: @mutable [u16; CmdCap],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: @[u16; EnvCap],
+        current_dir: u64,
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+        requires CmdCap > 0 && EnvCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && current_dir == 0
+        reaches |authority|::ProgramLaunch
+        blocks?;
+
+    machine create_process_env_cwd<const CmdCap: u64, const EnvCap: u64, const CwdCap: u64>(
+        app_name: u64,
+        cmd_line: @mutable [u16; CmdCap],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: @[u16; EnvCap],
+        current_dir: @[u16; CwdCap],
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+        requires CmdCap > 0 && EnvCap > 0 && CwdCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0
+        reaches |authority|::ProgramLaunch
+        blocks?;
+
+    machine wait_for_single_object(
+        handle: u64,
+        timeout_ms: u32
+    ) -> u32
+        reaches none
+        blocks?;
+
+    machine wait_for_single_object_poll(
+        handle: u64,
+        timeout_ms: u32
+    ) -> u32
+        requires timeout_ms == 0
+        reaches none;
+
+    machine get_exit_code_process(
+        handle: u64,
+        exit_code: @mutable u32
+    ) -> i32
+        reaches none;
+
+    machine terminate_process(
+        handle: u64,
+        exit_code: u32
+    ) -> i32
+        reaches none;
+
+    machine peek_named_pipe(
+        handle: u64,
+        buffer: u64,
+        buffer_size: u32,
+        bytes_read: u64,
+        available: @mutable u32,
+        message_remaining: u64
+    ) -> i32
+        requires buffer == 0 && buffer_size == 0 && bytes_read == 0 && message_remaining == 0
+        reaches none
+        blocks?;
+
+    machine close_handle(
+        handle: u64
+    ) -> i32
+        reaches none;
+
+    machine get_environment_variable<const ValCap: u64>(
+        name: @[u16; 32],
+        buffer: @mutable [u16; ValCap],
+        size: u32
+    ) -> u32
+        requires ValCap > 0 && (size as u64) == ValCap
+        reaches none;
+
+    machine create_job_object(
+        security_attrs: u64,
+        name: u64
+    ) -> u64
+        requires security_attrs == 0 && name == 0
+        reaches none;
+
+    machine set_information_job_object(
+        job: u64,
+        info_class: i32,
+        info: @[u64; 18],
+        info_len: u32
+    ) -> i32
+        requires info_class == 9 && info_len == 144
+        reaches none;
+
+    machine assign_process_to_job_object(
+        job: u64,
+        process: u64
+    ) -> i32
+        reaches none;
+
+    machine terminate_job_object(
+        job: u64,
+        exit_code: u32
+    ) -> i32
+        reaches none;
+
+    machine resume_thread(
+        thread: u64
+    ) -> u32
+        reaches none;
+}

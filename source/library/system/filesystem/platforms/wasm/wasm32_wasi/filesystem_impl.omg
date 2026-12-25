@@ -1,7 +1,6 @@
-use calling/calling.omg as abi;
+use filesystem/platforms/wasm/wasm32_wasi/filesystem_io.omg as wasm32_wasi_fs_io;
 use filesystem/filesystem.omg;
 use filesystem/filesystem_host.omg as paths;
-use calling/platforms/wasm/wasm32_wasi/calling.omg as wasm32_abi;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
@@ -11,188 +10,6 @@ data Wasi32FsIoVec [copy] {
 }
 
 // WASI Preview 1 (`wasi_snapshot_preview1`) filesystem imports for `wasm32_wasi`.
-public boundary trait Wasm32WasiFsIo: |abi|::Calling<|wasm32_abi|::Wasm32WasiCalling> {
-    machine path_open(
-        dirfd: i32,
-        dirflags: u32,
-        path: u32,
-        path_len: u32,
-        oflags: u32,
-        fs_rights_base: u64,
-        fs_rights_inheriting: u64,
-        fdflags: u32,
-        opened_fd: u32
-    ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-        blocks?;
-
-    machine fd_read(
-        fd: i32,
-        iovs: u32,
-        iovs_len: u32,
-        nread: u32
-    ) -> i32
-        reaches |authority|::FilesystemContentRead
-        blocks?;
-
-    machine fd_write(
-        fd: i32,
-        iovs: u32,
-        iovs_len: u32,
-        nwritten: u32
-    ) -> i32
-        reaches |authority|::FilesystemContentWrite
-        blocks?;
-
-    machine fd_pread(
-        fd: i32,
-        iovs: u32,
-        iovs_len: u32,
-        offset: i64,
-        nread: u32
-    ) -> i32
-        reaches |authority|::FilesystemContentRead
-        blocks?;
-
-    machine fd_pwrite(
-        fd: i32,
-        iovs: u32,
-        iovs_len: u32,
-        offset: i64,
-        nwritten: u32
-    ) -> i32
-        reaches |authority|::FilesystemContentWrite
-        blocks?;
-
-    machine fd_close(
-        fd: i32
-    ) -> i32
-        reaches none
-        blocks?;
-
-    machine fd_sync(
-        fd: i32
-    ) -> i32
-        reaches none
-        blocks?;
-
-    machine fd_datasync(
-        fd: i32
-    ) -> i32
-        reaches none
-        blocks?;
-
-    machine fd_filestat_get(
-        fd: i32,
-        buf: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataQuery
-        blocks?;
-
-    machine fd_filestat_set_size(
-        fd: i32,
-        size: u64
-    ) -> i32
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-        blocks?;
-
-    machine fd_filestat_set_times(
-        fd: i32,
-        atim: u64,
-        mtim: u64,
-        fst_flags: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation
-        blocks?;
-
-    machine fd_readdir(
-        fd: i32,
-        buf: u32,
-        buf_len: u32,
-        cookie: u64,
-        bufused: u32
-    ) -> i32
-        reaches |authority|::DirectoryEnumeration
-        blocks?;
-
-    machine path_filestat_get(
-        fd: i32,
-        flags: u32,
-        path: u32,
-        path_len: u32,
-        buf: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataQuery
-        blocks?;
-
-    machine path_create_directory(
-        fd: i32,
-        path: u32,
-        path_len: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-        blocks?;
-
-    machine path_unlink_file(
-        fd: i32,
-        path: u32,
-        path_len: u32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-        blocks?;
-
-    machine path_remove_directory(
-        fd: i32,
-        path: u32,
-        path_len: u32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-        blocks?;
-
-    machine path_rename(
-        fd: i32,
-        old_path: u32,
-        old_len: u32,
-        new_fd: i32,
-        new_path: u32,
-        new_len: u32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-        blocks?;
-
-    machine path_symlink(
-        old_path: u32,
-        old_len: u32,
-        fd: i32,
-        new_path: u32,
-        new_len: u32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-        blocks?;
-
-    machine path_readlink(
-        fd: i32,
-        path: u32,
-        path_len: u32,
-        buf: u32,
-        buf_len: u32,
-        bufused: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataQuery
-        blocks?;
-
-    machine path_link(
-        old_fd: i32,
-        old_flags: u32,
-        old_path: u32,
-        old_len: u32,
-        new_fd: i32,
-        new_path: u32,
-        new_len: u32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-        blocks?;
-}
 
 public data Wasi32FsPtr32 {
     case Valid(value: u32);
@@ -366,7 +183,17 @@ machine wasi32_open_path(
             transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && opened_raw != 0u64 && opened_raw <= 4294967295u64 {
                 false -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
-                    let rc: i32 = blocks? Wasm32WasiFsIo::path_open(3i32, 1u32, pbuf_raw as u32, pcopy.len, oflags, rights, rights, fdflags, opened_raw as u32);
+                    let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_open(
+                        3i32,
+                        1u32,
+                        pbuf_raw as u32,
+                        pcopy.len,
+                        oflags,
+                        rights,
+                        rights,
+                        fdflags,
+                        opened_raw as u32
+                    );
                     let fd: u32 = opened[0u64];
                     transition rc == 0i32 {
                         true -> (|filesystem|::OpenResult::Ok { file: |filesystem|::File { handle: (fd as u64) + 1u64 } }),
@@ -498,7 +325,7 @@ machine wasi32_fs_read(
                 transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::fd_read(fd, iov_raw as u32, 1u32, nr_raw as u32);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_read(fd, iov_raw as u32, 1u32, nr_raw as u32);
                         transition rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: wasi32_errno_kind(rc) }),
                             false -> finish_read(buffer, @temporary, nread[0u64] as u64, want)
@@ -575,7 +402,7 @@ machine wasi32_fs_write(
                 transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::fd_write(fd, iov_raw as u32, 1u32, nw_raw as u32);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_write(fd, iov_raw as u32, 1u32, nw_raw as u32);
                         transition rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: wasi32_errno_kind(rc) }),
                             false -> (|filesystem|::IoResult::Ok { count: nwritten[0u64] as u64 })
@@ -603,7 +430,7 @@ machine wasi32_fs_close(
     ) -> |filesystem|::UnitResult
         reaches none
         blocks? {
-        let rc: i32 = blocks? Wasm32WasiFsIo::fd_close(fd);
+        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_close(fd);
         transition rc == 0i32 {
             true -> (|filesystem|::UnitResult::Ok),
             false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -627,7 +454,7 @@ machine wasi32_fs_metadata_path(
             transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && st_raw != 0u64 && st_raw <= 4294967295u64 {
                 false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
-                    let rc: i32 = blocks? Wasm32WasiFsIo::path_filestat_get(3i32, 1u32, pbuf_raw as u32, pcopy.len, st_raw as u32);
+                    let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_filestat_get(3i32, 1u32, pbuf_raw as u32, pcopy.len, st_raw as u32);
                     transition rc == 0i32 {
                         true -> (|filesystem|::MetadataResult::Ok { meta: wasi32_decode_filestat(@st) }),
                         false -> (|filesystem|::MetadataResult::Error { kind: wasi32_errno_kind(rc) })
@@ -668,7 +495,7 @@ machine wasi32_fs_create_dir(
             transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
                 false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
-                    let rc: i32 = blocks? Wasm32WasiFsIo::path_create_directory(3i32, pbuf_raw as u32, pcopy.len);
+                    let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_create_directory(3i32, pbuf_raw as u32, pcopy.len);
                     transition rc == 0i32 {
                         true -> (|filesystem|::UnitResult::Ok),
                         false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -693,7 +520,7 @@ machine wasi32_fs_remove_dir(
             transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
                 false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
-                    let rc: i32 = blocks? Wasm32WasiFsIo::path_remove_directory(3i32, pbuf_raw as u32, pcopy.len);
+                    let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_remove_directory(3i32, pbuf_raw as u32, pcopy.len);
                     transition rc == 0i32 {
                         true -> (|filesystem|::UnitResult::Ok),
                         false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -770,7 +597,7 @@ machine wasi32_fs_readdir_step(
         transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && used_raw != 0u64 && used_raw <= 4294967295u64 {
             false -> (|filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::Other }),
             true -> {
-                let rc: i32 = blocks? Wasm32WasiFsIo::fd_readdir(fd, tmp_raw as u32, 1024u32, cookie, used_raw as u32);
+                let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_readdir(fd, tmp_raw as u32, 1024u32, cookie, used_raw as u32);
                 transition rc != 0i32 {
                     true -> (|filesystem|::DirEntryResult::Error { kind: wasi32_errno_kind(rc) }),
                     false -> blocks? store_refill(fd, records, meta, @temporary, used[0u64] as u64)
@@ -1285,7 +1112,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                 transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && st_raw != 0u64 && st_raw <= 4294967295u64 {
                     false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::path_filestat_get(3i32, 0u32, pbuf_raw as u32, pcopy.len, st_raw as u32);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_filestat_get(3i32, 0u32, pbuf_raw as u32, pcopy.len, st_raw as u32);
                         transition rc == 0i32 {
                             true -> (|filesystem|::MetadataResult::Ok { meta: wasi32_decode_filestat(@st) }),
                             false -> (|filesystem|::MetadataResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1310,7 +1137,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                 transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::path_unlink_file(3i32, pbuf_raw as u32, pcopy.len);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_unlink_file(3i32, pbuf_raw as u32, pcopy.len);
                         transition rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1413,7 +1240,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                 transition tbuf_raw != 0u64 && tbuf_raw <= 4294967295u64 && lbuf_raw != 0u64 && lbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::path_symlink(tbuf_raw as u32, tcopy.len, 3i32, lbuf_raw as u32, lcopy.len);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_symlink(tbuf_raw as u32, tcopy.len, 3i32, lbuf_raw as u32, lcopy.len);
                         transition rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1452,7 +1279,14 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                 transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && out_raw != 0u64 && out_raw <= 4294967295u64 && used_raw != 0u64 && used_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::path_readlink(3i32, pbuf_raw as u32, pcopy.len, out_raw as u32, want as u32, used_raw as u32);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_readlink(
+                            3i32,
+                            pbuf_raw as u32,
+                            pcopy.len,
+                            out_raw as u32,
+                            want as u32,
+                            used_raw as u32
+                        );
                         transition rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: wasi32_errno_kind(rc) }),
                             false -> finish_link(buffer, @out, used[0u64] as u64, want)
@@ -1506,7 +1340,14 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                 transition fbuf_raw != 0u64 && fbuf_raw <= 4294967295u64 && tbuf_raw != 0u64 && tbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::path_rename(3i32, fbuf_raw as u32, fcopy.len, 3i32, tbuf_raw as u32, tcopy.len);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_rename(
+                            3i32,
+                            fbuf_raw as u32,
+                            fcopy.len,
+                            3i32,
+                            tbuf_raw as u32,
+                            tcopy.len
+                        );
                         transition rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1535,7 +1376,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::UnitResult
             blocks?
             reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
-            let rc: i32 = blocks? Wasm32WasiFsIo::fd_filestat_set_size(fd, size);
+            let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_filestat_set_size(fd, size);
             transition rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1559,7 +1400,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::UnitResult
             reaches none
             blocks? {
-            let rc: i32 = blocks? Wasm32WasiFsIo::fd_sync(fd);
+            let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_sync(fd);
             transition rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1583,7 +1424,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::UnitResult
             reaches none
             blocks? {
-            let rc: i32 = blocks? Wasm32WasiFsIo::fd_datasync(fd);
+            let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_datasync(fd);
             transition rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1660,7 +1501,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
             transition st_raw != 0u64 && st_raw <= 4294967295u64 {
                 false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
-                    let rc: i32 = blocks? Wasm32WasiFsIo::fd_filestat_get(fd, st_raw as u32);
+                    let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_filestat_get(fd, st_raw as u32);
                     transition rc == 0i32 {
                         true -> (|filesystem|::MetadataResult::Ok { meta: wasi32_decode_filestat(@st) }),
                         false -> (|filesystem|::MetadataResult::Error { kind: wasi32_errno_kind(rc) })
@@ -1778,7 +1619,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::UnitResult
             blocks?
             reaches none {
-            let rc: i32 = blocks? Wasm32WasiFsIo::fd_close(fd);
+            let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_close(fd);
             transition rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -2006,7 +1847,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                     transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                         true -> {
-                            let rc: i32 = blocks? Wasm32WasiFsIo::fd_pread(fd, iov_raw as u32, 1u32, offset, nr_raw as u32);
+                            let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_pread(fd, iov_raw as u32, 1u32, offset, nr_raw as u32);
                             transition rc != 0i32 {
                                 true -> (|filesystem|::IoResult::Error { kind: wasi32_errno_kind(rc) }),
                                 false -> finish_pread(buffer, @temporary, nread[0u64] as u64, want)
@@ -2086,7 +1927,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                     transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                         true -> {
-                            let rc: i32 = blocks? Wasm32WasiFsIo::fd_pwrite(fd, iov_raw as u32, 1u32, offset, nw_raw as u32);
+                            let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_pwrite(fd, iov_raw as u32, 1u32, offset, nw_raw as u32);
                             transition rc != 0i32 {
                                 true -> (|filesystem|::IoResult::Error { kind: wasi32_errno_kind(rc) }),
                                 false -> (|filesystem|::IoResult::Ok { count: nwritten[0u64] as u64 })
@@ -2116,7 +1957,15 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                 transition obuf_raw != 0u64 && obuf_raw <= 4294967295u64 && lbuf_raw != 0u64 && lbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = blocks? Wasm32WasiFsIo::path_link(3i32, 1u32, obuf_raw as u32, ocopy.len, 3i32, lbuf_raw as u32, lcopy.len);
+                        let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_link(
+                            3i32,
+                            1u32,
+                            obuf_raw as u32,
+                            ocopy.len,
+                            3i32,
+                            lbuf_raw as u32,
+                            lcopy.len
+                        );
                         transition rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
@@ -2150,7 +1999,12 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
             reaches |authority|::FilesystemMetadataMutation {
             transition accessed_s <= 18446744073u64 && modified_s <= 18446744073u64 {
                 true -> {
-                    let rc: i32 = blocks? Wasm32WasiFsIo::fd_filestat_set_times(fd, accessed_s * 1000000000u64, modified_s * 1000000000u64, 5u32);
+                    let rc: i32 = blocks? |wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_filestat_set_times(
+                        fd,
+                        accessed_s * 1000000000u64,
+                        modified_s * 1000000000u64,
+                        5u32
+                    );
                     transition rc == 0i32 {
                         true -> (|filesystem|::UnitResult::Ok),
                         false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })

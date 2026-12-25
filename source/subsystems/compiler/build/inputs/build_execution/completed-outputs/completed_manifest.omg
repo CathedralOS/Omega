@@ -3,7 +3,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/completed_outputs/completed_outputs.rs`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {omega}/language/core/cryptography/blake3.omg;
 
 public const ENTRY_DIR: u8 = 0u8;
 public const ENTRY_FILE: u8 = 1u8;
@@ -129,10 +129,7 @@ machine write_u64_le(
 public machine content_identity(
     bytes: @[u8]
 ) -> [u8; 32] {
-    mutable enc: |dde|::DomainDigestEncoder;
-    |dde|::dde_init(@mutable enc, "");
-    |dde|::dde_raw(@mutable enc, bytes);
-    |dde|::dde_finish(@enc)
+    |blake3|::hash_slice(bytes)
 }
 
 data FileScanResult [copy] {
