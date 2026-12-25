@@ -146,7 +146,7 @@ public machine list(
     page: @|declarations|::Page
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput {
-    let count: u64 = page.count;
+    let count: u64 = page.roots.count;
     transition {
         count <= LIST_NAMES_SMALL -> list_small(path, source, page),
         count <= LIST_NAMES_MEDIUM -> list_medium(path, source, page),

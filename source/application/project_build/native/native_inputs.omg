@@ -1495,7 +1495,14 @@ machine verify_batched_page_entry<'q, 'a>(
                         _ -> {
                             let range_start: u64 = block_page.ranges[slot_index].start;
                             let range_len: u64 = block_page.ranges[slot_index].len;
-                            transition !|typing|::unpack(@typed_pages[1u64..], rel_index, range_start, range_len, @mutable scratch_slot.types) {
+                            let scratch_types: @mutable [|typing|::TypedPage] = |page_slabs|::borrow_typed(@mutable scratch_slot.types);
+                            transition scratch_types.length == 0u64 || !|typing|::unpack(
+                                    @typed_pages[1u64..],
+                                    rel_index,
+                                    range_start,
+                                    range_len,
+                                    @mutable scratch_types[0u64]
+                                ) {
                                 true -> false,
                                 false ->
                                     match |declarations|::prepare_batch_page(
@@ -1503,7 +1510,7 @@ machine verify_batched_page_entry<'q, 'a>(
                                             target_source_id,
                                             @scratch_slot.parsed.roots,
                                             @additional_bindings[rel_index],
-                                            @scratch_slot.types,
+                                            @scratch_types[0u64],
                                             scratch,
                                             product_pool,
                                             product
