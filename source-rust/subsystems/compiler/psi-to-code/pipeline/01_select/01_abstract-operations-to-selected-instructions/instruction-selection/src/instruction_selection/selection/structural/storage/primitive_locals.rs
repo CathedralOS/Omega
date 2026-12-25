@@ -206,6 +206,19 @@ pub(crate) fn read(
                     normalize_storage_load(builder, definition, output)
                 };
             }
+            if spec.chunk_bytes == 16
+                && builder.environment.target().architecture == target::Architecture::Aarch64
+                && matches!(shape.byte_size, 1 | 2 | 4 | 8)
+                && offset_in_chunk.is_multiple_of(shape.byte_size)
+                && !matches!(
+                    definition.scalar_type,
+                    semantic_vocabulary::ClosedScalarType::Callable(_)
+                )
+            {
+                return Err(SelectedInstructionError::custody_because(
+                    "AArch64 aligned 16-byte vector lane read fell back to stack staging",
+                ));
+            }
             let slot = selected_instructions::LocalStorageSlotId::Boundary {
                 operation: row.operation,
             };

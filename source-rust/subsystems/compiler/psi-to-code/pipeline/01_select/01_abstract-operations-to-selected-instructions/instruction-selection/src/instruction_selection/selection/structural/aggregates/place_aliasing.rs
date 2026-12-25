@@ -33,23 +33,18 @@ pub(crate) const TERMINATOR_MENTION_SITE: u32 = u32::MAX;
 #[derive(Debug, Default)]
 struct PlaceMentionIndex {
     entries: Vec<(PlaceId, u32, u32)>, // Sorted, deduped `(place, block_idx, inst_idx)` mentions; `TERMINATOR_MENTION_SITE` marks terminators.
-    opaque_sites: Vec<(u32, u32)>, // `(block_idx, inst_idx)` for instructions whose mentioned places are not enumerated and conservatively alias all places.
 }
 
 impl PlaceMentionIndex {
     fn build(source: &NativeFunction<'_>) -> Self {
         let mut entries: Vec<(PlaceId, u32, u32)> = Vec::new();
-        let mut opaque_sites: Vec<(u32, u32)> = Vec::new();
         for (block_index, block) in source.blocks.iter().enumerate() {
             let block_u32 = block_index as u32;
             for (inst_index, row) in block.instructions.iter().enumerate() {
                 let inst_u32 = inst_index as u32;
-                let exact = for_each_instruction_place(row, |place| {
+                for_each_instruction_place(row, |place| {
                     entries.push((place, block_u32, inst_u32));
                 });
-                if !exact {
-                    opaque_sites.push((block_u32, inst_u32));
-                }
             }
             for_each_terminator_place(&block.terminator, |place| {
                 entries.push((place, block_u32, TERMINATOR_MENTION_SITE));
@@ -61,10 +56,7 @@ impl PlaceMentionIndex {
             }
             entries.dedup();
         }
-        Self {
-            entries,
-            opaque_sites,
-        }
+        Self { entries }
     }
 
     fn mentions_of(&self, place: PlaceId) -> &[(PlaceId, u32, u32)] {
@@ -122,7 +114,10 @@ pub(crate) struct PlaceAliasingFacts {
 }
 
 impl PlaceAliasingFacts {
-    pub(crate) fn analyze(source: &NativeFunction<'_>) -> Self {
+    pub(crate) fn analyze(
+        source: &NativeFunction<'_>,
+        has_non_escaping_vector_places: bool,
+    ) -> Self {
         let mut mutated: Vec<PlaceId> = Vec::new();
         let mut needs_memory_home: Vec<PlaceId> = Vec::new();
         let mut pointer_backed: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
@@ -415,13 +410,17 @@ impl PlaceAliasingFacts {
                         destination,
                         source: source_place,
                         ..
+                    }
+                    | Kind::StructuralByteViewFieldStore {
+                        destination,
+                        source: source_place,
+                        ..
                     } => {
                         mutated.push(destination.place);
                         other_mutated.push(destination.place);
                         needs_memory_home.push(*source_place);
                     }
-                    Kind::StructuralByteViewFieldStore { destination, .. }
-                    | Kind::StructuralByteSequenceFieldByteStore { destination, .. }
+                    Kind::StructuralByteSequenceFieldByteStore { destination, .. }
                     | Kind::ByteSequenceWrite { destination, .. }
                     | Kind::ElementViewWrite { destination, .. } => {
                         mutated.push(destination.place);
@@ -1243,7 +1242,8 @@ impl PlaceAliasingFacts {
         let retain_mention_index = has_packed_op
             || has_vector128_entry_param
             || has_vector128_result
-            || has_homogeneous_vector_splat;
+            || has_homogeneous_vector_splat
+            || has_non_escaping_vector_places;
         let mention_index = if indirect_return_eligible
             || direct_zero_store_eligible
             || has_leaf_copy
@@ -1259,7 +1259,7 @@ impl PlaceAliasingFacts {
         //     is one non-streaming same-block `StoreStructuralField` not already owned by
         //     `deferred_locals`, so the store can zero its destination directly in place.
         let mut direct_zero_stores = Vec::new();
-        if direct_zero_store_eligible && mention_index.opaque_sites.is_empty() {
+        if direct_zero_store_eligible {
             let mut checked_zero_shapes: Vec<(StructuralTypeId, bool)> = Vec::new();
             for (block_idx, block) in source.blocks.iter().enumerate() {
                 let block_u32 = block_idx as u32;
@@ -1442,62 +1442,46 @@ impl PlaceAliasingFacts {
                         let mut next_hop: Option<(OperationId, OperationId, PlaceId)> = None;
                         let mut sole_use_ok = true;
                         let mut owner_term_mentions = false;
-                        // Conservative opaque instructions mention every place.
-                        for &(opaque_block, opaque_inst) in &mention_index.opaque_sites {
-                            let check_row = &source.blocks[opaque_block as usize].instructions
-                                [opaque_inst as usize];
+                        for &(_, mention_block, mention_inst) in
+                            mention_index.mentions_of(current_place)
+                        {
+                            if mention_inst == TERMINATOR_MENTION_SITE {
+                                if mention_block == owner_block_u32 {
+                                    owner_term_mentions = true;
+                                } else {
+                                    sole_use_ok = false;
+                                    break;
+                                }
+                                continue;
+                            }
+                            let check_row = &source.blocks[mention_block as usize].instructions
+                                [mention_inst as usize];
                             if check_row.operation == current_producer
                                 || check_row.operation == current_store_op
                             {
                                 continue;
                             }
-                            sole_use_ok = false;
-                            break;
-                        }
-                        if sole_use_ok {
-                            for &(_, mention_block, mention_inst) in
-                                mention_index.mentions_of(current_place)
+                            if mention_block != owner_block_u32 || next_hop.is_some() {
+                                sole_use_ok = false;
+                                break;
+                            }
+                            if let Kind::StoreStructuralField {
+                                destination, value, ..
+                            } = &check_row.kind
+                                && *value == current_place
+                                && let Ok(entry_index) = deferred_locals
+                                    .binary_search_by_key(&destination.place(), |entry| entry.dest)
+                                && deferred_locals[entry_index].store_op == check_row.operation
+                                && deferred_locals[entry_index].source == current_place
                             {
-                                if mention_inst == TERMINATOR_MENTION_SITE {
-                                    if mention_block == owner_block_u32 {
-                                        owner_term_mentions = true;
-                                    } else {
-                                        sole_use_ok = false;
-                                        break;
-                                    }
-                                    continue;
-                                }
-                                let check_row = &source.blocks[mention_block as usize].instructions
-                                    [mention_inst as usize];
-                                if check_row.operation == current_producer
-                                    || check_row.operation == current_store_op
-                                {
-                                    continue;
-                                }
-                                if mention_block != owner_block_u32 || next_hop.is_some() {
-                                    sole_use_ok = false;
-                                    break;
-                                }
-                                if let Kind::StoreStructuralField {
-                                    destination, value, ..
-                                } = &check_row.kind
-                                    && *value == current_place
-                                    && let Ok(entry_index) = deferred_locals
-                                        .binary_search_by_key(&destination.place(), |entry| {
-                                            entry.dest
-                                        })
-                                    && deferred_locals[entry_index].store_op == check_row.operation
-                                    && deferred_locals[entry_index].source == current_place
-                                {
-                                    next_hop = Some((
-                                        deferred_locals[entry_index].establish_op,
-                                        deferred_locals[entry_index].store_op,
-                                        destination.place(),
-                                    ));
-                                } else {
-                                    sole_use_ok = false;
-                                    break;
-                                }
+                                next_hop = Some((
+                                    deferred_locals[entry_index].establish_op,
+                                    deferred_locals[entry_index].store_op,
+                                    destination.place(),
+                                ));
+                            } else {
+                                sole_use_ok = false;
+                                break;
                             }
                         }
                         if !sole_use_ok {
@@ -1535,21 +1519,8 @@ impl PlaceAliasingFacts {
         //    instruction or call strictly before its last use in that block.
         let mut same_block_unmutated_leaf_copies = Vec::new();
         if has_leaf_copy {
-            let opaque_sites = &mention_index.opaque_sites;
             for (def_block_idx, block) in source.blocks.iter().enumerate() {
                 let def_block_u32 = def_block_idx as u32;
-                let opaque_escapes_block = opaque_sites
-                    .first()
-                    .is_some_and(|&(opaque_block, _)| opaque_block != def_block_u32)
-                    || opaque_sites
-                        .last()
-                        .is_some_and(|&(opaque_block, _)| opaque_block != def_block_u32);
-                let block_opaque_start =
-                    opaque_sites.partition_point(|&(opaque_block, _)| opaque_block < def_block_u32);
-                let block_opaque_len = opaque_sites[block_opaque_start..]
-                    .partition_point(|&(opaque_block, _)| opaque_block == def_block_u32);
-                let block_opaque =
-                    &opaque_sites[block_opaque_start..block_opaque_start + block_opaque_len];
 
                 for (def_inst_idx, row) in block.instructions.iter().enumerate() {
                     let Kind::StructuralLeafCopy {
@@ -1577,7 +1548,6 @@ impl PlaceAliasingFacts {
                         || is_view_descriptor(source, result.structural_type)
                         || mutated.binary_search(&result.place).is_ok()
                         || deferred_sources.binary_search(&result.place).is_ok()
-                        || opaque_escapes_block
                     {
                         continue;
                     }
@@ -1600,17 +1570,6 @@ impl PlaceAliasingFacts {
                     }
                     if escapes_or_term_or_prior {
                         continue;
-                    }
-                    if let Some(&(_, first_opaque)) = block_opaque.first()
-                        && first_opaque < def_inst_u32
-                    {
-                        continue;
-                    }
-                    if let Some(&(_, last_opaque)) = block_opaque.last()
-                        && last_opaque > def_inst_u32
-                    {
-                        let use_idx = last_opaque as usize;
-                        last_use = Some(last_use.map_or(use_idx, |prev| prev.max(use_idx)));
                     }
                     let Some(last_use) = last_use else {
                         continue;

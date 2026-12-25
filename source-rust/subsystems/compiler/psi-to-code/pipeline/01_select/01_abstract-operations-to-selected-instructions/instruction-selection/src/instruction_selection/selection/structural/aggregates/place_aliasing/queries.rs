@@ -61,7 +61,7 @@ impl PlaceAliasingFacts {
         def_op: OperationId,
         place: PlaceId,
     ) -> bool {
-        if self.mutated.binary_search(&place).is_ok() || self.has_opaque_sites() {
+        if self.mutated.binary_search(&place).is_ok() {
             return false;
         }
         let mut matched: Option<DeferredLocalAlias> = None;
@@ -132,10 +132,6 @@ impl PlaceAliasingFacts {
 
     pub(crate) fn mentions_of(&self, place: PlaceId) -> &[(PlaceId, u32, u32)] {
         self.mention_index.mentions_of(place)
-    }
-
-    pub(crate) fn has_opaque_sites(&self) -> bool {
-        !self.mention_index.opaque_sites.is_empty()
     }
 
     pub(crate) fn deferred_source_of(
@@ -257,14 +253,6 @@ impl PlaceAliasingFacts {
         for _ in 0..5 {
             let mut next_hop: Option<(OperationId, PlaceId)> = None;
             let mut saw_return = false;
-            for &(opaque_block, opaque_inst) in &self.mention_index.opaque_sites {
-                let row = &source.blocks[opaque_block as usize].instructions[opaque_inst as usize];
-                if row.operation != current_producer
-                    && !self.is_deferred_establish(row.operation, current)
-                {
-                    return false;
-                }
-            }
             for &(_, mention_block, mention_inst) in self.mention_index.mentions_of(current) {
                 let block = &source.blocks[mention_block as usize];
                 if mention_inst == TERMINATOR_MENTION_SITE {
@@ -535,24 +523,6 @@ impl PlaceAliasingFacts {
         for _ in 0..4 {
             let mut next_hop: Option<((usize, usize), PlaceId)> = None;
             let mut packed_consumers = 0usize;
-            for &(opaque_block, opaque_inst) in &self.mention_index.opaque_sites {
-                let b_idx = opaque_block as usize;
-                let i_idx = opaque_inst as usize;
-                let inst = &source.blocks[b_idx].instructions[i_idx];
-                if (b_idx, i_idx) == current_pos
-                    || self.is_deferred_establish(inst.operation, current)
-                {
-                    continue;
-                }
-                if !block_in_chain(b_idx) || (b_idx, i_idx) < current_pos {
-                    return false;
-                }
-                if next_hop.is_none() && consumer_admits(inst, current) {
-                    packed_consumers += 1;
-                } else {
-                    return false;
-                }
-            }
             for &(_, mention_block, mention_inst) in self.mention_index.mentions_of(current) {
                 if mention_inst == TERMINATOR_MENTION_SITE {
                     return false;

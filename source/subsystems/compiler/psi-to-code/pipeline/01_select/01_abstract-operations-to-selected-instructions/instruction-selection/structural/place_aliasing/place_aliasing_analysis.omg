@@ -47,7 +47,7 @@ public data PaInstKind [copy] {
     case NormalizedForeignCall;
     case DirectScalarRead;
     case StructuralReadNeedsHome;
-    case OpaqueMutating;
+    case MutatingPlaceAccess;
 }
 
 public data PaTermKind [copy] {
@@ -177,7 +177,6 @@ public data PlaceAliasingFacts [copy] {
     direct_return_len: u64;
     same_block_leaf_len: u64;
     mention_len: u64;
-    opaque_len: u64;
     pred_count_len: u64;
     overflowed: bool8;
 }
@@ -192,7 +191,6 @@ public machine place_aliasing_facts_empty(
         direct_return_len: 0u64,
         same_block_leaf_len: 0u64,
         mention_len: 0u64,
-        opaque_len: 0u64,
         pred_count_len: 0u64,
         overflowed: false
     }
@@ -223,7 +221,7 @@ public machine instruction_may_mutate_existing_memory(
         PaInstKind::EstablishReference -> true,
         PaInstKind::Call -> true,
         PaInstKind::NormalizedForeignCall -> true,
-        PaInstKind::OpaqueMutating -> true
+        PaInstKind::MutatingPlaceAccess -> true
     }
 }
 
@@ -1221,26 +1219,6 @@ machine push_mention(
     }
 }
 
-machine push_opaque(
-    hdr: @mutable PlaceAliasingFacts,
-    opaque_sites: @mutable [|pa|::OpaqueMentionSite],
-    block_idx: u32,
-    inst_idx: u32
-) -> bool8 {
-    let index: u64 = hdr.opaque_len;
-    transition index < opaque_sites.length {
-        false -> {
-            hdr.overflowed = true;
-            false
-        },
-        true -> {
-            opaque_sites[index] = |pa|::OpaqueMentionSite { block_index: block_idx, inst_index: inst_idx };
-            hdr.opaque_len = index + 1u64;
-            true
-        }
-    }
-}
-
 // -----------------------------------------------------------------------------
 // Steps 1-3: Parameter, instruction, and terminator scanning
 // -----------------------------------------------------------------------------
@@ -1675,7 +1653,7 @@ machine scan_block_insts_step3(
                     };
                     scan_block_insts_step3(insts, args, start + 1u64, end, hdr, mutated, needs_memory_home, sc, other_mutated, stored_places, pointer_backed)
                 },
-                PaInstKind::OpaqueMutating -> {
+                PaInstKind::MutatingPlaceAccess -> {
                     match row.has_result_place {
                         true -> {
                             _ = push_both_mutated(hdr, mutated, sc, other_mutated, row.result_place_id);
@@ -1685,6 +1663,18 @@ machine scan_block_insts_step3(
                     match row.has_src_0 {
                         true -> {
                             _ = push_both_mutated(hdr, mutated, sc, other_mutated, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_1 {
+                        true -> {
+                            _ = push_both_mutated(hdr, mutated, sc, other_mutated, row.src_place_1);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_2 {
+                        true -> {
+                            _ = push_both_mutated(hdr, mutated, sc, other_mutated, row.src_place_2);
                         },
                         false -> {}
                     };
@@ -1876,15 +1866,39 @@ machine compute_pred_counts_loop(
 // Step 5: Straight-line deferred local & dead pre-store zero-fill analysis
 // -----------------------------------------------------------------------------
 
+machine inst_kind_has_place_mentions(
+    kind: PaInstKind
+) -> bool8 {
+    match kind {
+        PaInstKind::PureScalar -> false,
+        PaInstKind::PackedUnary -> true,
+        PaInstKind::PackedBinary -> true,
+        PaInstKind::PackedTernary -> true,
+        PaInstKind::EstablishRecord -> true,
+        PaInstKind::EstablishStructuralArray -> true,
+        PaInstKind::StructuralLeafCopy -> true,
+        PaInstKind::EstablishScalarArray -> true,
+        PaInstKind::EstablishLocal -> true,
+        PaInstKind::EstablishCase -> true,
+        PaInstKind::StoreStructuralField -> true,
+        PaInstKind::OtherPlaceWrite -> true,
+        PaInstKind::EstablishReference -> true,
+        PaInstKind::Call -> true,
+        PaInstKind::NormalizedForeignCall -> true,
+        PaInstKind::DirectScalarRead -> true,
+        PaInstKind::StructuralReadNeedsHome -> true,
+        PaInstKind::MutatingPlaceAccess -> true
+    }
+}
+
 machine inst_mentions_place_exact(
     row: PaInstruction,
     args: @[PaCallArg],
     target: u32
 ) -> bool8 {
-    match row.kind {
-        PaInstKind::OpaqueMutating -> true,
-        PaInstKind::PureScalar -> false,
-        _ -> {
+    match inst_kind_has_place_mentions(row.kind) {
+        false -> false,
+        true -> {
             let direct_hit: bool8 = (row.has_result_place && row.result_place_id == target) || (row.has_src_0 && row.src_place_0 == target) || (row.has_src_1
                 && row.src_place_1 == target) || (row.has_src_2 && row.src_place_2 == target);
             match direct_hit {
@@ -2161,8 +2175,8 @@ machine step5_record_walk_outcome(
     deferred_locals: @mutable [DeferredLocalAlias],
     overwritten_before_read: @mutable [OpPlacePair]
 ) {
-    match {
-        walk_res.found_deferred -> {
+    match walk_res.found_deferred {
+        true -> {
             let d_idx: u64 = hdr.deferred_len;
             match d_idx < deferred_locals.length {
                 true -> {
@@ -2179,19 +2193,23 @@ machine step5_record_walk_outcome(
                 }
             }
         },
-        walk_res.found_full_overwrite -> {
-            let o_idx: u64 = hdr.overwritten_len;
-            match o_idx < overwritten_before_read.length {
+        false -> {
+            match walk_res.found_full_overwrite {
                 true -> {
-                    overwritten_before_read[o_idx] = OpPlacePair { operation_id: row.operation_id, place_id: dest };
-                    hdr.overwritten_len = o_idx + 1u64;
+                    let o_idx: u64 = hdr.overwritten_len;
+                    match o_idx < overwritten_before_read.length {
+                        true -> {
+                            overwritten_before_read[o_idx] = OpPlacePair { operation_id: row.operation_id, place_id: dest };
+                            hdr.overwritten_len = o_idx + 1u64;
+                        },
+                        false -> {
+                            hdr.overflowed = true;
+                        }
+                    }
                 },
-                false -> {
-                    hdr.overflowed = true;
-                }
+                false -> {}
             }
-        },
-        _ -> {}
+        }
     }
 }
 
@@ -2466,8 +2484,7 @@ machine build_mentions_insts_loop(
     inst_len: u64,
     local_idx: u64,
     hdr: @mutable PlaceAliasingFacts,
-    mention_entries: @mutable [|pa|::PlaceMentionEntry],
-    opaque_sites: @mutable [|pa|::OpaqueMentionSite]
+    mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
@@ -2480,12 +2497,9 @@ machine build_mentions_insts_loop(
                 true -> {
                     let row: PaInstruction = insts[inst_start + local_idx];
                     let i_u32: u32 = local_idx as u32;
-                    match row.kind {
-                        PaInstKind::OpaqueMutating -> {
-                            _ = push_opaque(hdr, opaque_sites, block_u32, i_u32);
-                        },
-                        PaInstKind::PureScalar -> {},
-                        _ -> {
+                    match inst_kind_has_place_mentions(row.kind) {
+                        false -> {},
+                        true -> {
                             match row.has_result_place {
                                 true -> {
                                     _ = push_mention(hdr, mention_entries, row.result_place_id, block_u32, i_u32);
@@ -2518,7 +2532,7 @@ machine build_mentions_insts_loop(
                             };
                         }
                     };
-                    build_mentions_insts_loop(insts, args, block_u32, inst_start, inst_len, local_idx + 1u64, hdr, mention_entries, opaque_sites)
+                    build_mentions_insts_loop(insts, args, block_u32, inst_start, inst_len, local_idx + 1u64, hdr, mention_entries)
                 }
             }
         }
@@ -2551,8 +2565,7 @@ machine build_mentions_blocks_loop(
     term_places: @[u32],
     block_idx: u64,
     hdr: @mutable PlaceAliasingFacts,
-    mention_entries: @mutable [|pa|::PlaceMentionEntry],
-    opaque_sites: @mutable [|pa|::OpaqueMentionSite]
+    mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool8
     requires block_idx <=
     blocks.length
@@ -2568,7 +2581,7 @@ machine build_mentions_blocks_loop(
                     let b_u32: u32 = block_idx as u32;
                     match block.inst_start <= insts.length && block.inst_len <= insts.length - block.inst_start {
                         true -> {
-                            _ = build_mentions_insts_loop(insts, args, b_u32, block.inst_start, block.inst_len, 0u64, hdr, mention_entries, opaque_sites);
+                            _ = build_mentions_insts_loop(insts, args, b_u32, block.inst_start, block.inst_len, 0u64, hdr, mention_entries);
                         },
                         false -> {}
                     };
@@ -2591,7 +2604,7 @@ machine build_mentions_blocks_loop(
                         },
                         false -> {}
                     };
-                    build_mentions_blocks_loop(blocks, insts, args, term_places, block_idx + 1u64, hdr, mention_entries, opaque_sites)
+                    build_mentions_blocks_loop(blocks, insts, args, term_places, block_idx + 1u64, hdr, mention_entries)
                 }
             }
         }
@@ -2609,51 +2622,6 @@ data Step6HopScan [copy] {
     next_producer_op: u32;
     next_store_op: u32;
     next_place: u32;
-}
-
-machine step6_check_opaque_loop(
-    blocks: @[PaBlock],
-    insts: @[PaInstruction],
-    opaque: @[|pa|::OpaqueMentionSite],
-    opaque_len: u64,
-    cur_producer: u32,
-    cur_store_op: u32,
-    index: u64
-) -> bool8
-    requires opaque_len <= opaque.length
-    requires index <= opaque_len
-    terminates by opaque_len - index {
-    transition index < opaque_len {
-        false -> true,
-        true -> {
-            let site: |pa|::OpaqueMentionSite = opaque[index];
-            let b_pos: u64 = site.block_index as u64;
-            transition b_pos < blocks.length {
-                false -> false,
-                true -> {
-                    let block: PaBlock = blocks[b_pos];
-                    let b_start: u64 = block.inst_start;
-                    let i_off: u64 = site.inst_index as u64;
-                    transition b_start <= insts.length && i_off < block.inst_len && i_off <= insts.length - b_start {
-                        false -> false,
-                        true -> {
-                            let position: u64 = b_start + i_off;
-                            transition position < insts.length {
-                                false -> false,
-                                true -> {
-                                    let row: PaInstruction = insts[position];
-                                    match row.operation_id == cur_producer || row.operation_id == cur_store_op {
-                                        true -> step6_check_opaque_loop(blocks, insts, opaque, opaque_len, cur_producer, cur_store_op, index + 1u64),
-                                        false -> false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 machine step6_hop_fail(
@@ -2830,8 +2798,6 @@ machine step6_trace_hops(
     insts: @[PaInstruction],
     mention_entries: @[|pa|::PlaceMentionEntry],
     mention_len: u64,
-    opaque_sites: @[|pa|::OpaqueMentionSite],
-    opaque_len: u64,
     deferred_locals: @[DeferredLocalAlias],
     deferred_len: u64,
     owner_block: u32,
@@ -2843,15 +2809,13 @@ machine step6_trace_hops(
     remaining_hops: u64
 ) -> bool8
     requires mention_len <= mention_entries.length
-    requires opaque_len <= opaque_sites.length
     requires deferred_len <= deferred_locals.length
     terminates by remaining_hops {
     transition remaining_hops > 0u64 {
         false -> false,
         true -> {
-            let opaque_ok: bool8 = step6_check_opaque_loop(blocks, insts, opaque_sites, opaque_len, cur_producer, cur_store_op, 0u64);
             let rng: |pa|::MentionRange = |pa|::find_place_mention_range(@mention_entries[..mention_len], cur_place);
-            transition opaque_ok && rng.start_index <= mention_len && rng.count <= mention_len - rng.start_index {
+            transition rng.start_index <= mention_len && rng.count <= mention_len - rng.start_index {
                 false -> false,
                 true -> {
                     let init_acc: Step6HopScan = Step6HopScan {
@@ -2886,8 +2850,6 @@ machine step6_trace_hops(
                                 insts,
                                 mention_entries,
                                 mention_len,
-                                opaque_sites,
-                                opaque_len,
                                 deferred_locals,
                                 deferred_len,
                                 owner_block,
@@ -2917,11 +2879,10 @@ machine step6_process_record_inst(
     hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
-    opaque_sites: @[|pa|::OpaqueMentionSite],
     deferred_locals: @[DeferredLocalAlias],
     direct_indirect_return_records: @mutable [OpPlacePair]
 ) -> bool8 {
-    match hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.opaque_len <= opaque_sites.length && hdr.deferred_len <= deferred_locals.length {
+    match hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.deferred_len <= deferred_locals.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -2943,8 +2904,6 @@ machine step6_process_record_inst(
                         insts,
                         mention_entries,
                         hdr.mention_len,
-                        opaque_sites,
-                        hdr.opaque_len,
                         deferred_locals,
                         hdr.deferred_len,
                         owner_block,
@@ -2993,7 +2952,6 @@ machine step6_block_insts_loop(
     hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
-    opaque_sites: @[|pa|::OpaqueMentionSite],
     deferred_locals: @[DeferredLocalAlias],
     direct_indirect_return_records: @mutable [OpPlacePair]
 ) -> bool8
@@ -3023,7 +2981,6 @@ machine step6_block_insts_loop(
                         hdr,
                         mutated,
                         mention_entries,
-                        opaque_sites,
                         deferred_locals,
                         direct_indirect_return_records
                     )
@@ -3045,7 +3002,6 @@ machine step6_block_insts_loop(
                         hdr,
                         mutated,
                         mention_entries,
-                        opaque_sites,
                         deferred_locals,
                         direct_indirect_return_records
                     )
@@ -3063,7 +3019,6 @@ machine step6_blocks_loop(
     hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
-    opaque_sites: @[|pa|::OpaqueMentionSite],
     deferred_locals: @[DeferredLocalAlias],
     direct_indirect_return_records: @mutable [OpPlacePair]
 ) -> bool8
@@ -3098,7 +3053,6 @@ machine step6_blocks_loop(
                                 hdr,
                                 mutated,
                                 mention_entries,
-                                opaque_sites,
                                 deferred_locals,
                                 direct_indirect_return_records
                             );
@@ -3114,7 +3068,6 @@ machine step6_blocks_loop(
                         hdr,
                         mutated,
                         mention_entries,
-                        opaque_sites,
                         deferred_locals,
                         direct_indirect_return_records
                     )
@@ -3155,36 +3108,6 @@ machine find_max_use_in_mentions(
                         false -> accumulator.max_inst
                     };
                     find_max_use_in_mentions(mentions, start + 1u64, end, def_inst, MaxUseScan { found: true, max_inst: next_max })
-                }
-            }
-        }
-    }
-}
-
-machine find_max_use_in_opaque(
-    opaque: @[|pa|::OpaqueMentionSite],
-    opaque_len: u64,
-    owner_block: u32,
-    def_inst: u32,
-    index: u64,
-    accumulator: MaxUseScan
-) -> MaxUseScan
-    requires opaque_len <= opaque.length
-    requires index <= opaque_len
-    terminates by opaque_len - index {
-    transition index < opaque_len {
-        false -> accumulator,
-        true -> {
-            let state: |pa|::OpaqueMentionSite = opaque[index];
-            match state.block_index == owner_block && state.inst_index > def_inst && state.inst_index != |pa|::TERMINATOR_MENTION_SITE {
-                false -> find_max_use_in_opaque(opaque, opaque_len, owner_block, def_inst, index + 1u64, accumulator),
-                true -> {
-                    let unit_value: u64 = state.inst_index as u64;
-                    let next_max: u64 = match !accumulator.found || unit_value > accumulator.max_inst {
-                        true -> unit_value,
-                        false -> accumulator.max_inst
-                    };
-                    find_max_use_in_opaque(opaque, opaque_len, owner_block, def_inst, index + 1u64, MaxUseScan { found: true, max_inst: next_max })
                 }
             }
         }
@@ -3294,12 +3217,11 @@ machine step7_process_inst(
     hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
-    opaque_sites: @[|pa|::OpaqueMentionSite],
     same_block_unmutated_leaf_copies: @mutable [OpPlacePair]
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx < inst_len {
-    match local_idx <= 4294967295u64 && hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.opaque_len <= opaque_sites.length {
+    match local_idx <= 4294967295u64 && hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length {
         false -> false,
         true -> {
             let row: PaInstruction = insts[inst_start + local_idx];
@@ -3318,14 +3240,7 @@ machine step7_process_inst(
             let def_u32: u32 = local_idx as u32;
             let escapes: bool8 = match pre_ok {
                 false -> true,
-                true ->
-                    |pa|::place_escapes_same_block_window(
-                        @mention_entries[..hdr.mention_len],
-                        @opaque_sites[..hdr.opaque_len],
-                        row.result_place_id,
-                        owner_block,
-                        def_u32
-                    )
+                true -> |pa|::place_escapes_same_block_window(@mention_entries[..hdr.mention_len], row.result_place_id, owner_block, def_u32)
             };
             match escapes {
                 true -> true,
@@ -3335,21 +3250,20 @@ machine step7_process_inst(
                         false -> false,
                         true -> {
                             let init_u: MaxUseScan = MaxUseScan { found: false, max_inst: 0u64 };
-                            let u1: MaxUseScan = find_max_use_in_mentions(
+                            let last_use: MaxUseScan = find_max_use_in_mentions(
                                 @mention_entries[..hdr.mention_len],
                                 rng.start_index,
                                 rng.start_index + rng.count,
                                 def_u32,
                                 init_u
                             );
-                            let u2: MaxUseScan = find_max_use_in_opaque(opaque_sites, hdr.opaque_len, owner_block, def_u32, 0u64, u1);
-                            let safe: bool8 = u2.found && step7_check_same_block_window(
+                            let safe: bool8 = last_use.found && step7_check_same_block_window(
                                 insts,
                                 args,
                                 inst_start,
                                 inst_len,
                                 local_idx,
-                                u2.max_inst,
+                                last_use.max_inst,
                                 row.result_place_id
                             );
                             match safe {
@@ -3389,7 +3303,6 @@ machine step7_block_insts_loop(
     hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
-    opaque_sites: @[|pa|::OpaqueMentionSite],
     same_block_unmutated_leaf_copies: @mutable [OpPlacePair]
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
@@ -3408,7 +3321,6 @@ machine step7_block_insts_loop(
                     hdr,
                     mutated,
                     mention_entries,
-                    opaque_sites,
                     same_block_unmutated_leaf_copies
                 ) {
                 false -> false,
@@ -3423,7 +3335,6 @@ machine step7_block_insts_loop(
                         hdr,
                         mutated,
                         mention_entries,
-                        opaque_sites,
                         same_block_unmutated_leaf_copies
                     )
             }
@@ -3439,7 +3350,6 @@ machine step7_blocks_loop(
     hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
-    opaque_sites: @[|pa|::OpaqueMentionSite],
     same_block_unmutated_leaf_copies: @mutable [OpPlacePair]
 ) -> bool8
     requires block_idx <=
@@ -3465,13 +3375,12 @@ machine step7_blocks_loop(
                                 hdr,
                                 mutated,
                                 mention_entries,
-                                opaque_sites,
                                 same_block_unmutated_leaf_copies
                             );
                         },
                         false -> {}
                     };
-                    step7_blocks_loop(blocks, insts, args, block_idx + 1u64, hdr, mutated, mention_entries, opaque_sites, same_block_unmutated_leaf_copies)
+                    step7_blocks_loop(blocks, insts, args, block_idx + 1u64, hdr, mutated, mention_entries, same_block_unmutated_leaf_copies)
                 }
             }
         }
@@ -3512,7 +3421,6 @@ public machine analyze_place_aliasing(
     direct_indirect_return_records: @mutable [OpPlacePair],
     same_block_unmutated_leaf_copies: @mutable [OpPlacePair],
     mention_entries: @mutable [|pa|::PlaceMentionEntry],
-    opaque_sites: @mutable [|pa|::OpaqueMentionSite],
     pred_counts: @mutable [u32],
     other_mutated_scratch: @mutable [u32],
     stored_places_scratch: @mutable [u32],
@@ -3648,7 +3556,7 @@ public machine analyze_place_aliasing(
     let indirect_ret_eligible: bool8 = sc.has_establish_record && fn_in.has_structural && fn_in.has_indirect_return && fn_in.return_shape_byte_size > 0u32;
     match indirect_ret_eligible || sc.has_leaf_copy || sc.has_packed_op {
         true -> {
-            _ = build_mentions_blocks_loop(blocks, insts, args, term_places, 0u64, @mutable hdr, mention_entries, opaque_sites);
+            _ = build_mentions_blocks_loop(blocks, insts, args, term_places, 0u64, @mutable hdr, mention_entries);
             match hdr.mention_len <= mention_entries.length {
                 true -> {
                     heapsort_mentions_prefix(mention_entries, hdr.mention_len);
@@ -3672,7 +3580,6 @@ public machine analyze_place_aliasing(
                 @mutable hdr,
                 @mutated[..],
                 @mention_entries[..],
-                @opaque_sites[..],
                 @deferred_locals[..],
                 direct_indirect_return_records
             );
@@ -3690,17 +3597,7 @@ public machine analyze_place_aliasing(
     // Step 7: same-block unmutated StructuralLeafCopy.
     match sc.has_leaf_copy {
         true -> {
-            _ = step7_blocks_loop(
-                blocks,
-                insts,
-                args,
-                0u64,
-                @mutable hdr,
-                @mutated[..],
-                @mention_entries[..],
-                @opaque_sites[..],
-                same_block_unmutated_leaf_copies
-            );
+            _ = step7_blocks_loop(blocks, insts, args, 0u64, @mutable hdr, @mutated[..], @mention_entries[..], same_block_unmutated_leaf_copies);
             match hdr.same_block_leaf_len <= same_block_unmutated_leaf_copies.length {
                 true -> {
                     heapsort_op_place_prefix(same_block_unmutated_leaf_copies, hdr.same_block_leaf_len);

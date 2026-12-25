@@ -12,7 +12,9 @@
 //    extract, movemask, compare, or memory transfer instruction).
 
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::structural::vector_ssa::VectorSsaPlan;
+use crate::instruction_selection::selection::structural::vector_ssa::{
+    VectorResidencyDecision, VectorSsaPlan,
+};
 use operation_operands::place_facts::PlaceFact;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterInstructionConstraint;
@@ -164,26 +166,70 @@ pub(crate) fn verify_stage01_register_residency(
     vector_ssa: &VectorSsaPlan,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), SelectedInstructionError> {
+    for fact in place_facts {
+        if !fact.escapes_address
+            && fact.reg_class.is_vector()
+            && vector_ssa.decision(fact.place).is_none()
+        {
+            return Err(SelectedInstructionError::custody_because(
+                "non-escaping vector place was left unclassified by VectorSsaPlan",
+            ));
+        }
+    }
+
     for slot in &function.local_storage_slots {
         if !slot_reason_matches_id(slot) {
             return Err(SelectedInstructionError::custody_because(
                 "local storage slot reason disagrees with its LocalStorageSlotId",
             ));
         }
-        if let StackSlotReason::NonRegisterAggregate(place) = slot.reason {
-            if vector_ssa.spec(place).is_some() {
-                return Err(SelectedInstructionError::custody_because(
-                    "non-escaping register-sized vector place was illegally assigned a stack slot",
-                ));
-            }
-            if let Ok(index) = place_facts.binary_search_by_key(&place, |fact| fact.place) {
-                let fact = place_facts[index];
-                if !fact.escapes_address && fact.reg_class.is_float() {
+        match slot.reason {
+            StackSlotReason::NonRegisterAggregate(place) => {
+                if matches!(
+                    vector_ssa.decision(place),
+                    Some(VectorResidencyDecision::RegisterSsa(_))
+                ) {
                     return Err(SelectedInstructionError::custody_because(
-                        "non-escaping scalar float place was illegally assigned a stack slot",
+                        "non-escaping register-sized vector place was illegally assigned a stack slot",
+                    ));
+                }
+                if let Ok(index) = place_facts.binary_search_by_key(&place, |fact| fact.place) {
+                    let fact = place_facts[index];
+                    if !fact.escapes_address && fact.reg_class.is_float() {
+                        return Err(SelectedInstructionError::custody_because(
+                            "non-escaping scalar float place was illegally assigned a stack slot",
+                        ));
+                    }
+                    if !fact.escapes_address
+                        && fact.reg_class.is_vector()
+                        && !matches!(
+                            vector_ssa.decision(place),
+                            Some(VectorResidencyDecision::MemoryRequired(_))
+                        )
+                    {
+                        return Err(SelectedInstructionError::custody_because(
+                            "non-escaping vector place received stack slot without explicit MemoryRequired reason",
+                        ));
+                    }
+                }
+            }
+            StackSlotReason::StructuralBlockParameterHome(place) => {
+                if matches!(
+                    vector_ssa.decision(place),
+                    Some(VectorResidencyDecision::RegisterSsa(_))
+                ) {
+                    return Err(SelectedInstructionError::custody_because(
+                        "promoted vector block parameter was illegally assigned a stack home",
                     ));
                 }
             }
+            StackSlotReason::EscapedAddress(_)
+            | StackSlotReason::NonInlinedAbiCall(_)
+            | StackSlotReason::StructuralParameterHome(_)
+            | StackSlotReason::EdgeTransferScratch(_)
+            | StackSlotReason::BoundaryStaging(_)
+            | StackSlotReason::WideIntegerHome
+            | StackSlotReason::RegisterSpill(_) => {}
         }
     }
 
@@ -511,6 +557,113 @@ mod tests {
                 &function,
                 &[],
                 &VectorSsaPlan::default(),
+                &environment,
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn rejects_unclassified_and_register_ssa_vector_stack_slots_and_accepts_memory_required() {
+        use crate::instruction_selection::selection::structural::vector_ssa::{
+            VectorMemoryReason, VectorResidencyDecision, VectorSsaSpec,
+        };
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let vector_place = PlaceId::new(19).unwrap();
+        let block_id = BlockId::new(1).unwrap();
+        let operation = OperationId::new(5).unwrap();
+        let vector_fact = PlaceFact {
+            place: vector_place,
+            structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            byte_size: 16,
+            alignment: 16,
+            reg_class: operation_operands::place_facts::PlaceRegisterClass::Vector128,
+            escapes_address: false,
+        };
+
+        // Negative: unclassified non-escaping Vector128 place is rejected even with no slots.
+        let empty_slots_fn = minimal_function(&environment, Vec::new(), Vec::new(), Vec::new());
+        assert!(
+            verify_stage01_register_residency(
+                &empty_slots_fn,
+                &[vector_fact],
+                &VectorSsaPlan::default(),
+                &environment,
+            )
+            .is_err()
+        );
+
+        let aggregate_slot = SelectedLocalStorageSlot {
+            id: LocalStorageSlotId::Structural {
+                operation,
+                place: vector_place,
+            },
+            byte_size: 16,
+            alignment: 16,
+            reason: StackSlotReason::NonRegisterAggregate(vector_place),
+        };
+        let aggregate_fn =
+            minimal_function(&environment, vec![aggregate_slot], Vec::new(), Vec::new());
+        assert!(
+            verify_stage01_register_residency(
+                &aggregate_fn,
+                &[vector_fact],
+                &VectorSsaPlan::default(),
+                &environment,
+            )
+            .is_err()
+        );
+
+        // Negative: RegisterSsa vector place cannot receive NonRegisterAggregate or block-param home.
+        let register_plan = VectorSsaPlan::default().with_decisions(vec![(
+            vector_place,
+            VectorResidencyDecision::RegisterSsa(VectorSsaSpec {
+                total_bytes: 16,
+                chunk_bytes: 16,
+            }),
+        )]);
+        assert!(
+            verify_stage01_register_residency(
+                &aggregate_fn,
+                &[vector_fact],
+                &register_plan,
+                &environment,
+            )
+            .is_err()
+        );
+        let block_param_slot = SelectedLocalStorageSlot {
+            id: LocalStorageSlotId::StructuralBlockParameter {
+                block: block_id,
+                place: vector_place,
+            },
+            byte_size: 16,
+            alignment: 16,
+            reason: StackSlotReason::StructuralBlockParameterHome(vector_place),
+        };
+        let block_param_fn =
+            minimal_function(&environment, vec![block_param_slot], Vec::new(), Vec::new());
+        assert!(
+            verify_stage01_register_residency(
+                &block_param_fn,
+                &[vector_fact],
+                &register_plan,
+                &environment,
+            )
+            .is_err()
+        );
+
+        // Positive: explicit MemoryRequired decision allows NonRegisterAggregate slot.
+        let memory_plan = VectorSsaPlan::default().with_decisions(vec![(
+            vector_place,
+            VectorResidencyDecision::MemoryRequired(
+                VectorMemoryReason::UnsupportedConsumerInstruction,
+            ),
+        )]);
+        assert!(
+            verify_stage01_register_residency(
+                &aggregate_fn,
+                &[vector_fact],
+                &memory_plan,
                 &environment,
             )
             .is_ok()

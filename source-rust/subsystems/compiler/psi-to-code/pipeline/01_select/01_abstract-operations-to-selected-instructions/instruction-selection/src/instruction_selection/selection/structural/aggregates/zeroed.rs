@@ -822,7 +822,7 @@ mod tests {
             let (decl, inputs) = function.native_layout_inputs();
             let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
             builder.transport.place_aliasing =
-                crate::instruction_selection::selection::structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(&source);
+                crate::instruction_selection::selection::structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(&source, false);
             let param_ptr =
                 crate::instruction_selection::selection::structural::transport_register(
                     builder,

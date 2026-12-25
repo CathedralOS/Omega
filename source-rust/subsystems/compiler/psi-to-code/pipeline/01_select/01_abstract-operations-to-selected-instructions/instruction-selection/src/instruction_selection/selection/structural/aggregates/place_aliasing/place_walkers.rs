@@ -43,6 +43,21 @@ pub(super) fn for_each_call_place(
             visit(semantic.place);
         }
     }
+    for origin in &call.descriptor_origins {
+        match origin {
+            target_vocabulary::LegalizedDescriptorOrigin::Argument { source, .. } => {
+                visit(source.place);
+            }
+            target_vocabulary::LegalizedDescriptorOrigin::Literal { place, .. } => {
+                visit(*place);
+            }
+            target_vocabulary::LegalizedDescriptorOrigin::Empty
+            | target_vocabulary::LegalizedDescriptorOrigin::Opaque => {}
+        }
+    }
+    if let Some(result) = &call.structural_result {
+        visit(result.place);
+    }
 }
 
 pub(super) fn for_each_successor_place(
@@ -57,19 +72,18 @@ pub(super) fn for_each_successor_place(
     }
 }
 
-// :PlaceMentionParity — `for_each_instruction_place` and `instruction_mentions_place` must agree
-// on which `Kind` variants have exact place sets vs. conservative wildcard mentions, or the
-// mention index and straight-line intervening-mention walk will disagree on opaque ops.
+// :PlaceMentionParity — `for_each_instruction_place` is the single exhaustive source of truth
+// for all places touched by a `LegalizedScalarInstruction`; `instruction_mentions_place`
+// delegates directly to it with zero wildcard or opaque fallbacks.
 pub(super) fn for_each_instruction_place(
     row: &LegalizedScalarInstruction,
     mut visit: impl FnMut(PlaceId),
-) -> bool {
+) {
     match &row.kind {
         Kind::PackedIntegerUnary { source, result, .. }
         | Kind::PackedFloatUnary { source, result, .. } => {
             visit(source.place);
             visit(result.place);
-            true
         }
         Kind::PackedIntegerBinary {
             left,
@@ -86,7 +100,6 @@ pub(super) fn for_each_instruction_place(
             visit(left.place);
             visit(right.place);
             visit(result.place);
-            true
         }
         Kind::PackedIntegerTernary {
             a: first_operand,
@@ -106,7 +119,6 @@ pub(super) fn for_each_instruction_place(
             visit(second_operand.place);
             visit(third_operand.place);
             visit(result.place);
-            true
         }
         Kind::EstablishRecord { result, fields, .. }
         | Kind::EstablishCase { result, fields, .. } => {
@@ -116,7 +128,6 @@ pub(super) fn for_each_instruction_place(
                     visit(arg.place);
                 }
             }
-            true
         }
         Kind::EstablishStructuralArray {
             result, elements, ..
@@ -125,38 +136,32 @@ pub(super) fn for_each_instruction_place(
             for arg in elements {
                 visit(arg.place);
             }
-            true
         }
         Kind::EstablishScalarArray { result, .. }
         | Kind::EstablishZeroedStructural { result, .. }
         | Kind::EstablishStructuralLocal { result, .. }
         | Kind::EstablishPrimitiveLocal { result, .. } => {
             visit(result.place);
-            true
         }
         Kind::StructuralLeafCopy { result, source, .. } => {
             visit(result.place);
             visit(*source);
-            true
         }
         Kind::StoreStructuralField {
             destination, value, ..
         } => {
             visit(destination.place());
             visit(*value);
-            true
         }
         Kind::RegisterAccess {
             event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. },
             ..
         } => {
             visit(*source);
-            true
         }
         Kind::PrimitiveScalarRead { source, .. }
         | Kind::StructuralCaseMembership { source, .. } => {
             visit(*source);
-            true
         }
         Kind::StructuralScalarFieldRead { source, .. }
         | Kind::StructuralByteSequenceFieldRead { source, .. }
@@ -166,16 +171,13 @@ pub(super) fn for_each_instruction_place(
         | Kind::ElementViewRead { source, .. }
         | Kind::ElementViewLength { source, .. } => {
             visit(source.place);
-            true
         }
         Kind::ByteSequenceEqual { left, right } => {
             visit(left.source());
             visit(right.source());
-            true
         }
         Kind::ByteSequencePredicate { operand, .. } => {
             visit(operand.source());
-            true
         }
         Kind::EstablishByteSequenceConcatenation {
             result,
@@ -186,16 +188,13 @@ pub(super) fn for_each_instruction_place(
             visit(result.place);
             visit(left.source());
             visit(right.source());
-            true
         }
         Kind::StructuralScalarFieldStore { destination, .. }
         | Kind::WriteOnlyPrimitiveStore { destination, .. } => {
             visit(destination.place());
-            true
         }
         Kind::PrimitiveLocalStore { destination, .. } => {
             visit(*destination);
-            true
         }
         Kind::ByteSequenceStore {
             destination,
@@ -204,36 +203,35 @@ pub(super) fn for_each_instruction_place(
         } => {
             visit(*destination);
             visit(*source);
-            true
         }
         Kind::StructuralByteSequenceFieldStore {
+            destination,
+            source,
+            ..
+        }
+        | Kind::StructuralByteViewFieldStore {
             destination,
             source,
             ..
         } => {
             visit(destination.place);
             visit(*source);
-            true
         }
-        Kind::StructuralByteViewFieldStore { destination, .. }
-        | Kind::StructuralByteSequenceFieldByteStore { destination, .. }
+        Kind::StructuralByteSequenceFieldByteStore { destination, .. }
         | Kind::ByteSequenceWrite { destination, .. }
         | Kind::ElementViewWrite { destination, .. } => {
             visit(destination.place);
-            true
         }
         Kind::Call(call) => {
-            for_each_call_place(call, &mut visit);
-            if let Some(result) = &call.structural_result {
-                visit(result.place);
-            }
-            true
+            for_each_call_place(call, visit);
         }
         Kind::NormalizedForeignCall(call) => {
             for arg in &call.structural_arguments {
                 visit(arg.place);
             }
-            true
+            if let Some(home) = call.result.structural_home() {
+                visit(home.place());
+            }
         }
         Kind::ProgramImageAddress { .. }
         | Kind::MachineAddress { .. }
@@ -273,7 +271,7 @@ pub(super) fn for_each_instruction_place(
         | Kind::Compare { .. }
         | Kind::IeeeFloatCompare { .. }
         | Kind::NearestIeeeFloatArithmetic { .. }
-        | Kind::FloatResultPolicy { .. } => true,
+        | Kind::FloatResultPolicy { .. } => {}
         Kind::ByteSequenceSubslice { result, source, .. }
         | Kind::ElementViewSubslice { result, source, .. }
         | Kind::ElementViewFixedArray { result, source, .. }
@@ -282,7 +280,6 @@ pub(super) fn for_each_instruction_place(
         | Kind::UpgradeMutability { result, source, .. } => {
             visit(result.place);
             visit(source.place);
-            true
         }
         Kind::EstablishElementView {
             result,
@@ -293,33 +290,29 @@ pub(super) fn for_each_instruction_place(
             visit(result.place);
             visit(*destination);
             visit(source.place);
-            true
         }
         Kind::BorrowAt { result, .. }
         | Kind::EstablishNativeCodeLayout { result, .. }
-        | Kind::EstablishActivationClaim { result, .. } => {
+        | Kind::EstablishActivationClaim { result, .. }
+        | Kind::CoreResidentLoad { result, .. }
+        | Kind::IeeeFloatClassify { result, .. } => {
             visit(result.place);
-            true
         }
         Kind::ReleaseReference { source, .. }
         | Kind::ObserveStorageLocation { source, .. }
         | Kind::GlobalDescriptorTable { source, .. }
         | Kind::FxState { source, .. } => {
             visit(*source);
-            true
         }
         Kind::DecomposeStructuralValue { subject, .. } => {
             visit(subject.place);
-            true
         }
         Kind::ReleaseActivationClaim { source, .. } => {
             visit(source.place);
-            true
         }
         Kind::SplitActivationClaim { result, source, .. } => {
             visit(result.place);
             visit(source.place);
-            true
         }
         Kind::MergeActivationClaim {
             result,
@@ -330,7 +323,6 @@ pub(super) fn for_each_instruction_place(
             visit(result.place);
             visit(lower.place);
             visit(upper.place);
-            true
         }
         Kind::ActivateTaskRegister {
             gdt,
@@ -341,24 +333,98 @@ pub(super) fn for_each_instruction_place(
             visit(gdt.place);
             visit(task_state.place);
             visit(scratch.place);
-            true
         }
         Kind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
             visit(gdt.place);
             visit(scratch.place);
-            true
         }
-        Kind::InstallStaticInterrupt { .. }
-        | Kind::StaticInterrupt { .. }
-        | Kind::AccessLifecycle { .. }
-        | Kind::CoreResidentStore { .. }
-        | Kind::CoreResidentLoad { .. }
-        | Kind::CoreResidentProject { .. }
-        | Kind::AccessorScalarAccess { .. }
-        | Kind::AtomicAccess { .. }
-        | Kind::IeeeFloatClassify { .. }
-        | Kind::EstablishTrivialAffineLocal { .. }
-        | Kind::EstablishByteSequenceLiteral { .. } => false,
+        Kind::InstallStaticInterrupt {
+            arguments, calls, ..
+        } => {
+            for argument in arguments {
+                visit(argument.place);
+            }
+            for call in calls {
+                for_each_call_place(call, &mut visit);
+            }
+        }
+        Kind::StaticInterrupt { token, result, .. } => {
+            visit(token.place);
+            if let Some(result_place) = result {
+                visit(result_place.place);
+            }
+        }
+        Kind::AccessLifecycle {
+            operands, result, ..
+        } => {
+            visit(result.place);
+            use operation_operands::access_lifecycles::AccessLifecycleOperands;
+            match operands {
+                AccessLifecycleOperands::View { storage, profile } => {
+                    visit(storage.place);
+                    visit(profile.place);
+                }
+            }
+        }
+        Kind::CoreResidentStore { result, value, .. } => {
+            visit(result.place);
+            use target_vocabulary::CoreResidentValueSource;
+            match value {
+                CoreResidentValueSource::Structural { source, .. } => visit(source.place),
+                CoreResidentValueSource::Scalar { .. }
+                | CoreResidentValueSource::ZeroBytes { .. }
+                | CoreResidentValueSource::CopyBytes { .. } => {}
+            }
+        }
+        Kind::CoreResidentProject {
+            result,
+            address_source,
+            ..
+        } => {
+            visit(result.place);
+            use target_vocabulary::CoreResidentAddressSource;
+            match address_source {
+                CoreResidentAddressSource::PinnedField { source, .. }
+                | CoreResidentAddressSource::PlaceAddress { source, .. } => visit(source.place),
+                CoreResidentAddressSource::ScalarAddress(_)
+                | CoreResidentAddressSource::Slice { .. } => {}
+            }
+        }
+        Kind::AccessorScalarAccess {
+            location, transfer, ..
+        } => {
+            visit(location.place);
+            use target_vocabulary::storage::AccessorTransfer;
+            match transfer {
+                AccessorTransfer::Scalar { .. } => {}
+                AccessorTransfer::Structural {
+                    replacement,
+                    displaced,
+                    ..
+                } => {
+                    if let Some((replacement_argument, _)) = replacement {
+                        visit(replacement_argument.place);
+                    }
+                    if let Some(displaced_result) = displaced {
+                        visit(displaced_result.place);
+                    }
+                }
+            }
+        }
+        Kind::AtomicAccess {
+            location, outcome, ..
+        } => {
+            visit(location.place);
+            if let Some((outcome_result, _)) = outcome {
+                visit(outcome_result.place);
+            }
+        }
+        Kind::EstablishTrivialAffineLocal { place, .. } => {
+            visit(place.id);
+        }
+        Kind::EstablishByteSequenceLiteral { destination, .. } => {
+            visit(destination.id);
+        }
     }
 }
 
@@ -442,19 +508,6 @@ pub(super) fn for_each_terminator_place(
             ..
         } => {}
     }
-}
-
-pub(super) fn call_mentions_place(
-    call: &legalized_operations::LegalizedScalarCall,
-    target: PlaceId,
-) -> bool {
-    call.arguments.iter().any(|arg| {
-        matches!(
-            arg,
-            legalized_operations::LegalizedScalarArgument::Structural { semantic, .. }
-                if semantic.place == target
-        )
-    })
 }
 
 pub(crate) fn is_view_descriptor(source: &NativeFunction<'_>, ty: StructuralTypeId) -> bool {
@@ -595,170 +648,13 @@ pub(super) fn instruction_mentions_place(
     row: &LegalizedScalarInstruction,
     target: PlaceId,
 ) -> bool {
-    !instruction_is_disjoint_from_place(row, target)
-}
-
-pub(super) fn instruction_is_disjoint_from_place(
-    row: &LegalizedScalarInstruction,
-    target: PlaceId,
-) -> bool {
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "only explicitly proved disjoint or non-matching variants return true; all other instructions conservatively stop intervening-mention scans"
-    )]
-    match &row.kind {
-        Kind::PackedIntegerUnary { source, result, .. }
-        | Kind::PackedFloatUnary { source, result, .. } => {
-            source.place != target && result.place != target
+    let mut mentioned = false;
+    for_each_instruction_place(row, |place| {
+        if place == target {
+            mentioned = true;
         }
-        Kind::PackedIntegerBinary {
-            left,
-            right,
-            result,
-            ..
-        }
-        | Kind::PackedFloatBinary {
-            left,
-            right,
-            result,
-            ..
-        } => left.place != target && right.place != target && result.place != target,
-        Kind::PackedIntegerTernary {
-            a: first_operand,
-            b: second_operand,
-            c: third_operand,
-            result,
-            ..
-        }
-        | Kind::PackedFloatTernary {
-            a: first_operand,
-            b: second_operand,
-            c: third_operand,
-            result,
-            ..
-        } => {
-            first_operand.place != target
-                && second_operand.place != target
-                && third_operand.place != target
-                && result.place != target
-        }
-        Kind::EstablishRecord { result, fields, .. }
-        | Kind::EstablishCase { result, fields, .. } => {
-            result.place != target
-                && !fields.iter().any(|field| match &field.value {
-                    RecordFieldValue::Structural(arg) => arg.place == target,
-                    RecordFieldValue::Uninitialized
-                    | RecordFieldValue::PendingScalar { .. }
-                    | RecordFieldValue::Scalar { .. } => false,
-                })
-        }
-        Kind::EstablishStructuralArray {
-            result, elements, ..
-        } => result.place != target && !elements.iter().any(|arg| arg.place == target),
-        Kind::EstablishScalarArray { result, .. }
-        | Kind::EstablishZeroedStructural { result, .. }
-        | Kind::EstablishStructuralLocal { result, .. }
-        | Kind::EstablishPrimitiveLocal { result, .. } => result.place != target,
-        Kind::StructuralLeafCopy { result, source, .. } => {
-            result.place != target && *source != target
-        }
-        Kind::StoreStructuralField {
-            destination, value, ..
-        } => destination.place() != target && *value != target,
-        Kind::RegisterAccess {
-            event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. },
-            ..
-        } => *source != target,
-        Kind::PrimitiveScalarRead { source, .. }
-        | Kind::StructuralCaseMembership { source, .. } => *source != target,
-        Kind::StructuralScalarFieldRead { source, .. }
-        | Kind::StructuralByteSequenceFieldRead { source, .. }
-        | Kind::StructuralByteSequenceFieldLength { source, .. }
-        | Kind::ByteSequenceRead { source, .. }
-        | Kind::ByteSequenceLength { source, .. }
-        | Kind::ElementViewRead { source, .. }
-        | Kind::ElementViewLength { source, .. } => source.place != target,
-        Kind::ByteSequenceEqual { left, right } => {
-            left.source() != target && right.source() != target
-        }
-        Kind::ByteSequencePredicate { operand, .. } => operand.source() != target,
-        Kind::EstablishByteSequenceConcatenation {
-            result,
-            left,
-            right,
-            ..
-        } => result.place != target && left.source() != target && right.source() != target,
-        Kind::StructuralScalarFieldStore { destination, .. }
-        | Kind::WriteOnlyPrimitiveStore { destination, .. } => destination.place() != target,
-        Kind::PrimitiveLocalStore { destination, .. } => *destination != target,
-        Kind::ByteSequenceStore {
-            destination,
-            source,
-            ..
-        } => *destination != target && *source != target,
-        Kind::StructuralByteSequenceFieldStore {
-            destination,
-            source,
-            ..
-        } => destination.place != target && *source != target,
-        Kind::StructuralByteViewFieldStore { destination, .. }
-        | Kind::StructuralByteSequenceFieldByteStore { destination, .. }
-        | Kind::ByteSequenceWrite { destination, .. }
-        | Kind::ElementViewWrite { destination, .. } => destination.place != target,
-        Kind::Call(call) => {
-            !call_mentions_place(call, target)
-                && !call
-                    .structural_result
-                    .as_ref()
-                    .is_some_and(|result| result.place == target)
-        }
-        Kind::NormalizedForeignCall(call) => !call
-            .structural_arguments
-            .iter()
-            .any(|arg| arg.place == target),
-        // Scalar-only instructions never touch structural places.
-        Kind::ProgramImageAddress { .. }
-        | Kind::MachineAddress { .. }
-        | Kind::ReadSegmentSelector { .. }
-        | Kind::ReadTaskRegister { .. }
-        | Kind::RegisterAccess { .. }
-        | Kind::PortWrite { .. }
-        | Kind::AtomicFence { .. }
-        | Kind::SelectMachine { .. }
-        | Kind::HostedWriteByteI32 { .. }
-        | Kind::AlphaConsoleReadByte { .. }
-        | Kind::AlphaConsoleWriteByte { .. }
-        | Kind::BoundarySettlement(_)
-        | Kind::Constant(_)
-        | Kind::BooleanNot { .. }
-        | Kind::IntegerWiden { .. }
-        | Kind::ScalarRepresentationView { .. }
-        | Kind::IntegerExactCast { .. }
-        | Kind::SaturatingBinary { .. }
-        | Kind::TrappingBinary { .. }
-        | Kind::TrappingConvert { .. }
-        | Kind::WrappingRemainder { .. }
-        | Kind::WrappingDivide { .. }
-        | Kind::WrappingAdd { .. }
-        | Kind::WrappingSubtract { .. }
-        | Kind::WrappingMultiply { .. }
-        | Kind::WrappingShiftLeft { .. }
-        | Kind::WrappingShiftRight { .. }
-        | Kind::ExactShiftLeft { .. }
-        | Kind::ExactShiftRight { .. }
-        | Kind::ExactBinary { .. }
-        | Kind::BitwiseAnd { .. }
-        | Kind::BitwiseOr { .. }
-        | Kind::BitwiseXor { .. }
-        | Kind::BitwiseNot { .. }
-        | Kind::BitOp { .. }
-        | Kind::Compare { .. }
-        | Kind::IeeeFloatCompare { .. }
-        | Kind::NearestIeeeFloatArithmetic { .. }
-        | Kind::FloatResultPolicy { .. } => true,
-        // Any other instruction conservatively stops intervening-mention scans.
-        _ => false,
-    }
+    });
+    mentioned
 }
 
 /// Conservative check for whether `row` can write to pre-existing memory or invoke

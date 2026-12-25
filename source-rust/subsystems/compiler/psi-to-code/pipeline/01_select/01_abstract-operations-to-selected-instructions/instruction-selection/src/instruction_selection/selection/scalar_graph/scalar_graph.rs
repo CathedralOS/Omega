@@ -305,14 +305,19 @@ pub(crate) fn select_function(
         })
         .unwrap_or_default();
     let publication = input.plan().publication.function(source.machine);
-    let place_aliasing =
-        structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(source);
+    let place_facts = input.plan().place_facts_for(source.machine);
+    let has_non_escaping_vector_places = place_facts
+        .iter()
+        .any(|fact| !fact.escapes_address && fact.reg_class.is_vector());
+    let place_aliasing = structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(
+        source,
+        has_non_escaping_vector_places,
+    );
     let byte_slice_aliases = structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::analyze(
         source,
         &place_aliasing,
         publication,
     );
-    let place_facts = input.plan().place_facts_for(source.machine);
     let mut escaped_address_places: Vec<semantic_vocabulary::PlaceId> = place_facts
         .iter()
         .filter(|fact| fact.escapes_address)

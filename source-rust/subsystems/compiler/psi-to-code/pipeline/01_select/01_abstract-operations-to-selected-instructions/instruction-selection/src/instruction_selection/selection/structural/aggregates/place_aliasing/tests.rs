@@ -148,7 +148,7 @@ fn analyze_blocks(
     .unwrap();
     let (decl, inputs) = function.native_layout_inputs();
     let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
-    PlaceAliasingFacts::analyze(&source)
+    PlaceAliasingFacts::analyze(&source, false)
 }
 
 fn ret_unit(edge: u64) -> LegalizedScalarTerminator {
@@ -646,7 +646,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
     .unwrap();
     let (decl, inputs) = function.native_layout_inputs();
     let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
-    let facts = PlaceAliasingFacts::analyze(&source);
+    let facts = PlaceAliasingFacts::analyze(&source, false);
     assert!(facts.is_fragment_eligible(frag_place));
     assert!(facts.is_immutable_result(borrowed_place));
     assert!(!facts.is_fragment_eligible(borrowed_place));
@@ -896,7 +896,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
     .unwrap();
     let (decl, inputs) = function.native_layout_inputs();
     let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
-    let facts = PlaceAliasingFacts::analyze(&source);
+    let facts = PlaceAliasingFacts::analyze(&source, false);
     // Positive: `good_dest` is overwritten by a full-extent store from a fragment-backed
     // call result with no intervening mention, so its zero-fill is dead.
     assert!(facts.is_overwritten_before_read(OperationId::new(2).unwrap(), good_dest));
@@ -1088,7 +1088,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
         NativeGeometries::new(std::iter::once(positive.native_layout_inputs()), target).unwrap();
     let (decl, inputs) = positive.native_layout_inputs();
     let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
-    let facts = PlaceAliasingFacts::analyze(&src);
+    let facts = PlaceAliasingFacts::analyze(&src, false);
     assert!(facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
 
     // Negative: extra non-return borrow of `packed` requires a real stack slot.
@@ -1097,7 +1097,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
         NativeGeometries::new(std::iter::once(extra.native_layout_inputs()), target).unwrap();
     let (decl, inputs) = extra.native_layout_inputs();
     let src = NativeFunction::new(&extra, geometries.get(decl, inputs).unwrap());
-    let facts = PlaceAliasingFacts::analyze(&src);
+    let facts = PlaceAliasingFacts::analyze(&src, false);
     assert!(!facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
 
     // Negative: homogeneous float aggregate returned in FP/SIMD registers is not a GPR pair.
@@ -1113,7 +1113,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
         NativeGeometries::new(std::iter::once(hfa.native_layout_inputs()), target).unwrap();
     let (decl, inputs) = hfa.native_layout_inputs();
     let src = NativeFunction::new(&hfa, geometries.get(decl, inputs).unwrap());
-    let facts = PlaceAliasingFacts::analyze(&src);
+    let facts = PlaceAliasingFacts::analyze(&src, false);
     assert!(!facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
 }
 
@@ -1325,7 +1325,7 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
     .unwrap();
     let (decl, inputs) = positive.native_layout_inputs();
     let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
-    let facts = PlaceAliasingFacts::analyze(&src);
+    let facts = PlaceAliasingFacts::analyze(&src, false);
     assert!(facts.packed_result_is_local_vector_only(&src, op_udot, prod_tmp, admits));
 
     // Negative: `prod_local` escapes into the block terminator `Return`.
@@ -1337,7 +1337,7 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
     .unwrap();
     let (decl, inputs) = escaping.native_layout_inputs();
     let src = NativeFunction::new(&escaping, geometries.get(decl, inputs).unwrap());
-    let facts = PlaceAliasingFacts::analyze(&src);
+    let facts = PlaceAliasingFacts::analyze(&src, false);
     assert!(!facts.packed_result_is_local_vector_only(&src, op_udot, prod_tmp, admits));
 }
 
@@ -1524,7 +1524,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
         .unwrap();
         let (decl, inputs) = function.native_layout_inputs();
         let src = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
-        PlaceAliasingFacts::analyze(&src)
+        PlaceAliasingFacts::analyze(&src, false)
     };
 
     // Positive: direct indirect-returned EstablishRecord.
@@ -1880,7 +1880,7 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
         .unwrap();
         let (decl, inputs) = function.native_layout_inputs();
         let src = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
-        PlaceAliasingFacts::analyze(&src)
+        PlaceAliasingFacts::analyze(&src, false)
     };
 
     let establish_zero = test_instruction(
@@ -2071,10 +2071,10 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
         )
         .unwrap();
         let (decl, inputs) = function.native_layout_inputs();
-        PlaceAliasingFacts::analyze(&NativeFunction::new(
-            &function,
-            geometries.get(decl, inputs).unwrap(),
-        ))
+        PlaceAliasingFacts::analyze(
+            &NativeFunction::new(&function, geometries.get(decl, inputs).unwrap()),
+            false,
+        )
     };
 
     // Positive: EntryVector128 parameter retains mention index even with zero packed ops.
@@ -2086,4 +2086,183 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
     let scalar_facts = analyze_case(false);
     assert!(!scalar_facts.has_mention_index());
     assert!(scalar_facts.mentions_of(param_place).is_empty());
+}
+
+#[test]
+fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
+    let block_id = BlockId::new(1).unwrap();
+    let element_type = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
+    let literal_place = PlaceId::new(10).unwrap();
+    let classify_place = PlaceId::new(11).unwrap();
+    let zero_place = PlaceId::new(12).unwrap();
+    let destination_place = PlaceId::new(13).unwrap();
+    let source_place = PlaceId::new(14).unwrap();
+    let copy_place = PlaceId::new(15).unwrap();
+    let destination_param = StructuralParameterDeclaration {
+        position: 0,
+        place: destination_place,
+        structural_type: array_type,
+        access: StructuralAccess::MutableBorrow,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let array_shape = ValueShape::integer(16, 4);
+    let literal_decl = terminal_psi::StructuralPlaceDeclaration {
+        id: literal_place,
+        kind: semantic_vocabulary::StructuralPlaceKind::Result,
+    };
+    let array_decl = test_types(element_type, array_type).remove(1);
+    let op_literal = test_instruction(
+        1,
+        Kind::EstablishByteSequenceLiteral {
+            destination: literal_decl,
+            structural_type: array_decl,
+            bytes: vec![1, 2, 3, 4],
+        },
+    );
+    let op_classify = test_instruction(
+        2,
+        Kind::IeeeFloatClassify {
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            format: semantic_vocabulary::IeeeFloatFormat::Binary32,
+            argument: semantic_vocabulary::ValueId::new(1).unwrap(),
+            result: test_result(
+                classify_place,
+                array_type,
+                StructuralMultiplicity::Unrestricted,
+            ),
+            layout: calling_conventions::ConventionalSumLayout {
+                shape: test_shape(),
+                tag_byte_offset: 0,
+                tag_shape: ValueShape {
+                    byte_size: 1,
+                    alignment: 1,
+                    class: ValueClass::IntegerAggregate,
+                },
+                case_tag_values: None,
+                common_fields: Vec::new(),
+                payload_byte_offset: 4,
+                cases: Vec::new(),
+                discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
+            },
+        },
+    );
+    let zero_op = OperationId::new(3).unwrap();
+    let op_zero = test_instruction(
+        zero_op.get(),
+        Kind::EstablishZeroedStructural {
+            result: test_result(zero_place, array_type, StructuralMultiplicity::Unrestricted),
+            shape: array_shape,
+        },
+    );
+    let store_op = OperationId::new(4).unwrap();
+    let op_store = test_instruction(
+        store_op.get(),
+        Kind::StoreStructuralField {
+            streaming: false,
+            destination: StructuralWindowRoot::Parameter(destination_param.clone()),
+            path: Vec::new(),
+            field: None,
+            value: zero_place,
+            byte_offset: 0,
+            shape: array_shape,
+            indices: Vec::new(),
+        },
+    );
+    let copy_op = OperationId::new(5).unwrap();
+    let op_copy = test_instruction(
+        copy_op.get(),
+        Kind::StructuralLeafCopy {
+            result: test_result(copy_place, array_type, StructuralMultiplicity::Unrestricted),
+            source: source_place,
+            path: StructuralCopyPath::Ordinary(Vec::new()),
+            byte_offset: 0,
+            shape: array_shape,
+            indices: Vec::new(),
+        },
+    );
+    let op_read_copy = test_instruction(
+        6,
+        Kind::StructuralScalarFieldRead {
+            source: StructuralArgument {
+                place: copy_place,
+                access: StructuralAccess::SharedBorrow,
+                path: Vec::new(),
+            },
+            case: None,
+            field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+        },
+    );
+    let op_byte_view_store = test_instruction(
+        7,
+        Kind::StructuralByteViewFieldStore {
+            indices: Vec::new(),
+            destination: StructuralArgument {
+                place: destination_place,
+                access: StructuralAccess::MutableBorrow,
+                path: Vec::new(),
+            },
+            field: None,
+            source: source_place,
+        },
+    );
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let function = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        parameters: Vec::new(),
+        entry_block: block_id,
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: test_types(element_type, array_type).into(),
+            parameters: Vec::new(),
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        }),
+        blocks: vec![LegalizedScalarBlock {
+            id: block_id,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([destination_param]),
+            instructions: vec![
+                op_literal,
+                op_classify,
+                op_zero,
+                op_store,
+                op_copy,
+                op_read_copy,
+                op_byte_view_store,
+            ],
+            terminator: ret_unit(1),
+        }],
+    };
+    let geometries = NativeGeometries::new(
+        std::iter::once(function.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = function.native_layout_inputs();
+    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&source, true);
+    assert!(facts.has_mention_index());
+    assert!(facts.is_direct_zero_store_establish(zero_op, zero_place));
+    assert!(facts.is_direct_zero_store(store_op, zero_place));
+    assert!(facts.is_same_block_unmutated_leaf_copy(copy_op, copy_place));
+    assert_eq!(facts.mentions_of(literal_place).len(), 1);
+    assert_eq!(facts.mentions_of(classify_place).len(), 1);
+    assert_eq!(facts.mentions_of(source_place).len(), 2);
+    assert!(!facts.is_fragment_eligible(source_place));
 }
