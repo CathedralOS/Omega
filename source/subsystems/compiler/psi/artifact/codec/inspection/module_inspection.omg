@@ -1751,6 +1751,8 @@ machine close_module_contracts_medium(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = count;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 1024];
     close_module_with_contracts(
         artifact,
@@ -1808,6 +1810,8 @@ machine close_module_contracts_large(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = count;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
     close_module_with_contracts(
         artifact,

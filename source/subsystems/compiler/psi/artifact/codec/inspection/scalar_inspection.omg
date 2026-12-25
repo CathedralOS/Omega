@@ -1402,6 +1402,8 @@ machine close_scalar_large_bindings(
     installed: u64
 ) -> InspectionStatus
     requires keys.length <= scratch.goals.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = installed;
     mutable bindings: [|scope|::ProviderBody; |catalog|::MAX_MACHINES];
     close_scalar_with_bindings(
         artifact,
@@ -1499,6 +1501,44 @@ machine close_scalar_with_bindings(
     // `proof_scope_bytes / 16` is strictly sufficient with zero retries.
     let proof_scope_bytes: u64 = scratch.tables.proof_scope_end -| scratch.tables.proof_scope_start;
     transition {
+        proof_scope_bytes < 64u64 * 16u64 ->
+            close_scalar_sites_tiny(
+                artifact,
+                bytes,
+                identities,
+                keys,
+                scratch,
+                scalar_invariants,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                unoptimized_behavior,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                boundary_envelopes,
+                catalog_machines,
+                descriptor_edges,
+                native_layouts,
+                module,
+                target,
+                external_boundaries,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                native_admission,
+                installed,
+                bindings
+            ),
         proof_scope_bytes < 512u64 * 16u64 ->
             close_scalar_sites_small(
                 artifact,
@@ -1614,6 +1654,87 @@ machine close_scalar_with_bindings(
                 bindings
             )
     }
+}
+
+machine close_scalar_sites_tiny(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|record_types|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    module: @|mod_insp|::ModuleSummary,
+    target: @[u8],
+    external_boundaries: @[u64],
+    machines: @mutable [MachineSummary],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    native_admission: bool8,
+    installed: u64,
+    bindings: @mutable [|scope|::ProviderBody]
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length {
+    mutable graph_sites: [|scalar|::CallSite; 64];
+    mutable graph_progress: [bool8; 64];
+    close_scalar_with_sites(
+        artifact,
+        bytes,
+        identities,
+        keys,
+        scratch,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        catalog_machines,
+        descriptor_edges,
+        native_layouts,
+        module,
+        target,
+        external_boundaries,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        native_admission,
+        installed,
+        bindings,
+        @mutable graph_sites[..],
+        @mutable graph_progress[..]
+    )
 }
 
 machine close_scalar_sites_small(
@@ -1956,6 +2077,106 @@ machine close_scalar_with_sites(
                 false -> |scalar|::MAX_BLOCKS
             };
             transition {
+                scratch.graph.count <= 32u64 && total_blocks <= 128u64 && record_count == 0u64 -> {
+                    let micro: InspectionStatus = close_scalar_micro_links(
+                        artifact,
+                        bytes,
+                        identities,
+                        keys,
+                        scratch,
+                        scalar_invariants,
+                        structural_types,
+                        callable_contracts,
+                        callable_descriptors,
+                        @graph_sites[..],
+                        @graph_progress[..],
+                        module,
+                        machines,
+                        parameters,
+                        operations,
+                        arguments,
+                        block_rows,
+                        block_params,
+                        block_literals,
+                        record_rows,
+                        proof_rows,
+                        rt_rows,
+                        rr_rows,
+                        native_admission,
+                        record_count,
+                        checked
+                    );
+                    transition micro in InspectionStatus::UnsupportedShape {
+                        false -> micro,
+                        true -> {
+                            |scalar|::reset_blocks(@mutable scratch.summary.blocks);
+                            |retained|::reset(@mutable scratch.summary.layouts);
+                            let tiny: InspectionStatus = close_scalar_tiny_links(
+                                artifact,
+                                bytes,
+                                identities,
+                                keys,
+                                scratch,
+                                scalar_invariants,
+                                structural_types,
+                                callable_contracts,
+                                callable_descriptors,
+                                @graph_sites[..],
+                                @graph_progress[..],
+                                module,
+                                machines,
+                                parameters,
+                                operations,
+                                arguments,
+                                block_rows,
+                                block_params,
+                                block_literals,
+                                record_rows,
+                                proof_rows,
+                                rt_rows,
+                                rr_rows,
+                                native_admission,
+                                record_count,
+                                checked
+                            );
+                            transition tiny in InspectionStatus::UnsupportedShape {
+                                false -> tiny,
+                                true -> {
+                                    |scalar|::reset_blocks(@mutable scratch.summary.blocks);
+                                    |retained|::reset(@mutable scratch.summary.layouts);
+                                    close_scalar_small_links(
+                                        artifact,
+                                        bytes,
+                                        identities,
+                                        keys,
+                                        scratch,
+                                        scalar_invariants,
+                                        structural_types,
+                                        callable_contracts,
+                                        callable_descriptors,
+                                        @graph_sites[..],
+                                        @graph_progress[..],
+                                        module,
+                                        machines,
+                                        parameters,
+                                        operations,
+                                        arguments,
+                                        block_rows,
+                                        block_params,
+                                        block_literals,
+                                        record_rows,
+                                        proof_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        native_admission,
+                                        record_count,
+                                        checked
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
                 scratch.graph.count <= 128u64 && total_blocks <= 512u64 -> {
                     let tiny: InspectionStatus = close_scalar_tiny_links(
                         artifact,
@@ -2082,6 +2303,95 @@ machine close_scalar_with_sites(
             }
         }
     }
+}
+
+machine close_scalar_micro_links(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|record_types|::StructuralRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    graph_sites: @[|scalar|::CallSite],
+    graph_progress: @[bool8],
+    module: @|mod_insp|::ModuleSummary,
+    machines: @mutable [MachineSummary],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    native_admission: bool8,
+    record_count: u64,
+    checked: u64
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length
+        && checked <= scratch.goals.length
+        && record_count <= structural_types.length
+        && module.sections.pub_evidence_start <= artifact.length
+        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
+        && module.counts.callable_contract_count <= callable_contracts.length
+        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+    mutable loans: [|inputs|::Loan; 32];
+    mutable heads: [u64; 128];
+    mutable folded_by: [u64; 32];
+    mutable formals: [|callbacks|::Formal; 32];
+    mutable wrappers: [PureWrapper; 32];
+    mutable saved: SavedWrappers;
+    mutable visits: [|components|::Visit; 32];
+    mutable open: [u64; 32];
+    mutable expr_rows: [|conditions|::Term; 32];
+    mutable domain_rows: [|obligations|::Obligation; 32];
+    mutable selection_rows: [|closed_cb|::Selection; 32];
+    mutable route_rows: [|crash_routes|::RoutePredicates; 32];
+    close_scalar_in_slices(
+        artifact,
+        bytes,
+        identities,
+        keys,
+        scratch,
+        scalar_invariants,
+        structural_types,
+        callable_contracts,
+        callable_descriptors,
+        graph_sites,
+        graph_progress,
+        module,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        native_admission,
+        record_count,
+        checked,
+        @mutable loans[..],
+        @mutable heads[..],
+        @mutable folded_by[..],
+        @mutable formals[..],
+        @mutable wrappers[..],
+        @mutable saved,
+        @mutable visits[..],
+        @mutable open[..],
+        @mutable expr_rows[..],
+        @mutable domain_rows[..],
+        @mutable selection_rows[..],
+        @mutable route_rows[..]
+    )
 }
 
 machine close_scalar_tiny_links(

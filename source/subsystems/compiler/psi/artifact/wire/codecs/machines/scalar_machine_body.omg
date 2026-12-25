@@ -2440,6 +2440,8 @@ machine read_body_blocks_small(
     runtime_count: u64,
     body: @mutable ScalarBodyResult
 ) {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = machine_id;
     mutable block_transfers: [|inputs|::BlockInputs; MAX_BLOCKS_PER_MACHINE];
     read_body_blocks_core(
         bytes,
@@ -2524,6 +2526,8 @@ machine read_body_blocks_large(
     runtime_count: u64,
     body: @mutable ScalarBodyResult
 ) {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = machine_id;
     mutable block_transfers: [|inputs|::BlockInputs; 4096];
     read_body_blocks_core(
         bytes,

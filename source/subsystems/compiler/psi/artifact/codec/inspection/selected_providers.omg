@@ -144,24 +144,33 @@ public machine install_with_externals(
                         @mutable synchronous[..]
                     )
                 },
-                false -> {
-                    mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
-                    install_active_with_choices(
-                        bytes,
-                        target,
-                        names,
-                        counts,
-                        tables,
-                        boundary_machines,
-                        machines,
-                        external_boundaries,
-                        bodies,
-                        @mutable synchronous[..]
-                    )
-                }
+                false -> install_active_large_choices(bytes, target, names, counts, tables, boundary_machines, machines, external_boundaries, bodies)
             }
         }
     }
+}
+
+machine install_active_large_choices(
+    bytes: @[u8],
+    target: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
+    external_boundaries: @[u64],
+    bodies: @mutable [|scope|::ProviderBody]
+) -> bool8
+    requires counts.service_count <= tables.services.length
+        && counts.boundary_machine_count <= boundary_machines.length
+        && counts.service_schema_count <= tables.service_schemas.length
+        && counts.provider_selection_count <= tables.provider_selections.length
+        && counts.provider_candidate_count <= tables.provider_candidates.length
+        && counts.machine_count <= machines.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bodies.length;
+    mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
+    install_active_with_choices(bytes, target, names, counts, tables, boundary_machines, machines, external_boundaries, bodies, @mutable synchronous[..])
 }
 
 machine clear(
@@ -868,6 +877,8 @@ machine unconditional_mask(
         bytes: @[u8],
         start: u64
     ) -> u8 {
+        mutable cold_frame_guard: [u64; 513];
+        cold_frame_guard[0] = start;
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
         mutable empty: |locals|::Locals;
         mutable predicates: |routes|::RoutePredicates;
@@ -1171,23 +1182,27 @@ public machine verify_synchronous_entries(
                             mutable synchronous: [SynchronousChoice; SMALL_SYNCHRONOUS_CHOICES];
                             synchronous_entries(bytes, tables, service_count, boundaries, @mutable surface, @mutable synchronous[..], 0)
                         },
-                        false -> {
-                            mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
-                            boundary_count <= synchronous.length && synchronous_entries(
-                                bytes,
-                                tables,
-                                service_count,
-                                boundaries,
-                                @mutable surface,
-                                @mutable synchronous[..],
-                                0
-                            )
-                        }
+                        false -> verify_synchronous_entries_large(bytes, tables, service_count, boundaries, @mutable surface, boundary_count)
                     }
                 }
             }
         }
     }
+}
+
+machine verify_synchronous_entries_large(
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    service_count: u64,
+    boundaries: @[|calling|::BoundaryMachineRow],
+    surface: @mutable Surface,
+    boundary_count: u64
+) -> bool8
+    requires service_count <= tables.services.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = boundary_count;
+    mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
+    boundary_count <= synchronous.length && synchronous_entries(bytes, tables, service_count, boundaries, surface, @mutable synchronous[..], 0)
 }
 
 machine agree(
