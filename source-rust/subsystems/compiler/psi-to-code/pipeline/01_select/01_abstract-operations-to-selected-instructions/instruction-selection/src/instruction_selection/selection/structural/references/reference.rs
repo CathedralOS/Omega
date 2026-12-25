@@ -39,17 +39,20 @@ pub(crate) fn establish(
     {
         return Err(invalid());
     }
-    if address.pointer_slots.is_empty()
+    if address.pointer_slots.len() <= 1
         && address.indices.is_empty()
-        && address.byte_offset == 0
         && address.storage.is_none()
         && !address.load_pointer
         && !address.load_codec
         && address.codec.is_none()
-        && builder.transport.vector_ssa.spec(result.place).is_some()
-        && builder
-            .transport
-            .forward_packed_vectors(address.place, result.place)
+        && let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && address.byte_offset.is_multiple_of(vec_spec.chunk_bytes)
+        && builder.transport.forward_packed_vector_slice(
+            address.place,
+            address.byte_offset,
+            vec_spec.total_bytes,
+            result.place,
+        )
     {
         builder.pending_provenance.operations.push(row.operation);
         builder

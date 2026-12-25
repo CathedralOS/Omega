@@ -925,3 +925,230 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn aarch64_vector_ssa_4x16_keeps_three_and_four_vector_records_in_neon_registers() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+use {hardware}/aarch64/aarch64.omg;
+use {hardware}/aarch64/neon.omg;
+
+machine rgb24_tint_to_rgba32(
+    source: @[u8; 48],
+    destination: @mutable [u8; 64],
+    alpha_byte: u8
+) {
+    let rgb: |aarch64|::Uint8x16x3 = |aarch64|::vld3q_u8(@source[..], 0u64);
+    let one: |aarch64|::Uint8x16 = |aarch64|::vdupq_n_u8(1u8);
+    let green_tinted: |aarch64|::Uint8x16 = |neon|::vaddq_u8(@rgb.plane1, @one);
+    let alpha: |aarch64|::Uint8x16 = |aarch64|::vdupq_n_u8(alpha_byte);
+    |aarch64|::vst4q_u8_lanes(destination, @rgb.plane0, @green_tinted, @rgb.plane2, @alpha);
+}
+
+machine accumulate_quad_loop(
+    remaining: u64,
+    input_bytes: @[u8; 64],
+    accumulator: |aarch64|::Uint8x16x4
+) -> |aarch64|::Uint8x16x4
+    terminates? {
+    transition remaining == 0u64 {
+        true -> accumulator,
+        false -> {
+            let loaded: |aarch64|::Uint8x16x4 = |aarch64|::vld4q_u8(@input_bytes[..], 0u64);
+            let next: |aarch64|::Uint8x16x4 = |aarch64|::Uint8x16x4 {
+                plane0: |neon|::vaddq_u8(@accumulator.plane0, @loaded.plane0),
+                plane1: |neon|::vaddq_u8(@accumulator.plane1, @loaded.plane1),
+                plane2: |neon|::vaddq_u8(@accumulator.plane2, @loaded.plane2),
+                plane3: |neon|::vaddq_u8(@accumulator.plane3, @loaded.plane3)
+            };
+            accumulate_quad_loop(remaining - 1u64, input_bytes, next)
+        }
+    }
+}
+
+machine escaped_triple_checksum(
+    triple: @|aarch64|::Uint8x16x3,
+    rounds: u64,
+    running: u64
+) -> u64
+    terminates? {
+    transition rounds == 0u64 {
+        true -> running,
+        false -> {
+            let sum: u64 = running
+                +% (triple.plane0.lanes[0] as u64)
+                +% (triple.plane1.lanes[1] as u64)
+                +% (triple.plane2.lanes[2] as u64);
+            escaped_triple_checksum(triple, rounds - 1u64, sum)
+        }
+    }
+}
+
+public machine main()
+terminates? reaches |process_exit|::ProcessExit {
+    mutable rgb_input: [u8; 48] = [
+        10u8, 20u8, 30u8, 11u8, 21u8, 31u8, 12u8, 22u8, 32u8, 13u8, 23u8, 33u8,
+        14u8, 24u8, 34u8, 15u8, 25u8, 35u8, 16u8, 26u8, 36u8, 17u8, 27u8, 37u8,
+        18u8, 28u8, 38u8, 19u8, 29u8, 39u8, 20u8, 30u8, 40u8, 21u8, 31u8, 41u8,
+        22u8, 32u8, 42u8, 23u8, 33u8, 43u8, 24u8, 34u8, 44u8, 25u8, 35u8, 45u8
+    ];
+    mutable rgba_output: [u8; 64] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    rgb24_tint_to_rgba32(@rgb_input, @mutable rgba_output, 255u8);
+
+    let zero_plane: |aarch64|::Uint8x16 = |aarch64|::vdupq_n_u8(0u8);
+    let initial_quad: |aarch64|::Uint8x16x4 = |aarch64|::Uint8x16x4 {
+        plane0: zero_plane,
+        plane1: zero_plane,
+        plane2: zero_plane,
+        plane3: zero_plane
+    };
+    let summed_quad: |aarch64|::Uint8x16x4 = accumulate_quad_loop(3u64, @rgba_output, initial_quad);
+
+    // Negative fail-closed cases: escaped shared borrow into recursive callee
+    // and mutable field update on a 48-byte Uint8x16x3 local.
+    mutable mutated_triple: |aarch64|::Uint8x16x3 = |aarch64|::vld3q_u8(@rgb_input[..], 0u64);
+    mutated_triple.plane1 = |aarch64|::vdupq_n_u8(99u8);
+    let escaped_sum: u64 = escaped_triple_checksum(@mutated_triple, 2u64, 0u64);
+
+    let rgba_ok: bool8 =
+        rgba_output[0] == 10u8
+        && rgba_output[1] == 21u8
+        && rgba_output[2] == 30u8
+        && rgba_output[3] == 255u8
+        && rgba_output[60] == 25u8
+        && rgba_output[61] == 36u8
+        && rgba_output[62] == 45u8
+        && rgba_output[63] == 255u8;
+    let quad_ok: bool8 =
+        summed_quad.plane0.lanes[0] == 30u8
+        && summed_quad.plane1.lanes[0] == 63u8
+        && summed_quad.plane2.lanes[0] == 90u8
+        && summed_quad.plane3.lanes[15] == 253u8;
+    let escaped_ok: bool8 = escaped_sum == 282u64;
+    let all_ok: bool8 = rgba_ok && quad_ok && escaped_ok;
+    transition all_ok {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "aarch64_vector_ssa_4x16" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "aarch64-vector-ssa-4x16",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_arm64", "out-linux-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut found_clean_rgb_tint = false;
+        let mut found_clean_quad_loop = false;
+        for section in text.split("_omega_terminal_machine_").skip(1) {
+            if section.contains("ld3.16b")
+                && section.contains("st4.16b")
+                && section.contains("add.16b")
+                && !section.contains("fmov")
+                && !section.contains("mov.d")
+                && !section.contains("stp\tx")
+            {
+                found_clean_rgb_tint = true;
+            }
+            if section.contains("ld4.16b")
+                && section.matches("add.16b").count() >= 4
+                && !section.contains("fmov")
+                && !section.contains("mov.d")
+            {
+                found_clean_quad_loop = true;
+            }
+        }
+        assert!(
+            found_clean_rgb_tint,
+            "expected rgb24_tint_to_rgba32 to emit ld3.16b + add.16b + st4.16b with zero GPR-pair fmov/mov.d/stp x spills:\n{text}"
+        );
+        assert!(
+            found_clean_quad_loop,
+            "expected accumulate_quad_loop to emit ld4.16b + 4x add.16b in NEON registers with zero fmov/mov.d spills:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}

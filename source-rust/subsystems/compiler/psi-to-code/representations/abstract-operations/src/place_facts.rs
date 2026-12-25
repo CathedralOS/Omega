@@ -244,6 +244,7 @@ pub fn compute_function_place_facts(
     let mut escaped_places: Vec<PlaceId> = Vec::new();
     let mut owned_call_arguments: Vec<PlaceId> = Vec::new();
     let mut shared_ref_sources: Vec<(PlaceId, PlaceId)> = Vec::new();
+    let mut field_shared_ref_sources: Vec<(PlaceId, PlaceId)> = Vec::new();
     for block in &function.blocks {
         for operation in &block.operations {
             match operation {
@@ -340,8 +341,7 @@ pub fn compute_function_place_facts(
                     ..
                 } => {
                     register(result.place, result.structural_type, false);
-                    let is_plain_shared = storage.is_none()
-                        && source.path.is_empty()
+                    let is_shared_borrow = storage.is_none()
                         && find_structural_type(structural_types, result.structural_type)
                             .is_some_and(|decl| {
                                 matches!(
@@ -352,8 +352,14 @@ pub fn compute_function_place_facts(
                                     }
                                 )
                             });
-                    if is_plain_shared {
+                    if is_shared_borrow && source.path.is_empty() {
                         shared_ref_sources.push((result.place, source.place));
+                    } else if is_shared_borrow
+                        && source.path.iter().all(|segment| {
+                            matches!(segment, terminal_psi::StructuralPathSegment::Field(_))
+                        })
+                    {
+                        field_shared_ref_sources.push((result.place, source.place));
                     } else {
                         escaped_places.push(source.place);
                     }
@@ -548,6 +554,17 @@ pub fn compute_function_place_facts(
             });
         if !is_direct_vector {
             escaped_places.push(argument_place);
+        }
+    }
+    for (reference_place, source_place) in field_shared_ref_sources {
+        let non_float_source = facts
+            .binary_search_by_key(&source_place, |entry| entry.place)
+            .ok()
+            .is_some_and(|index| !facts[index].reg_class.is_float());
+        if non_float_source {
+            shared_ref_sources.push((reference_place, source_place));
+        } else {
+            escaped_places.push(source_place);
         }
     }
     if !shared_ref_sources.is_empty() {
@@ -762,6 +779,301 @@ mod tests {
         assert!(
             borrowed_fact.escapes_address,
             "Vector128 place shared-borrowed into a call via reference must escape"
+        );
+    }
+
+    #[test]
+    fn field_shared_reference_propagates_escape_only_when_reference_escapes() {
+        let mut names = TerminalIdentityTableBuilder::default();
+        let byte_type = StructuralTypeId::new(1).unwrap();
+        let vector_type = StructuralTypeId::new(2).unwrap();
+        let vector_ref_type = StructuralTypeId::new(3).unwrap();
+        let record_type = StructuralTypeId::new(4).unwrap();
+        let float_type = StructuralTypeId::new(5).unwrap();
+        let float_wrapper_type = StructuralTypeId::new(6).unwrap();
+        let float_ref_type = StructuralTypeId::new(7).unwrap();
+        let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let float_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+        let plane0_field = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+        let plane1_field = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+        let plane2_field = semantic_vocabulary::StructuralFieldId::new(3).unwrap();
+        let inner_field = semantic_vocabulary::StructuralFieldId::new(4).unwrap();
+        let plane0_name = names.intern("plane0");
+        let plane1_name = names.intern("plane1");
+        let plane2_name = names.intern("plane2");
+        let inner_name = names.intern("inner");
+        let make_field = |field_id: semantic_vocabulary::StructuralFieldId,
+                          identity: terminal_psi::TerminalIdentityIndex,
+                          field_type: StructuralFieldType| {
+            terminal_psi::StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: field_id,
+                identity,
+                field_type,
+                relevance: terminal_psi::BindingRelevance::Relevant,
+                storage: None,
+            }
+        };
+        let record_fields = vec![
+            make_field(
+                plane0_field,
+                plane0_name,
+                StructuralFieldType::Structural(vector_type),
+            ),
+            make_field(
+                plane1_field,
+                plane1_name,
+                StructuralFieldType::Structural(vector_type),
+            ),
+            make_field(
+                plane2_field,
+                plane2_name,
+                StructuralFieldType::Structural(vector_type),
+            ),
+        ];
+        let float_wrapper_fields = vec![make_field(
+            inner_field,
+            inner_name,
+            StructuralFieldType::IeeeFloat(IeeeFloatFormat::Binary32),
+        )];
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: byte_type,
+                identity: names.intern("u8"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(byte_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: vector_type,
+                identity: names.intern("[u8; 16]"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: byte_type,
+                    length: ArrayExtent::Literal(16),
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: vector_ref_type,
+                identity: names.intern("@[u8; 16]"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: vector_type,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: record_type,
+                identity: names.intern("Uint8x16x3"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: record_fields,
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: float_type,
+                identity: names.intern("f32"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(float_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: float_wrapper_type,
+                identity: names.intern("FloatWrap"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: float_wrapper_fields,
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: float_ref_type,
+                identity: names.intern("@f32"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: float_type,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+
+        let local_record = PlaceId::new(20).unwrap();
+        let local_field_ref = PlaceId::new(21).unwrap();
+        let escaped_record = PlaceId::new(22).unwrap();
+        let escaped_field_ref = PlaceId::new(23).unwrap();
+        let float_wrapper = PlaceId::new(24).unwrap();
+        let float_field_ref = PlaceId::new(25).unwrap();
+        let entry_block = BlockId::new(1).unwrap();
+        let function = AbstractFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            entry: entry_block,
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: AbstractFunctionResult::Unit,
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
+            blocks: vec![AbstractBlock {
+                block: entry_block,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![
+                    AbstractOperation::EstablishZeroedStructural {
+                        psi_operation: OperationId::new(1).unwrap(),
+                        result: structural_result(local_record, record_type),
+                    },
+                    AbstractOperation::EstablishReference {
+                        psi_operation: OperationId::new(2).unwrap(),
+                        result: structural_result(local_field_ref, vector_ref_type),
+                        source: StructuralArgument {
+                            place: local_record,
+                            path: vec![terminal_psi::StructuralPathSegment::Field(plane1_name)],
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                        storage: None,
+                    },
+                    AbstractOperation::EstablishZeroedStructural {
+                        psi_operation: OperationId::new(3).unwrap(),
+                        result: structural_result(escaped_record, record_type),
+                    },
+                    AbstractOperation::EstablishReference {
+                        psi_operation: OperationId::new(4).unwrap(),
+                        result: structural_result(escaped_field_ref, vector_ref_type),
+                        source: StructuralArgument {
+                            place: escaped_record,
+                            path: vec![terminal_psi::StructuralPathSegment::Field(plane1_name)],
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                        storage: None,
+                    },
+                    AbstractOperation::CallStructural {
+                        psi_operation: OperationId::new(5).unwrap(),
+                        callee: AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
+                        opening: None,
+                        arguments: Vec::new(),
+                        structural_arguments: vec![StructuralArgument {
+                            place: escaped_field_ref,
+                            path: Vec::new(),
+                            access: StructuralAccess::Owned,
+                        }],
+                        result: AbstractStructuralCallResult::Unit,
+                        claim_transfers: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                        crash_continuations: Vec::new(),
+                        suspension_crossing: None,
+                    },
+                    AbstractOperation::EstablishZeroedStructural {
+                        psi_operation: OperationId::new(6).unwrap(),
+                        result: structural_result(float_wrapper, float_wrapper_type),
+                    },
+                    AbstractOperation::EstablishReference {
+                        psi_operation: OperationId::new(7).unwrap(),
+                        result: structural_result(float_field_ref, float_ref_type),
+                        source: StructuralArgument {
+                            place: float_wrapper,
+                            path: vec![terminal_psi::StructuralPathSegment::Field(inner_name)],
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                        storage: None,
+                    },
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            }],
+        };
+
+        let facts = compute_function_place_facts(&function, &types);
+        let local_fact = facts
+            .iter()
+            .find(|fact| fact.place == local_record)
+            .unwrap();
+        let escaped_fact = facts
+            .iter()
+            .find(|fact| fact.place == escaped_record)
+            .unwrap();
+        let float_fact = facts
+            .iter()
+            .find(|fact| fact.place == float_wrapper)
+            .unwrap();
+        assert!(
+            !local_fact.escapes_address,
+            "non-escaping shared field borrow of multi-field record must not mark root escaped"
+        );
+        assert!(
+            escaped_fact.escapes_address,
+            "shared field borrow passed to call must transitively mark root escaped"
+        );
+        assert!(
+            float_fact.escapes_address,
+            "shared field borrow of scalar float wrapper must fail closed as escaped"
         );
     }
 }

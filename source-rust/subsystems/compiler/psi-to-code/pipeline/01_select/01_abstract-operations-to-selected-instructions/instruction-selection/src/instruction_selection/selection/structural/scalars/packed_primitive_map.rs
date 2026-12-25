@@ -903,7 +903,7 @@ pub(crate) fn packed_consumer_admits_vector(
         arg.access == StructuralAccess::SharedBorrow
             && expected_bytes == target_bytes
             && (arg.path.is_empty()
-                || super::super::vector_ssa::argument_projects_vector_whole_zero(
+                || super::super::vector_ssa::argument_projects_vector_chunk_bytes(
                     source,
                     arg,
                     expected_bytes,

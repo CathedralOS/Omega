@@ -233,13 +233,16 @@ pub(crate) fn establish(
         return Err(invalid());
     }
     if indices.is_empty()
-        && geometry.offset == 0
         && source.access == StructuralAccess::SharedBorrow
         && matches!(region, terminal_psi::ElementViewRegion::WholeCollection)
-        && builder.transport.vector_ssa.spec(result.place).is_some()
-        && builder
-            .transport
-            .forward_packed_vectors(source.place, result.place)
+        && let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && geometry.offset.is_multiple_of(vec_spec.chunk_bytes)
+        && builder.transport.forward_packed_vector_slice(
+            source.place,
+            geometry.offset,
+            vec_spec.total_bytes,
+            result.place,
+        )
     {
         builder.pending_provenance.operations.push(row.operation);
         builder
