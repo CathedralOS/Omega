@@ -217,3 +217,17 @@ public machine aarch64_encode_count_ones(
     ensures result.next_len <= output.length {
     |pnro|::encode_count_ones_neon(is_64, source_gpr, destination_gpr, output)
 }
+
+public machine aarch64_encode_wide_compare_exchange(
+    address: u8,
+    expected_low: u8,
+    expected_high: u8,
+    replacement_low: u8,
+    replacement_high: u8,
+    observed_low: u8,
+    observed_high: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    |sfs|::encode_wide_compare_exchange_form(address, expected_low, expected_high, replacement_low, replacement_high, observed_low, observed_high, output)
+}

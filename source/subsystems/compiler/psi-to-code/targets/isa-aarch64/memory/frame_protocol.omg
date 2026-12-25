@@ -8,6 +8,7 @@ use {backend_target}/features/aarch64_features.omg as af;
 use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
 use {backend_target_aarch64}/model/frame_protocol.omg as tfp;
 use encoding/immediate_offset.omg as io;
+use encoding/scalar_float_and_system_forms.omg as sfs;
 
 public const ISA_FRAME_OK: u8 = 0u8;
 public const ISA_FRAME_ERR_MODEL_MISMATCH: u8 = 1u8;
@@ -938,7 +939,7 @@ public machine encode_aarch64_integer_constant(
             let destination: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
             transition destination.ok && destination.kind == |tfp|::REG_KIND_X && destination.number < 32u8 {
                 true -> {
-                    let range_value: |io|::AppendBytesResult = |io|::append_canonical_materialization(out, 0u64, destination.number, value);
+                    let range_value: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(out, 0u64, destination.number, value);
                     transition range_value.ok {
                         true -> SmallEncodedResult { error: ISA_FRAME_OK, len: range_value.next_len },
                         _ -> SmallEncodedResult { error: ISA_FRAME_ERR_BUFFER_TOO_SMALL, len: 0u64 }
