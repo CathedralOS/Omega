@@ -5,6 +5,8 @@ use {source_admission}/custody.omg;
 use {compiler_driver_parsed_files}/batch_paging.omg as paging;
 use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data ParsedSource = |packed|::Block;
 
@@ -34,16 +36,24 @@ public machine parse_scalar_range_with_scratch(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     first: u64,
-    blocks: @mutable [ParsedSource],
+    blocks: @mutable ParsedSource,
     scratch: @mutable |syntax|::ParsedText
 ) -> BatchResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition {
         first == 0 || first > files.length -> BatchResult::InvalidSource,
         files.length > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
         _ -> {
-            mutable parse_scratch: |syntax|::ParseScratch;
-            scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, BatchResult::Complete { count: 0 })
+            transition |parser|::parse_scratch_create() {
+                |parser|::ParseScratchCreateOutcome::Failed -> BatchResult::PageCapacity,
+                |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
+                    mutable parse_scratch: |syntax|::ParseScratch = move created;
+                    let result: BatchResult = scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, BatchResult::Complete { count: 0 });
+                    |parser|::parse_scratch_release(move parse_scratch);
+                    result
+                }
+            }
         }
     }
 
@@ -51,11 +61,12 @@ public machine parse_scalar_range_with_scratch(
         files: @[|custody|::SourceFile],
         bytes: @[u8],
         index: u64,
-        blocks: @mutable [ParsedSource],
+        blocks: @mutable ParsedSource,
         scratch: @mutable |syntax|::ParsedText,
         parse_scratch: @mutable |syntax|::ParseScratch,
         prior: BatchResult
     ) -> BatchResult
+        reaches |vm|::OsPageMemory
         crashes? Trap
         requires index > 0 && index <= files.length
         terminates by files.length - index {

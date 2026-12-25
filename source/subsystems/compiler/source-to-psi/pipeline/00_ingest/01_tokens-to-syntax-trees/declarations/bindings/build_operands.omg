@@ -43,13 +43,13 @@ public machine mark(
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let slot_1: u64 = table.mark_call_slots[remaining - 1u64] as u64;
+                let slot_1: u64 = |values|::expr_mark_call_slots_get(table, remaining - 1u64) as u64;
                 match slot_1 > 0u64 && slot_1 <= table.count && slot_1 <= table.nodes.length {
                     true ->
-                        match table.nodes[slot_1 - 1u64] {
+                        match |values|::expr_nodes_get(table, slot_1 - 1u64) {
                             |values|::ExpressionNode::Call { slot } ->
                                 match (slot as u64) < table.call_expressions.length {
-                                    true -> mark_call(source, table, table.call_expressions[slot as u64], rows),
+                                    true -> mark_call(source, table, |values|::expr_call_expressions_get(table, slot as u64), rows),
                                     false -> {}
                                 },
                             |values|::ExpressionNode::ZeroValue -> {},
@@ -91,11 +91,11 @@ public machine mark(
         terminates by remaining {
         transition remaining > 0 {
             true -> {
-                let node: |values|::ExpressionNode = table.nodes[remaining - 1];
+                let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, remaining - 1);
                 match node {
                     |values|::ExpressionNode::Call { slot } ->
                         match (slot as u64) < table.call_expressions.length {
-                            true -> mark_call(source, table, table.call_expressions[slot as u64], rows),
+                            true -> mark_call(source, table, |values|::expr_call_expressions_get(table, slot as u64), rows),
                             false -> {}
                         },
                     |values|::ExpressionNode::ZeroValue -> {},
@@ -143,11 +143,11 @@ machine mark_call(
         _ -> {
             let operation: |ops|::BuildOperationResult = |ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
             let tests: bool8 = |ops|::build_op_uses_tests_facet(operation.op);
-            let receiver: bool8 = match table.nodes[at - 1] {
+            let receiver: bool8 = match |values|::expr_nodes_get(table, at - 1) {
                 |values|::ExpressionNode::Member { slot } ->
                     tests && call.arguments.count == 0 && (slot as u64) < table.member_expressions.length && |roots|::named(
                         source,
-                        table.member_expressions[slot as u64].member,
+                        |values|::expr_member_expressions_get(table, slot as u64).member,
                         "tests"
                     ),
                 |values|::ExpressionNode::Name { members, extra } ->
@@ -159,7 +159,7 @@ machine mark_call(
                 _ -> false
             };
             match operation.found && receiver {
-                true -> arguments(operation.op, @table.static_argument_ends[first - 1..first - 1 + count], rows, span.end as u64, 0),
+                true -> arguments(operation.op, @|values|::expr_static_argument_ends_slice(table)[first - 1..first - 1 + count], rows, span.end as u64, 0),
                 false -> {}
             };
         }
@@ -211,15 +211,15 @@ machine mark_description(
         slot == 0 || slot >(table.handle_count as u64) || slot > table.expression_handles.length -> {},
         !description_member(source, @table.path_text, call.target, (api.end - api.start) as u64) -> {},
         _ -> {
-            let index: u64 = table.expression_handles[slot - 1].arena_index as u64;
+            let index: u64 = |values|::expr_expression_handles_get(table, slot - 1).arena_index as u64;
             let offset: u64 = index -| 1;
             transition {
                 index == 0 || index > table.count -> {},
                 offset >= table.nodes.length || offset >= table.spans.length -> {},
                 _ -> {
-                    match table.nodes[offset] {
+                    match |values|::expr_nodes_get(table, offset) {
                         |values|::ExpressionNode::Name { .. } -> {
-                            let span: |rel|::SyntaxSpan = table.spans[offset].span;
+                            let span: |rel|::SyntaxSpan = |values|::expr_spans_get(table, offset).span;
                             |uses|::mark_range(rows, span.start as u64, span.end as u64, |uses|::QualifierUse::Description { api: api });
                         },
                         |values|::ExpressionNode::ZeroValue -> {},

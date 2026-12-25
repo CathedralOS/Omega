@@ -11,12 +11,44 @@ use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // A field test may itself contain a match. Keep each unfinished list on
 // the expression stack until its closing brace, then publish its suffix.
-public data Pending {
-    items: [|values|::TableMatchField; 128];
+public data Pending [linear] {
+    items: |dyn|::DynamicBuffer<|values|::TableMatchField>;
     used: u64;
+}
+
+public data PendingCreateOutcome {
+    case Ok(pending: Pending);
+    case Failed;
+}
+
+public machine pending_create(
+) -> PendingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|values|::TableMatchField>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as items } ->
+            PendingCreateOutcome::Ok { pending: Pending { items: move items, used: 0u64 } }
+    }
+}
+
+public machine pending_release(
+    pending: Pending
+)
+    reaches |vm|::OsPageMemory {
+    let { items, used as _ } = move pending;
+    |dyn|::release::<|values|::TableMatchField>(move items);
+}
+
+public machine pending_clear(
+    pending: @mutable Pending
+)
+    reaches none {
+    pending.used = 0u64;
 }
 
 public data TestField [copy] {
@@ -42,7 +74,8 @@ public machine parse(
     decomposition: @mutable |values|::TableDestructurePattern,
     first: u64,
     after_field: bool8
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     fields(source, stream, cursor, pending, decomposition, first, after_field, |tokens|::COMPACT_MAX_TOKENS)
 }
 
@@ -56,6 +89,7 @@ machine fields(
     after_field: bool8,
     remaining: u64
 ) -> Result
+    reaches |vm|::OsPageMemory
     terminates by remaining {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
@@ -131,7 +165,8 @@ machine finish_binding(
     member: |ids|::Identifier,
     action: |values|::MatchFieldAction,
     rest: |input|::ParserCursor
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     transition {
         |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (site.pos as u64))), "case") -> Result::RetiredCase { site: site },
         append(pending, member, action) -> Result::Parsed { rest: rest },
@@ -143,14 +178,21 @@ public machine append(
     pending: @mutable Pending,
     member: |ids|::Identifier,
     action: |values|::MatchFieldAction
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let index: u64 = pending.used;
-    transition index < pending.items.length {
-        false -> false,
-        true -> {
-            pending.items[index] = |values|::TableMatchField { member: member, action: action, .. };
-            pending.used = index + 1;
-            true
+    transition index == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<|values|::TableMatchField>(@mutable pending.items, index + 1u64) {
+        true -> false,
+        false -> {
+            let items: @mutable [|values|::TableMatchField] = |dyn|::as_mut_slice::<|values|::TableMatchField>(@mutable pending.items);
+            transition index < items.length {
+                false -> false,
+                true -> {
+                    items[index] = |values|::TableMatchField { member: member, action: action, .. };
+                    pending.used = index + 1;
+                    true
+                }
+            }
         }
     }
 }
@@ -165,12 +207,14 @@ public machine publish(
     decomposition: @mutable |values|::TableDestructurePattern,
     pending: @mutable Pending,
     first: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let head: |rel|::PageHandle = decomposition.head;
     let end: u64 = pending.used;
     let base: u32 = table.match_field_count;
     let used: u64 = base as u64;
-    transition first <= end && end <= pending.items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used
+    let items: @[|values|::TableMatchField] = |dyn|::as_slice::<|values|::TableMatchField>(@pending.items);
+    transition first <= end && end <= items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used
             && end - first <= 4294967295u64 - used {
         false -> false,
         true -> {
@@ -185,14 +229,15 @@ public machine publish(
                 false -> |bindings|::save_subject(table, frame.subjects.start, head)
             };
             let span: |rel|::PageHandleSpan = |values|::appended_span(base, head.generation, end - first);
-            transition (tuple || saved.arena_index != 0) && copy_fields(
+            let field_dest: @mutable [|values|::TableMatchField] = |values|::expr_match_fields_mut_slice(table);
+            transition (tuple || saved.arena_index != 0) && used <= field_dest.length && end - first <= field_dest.length - used && copy_fields(
                     source,
-                    @mutable table.match_fields[used..],
+                    @mutable field_dest[used..],
                     bindings,
                     frame,
                     saved,
                     base,
-                    @pending.items[first..end],
+                    @items[first..end],
                     0
                 ) && (tuple || |field_conditions|::build(table, saved, span, @mutable decomposition.condition)) {
                 false -> {
@@ -224,6 +269,7 @@ machine copy_fields(
     items: @[|values|::TableMatchField],
     index: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires index <= items.length, items.length <= output.length
     terminates by items.length - index {
     transition {
@@ -303,7 +349,7 @@ public machine bind_row(
         subject + offset > 4294967295 -> false,
         offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || subject == 0 || first + offset - 1 >= table.patterns.length -> false,
         _ -> {
-            let component: |values|::MatchPattern = table.patterns[first + offset - 1];
+            let component: |values|::MatchPattern = |values|::expr_patterns_get(table, first + offset - 1);
             let bound: bool8 = match component {
                 |values|::MatchPattern::Destructure { pattern } -> {
                     let capture: |rel|::PageHandle = |rel|::PageHandle {
@@ -314,7 +360,7 @@ public machine bind_row(
                     let success: bool8 = bind_component(source, table, pending, frame, @mutable updated, capture);
                     match success && first + offset > 0 && first + offset - 1 < table.patterns.length {
                         true -> {
-                            table.patterns[first + offset - 1] = |values|::MatchPattern::Destructure { pattern: updated };
+                            |values|::expr_patterns_set(table, first + offset - 1, |values|::MatchPattern::Destructure { pattern: updated });
                             true
                         },
                         false -> false
@@ -349,12 +395,12 @@ public machine bind_component(
                 pending,
                 frame,
                 saved,
-                @table.match_fields[..],
+                |values|::expr_match_fields_slice(table),
                 pattern.fields.start.arena_index as u64,
                 pattern.fields.count as u64
             ),
         binding <= table.spans.length -> {
-            let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
+            let name: |rel|::SyntaxSpan = |values|::expr_spans_get(table, binding - 1).span;
             let field_end: u64 = pending.bound;
             name.start <= name.end && name.end <= 4294967295 && bind_name(
                 source,
@@ -380,17 +426,17 @@ public machine bind_name(
     saved: |rel|::PageHandle,
     member_id: u32,
     name: |tokens|::TokenSpan
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let base: u64 = frame.binding_base;
     let evidence: bool8 = saved.arena_index == 0 && member_id == 0;
+    let entries: @[|bindings|::BoundFieldDescriptor] = |dyn|::as_slice::<|bindings|::BoundFieldDescriptor>(@pending.bindings);
     transition {
-        base > field_end || field_end > pending.bound || pending.bound > pending.bindings.length -> false,
+        base > field_end || field_end > pending.bound || pending.bound > entries.length -> false,
         // An enclosing binding may be shadowed. Only this arm can conflict.
         base == field_end -> (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id),
         _ -> {
-            let start: u64 = pending.bindings.length - field_end;
-            let end: u64 = pending.bindings.length - base;
-            let prior: |tokens|::TokenSpan = first_binding(source, name, @pending.bindings[start..end]);
+            let prior: |tokens|::TokenSpan = first_binding(source, name, @entries[base..field_end]);
             // patterns/rows.rs::into_pattern reports conflicts in field
             // order, even if the selectors name those fields in reverse.
             let conflict: |tokens|::TokenSpan = match evidence {

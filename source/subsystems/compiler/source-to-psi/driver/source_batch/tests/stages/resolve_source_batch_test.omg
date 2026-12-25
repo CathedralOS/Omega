@@ -1,5 +1,8 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 use source_to_psi_envelope.omg as envelope;
 use {omega_source_text}/source_text.omg;
@@ -9,6 +12,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as side;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 
 public trait ResolveSourceBatchTests {
     machine run()
@@ -43,23 +47,30 @@ machine file(
 public machine test_boolean_widths_bind_one_builtin_per_carrier()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage02Workspace;
+    match |envelope|::stage02_workspace_create() {
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
     let source: @[u8] = "machine keep(bool8: bool<8>, flag: bool1, byte: u8) -> bool8 { bool8 }";
     check(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let byte_flag: u32 = workspace.resolved.type_syms[1];
-    check(byte_flag != 0 && byte_flag == workspace.resolved.type_syms[4]);
-    check(byte_flag != workspace.resolved.type_syms[2] && byte_flag != workspace.resolved.type_syms[3]);
+    let byte_flag: u32 = |side|::type_syms_get(@workspace.resolved, 1);
+    check(byte_flag != 0);
+    check(byte_flag == |side|::type_syms_get(@workspace.resolved, 4));
+    check(byte_flag != |side|::type_syms_get(@workspace.resolved, 2));
+    check(byte_flag != |side|::type_syms_get(@workspace.resolved, 3));
     check(byte_flag == |side|::lookup_lexical(
         @workspace.resolved,
         |side|::ROOT_SYMBOL,
         |side|::lookup_name_id(@workspace.resolved.names, "bool8"),
         |side|::NS_TYPE
     ));
-    check(workspace.resolved.expr_syms[1] != 0 && workspace.resolved.expr_syms[1] != byte_flag);
+    check(|side|::expr_syms_get(@workspace.resolved, 1) != 0);
+    check(|side|::expr_syms_get(@workspace.resolved, 1) != byte_flag);
 
     let wide: @[u8] = "machine keep(flag: bool<18446744073709551615>) -> bool18446744073709551615 { flag }";
     check(|envelope|::parse_and_resolve_text(wide, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    check(workspace.resolved.type_syms[1] != 0 && workspace.resolved.type_syms[1] == workspace.resolved.type_syms[2]);
+    check(|side|::type_syms_get(@workspace.resolved, 1) != 0);
+    check(|side|::type_syms_get(@workspace.resolved, 1) == |side|::type_syms_get(@workspace.resolved, 2));
 
     refuse("machine take(flag: bool0) {}", @mutable workspace);
     refuse("machine take(flag: bool01) {}", @mutable workspace);
@@ -68,6 +79,9 @@ public machine test_boolean_widths_bind_one_builtin_per_carrier()
     refuse("machine take(flag: bool<0>) {}", @mutable workspace);
     refuse("machine take(flag: bool8<1>) {}", @mutable workspace);
 
+            |envelope|::stage02_workspace_release(move workspace);
+        }
+    };
     machine refuse(
         source: @[u8],
         workspace: @mutable |envelope|::Stage02Workspace
@@ -85,40 +99,60 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
     mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
     selection.flags[1] = true;
     selection.flags[2] = true;
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @selection, 9u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @selection, 9u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     let plan: u32 = bindings[1].root_syms[0];
     let entry: u32 = bindings[0].root_syms[0];
-    check(plan != 0 && entry > 0 && entry != plan && (entry as u64) <= |side|::MAX_SYMBOLS);
-    check(bindings[0].source_id == 1 && bindings[0].generation == 9);
-    check(bindings[1].source_id == 2 && bindings[1].generation == 10);
-    check(symbols.machine_name_spans[(entry - 1) as u64].source_id == 1);
-    check(symbols.machine_name_spans[(entry - 1) as u64].span.start == 8);
+    check(plan != 0);
+    check(entry > 0);
+    check(entry != plan);
+    check((entry as u64) <= |side|::MAX_SYMBOLS);
+    check(bindings[0].source_id == 1);
+    check(bindings[0].generation == 9);
+    check(bindings[1].source_id == 2);
+    check(bindings[1].generation == 10);
+    check(|side|::machine_name_spans_get(@symbols, (entry - 1) as u64).source_id == 1);
+    check(|side|::machine_name_spans_get(@symbols, (entry - 1) as u64).span.start == 8);
     let scalar: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "u64"), |side|::NS_TYPE);
     check(bindings[0].type_syms[0] == plan);
-    check(scalar != 0 && plan != scalar && bindings[1].type_syms[0] == scalar);
-    check(symbols.type_syms[0] == |side|::SYMBOL_NONE);
+    check(scalar != 0);
+    check(plan != scalar);
+    check(bindings[1].type_syms[0] == scalar);
+    check(|side|::type_syms_get(@symbols, 0) == |side|::SYMBOL_NONE);
     mutable entry_binding: |resolve_batch|::ResolvedPage;
     check(|resolve_batch|::resolve_with_entry(
         @bytes[2..47],
         1,
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @mutable entry_binding,
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
-    check(entry_binding.type_syms[0] == plan && entry_binding.source_id == 1 && bindings[0].source_id == 2);
+    check(entry_binding.type_syms[0] == plan);
+    check(entry_binding.source_id == 1);
+    check(bindings[0].source_id == 2);
     check(|resolve_batch|::resolve_with_entry(
         @bytes[2..47],
         1,
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[..],
+        |packed|::view(@pages),
         @mutable entry_binding,
         @mutable bindings[..],
         @mutable symbols
@@ -127,9 +161,9 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
     match |resolve_batch|::resolve_with_entry(
             @bytes[2..47],
             1,
-            @pages[0].parsed.roots,
+            @pages_entry.roots,
             @bytes[..47],
-            @pages[1..],
+            |packed|::tail(|packed|::view(@pages)),
             @mutable entry_binding,
             @mutable bindings[..],
             @mutable symbols
@@ -142,14 +176,24 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
         }
     };
     // Resolving only the entry still refuses the missing type.
-    |envelope|::resolve_parsed_file(@bytes[2..47], @pages[0].parsed.roots, @mutable symbols);
+    |envelope|::resolve_parsed_file(@bytes[2..47], @pages_entry.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
-    match |resolve_batch|::resolve_module_pages(bytes, @pages[0..1], @mutable bindings[..], @mutable symbols) {
+    match |resolve_batch|::resolve_module_pages(bytes, |packed|::slice(@pages, 0, 1), @mutable bindings[..], @mutable symbols) {
         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 1 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+            check(source_id == 1);
+            check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
         }
     };
 }
@@ -160,24 +204,40 @@ public machine test_duplicate_roots_and_invalid_module_pages()
     let bytes: @[u8] = "data A = Later;data A = u32;";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 15), file(1, 15, 13)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
     // Duplicate declarations are detected during indexing before resolving Later.
-    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+    match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 1 && refusal.kind == |side|::REFUSAL_DUPLICATE_DECLARATION);
-            check(refusal.span_start == 5 && refusal.span_end == 6);
+            check(source_id == 1);
+            check(refusal.kind == |side|::REFUSAL_DUPLICATE_DECLARATION);
+            check(refusal.span_start == 5);
+            check(refusal.span_end == 6);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[0..1], @mutable symbols) in |resolve_batch|::ModuleResult::Capacity);
-    check(|resolve_batch|::resolve_module_pages(@bytes[0..27], @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    pages[1].parsed.roots.tables.text.sources[0].generation = 1u32;
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[0..1], @mutable symbols) in |resolve_batch|::ModuleResult::Capacity);
+    check(|resolve_batch|::resolve_module_pages(@bytes[0..27], |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    let _e_gen: @mutable [|packed|::DirectoryEntry] = |dyn|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pages.entries);
+    check(1 < _e_gen.length);
+    _e_gen[1].source.generation = 1u32;
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_named_constraint_uses_its_carrier_across_pages()
@@ -186,24 +246,39 @@ public machine test_named_constraint_uses_its_carrier_across_pages()
     let bytes: @[u8] = "data Plan { seal: Seal in Issued; }data Seal {} data Other {} domain Other::Issued; domain Seal::Issued;";
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 35), file(1, 35, 69)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
-    check(symbols.domain_count == 2 && bindings[0].type_syms[0] == bindings[1].root_syms[0]);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(symbols.domain_count == 2);
+    check(bindings[0].type_syms[0] == bindings[1].root_syms[0]);
 
     // Keep Other::Issued visible while removing Seal::Issued. The bare
     // constraint must still fail at the original spelling in the first file.
     files[1] = file(1, 35, 48);
-    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
-            check(refusal.span_start == 26 && refusal.span_end == 32);
+            check(source_id == 0);
+            check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+            check(refusal.span_start == 26);
+            check(refusal.span_end == 32);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+            |packed|::block_release(move pages);
         }
     };
 }
@@ -212,32 +287,52 @@ public machine test_mathematical_symbols_use_their_own_binders()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
     let source: @[u8] = "public let same<T>(x: T): T = x; let other(x: u64): u64 = x;";
-    mutable file: |syntax|::ParsedText;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
     check(|side|::is_ok(@symbols));
     let name: u32 = |side|::lookup_name_id(@symbols.names, "same");
     let same: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MATHEMATICAL);
     let other: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "other"), |side|::NS_MATHEMATICAL);
-    check(same != 0 && other != 0 && same != other);
+    check(same != 0);
+    check(other != 0);
+    check(same != other);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) == 0);
     let first_value: u32 = |side|::lookup_name_id(@symbols.names, "x");
     let left: u32 = |side|::lookup_lexical(@symbols, same, first_value, |side|::NS_VALUE);
     let right: u32 = |side|::lookup_lexical(@symbols, other, first_value, |side|::NS_VALUE);
-    check(left != 0 && right != 0 && left != right);
-    check(symbols.expr_syms[0] == left && symbols.expr_syms[1] == right);
+    check(left != 0);
+    check(right != 0);
+    check(left != right);
+    check(|side|::expr_syms_get(@symbols, 0) == left);
+    check(|side|::expr_syms_get(@symbols, 1) == right);
     let generic: u32 = |side|::lookup_lexical(@symbols, same, |side|::lookup_name_id(@symbols.names, "T"), |side|::NS_TYPE);
-    check(generic != 0 && symbols.type_syms[0] == generic && symbols.type_syms[1] == generic);
+    check(generic != 0);
+    check(|side|::type_syms_get(@symbols, 0) == generic);
+    check(|side|::type_syms_get(@symbols, 1) == generic);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, first_value, |side|::NS_VALUE) == 0);
 
-    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    match |typed_side|::typed_syntax_side_table_create() {
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
     |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
     check(|typed_side|::is_ok(@typed));
     let rigid: u32 = symbol_type(@typed, generic);
-    check(rigid != 0 && symbol_type(@typed, same) == rigid && typed.expr_types[0] == rigid);
-    check(symbol_type(@typed, other) == |typed_side|::TYPE_U64 && typed.expr_types[1] == |typed_side|::TYPE_U64);
-    check(symbol_type(@typed, left) == rigid && symbol_type(@typed, right) == |typed_side|::TYPE_U64);
+    check(rigid != 0);
+    check(symbol_type(@typed, same) == rigid);
+    check(|typed_side|::expr_types_get(@typed, 0) == rigid);
+    check(symbol_type(@typed, other) == |typed_side|::TYPE_U64);
+    check(|typed_side|::expr_types_get(@typed, 1) == |typed_side|::TYPE_U64);
+    check(symbol_type(@typed, left) == rigid);
+    check(symbol_type(@typed, right) == |typed_side|::TYPE_U64);
     typed_case("let answer(): bool8 = true;", 0);
     typed_case("let keep<T [copy]>(x: T): T = x;", 0);
     typed_case("let keep<T [linear]>(x: T): T = x;", 0);
@@ -248,12 +343,21 @@ public machine test_mathematical_symbols_use_their_own_binders()
     typed_case("let wrong(x: u64): u64 = x + 1;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
     typed_case("let wrong(x: f64): f64 = x;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 
+            |syntax|::parsed_text_release(move file);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+        }
+    };
     machine symbol_type(
         typed: @|typed_side|::TypedSyntaxSideTable,
         symbol: u32
     ) -> u32 {
         transition symbol > 0 && (symbol as u64) <= typed.sym_types.length {
-            true -> typed.sym_types[(symbol as u64) - 1],
+            true -> |typed_side|::sym_types_get(typed, (symbol as u64) - 1),
             false -> 0
         }
     }
@@ -263,22 +367,46 @@ public machine test_mathematical_symbols_use_their_own_binders()
         expected: u8
     )
         crashes? Trap {
-        mutable file: |syntax|::ParsedText;
-        mutable symbols: |side|::ResolvedSyntaxSideTable;
-        mutable typed: |typed_side|::TypedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+                mutable file: |syntax|::ParsedText = move file_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+        match |typed_side|::typed_syntax_side_table_create() {
+            |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
         check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
         check(|side|::is_ok(@symbols));
         |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
         check(typed.refusal.kind == expected);
+                |syntax|::parsed_text_release(move file);
+                |typed_side|::typed_syntax_side_table_release(move typed);
+            }
+        };
+                |side|::resolved_syntax_side_table_release(move symbols);
+            }
+        };
+            }
+        };
     }
 }
 
 public machine test_mathematical_names_and_handles_fail_closed()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     let source: @[u8] = "let first(x: u64): u64 = x; let second(y: u64): u64 = x;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
@@ -290,17 +418,29 @@ public machine test_mathematical_names_and_handles_fail_closed()
     check(|syntax|::parse_text(absent, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(absent, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+            |syntax|::parsed_text_release(move file);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+        }
+    };
 }
 
 public machine test_field_names_belong_to_their_record_or_case_payload()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage02Workspace;
+    match |envelope|::stage02_workspace_create() {
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
     let accepted: @[u8] = "data Point { coord: u64; other: bool8; } data Event { case Move(coord: u64, other: bool8); case Resize(coord: u8); } domain Point::coord;";
     check(|envelope|::parse_and_resolve_text(accepted, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     duplicate("data Point { coord: u64; other: bool8; coord: u8; } machine read(point: Point) -> u64 { point.coord }", 39, @mutable workspace);
     duplicate("data Event { case Move(coord: u64, other: bool8, coord: u8); }", 49, @mutable workspace);
 
+            |envelope|::stage02_workspace_release(move workspace);
+        }
+    };
     machine duplicate(
         source: @[u8],
         at: u64,
@@ -310,10 +450,13 @@ public machine test_field_names_belong_to_their_record_or_case_payload()
         check(|envelope|::parse_and_resolve_text(source, workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
         let refusal: |side|::ResolveRefusal = workspace.resolved.refusal;
         check(refusal.kind == |side|::REFUSAL_DUPLICATE_MEMBER);
-        check(refusal.span_start == at && refusal.span_end >= at && refusal.span_end - at == 5);
+        check(refusal.span_start == at);
+        check(refusal.span_end >= at);
+        check(refusal.span_end - at == 5);
         let prior: u32 = refusal.existing_symbol;
-        check(prior > 0 && (prior as u64) <= |side|::MAX_SYMBOLS);
-        check(workspace.resolved.symbol_kind[(prior - 1) as u64] == |side|::KIND_FIELD);
+        check(prior > 0);
+        check((prior as u64) <= |side|::MAX_SYMBOLS);
+        check(|side|::symbol_kind_get(@workspace.resolved, (prior - 1) as u64) == |side|::KIND_FIELD);
     }
 }
 
@@ -321,43 +464,79 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
     let bytes: @[u8] = "measure Counter :: Rank(x: u64) -> u64 { x } measure Next(x: u64) -> u64 { x }";
-    mutable file: |syntax|::ParsedText;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(|side|::is_ok(@symbols));
     let name: u32 = |side|::lookup_name_id(@symbols.names, "Counter::Rank");
     let rank: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MEASURE);
     let next: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Next"), |side|::NS_MEASURE);
-    check(rank > 0 && (rank as u64) - 1 < symbols.symbol_is_public.length && !symbols.symbol_is_public[(rank as u64) - 1]);
-    check(next != 0 && next != rank);
+    check(rank > 0);
+    check((rank as u64) - 1 < symbols.symbol_is_public.length);
+    check(!|side|::symbol_is_public_get(@symbols, (rank as u64) - 1));
+    check(next != 0);
+    check(next != rank);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE | |side|::NS_MATHEMATICAL) == 0);
     let first_value: u32 = |side|::lookup_name_id(@symbols.names, "x");
     let left: u32 = |side|::lookup_lexical(@symbols, rank, first_value, |side|::NS_VALUE);
     let right: u32 = |side|::lookup_lexical(@symbols, next, first_value, |side|::NS_VALUE);
-    check(left != 0 && right != 0 && left != right && symbols.expr_syms[0] == left && symbols.expr_syms[1] == right);
+    check(left != 0);
+    check(right != 0);
+    check(left != right);
+    check(|side|::expr_syms_get(@symbols, 0) == left);
+    check(|side|::expr_syms_get(@symbols, 1) == right);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, first_value, |side|::NS_VALUE) == 0);
-    check(symbols.type_syms[0] != 0 && symbols.type_syms[0] == symbols.type_syms[1]);
-    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    check(|side|::type_syms_get(@symbols, 0) != 0);
+    check(|side|::type_syms_get(@symbols, 0) == |side|::type_syms_get(@symbols, 1));
+    match |typed_side|::typed_syntax_side_table_create() {
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
     |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
     check(|typed_side|::is_ok(@typed));
-    check(rank > 0 && (rank as u64) - 1 < typed.sym_types.length && typed.sym_types[(rank as u64) - 1] == |typed_side|::TYPE_U64);
-    check(typed.expr_types[0] == |typed_side|::TYPE_U64 && typed.expr_types[1] == |typed_side|::TYPE_U64);
-    file.roots.tables.expressions.expression_handles[0].generation = 2u32;
+    check(rank > 0);
+    check((rank as u64) - 1 < typed.sym_types.length);
+    check(|typed_side|::sym_types_get(@typed, (rank as u64) - 1) == |typed_side|::TYPE_U64);
+    check(|typed_side|::expr_types_get(@typed, 0) == |typed_side|::TYPE_U64);
+    check(|typed_side|::expr_types_get(@typed, 1) == |typed_side|::TYPE_U64);
+    mutable h0: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0);
+    h0.generation = 2u32;
+    |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 0, h0);
     |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
     check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_INVALID_HANDLE);
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
-    file.roots.tables.expressions.expression_handles[0].generation = 1u32;
+    mutable h0b: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0);
+    h0b.generation = 1u32;
+    |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 0, h0b);
     file.roots.tables.expressions.handle_count = 0;
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+            |syntax|::parsed_text_release(move file);
+            |typed_side|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+        }
+    };
 }
 
 public machine test_page_loads_leave_no_bindings_from_the_previous_file()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     mutable large: |resolve_batch|::ResolvedPage;
     mutable small: |resolve_batch|::ResolvedPage;
     let empty: |resolve_batch|::ResolvedPage = |resolve_batch|::ResolvedPage { .. };
@@ -414,15 +593,18 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
     check_empty(@symbols, 1);
     check_empty(@symbols, 2);
 
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
     machine bind(
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
         slot: u64,
         symbol: u32
     )
         requires slot < |side|::MAX_EXPR_SYMS {
-        symbols.expr_syms[slot] = symbol;
-        symbols.result_owner[slot] = symbol;
-        symbols.call_routes[slot] = |side|::CallRoute { kind: |side|::CALL_PUBLIC_ONLY, operation: 7 };
+        |side|::expr_syms_set(symbols, slot, symbol);
+        |side|::result_owner_set(symbols, slot, symbol);
+        |side|::call_routes_set(symbols, slot, |side|::CallRoute { kind: |side|::CALL_PUBLIC_ONLY, operation: 7 });
     }
 
     machine check_bound(
@@ -432,8 +614,10 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
     )
         crashes? Trap
         requires slot < |side|::MAX_EXPR_SYMS {
-        check(symbols.expr_syms[slot] == symbol && symbols.result_owner[slot] == symbol);
-        check(symbols.call_routes[slot].kind == |side|::CALL_PUBLIC_ONLY && symbols.call_routes[slot].operation == 7);
+        check(|side|::expr_syms_get(symbols, slot) == symbol);
+        check(|side|::result_owner_get(symbols, slot) == symbol);
+        check(|side|::call_routes_get(symbols, slot).kind == |side|::CALL_PUBLIC_ONLY);
+        check(|side|::call_routes_get(symbols, slot).operation == 7);
     }
 
     machine check_empty(
@@ -442,24 +626,30 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
     )
         crashes? Trap
         requires slot < |side|::MAX_EXPR_SYMS {
-        check(symbols.expr_syms[slot] == 0 && symbols.result_owner[slot] == 0);
-        check(symbols.call_routes[slot].kind == |side|::CALL_ORDINARY && symbols.call_routes[slot].operation == 0);
+        check(|side|::expr_syms_get(symbols, slot) == 0);
+        check(|side|::result_owner_get(symbols, slot) == 0);
+        check(|side|::call_routes_get(symbols, slot).kind == |side|::CALL_ORDINARY);
+        check(|side|::call_routes_get(symbols, slot).operation == 0);
     }
 }
 
 public machine test_page_loads_copy_only_known_syntax_rows()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     mutable large: |resolve_batch|::ResolvedPage;
     mutable small: |resolve_batch|::ResolvedPage;
     |side|::init_side_table(@mutable symbols);
     // Direct resolution leaves the extent unknown, so the last row counts.
-    symbols.type_syms[|side|::MAX_TYPE_SYMS - 1] = 9;
+    |side|::type_syms_set(@mutable symbols, |side|::MAX_TYPE_SYMS - 1, 9);
     |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(1, 1, 1, 1));
     check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
     |side|::clear_syntax(@mutable symbols);
-    check(symbols.type_syms[|side|::MAX_TYPE_SYMS - 1] == 0 && symbols.syntax_extent in |side|::SyntaxExtent::Rows);
+    check(|side|::type_syms_get(@symbols, |side|::MAX_TYPE_SYMS - 1) == 0);
+    check(symbols.syntax_extent in |side|::SyntaxExtent::Rows);
 
     |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(2, 2, 2, 2));
     bind(@mutable symbols, 0, 1);
@@ -481,8 +671,12 @@ public machine test_page_loads_copy_only_known_syntax_rows()
 
     // Saving a smaller file over a larger one leaves nothing behind.
     |resolve_batch|::save_binding(@mutable symbols, @mutable large, 0);
-    check(large.static_syms[0] == 3 && large.static_syms[1] == 0 && large.type_syms[1] == 0 && large.local_syms[1] == 0);
-    check(large.scalar_guarantee_owner[1] == 0 && large.fact_syms[1] == 0);
+    check(large.static_syms[0] == 3);
+    check(large.static_syms[1] == 0);
+    check(large.type_syms[1] == 0);
+    check(large.local_syms[1] == 0);
+    check(large.scalar_guarantee_owner[1] == 0);
+    check(large.fact_syms[1] == 0);
 
     // A restored snapshot can use any row.
     bind(@mutable symbols, 5, 6);
@@ -498,20 +692,24 @@ public machine test_page_loads_copy_only_known_syntax_rows()
     mutable authored: |resolve_batch|::ResolvedPage;
     authored.fact_syms[4] = 8;
     |resolve_batch|::load_binding(@authored, @mutable symbols);
-    check(symbols.fact_syms[4] == 8 && symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
+    check(|side|::fact_syms_get(@symbols, 4) == 8);
+    check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
     check(|side|::syntax_extent(0, |side|::MAX_TYPE_SYMS + 1, 0, 0) in |side|::SyntaxExtent::Unknown);
 
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
     machine bind(
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
         slot: u64,
         symbol: u32
     )
         requires slot < 8 {
-        symbols.static_syms[slot] = symbol;
-        symbols.type_syms[slot] = symbol;
-        symbols.local_syms[slot] = symbol;
-        symbols.scalar_guarantee_owner[slot] = symbol;
-        symbols.fact_syms[slot] = symbol;
+        |side|::static_syms_set(symbols, slot, symbol);
+        |side|::type_syms_set(symbols, slot, symbol);
+        |side|::local_syms_set(symbols, slot, symbol);
+        |side|::scalar_guarantee_owner_set(symbols, slot, symbol);
+        |side|::fact_syms_set(symbols, slot, symbol);
     }
 
     machine check_bound(
@@ -521,8 +719,11 @@ public machine test_page_loads_copy_only_known_syntax_rows()
     )
         crashes? Trap
         requires slot < 8 {
-        check(symbols.static_syms[slot] == symbol && symbols.type_syms[slot] == symbol && symbols.local_syms[slot] == symbol);
-        check(symbols.scalar_guarantee_owner[slot] == symbol && symbols.fact_syms[slot] == symbol);
+        check(|side|::static_syms_get(symbols, slot) == symbol);
+        check(|side|::type_syms_get(symbols, slot) == symbol);
+        check(|side|::local_syms_get(symbols, slot) == symbol);
+        check(|side|::scalar_guarantee_owner_get(symbols, slot) == symbol);
+        check(|side|::fact_syms_get(symbols, slot) == symbol);
     }
 }
 
@@ -532,15 +733,31 @@ public machine test_measure_components_and_signature_across_pages()
     let bytes: @[u8] = "measure Counter::Rank(subject: Counter) -> i32 { 0 }data Counter { value: i32; } measure Counter::Order lexicographic { value, inner.remaining, Slice::Length }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 107)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
-    check(bindings[0].root_syms[0] != 0 && bindings[1].root_syms[1] != 0 && bindings[0].root_syms[0] != bindings[1].root_syms[1]);
-    check(bindings[0].type_syms[0] != 0 && bindings[0].type_syms[0] == bindings[1].root_syms[0]);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(bindings[0].root_syms[0] != 0);
+    check(bindings[1].root_syms[1] != 0);
+    check(bindings[0].root_syms[0] != bindings[1].root_syms[1]);
+    check(bindings[0].type_syms[0] != 0);
+    check(bindings[0].type_syms[0] == bindings[1].root_syms[0]);
     |resolve_batch|::load_binding(@bindings[1], @mutable symbols);
-    check(bindings[0].type_syms[1] != 0 && symbols.expr_syms[0] == 0);
+    check(bindings[0].type_syms[1] != 0);
+    check(|side|::expr_syms_get(@symbols, 0) == 0);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_invalid_computed_measures_point_at_the_final_name()
@@ -554,21 +771,43 @@ public machine test_invalid_computed_measures_point_at_the_final_name()
         bytes: @[u8]
     )
         crashes? Trap {
-        mutable pages: [|batch|::ParsedSource; 1];
+        match |packed|::block_create() {
+            |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+            |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+                mutable pages: |packed|::Block = move pages_init;
+                match |syntax|::parsed_text_create() {
+                    |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                    |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                        mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
         mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-        mutable symbols: |side|::ResolvedSyntaxSideTable;
-        pages[0].file = file(7, 0, bytes.length);
-        check(|syntax|::parse_page(bytes, 7u32, 1u32, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
-        |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+        |packed|::set_source_file(@mutable pages, 0, file(7, 0, bytes.length));
+        check(|syntax|::parse_page(bytes, 7u32, 1u32, @mutable pages_entry) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @pages_entry.roots, @mutable symbols);
         check(symbols.refusal.kind == |side|::REFUSAL_INVALID_COMPUTED_MEASURE);
-        check(symbols.refusal.span_start == 17 && symbols.refusal.span_end == 21);
-        match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+        check(symbols.refusal.span_start == 17);
+        check(symbols.refusal.span_end == 21);
+        match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
             |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                check(source_id == 7 && refusal.kind == |side|::REFUSAL_INVALID_COMPUTED_MEASURE);
-                check(refusal.span_start == 17 && refusal.span_end == 21);
+                check(source_id == 7);
+                check(refusal.kind == |side|::REFUSAL_INVALID_COMPUTED_MEASURE);
+                check(refusal.span_start == 17);
+                check(refusal.span_end == 21);
             },
             _ -> {
                 crash Trap;
+            }
+        };
+                |side|::resolved_syntax_side_table_release(move symbols);
+            }
+        };
+                        |syntax|::parsed_text_release(move pages_entry);
+                    }
+                };
+                |packed|::block_release(move pages);
             }
         };
     }
@@ -587,11 +826,23 @@ public machine test_measure_refusals_do_not_leak_between_declarations()
         expected: u8
     )
         crashes? Trap {
-        mutable file: |syntax|::ParsedText;
-        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+                mutable file: |syntax|::ParsedText = move file_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
         check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
         check(symbols.refusal.kind == expected);
+                |syntax|::parsed_text_release(move file);
+                |side|::resolved_syntax_side_table_release(move symbols);
+            }
+        };
+            }
+        };
     }
 }
 
@@ -599,21 +850,41 @@ public machine test_ranking_inputs_use_entry_parameters()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
     let bytes: @[u8] = "machine walk(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) in i..=limit {}";
-    mutable file: |syntax|::ParsedText;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(|side|::is_ok(@symbols));
     let walk: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
     let index: u32 = |side|::lookup_lexical(@symbols, walk, |side|::lookup_name_id(@symbols.names, "i"), |side|::NS_VALUE);
     let limit: u32 = |side|::lookup_lexical(@symbols, walk, |side|::lookup_name_id(@symbols.names, "limit"), |side|::NS_VALUE);
-    check(walk != 0 && index != 0 && limit != 0 && index != limit);
-    check(symbols.expr_syms[0] == index && symbols.expr_syms[1] == limit);
-    check(symbols.expr_syms[2] == limit && symbols.expr_syms[3] == index);
-    check(symbols.expr_syms[4] == index && symbols.expr_syms[5] == limit);
-    file.roots.tables.expressions.expression_handles[2].generation = 2u32;
+    check(walk != 0);
+    check(index != 0);
+    check(limit != 0);
+    check(index != limit);
+    check(|side|::expr_syms_get(@symbols, 0) == index);
+    check(|side|::expr_syms_get(@symbols, 1) == limit);
+    check(|side|::expr_syms_get(@symbols, 2) == limit);
+    check(|side|::expr_syms_get(@symbols, 3) == index);
+    check(|side|::expr_syms_get(@symbols, 4) == index);
+    check(|side|::expr_syms_get(@symbols, 5) == limit);
+    mutable h2: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
+    h2.generation = 2u32;
+    |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 2, h2);
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+            |syntax|::parsed_text_release(move file);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+        }
+    };
 }
 
 public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
@@ -622,22 +893,39 @@ public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
     let bytes: @[u8] = "machine walk(n: u64) terminates by (n, size(n)) {}machine size(n: u64) -> u64 terminates by n { n }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 50), file(1, 50, 49)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     let name: u32 = |side|::lookup_name_id(@symbols.names, "n");
     let first: u32 = |side|::lookup_lexical(@symbols, bindings[0].root_syms[0], name, |side|::NS_VALUE);
     let second: u32 = |side|::lookup_lexical(@symbols, bindings[1].root_syms[0], name, |side|::NS_VALUE);
-    check(first != 0 && second != 0 && first != second);
+    check(first != 0);
+    check(second != 0);
+    check(first != second);
     |resolve_batch|::load_binding(@bindings[0], @mutable symbols);
-    check(symbols.expr_syms[0] == first && symbols.expr_syms[2] == first);
+    check(|side|::expr_syms_get(@symbols, 0) == first);
+    check(|side|::expr_syms_get(@symbols, 2) == first);
     // A unique call resolves on its callee name. Only an overload group
     // needs a separate binding on the call expression.
-    check(symbols.expr_syms[1] == bindings[1].root_syms[0] && bindings[1].root_syms[0] != 0);
+    check(|side|::expr_syms_get(@symbols, 1) == bindings[1].root_syms[0]);
+    check(bindings[1].root_syms[0] != 0);
     |resolve_batch|::load_binding(@bindings[1], @mutable symbols);
-    check(symbols.expr_syms[0] == second && symbols.expr_syms[1] == second);
+    check(|side|::expr_syms_get(@symbols, 0) == second);
+    check(|side|::expr_syms_get(@symbols, 1) == second);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_ranking_inputs_refuse_the_first_unbound_name()
@@ -655,12 +943,25 @@ public machine test_ranking_inputs_refuse_the_first_unbound_name()
         end: u64
     )
         crashes? Trap {
-        mutable file: |syntax|::ParsedText;
-        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+                mutable file: |syntax|::ParsedText = move file_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
         check(|syntax|::parse_text(bytes, @mutable file) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
         check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
-        check(symbols.refusal.span_start == start && symbols.refusal.span_end == end);
+        check(symbols.refusal.span_start == start);
+        check(symbols.refusal.span_end == end);
+                |syntax|::parsed_text_release(move file);
+                |side|::resolved_syntax_side_table_release(move symbols);
+            }
+        };
+            }
+        };
     }
 }
 
@@ -669,8 +970,10 @@ machine ranking_of(
     owner: u32
 ) -> |side|::RankingViewSelection
     crashes? Trap {
-    check(owner > 0 && owner <= symbols.symbol_count && (owner as u64) <= symbols.ranking_views.length);
-    symbols.ranking_views[(owner - 1) as u64]
+    check(owner > 0);
+    check(owner <= symbols.symbol_count);
+    check((owner as u64) <= symbols.ranking_views.length);
+    |side|::ranking_views_get(symbols, (owner - 1) as u64)
 }
 
 machine selected_declaration(
@@ -692,17 +995,27 @@ machine resolve_views(
     symbols: @mutable |side|::ResolvedSyntaxSideTable
 ) -> u32
     crashes? Trap {
-    mutable parsed: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
     check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, symbols);
     check(|side|::is_ok(symbols));
-    |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE)
+    let sym_out: u32 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
+    |syntax|::parsed_text_release(move parsed);
+    sym_out
+        }
+    };
 }
 
 public machine test_ranking_view_shadowing_and_table_reuse()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     let builtin: u32 = resolve_views("machine walk(input: @[u8]) terminates by input -> Slice :: Length {}", @mutable symbols);
     match ranking_of(@symbols, builtin) {
         |side|::RankingViewSelection::Builtin { view_id } -> check(view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH),
@@ -711,7 +1024,8 @@ public machine test_ranking_view_shadowing_and_table_reuse()
         }
     };
     let plain: u32 = resolve_views("machine walk(n: u64) terminates by n {}", @mutable symbols);
-    check(builtin == plain && ranking_of(@symbols, plain) in |side|::RankingViewSelection::Unresolved);
+    check(builtin == plain);
+    check(ranking_of(@symbols, plain) in |side|::RankingViewSelection::Unresolved);
     let unknown: u32 = resolve_views("machine walk(n: u64) terminates by n -> Nat::Descending {}", @mutable symbols);
     check(ranking_of(@symbols, unknown) in |side|::RankingViewSelection::Unresolved);
     let authored: u32 = resolve_views(
@@ -725,12 +1039,18 @@ public machine test_ranking_view_shadowing_and_table_reuse()
         @mutable symbols
     );
     check(ranking_of(@symbols, ambiguous) in |side|::RankingViewSelection::Unresolved);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
 }
 
 public machine test_ranking_view_stops_at_the_nearest_machine_scope()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     let walk: u32 = resolve_views(
         "machine walk(n: u64) terminates by n -> Rank { machine child(x: u64) terminates by x -> Rank {} machine Rank() {} } measure Rank(y: u64) -> u64 { y }",
         @mutable symbols
@@ -741,6 +1061,9 @@ public machine test_ranking_view_stops_at_the_nearest_machine_scope()
     selected_declaration(@symbols, child, rank);
     let overloaded: u32 = resolve_views("machine walk(n: u64) terminates by n -> Rank {} machine Rank(x: u64) {} machine Rank(y: bool8) {}", @mutable symbols);
     check(ranking_of(@symbols, overloaded) in |side|::RankingViewSelection::Unresolved);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
 }
 
 public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
@@ -754,17 +1077,28 @@ public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
     ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable first: |resolve_batch|::ResolvedPage;
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     check(|resolve_batch|::resolve_imported_with_entry(
         entry,
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
         @imports[..],
         @mutable first,
@@ -774,12 +1108,33 @@ public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
     let used: u64 = |side|::first_child_symbol(@symbols, bindings[0].root_syms[0]) as u64;
     let unused: u64 = |side|::first_child_symbol(@symbols, bindings[0].root_syms[1]) as u64;
     let resumed: u64 = |side|::first_child_symbol(@symbols, bindings[0].root_syms[2]) as u64;
-    check(resumed > 0 && resumed <= symbols.expression_references.length && symbols.expression_references[resumed - 1]);
-    check(used > 0 && used <= symbols.expression_references.length && symbols.expression_references[used - 1]);
-    check(unused > 0 && unused <= symbols.expression_references.length && symbols.expression_references[unused - 1]);
-    check(used > 0 && used <= symbols.invoked_requirements.length && symbols.invoked_requirements[used - 1]);
-    check(resumed > 0 && resumed <= symbols.invoked_requirements.length && symbols.invoked_requirements[resumed - 1]);
-    check(unused > 0 && unused <= symbols.invoked_requirements.length && !symbols.invoked_requirements[unused - 1]);
+    check(resumed > 0);
+    check(resumed <= symbols.expression_references.length);
+    check(|side|::expression_references_get(@symbols, resumed - 1));
+    check(used > 0);
+    check(used <= symbols.expression_references.length);
+    check(|side|::expression_references_get(@symbols, used - 1));
+    check(unused > 0);
+    check(unused <= symbols.expression_references.length);
+    check(|side|::expression_references_get(@symbols, unused - 1));
+    check(used > 0);
+    check(used <= symbols.invoked_requirements.length);
+    check(|side|::invoked_requirements_get(@symbols, used - 1));
+    check(resumed > 0);
+    check(resumed <= symbols.invoked_requirements.length);
+    check(|side|::invoked_requirements_get(@symbols, resumed - 1));
+    check(unused > 0);
+    check(unused <= symbols.invoked_requirements.length);
+    check(!|side|::invoked_requirements_get(@symbols, unused - 1));
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_private_roots_select_declarations_without_import_aliases()
@@ -789,17 +1144,28 @@ public machine test_private_roots_select_declarations_without_import_aliases()
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 18), file(1, 18, 55)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 0] = [];
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..18],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { .. },
         @imports[..],
         @mutable first,
@@ -810,9 +1176,9 @@ public machine test_private_roots_select_declarations_without_import_aliases()
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..18],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots {
             private_count: 1,
             deferred_bodies: |sources|::DeferredBodies::Installed,
@@ -828,7 +1194,8 @@ public machine test_private_roots_select_declarations_without_import_aliases()
     let name: u32 = |side|::lookup_name_id(@symbols.names, "TimeHost");
     let service: u32 = |side|::find_child_by_name_and_kind(@symbols, scope, name, |side|::KIND_TRAIT);
     check(|side|::body_deferred(@symbols, bindings[0].root_syms[1]));
-    check(service != |side|::SYMBOL_NONE && service == bindings[0].root_syms[0]);
+    check(service != |side|::SYMBOL_NONE);
+    check(service == bindings[0].root_syms[0]);
     check(|side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_TRAIT) == |side|::SYMBOL_NONE);
     // A machine selected without a use still owns a private module.
     // Its signature and body are needed for binding.
@@ -837,30 +1204,40 @@ public machine test_private_roots_select_declarations_without_import_aliases()
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..18],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         implementation,
         @imports[..],
         @mutable first,
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
-    check(bindings[0].module_scope > |side|::ROOT_SYMBOL && bindings[0].root_syms[1] > |side|::ROOT_SYMBOL);
+    check(bindings[0].module_scope > |side|::ROOT_SYMBOL);
+    check(bindings[0].root_syms[1] > |side|::ROOT_SYMBOL);
     check(!|side|::body_deferred(@symbols, bindings[0].root_syms[1]));
     check(|side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_TRAIT) == |side|::SYMBOL_NONE);
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..18],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { private_count: 2, .. },
         @imports[..],
         @mutable first,
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::InvalidPage);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_ranking_views_use_only_visible_imported_declarations()
@@ -870,17 +1247,28 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 225), file(1, 225, 70)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..225],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { .. },
         @imports[..],
         @mutable first,
@@ -891,9 +1279,9 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..225],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots {
             private_count: 1,
             deferred_bodies: |sources|::DeferredBodies::Installed,
@@ -910,13 +1298,15 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
     selected_declaration(@symbols, first.root_syms[1], bindings[0].root_syms[0]);
     selected_declaration(@symbols, first.root_syms[2], bindings[0].root_syms[1]);
     check(ranking_of(@symbols, first.root_syms[3]) in |side|::RankingViewSelection::Unresolved);
-    pages[1].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    mutable sf1_t: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+    sf1_t.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    |packed|::set_source_file(@mutable pages, 1, sf1_t);
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..225],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { .. },
         @imports[..],
         @mutable first,
@@ -925,6 +1315,15 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
     ) in |resolve_batch|::ModuleResult::Complete);
     check(ranking_of(@symbols, first.root_syms[1]) in |side|::RankingViewSelection::Unresolved);
     selected_declaration(@symbols, first.root_syms[2], bindings[0].root_syms[1]);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_natural_ranking_signatures_require_the_installed_page()
@@ -941,23 +1340,47 @@ public machine test_natural_ranking_signatures_require_the_installed_page()
         end: u64
     )
         crashes? Trap {
-        mutable pages: [|batch|::ParsedSource; 1];
+        match |packed|::block_create() {
+            |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+            |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+                mutable pages: |packed|::Block = move pages_init;
+                match |syntax|::parsed_text_create() {
+                    |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                    |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                        mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
         mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-        mutable symbols: |side|::ResolvedSyntaxSideTable;
-        check(|syntax|::parse_page(bytes, 7, 1, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
-        |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+        check(|syntax|::parse_page(bytes, 7, 1, @mutable pages_entry) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @pages_entry.roots, @mutable symbols);
         check(symbols.refusal.kind == |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION);
-        check(symbols.refusal.span_start == start && symbols.refusal.span_end == end);
+        check(symbols.refusal.span_start == start);
+        check(symbols.refusal.span_end == end);
         // A toolchain origin alone cannot supply a catalog machine either.
-        pages[0].file = file(7, 0, bytes.length);
-        pages[0].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-        match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+        |packed|::set_source_file(@mutable pages, 0, file(7, 0, bytes.length));
+        mutable sf0_t: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 0);
+        sf0_t.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+        |packed|::set_source_file(@mutable pages, 0, sf0_t);
+        match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
             |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                check(source_id == 7 && refusal.kind == |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION);
-                check(refusal.span_start == start && refusal.span_end == end);
+                check(source_id == 7);
+                check(refusal.kind == |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION);
+                check(refusal.span_start == start);
+                check(refusal.span_end == end);
             },
             _ -> {
                 crash Trap;
+            }
+        };
+                |side|::resolved_syntax_side_table_release(move symbols);
+            }
+        };
+                        |syntax|::parsed_text_release(move pages_entry);
+                    }
+                };
+                |packed|::block_release(move pages);
             }
         };
     }
@@ -966,10 +1389,16 @@ public machine test_natural_ranking_signatures_require_the_installed_page()
 public machine test_ordinary_machines_cannot_supply_natural_rankings()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     ordinary("machine Nat::Descending(x: u64) -> u64 { x }", @mutable symbols);
     ordinary("boundary machine Nat::Descending(x: u64) -> u64;", @mutable symbols);
 
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
     machine ordinary(
         bytes: @[u8],
         symbols: @mutable |side|::ResolvedSyntaxSideTable
@@ -978,10 +1407,11 @@ public machine test_ordinary_machines_cannot_supply_natural_rankings()
         _ = resolve_views(bytes, symbols);
         let name: u32 = |side|::lookup_name_id(@symbols.names, "Nat::Descending");
         let sym: u64 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) as u64;
-        check(sym > 0 && sym <= symbols.natural_ranking_view.length);
-        check(symbols.natural_ranking_view[sym - 1] == |catalog|::RANKING_VIEW_NULL);
+        check(sym > 0);
+        check(sym <= symbols.natural_ranking_view.length);
+        check(|side|::natural_ranking_view_get(symbols, sym - 1) == |catalog|::RANKING_VIEW_NULL);
         |side|::mark_cold(symbols, |side|::COLD_NATURAL_RANKING_VIEW, sym - 1);
-        symbols.natural_ranking_view[sym - 1] = |catalog|::RANKING_VIEW_NAT_DESCENDING;
+        |side|::natural_ranking_view_set(symbols, sym - 1, |catalog|::RANKING_VIEW_NAT_DESCENDING);
     }
 }
 
@@ -1010,14 +1440,23 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
         }
     ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
 
     // Positive: `bind_parsed_imports` matches `use helper.omg as helper;` to `pages[1]` and resolves `|helper|::read()`.
     mutable imports: [|sources|::SourceImportBinding; 2];
-    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages_entry.roots, bytes, |packed|::tail(|packed|::view(@pages)), @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Complete { count } -> {
-            check(count == 1 && imports[0].declaration_source_id == 1);
+            check(count == 1);
+            check(imports[0].declaration_source_id == 1);
         },
         _ -> {
             crash Trap;
@@ -1027,13 +1466,16 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
     let roots_sel: |sources|::SourceRoots = |sources|::SourceRoots { .. };
     mutable entry_binding: |resolve_batch|::ResolvedPage;
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     check(|resolve_batch|::resolve_imported_with_entry(
         entry_src,
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         roots_sel,
         @imports[..1],
         @mutable entry_binding,
@@ -1043,14 +1485,37 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
 
     // Negative twin: unmatched `use missing.omg as missing;` fails closed with `ImportBindResult::Unmatched`.
     let missing_files: [|custody|::SourceFile; 1] = [file(0, 0, missing_src.length)];
-    mutable missing_pages: [|batch|::ParsedSource; 1];
-    check(|batch|::parse_selected(@missing_files[..], missing_src, @all, 9u32, @mutable missing_pages[..]) in |batch|::BatchResult::Complete);
-    match |resolve_batch|::bind_parsed_imports(missing_src, 0, @missing_pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as missing_pages_init } -> {
+            mutable missing_pages: |packed|::Block = move missing_pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move missing_pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as missing_pages_entry_init } -> {
+                    mutable missing_pages_entry: |syntax|::ParsedText = move missing_pages_entry_init;
+    check(|batch|::parse_selected(@missing_files[..], missing_src, @all, 9u32, @mutable missing_pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@missing_pages), 0, @mutable missing_pages_entry));
+    match |resolve_batch|::bind_parsed_imports(missing_src, 0, @missing_pages_entry.roots, bytes, |packed|::tail(|packed|::view(@pages)), @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> {
             check(import_ordinal == 0);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+                    |syntax|::parsed_text_release(move missing_pages_entry);
+                }
+            };
+            |packed|::block_release(move missing_pages);
+        }
+    };
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
         }
     };
 }
@@ -1129,19 +1594,35 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
         }
     ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 5];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 11u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 11u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
 
     // Positive: binds explicit `as h`, `{omega}/language/core/numeric/numeric_policy.omg`,
     // `{system}/console/console.omg` (via `system/console/console/mod.omg`), and transitive `numeric/integer.omg`.
     mutable imports: [|sources|::SourceImportBinding; 6];
-    match |resolve_batch|::bind_all_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+    match |resolve_batch|::bind_all_parsed_imports(entry_src, 0, @pages_entry.roots, bytes, |packed|::tail(|packed|::view(@pages)), @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Complete { count } -> {
             check(count == 4);
-            check(imports[0].importer_source_id == 0 && imports[0].import_ordinal == 0 && imports[0].declaration_source_id == 1);
-            check(imports[1].importer_source_id == 0 && imports[1].import_ordinal == 1 && imports[1].declaration_source_id == 2);
-            check(imports[2].importer_source_id == 0 && imports[2].import_ordinal == 2 && imports[2].declaration_source_id == 4);
-            check(imports[3].importer_source_id == 2 && imports[3].import_ordinal == 0 && imports[3].declaration_source_id == 3);
+            check(imports[0].importer_source_id == 0);
+            check(imports[0].import_ordinal == 0);
+            check(imports[0].declaration_source_id == 1);
+            check(imports[1].importer_source_id == 0);
+            check(imports[1].import_ordinal == 1);
+            check(imports[1].declaration_source_id == 2);
+            check(imports[2].importer_source_id == 0);
+            check(imports[2].import_ordinal == 2);
+            check(imports[2].declaration_source_id == 4);
+            check(imports[3].importer_source_id == 2);
+            check(imports[3].import_ordinal == 0);
+            check(imports[3].declaration_source_id == 3);
         },
         _ -> {
             crash Trap;
@@ -1151,13 +1632,16 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     let roots_sel: |sources|::SourceRoots = |sources|::SourceRoots { .. };
     mutable entry_binding: |resolve_batch|::ResolvedPage;
     mutable bindings: [|resolve_batch|::ResolvedPage; 4];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     check(|resolve_batch|::resolve_imported_with_entry(
         entry_src,
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         roots_sel,
         @imports[..4],
         @mutable entry_binding,
@@ -1166,8 +1650,10 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     ) in |resolve_batch|::ModuleResult::Complete);
 
     // Negative twin 1: `{omega}/...` refuses user-origin spoofing.
-    pages[2].file.origin = |custody|::SOURCE_ORIGIN_USER;
-    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+    mutable sf2_u2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+    sf2_u2.origin = |custody|::SOURCE_ORIGIN_USER;
+    |packed|::set_source_file(@mutable pages, 2, sf2_u2);
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages_entry.roots, bytes, |packed|::tail(|packed|::view(@pages)), @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> {
             check(import_ordinal == 1);
         },
@@ -1175,11 +1661,15 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
             crash Trap;
         }
     };
-    pages[2].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    mutable sf2_t: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+    sf2_t.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    |packed|::set_source_file(@mutable pages, 2, sf2_t);
 
     // Negative twin 2: `{system}/console/console.omg` refuses `other/console/console.omg` (wrong root).
-    pages[4].file.path = |custody|::TextSpan { start: o_other_console, len: p_other_console.length };
-    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+    mutable sf4_o: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 4);
+    sf4_o.path = |custody|::TextSpan { start: o_other_console, len: p_other_console.length };
+    |packed|::set_source_file(@mutable pages, 4, sf4_o);
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages_entry.roots, bytes, |packed|::tail(|packed|::view(@pages)), @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> {
             check(import_ordinal == 2);
         },
@@ -1187,21 +1677,29 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
             crash Trap;
         }
     };
-    pages[4].file.path = |custody|::TextSpan { start: o_console, len: p_console.length };
+    mutable sf4_c: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 4);
+    sf4_c.path = |custody|::TextSpan { start: o_console, len: p_console.length };
+    |packed|::set_source_file(@mutable pages, 4, sf4_c);
 
     // Negative twin 3: ambiguous relative `use helper.omg as h;` refuses when both `a/helper.omg` and `b/helper.omg` exist.
-    pages[1].file.path = |custody|::TextSpan { start: o_a_helper, len: p_a_helper.length };
-    pages[2].file.path = |custody|::TextSpan { start: o_b_helper, len: p_b_helper.length };
+    mutable sf1_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+    sf1_a.path = |custody|::TextSpan { start: o_a_helper, len: p_a_helper.length };
+    |packed|::set_source_file(@mutable pages, 1, sf1_a);
+    mutable sf2_b: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+    sf2_b.path = |custody|::TextSpan { start: o_b_helper, len: p_b_helper.length };
+    |packed|::set_source_file(@mutable pages, 2, sf2_b);
     // A toolchain page cannot satisfy a sibling import, even when its
     // filename matches. Give both candidates the entry's origin for the tie.
-    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[2..3], @mutable imports[..]) {
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages_entry.roots, bytes, |packed|::slice(@pages, 2, 1), @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> check(import_ordinal == 0),
         _ -> {
             crash Trap;
         }
     };
-    pages[2].file.origin = |custody|::SOURCE_ORIGIN_USER;
-    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..3], @mutable imports[..]) {
+    mutable sf2_u3: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+    sf2_u3.origin = |custody|::SOURCE_ORIGIN_USER;
+    |packed|::set_source_file(@mutable pages, 2, sf2_u3);
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages_entry.roots, bytes, |packed|::slice(@pages, 1, 2), @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Ambiguous { import_ordinal } -> {
             check(import_ordinal == 0);
         },
@@ -1236,18 +1734,28 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
             ..
         }
     ];
-    mutable d_pages: [|batch|::ParsedSource; 3];
-    check(|batch|::parse_selected(@d_files[..], disambig_bytes, @all, 13u32, @mutable d_pages[..]) in |batch|::BatchResult::Complete);
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as d_pages_init } -> {
+            mutable d_pages: |packed|::Block = move d_pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move d_pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as d_pages_entry_init } -> {
+                    mutable d_pages_entry: |syntax|::ParsedText = move d_pages_entry_init;
+    check(|batch|::parse_selected(@d_files[..], disambig_bytes, @all, 13u32, @mutable d_pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@d_pages), 0, @mutable d_pages_entry));
     match |resolve_batch|::bind_all_parsed_imports_from_entry(
             d_entry_src,
             d_files[0],
-            @d_pages[0].parsed.roots,
+            @d_pages_entry.roots,
             disambig_bytes,
-            @d_pages[1..],
+            |packed|::tail(|packed|::view(@d_pages)),
             @mutable imports[..]
         ) {
         |resolve_batch|::ImportBindResult::Complete { count } -> {
-            check(count == 1 && imports[0].importer_source_id == 0 && imports[0].declaration_source_id == 1);
+            check(count == 1);
+            check(imports[0].importer_source_id == 0);
+            check(imports[0].declaration_source_id == 1);
         },
         _ -> {
             crash Trap;
@@ -1265,9 +1773,9 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     match |resolve_batch|::bind_all_parsed_imports_from_entry(
             d_entry_src,
             other_dir_entry,
-            @d_pages[0].parsed.roots,
+            @d_pages_entry.roots,
             disambig_bytes,
-            @d_pages[1..],
+            |packed|::tail(|packed|::view(@d_pages)),
             @mutable imports[..]
         ) {
         |resolve_batch|::ImportBindResult::Ambiguous { import_ordinal } -> {
@@ -1275,6 +1783,21 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+                    |syntax|::parsed_text_release(move d_pages_entry);
+                }
+            };
+            |packed|::block_release(move d_pages);
+        }
+    };
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
         }
     };
 }
@@ -1298,28 +1821,52 @@ public machine test_resolve_selected_package_pages()
     files[1].path = |custody|::TextSpan { start: 12, len: 14 };
     files[1].package_root = |custody|::TextSpan { start: 12, len: 4 };
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(bindings[1].module_scope > |side|::ROOT_SYMBOL);
-    check(bindings[1].root_syms[0] != 0 && bindings[0].type_syms[0] == bindings[1].root_syms[0]);
+    check(bindings[1].root_syms[0] != 0);
+    check(bindings[0].type_syms[0] == bindings[1].root_syms[0]);
 
     // A directory with an index file cannot stand in for the requested filename.
-    pages[1].file.path = |custody|::TextSpan { start: 26, len: 18 };
-    pages[1].file.package_root = |custody|::TextSpan { start: 26, len: 4 };
+    mutable sf1_p: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+    sf1_p.path = |custody|::TextSpan { start: 26, len: 18 };
+    sf1_p.package_root = |custody|::TextSpan { start: 26, len: 4 };
+    |packed|::set_source_file(@mutable pages, 1, sf1_p);
     mutable imports: [|sources|::SourceImportBinding; 1];
-    check(|resolve_batch|::bind_all_parsed_imports_from_entry(entry, files[0], @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) in |resolve_batch|::ImportBindResult::Unmatched);
+    check(|resolve_batch|::bind_all_parsed_imports_from_entry(entry, files[0], @pages_entry.roots, bytes, |packed|::tail(|packed|::view(@pages)), @mutable imports[..]) in |resolve_batch|::ImportBindResult::Unmatched);
 
     // Drop only the public modifier. Neither the local declaration nor a
     // previous successful resolution can satisfy the qualified reference.
     files[1].source = |custody|::TextSpan { start: start + entry.length + 7, len: 12 };
-    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
         _ -> {
             crash Trap;
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
         }
     };
 }
@@ -1342,15 +1889,27 @@ machine package_case(
     files[1].path = |custody|::TextSpan { start: 12, len: 14 };
     files[1].package_root = |custody|::TextSpan { start: 12, len: 4 };
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
         |resolve_batch|::ModuleResult::Complete -> check(expected == 0),
         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(expected != 0 && source_id == 0 && refusal.kind == expected),
         _ -> {
             crash Trap;
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+            |packed|::block_release(move pages);
         }
     };
 }
@@ -1586,17 +2145,28 @@ public machine test_aliases_are_local_across_large_import_batches()
         file(2, 0, 0)
     ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 3];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
     mutable first: |resolve_batch|::ResolvedPage;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], @bytes[..], @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], @bytes[..], @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bytes[..],
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { private_count: 2, .. },
         @imports[..],
         @mutable first,
@@ -1604,19 +2174,21 @@ public machine test_aliases_are_local_across_large_import_batches()
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
     check(symbols.file_alias_count == imports.length);
-    check(symbols.file_aliases[128].importer == 0 && symbols.file_aliases[257].importer == 1);
-    check(symbols.file_aliases[128].name == symbols.file_aliases[257].name);
-    check(symbols.file_aliases[257].name == |side|::lookup_name_id(@symbols.names, "a128"));
-    check(symbols.file_aliases[257].scope == bindings[1].module_scope && bindings[1].module_scope > |side|::ROOT_SYMBOL);
+    check(|side|::file_aliases_get(@symbols, 128).importer == 0);
+    check(|side|::file_aliases_get(@symbols, 257).importer == 1);
+    check(|side|::file_aliases_get(@symbols, 128).name == |side|::file_aliases_get(@symbols, 257).name);
+    check(|side|::file_aliases_get(@symbols, 257).name == |side|::lookup_name_id(@symbols.names, "a128"));
+    check(|side|::file_aliases_get(@symbols, 257).scope == bindings[1].module_scope);
+    check(bindings[1].module_scope > |side|::ROOT_SYMBOL);
 
     // Repeat the last import in the same file instead of the other file.
     imports[257].importer_source_id = 0;
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..],
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bytes[..],
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { private_count: 2, .. },
         @imports[..],
         @mutable first,
@@ -1624,6 +2196,15 @@ public machine test_aliases_are_local_across_large_import_batches()
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::InvalidPage);
 
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
     machine fill(
         bytes: @mutable [u8],
         imports: @mutable [|sources|::SourceImportBinding],
@@ -1689,11 +2270,22 @@ public machine test_sparse_import_targets_keep_distinct_scopes()
     selection.flags[0] = true;
     selection.flags[1] = true;
     selection.flags[5] = true;
-    mutable pages: [|batch|::ParsedSource; 3];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
     mutable entry: |resolve_batch|::ResolvedPage;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @selection, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @selection, 7, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     mutable imports: [|sources|::SourceImportBinding; 2] = [
         |sources|::SourceImportBinding {
             importer_source_id: 0,
@@ -1709,29 +2301,41 @@ public machine test_sparse_import_targets_keep_distinct_scopes()
     check(|resolve_batch|::resolve_imported_with_entry(
         bytes,
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { .. },
         @imports[..],
         @mutable entry,
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
-    check(bindings[0].module_scope > |side|::ROOT_SYMBOL && bindings[1].module_scope > |side|::ROOT_SYMBOL);
+    check(bindings[0].module_scope > |side|::ROOT_SYMBOL);
+    check(bindings[1].module_scope > |side|::ROOT_SYMBOL);
     check(bindings[0].module_scope != bindings[1].module_scope);
-    check(symbols.file_alias_count == 2 && symbols.file_aliases[0].scope == bindings[1].module_scope && symbols.file_aliases[1].scope == bindings[0].module_scope);
+    check(symbols.file_alias_count == 2);
+    check(|side|::file_aliases_get(@symbols, 0).scope == bindings[1].module_scope);
+    check(|side|::file_aliases_get(@symbols, 1).scope == bindings[0].module_scope);
     imports[0].declaration_source_id = 3;
     check(|resolve_batch|::resolve_imported_with_entry(
         bytes,
         files[0],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         |sources|::SourceRoots { .. },
         @imports[..],
         @mutable entry,
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::InvalidPage);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }

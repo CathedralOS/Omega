@@ -10,7 +10,6 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega_source}/source.omg as src;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/console/stderr.omg as err;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Query [copy] {
@@ -79,7 +78,7 @@ machine parse_in_workspace(
     bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap {
     mutable reason: [u8; 1024];
     transition |parse_diagnostics|::parse(bytes, parsed, @mutable reason[..]) {
@@ -101,26 +100,6 @@ machine parse_in_workspace(
     }
 }
 
-machine inspect_in_slots(
-    query: Query,
-    path: @[u8],
-    bytes: @[u8],
-    slots: @mutable [|syntax|::ParsedText]
-) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError
-    crashes? Trap {
-    transition {
-        slots.length == 0 -> allocation_failed(),
-        !parse_in_workspace(query, path, bytes, @mutable slots[0]) -> false,
-        _ ->
-            match query {
-                Query::Syntax -> true,
-                Query::StandardInput -> true,
-                Query::BuildProfiles -> |profiles|::list(path, bytes, @slots[0])
-            }
-    }
-}
-
 machine allocation_failed(
 ) -> bool8
     reaches |process|::StandardError {
@@ -128,8 +107,6 @@ machine allocation_failed(
     false
 }
 
-// Keep the token columns and syntax tables in the same owner across all
-// outcomes. Retire the buffer before returning the status to the file reader.
 machine parse_valid_source(
     query: Query,
     path: @[u8],
@@ -138,14 +115,34 @@ machine parse_valid_source(
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |vm_pages|::allocate_zeroed::<|syntax|::ParsedText>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> allocation_failed(),
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-            mutable storage: |vm_pages|::PageBuffer<|syntax|::ParsedText> = move owned;
-            let success: bool8 = inspect_in_slots(query, path, bytes, |vm_pages|::as_mut_slice::<|syntax|::ParsedText>(@mutable storage));
-            |vm_pages|::release_plain::<|syntax|::ParsedText>(move storage);
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> allocation_failed(),
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned } -> {
+            mutable parsed: |syntax|::ParsedText = move owned;
+            let success: bool8 = parse_valid_source_in(query, path, bytes, @mutable parsed);
+            |syntax|::parsed_text_release(move parsed);
             (success)
         }
+    }
+}
+
+machine parse_valid_source_in(
+    query: Query,
+    path: @[u8],
+    bytes: @[u8],
+    parsed: @mutable |syntax|::ParsedText
+) -> bool8
+    reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match parse_in_workspace(query, path, bytes, parsed) {
+        false -> false,
+        true ->
+            match query {
+                Query::Syntax -> true,
+                Query::StandardInput -> true,
+                Query::BuildProfiles -> |profiles|::list(path, bytes, parsed)
+            }
     }
 }
 

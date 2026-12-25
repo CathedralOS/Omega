@@ -22,7 +22,7 @@ machine same_parameter(
         true -> {
             let slot: u64 = (left - 1) as u64;
             transition slot < resolved.symbol_kind.length {
-                true -> resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER,
+                true -> |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_PARAMETER,
                 false -> false
             }
         }
@@ -40,24 +40,24 @@ machine same_atom(
     let second: u64 = |exprs|::expression_slot(table, right, left.generation);
     transition {
         first >= table.nodes.length || second >= table.nodes.length || first >= typed.expr_types.length || second >= typed.expr_types.length -> false,
-        typed.expr_types[first] != typed.expr_types[second] -> false,
+        |types|::expr_types_get(typed, first) != |types|::expr_types_get(typed, second) -> false,
         _ -> {
-            let other: |exprs|::ExpressionNode = table.nodes[second];
-            transition table.nodes[first] {
+            let other: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(table, second);
+            transition |exprs|::expr_nodes_get(table, first) {
                 |exprs|::ExpressionNode::Name { .. } -> {
                     transition other in |exprs|::ExpressionNode::Name && first < resolved.expr_syms.length && second < resolved.expr_syms.length {
                         false -> false,
                         true -> {
-                            same_parameter(resolved, resolved.expr_syms[first], resolved.expr_syms[second])
+                            same_parameter(resolved, |symbols|::expr_syms_get(resolved, first), |symbols|::expr_syms_get(resolved, second))
                         }
                     }
                 },
                 |exprs|::ExpressionNode::Integer { slot as a_slot } ->
                     match other {
                         |exprs|::ExpressionNode::Integer { slot as b_slot } ->
-                            (a_slot as u64) < table.integer_expressions.length && (b_slot as u64) < table.integer_expressions.length && !table.integer_expressions[a_slot as u64].value.is_large
-                                && !table.integer_expressions[b_slot as u64].value.is_large && table.integer_expressions[a_slot as u64].value.negative == table.integer_expressions[b_slot as u64].value.negative
-                                && table.integer_expressions[a_slot as u64].value.magnitude == table.integer_expressions[b_slot as u64].value.magnitude,
+                            (a_slot as u64) < table.integer_expressions.length && (b_slot as u64) < table.integer_expressions.length && !|exprs|::expr_integer_expressions_get(table, a_slot as u64).value.is_large
+                                && !|exprs|::expr_integer_expressions_get(table, b_slot as u64).value.is_large && |exprs|::expr_integer_expressions_get(table, a_slot as u64).value.negative == |exprs|::expr_integer_expressions_get(table, b_slot as u64).value.negative
+                                && |exprs|::expr_integer_expressions_get(table, a_slot as u64).value.magnitude == |exprs|::expr_integer_expressions_get(table, b_slot as u64).value.magnitude,
                         _ -> false
                     },
                 _ -> false
@@ -83,21 +83,21 @@ machine same_path(
         fuel == 0 -> false,
         first >= table.nodes.length || second >= table.nodes.length || first >= typed.member_fields.length || second >= typed.member_fields.length -> false,
         _ -> {
-            let other: |exprs|::ExpressionNode = table.nodes[second];
-            transition table.nodes[first] {
+            let other: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(table, second);
+            transition |exprs|::expr_nodes_get(table, first) {
                 |exprs|::ExpressionNode::Member { slot as a_slot } -> {
-                    let field: u32 = typed.member_fields[first];
+                    let field: u32 = |types|::member_fields_get(typed, first);
                     transition other {
                         |exprs|::ExpressionNode::Member { slot as b_slot } -> {
                             transition (a_slot as u64) < table.member_expressions.length && (b_slot as u64) < table.member_expressions.length
-                                    && field != 0 && field == typed.member_fields[second] {
+                                    && field != 0 && field == |types|::member_fields_get(typed, second) {
                                 true ->
                                     same_path(
                                         table,
                                         resolved,
                                         typed,
-                                        table.member_expressions[a_slot as u64].receiver,
-                                        table.member_expressions[b_slot as u64].receiver,
+                                        |exprs|::expr_member_expressions_get(table, a_slot as u64).receiver,
+                                        |exprs|::expr_member_expressions_get(table, b_slot as u64).receiver,
                                         fuel - 1
                                     ),
                                 false -> false
@@ -145,7 +145,7 @@ public machine classify(
     transition slot < table.nodes.length {
         false -> opaque,
         true -> {
-            transition table.nodes[slot] {
+            transition |exprs|::expr_nodes_get(table, slot) {
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let left_handle: |rel|::PageHandle = expression.left;
                     let right_handle: |rel|::PageHandle = expression.right;
@@ -157,11 +157,11 @@ public machine classify(
                         first >= table.nodes.length || second >= table.nodes.length || first >= typed.expr_types.length || second >= typed.expr_types.length ->
                             opaque,
                         _ -> {
-                            let left: u32 = typed.expr_types[first];
-                            let right: u32 = typed.expr_types[second];
+                            let left: u32 = |types|::expr_types_get(typed, first);
+                            let right: u32 = |types|::expr_types_get(typed, second);
                             let candidate: Test = match {
                                 |types|::is_boolean_type(@typed.pool, left) && |types|::is_boolean_type(@typed.pool, right) ->
-                                    boolean_comparison(expression, table.nodes[first], table.nodes[second], equal),
+                                    boolean_comparison(expression, |exprs|::expr_nodes_get(table, first), |exprs|::expr_nodes_get(table, second), equal),
                                 |types|::is_int_type(@typed.pool, left) && |types|::is_int_type(@typed.pool, right) -> comparison(expression, equal),
                                 _ -> opaque
                             };

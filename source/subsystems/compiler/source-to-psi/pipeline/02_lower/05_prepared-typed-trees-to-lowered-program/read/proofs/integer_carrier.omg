@@ -27,13 +27,13 @@ public machine established(
             false,
         first == 0 || first >(tables.expressions.static_count as u64) || first > typed.static_types.length || call.machine_arguments.start.generation != generation ->
             false,
-        slot >= typed.call_targets.length || slot >= resolved.expr_syms.length || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
+        slot >= typed.call_targets.length || slot >= resolved.expr_syms.length || |types|::call_targets_get(typed, slot) != |symbols|::expr_syms_get(resolved, slot) -> false,
         _ -> {
-            let declaration: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, typed.call_targets[slot]);
+            let declaration: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, |types|::call_targets_get(typed, slot));
             transition declaration.found && declaration.vocab.tag == |vocabulary|::CV_INTEGER_CARRIER {
                 false -> false,
                 true -> {
-                    let ty: u32 = substitute(resolved, typed, @prepared.specs, caller, typed.static_types[first - 1]);
+                    let ty: u32 = substitute(resolved, typed, @prepared.specs, caller, |types|::static_types_get(typed, first - 1));
                     holds(@typed.pool, ty, declaration.vocab.sub)
                 }
             }
@@ -51,12 +51,12 @@ machine substitute(
     let instance: u64 = caller.spec_id as u64;
     transition {
         |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_PARAM -> declared,
-        instance == 0 || instance >(specs.count as u64) || instance > |prepared_types|::MAX_SPECS || specs.template_sym[instance - 1] != caller.sym_id ->
+        instance == 0 || instance >(specs.count as u64) || instance > |prepared_types|::MAX_SPECS || |prepared_types|::spec_template_sym_get(specs, instance - 1) != caller.sym_id ->
             |types|::TYPE_NONE,
         _ -> {
             let binder: u32 = |types|::type_data_a(@typed.pool, declared);
             let position: u64 = |instance_types|::argument_position(resolved, specs, instance - 1, binder);
-            |prepared_types|::argument_type(specs, position, @typed.sym_types[..])
+            |prepared_types|::argument_type(specs, position, |types|::sym_types_slice(typed))
         }
     }
 }

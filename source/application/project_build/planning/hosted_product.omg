@@ -5,6 +5,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/planning/bound_product.omg as bound;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use project_build/inputs/hosted_sources.omg;
 
 public machine capture_entry(
@@ -17,7 +18,8 @@ public machine capture_entry(
     prefix: @[u8],
     workspace: @mutable |bound|::Workspace,
     bound_pool: @mutable [u8],
-    plan_buffers: @|planner|::DynamicPlanBuffers
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Member
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -35,7 +37,7 @@ public machine capture_entry(
                     workspace.capture_failed = true;
                     |bound|::Member::Failed { reason: |bound|::Preparation::ReadFailed }
                 },
-                _ -> |bound|::captured(primary, size, frozen, workspace)
+                _ -> |bound|::captured(primary, size, frozen, workspace, checked)
             }
         }
     }

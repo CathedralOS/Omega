@@ -575,13 +575,44 @@ machine prepare_batch_with_slabs(
     crashes? Trap
     crashes? Abort {
     mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-    mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
-    |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
-    mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
-        |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
-        |page_slabs|::ProjectLoan::Idle -> {
-            crash Trap;
-        }
+    mutable slabs: |page_slabs|::ProjectSlabs = |page_slabs|::ProjectSlabs {
+        root: |page_slabs|::PageSlabs {
+            additional: @mutable owned_pages.root.additional,
+            additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.root.additional_bindings),
+            typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.root.typed_pages),
+            prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.root.prepared_pages),
+            scratch: @mutable owned_pages.root.scratch,
+            product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.product_pool),
+            successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.successor_pool),
+            original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.original_pool),
+            bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.bound_pool),
+            dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.root.dec_scratch)
+        },
+        child: |page_slabs|::PageSlabs {
+            additional: @mutable owned_pages.child.additional,
+            additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.child.additional_bindings),
+            typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.child.typed_pages),
+            prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.child.prepared_pages),
+            scratch: @mutable owned_pages.child.scratch,
+            product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.product_pool),
+            successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.successor_pool),
+            original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.original_pool),
+            bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.bound_pool),
+            dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.child.dec_scratch)
+        },
+        query: |page_slabs|::PageSlabs {
+            additional: @mutable owned_pages.query.additional,
+            additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.query.additional_bindings),
+            typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.query.typed_pages),
+            prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.query.prepared_pages),
+            scratch: @mutable owned_pages.query.scratch,
+            product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.product_pool),
+            successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.successor_pool),
+            original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.original_pool),
+            bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.bound_pool),
+            dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.query.dec_scratch)
+        },
+        bound_checked: @mutable owned_pages.bound_checked
     };
     let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs, buffers);
     |page_slabs|::release_project(move owned_pages);
@@ -832,16 +863,16 @@ machine compile_batch(
             false
         },
         true -> {
-            transition |page_slabs|::allocate_stage06() {
-                |page_slabs|::Stage06Allocation::Failed -> {
+            transition |frontend|::stage06_workspace_create() {
+                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                     false
                 },
-                |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned_stage06;
+                |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
+                    mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
                     transition |db|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
                         |db|::CreateOutcome::Failed -> {
-                            |page_slabs|::release_stage06(move stage06);
+                            |frontend|::stage06_workspace_release(move stage06);
                             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                             false
                         },
@@ -858,14 +889,14 @@ machine compile_batch(
                                 request,
                                 inputs,
                                 project,
-                                |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06),
+                                @mutable stage06,
                                 emission,
                                 |db|::as_mut_slice::<u8>(@mutable artifact_buf),
                                 slabs,
                                 buffers
                             );
                             |db|::release::<u8>(move artifact_buf);
-                            |page_slabs|::release_stage06(move stage06);
+                            |frontend|::stage06_workspace_release(move stage06);
                             ok
                         }
                     }
@@ -886,7 +917,7 @@ machine compile_batch_with_artifact(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    workspaces: @mutable [|frontend|::Stage06Workspace],
+    workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectSlabs,
@@ -912,7 +943,7 @@ machine compile_batch_with_artifact(
                 request,
                 inputs,
                 project,
-                workspaces,
+                workspace,
                 emission,
                 artifact_buf,
                 @mutable unused_retained[..0],
@@ -939,7 +970,7 @@ machine compile_batch_with_artifact(
                         request,
                         inputs,
                         project,
-                        workspaces,
+                        workspace,
                         emission,
                         artifact_buf,
                         |db|::as_mut_slice::<u8>(@mutable retained_buf),
@@ -965,7 +996,7 @@ machine compile_batch_with_workspaces(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    workspaces: @mutable [|frontend|::Stage06Workspace],
+    workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
@@ -997,7 +1028,7 @@ machine compile_batch_with_workspaces(
                 inputs,
                 project,
                 |db|::as_mut_slice::<u8>(@mutable subject_bytes),
-                workspaces,
+                workspace,
                 emission,
                 artifact_buf,
                 retained_bytes,
@@ -1022,7 +1053,7 @@ machine compile_batch_with_library_bytes(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     subject_bytes: @mutable [u8],
-    workspaces: @mutable [|frontend|::Stage06Workspace],
+    workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
@@ -1055,7 +1086,7 @@ machine compile_batch_with_library_bytes(
                 project,
                 subject_bytes,
                 |db|::as_mut_slice::<u8>(@mutable library_bytes),
-                workspaces,
+                workspace,
                 emission,
                 artifact_buf,
                 retained_bytes,
@@ -1081,7 +1112,7 @@ machine compile_batch_with_subject(
     project: @mutable |build|::Project,
     subject_bytes: @mutable [u8],
     library_bytes: @mutable [u8],
-    workspaces: @mutable [|frontend|::Stage06Workspace],
+    workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
@@ -1094,97 +1125,91 @@ machine compile_batch_with_subject(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition workspaces.length > 0 {
-        false -> false,
-        true -> {
-            let workspace: @mutable |frontend|::Stage06Workspace = @mutable workspaces[0];
-            let timings_enabled: bool8 = request.timings;
-            project.timings = |build|::StageTimings { enabled: timings_enabled, .. };
-            let open_t0: u64 = match timings_enabled {
-                true -> |time_host|::TimeHost::monotonic_ticks(),
-                false -> 0u64
-            };
-            let loaded: bool8 = match result {
-                |staged|::Preparation::Ready { root_end as _, name_start, end } ->
-                    match name_start <= end && end <= path.length {
+    let timings_enabled: bool8 = request.timings;
+    project.timings = |build|::StageTimings { enabled: timings_enabled, .. };
+    let open_t0: u64 = match timings_enabled {
+        true -> |time_host|::TimeHost::monotonic_ticks(),
+        false -> 0u64
+    };
+    let loaded: bool8 = match result {
+        |staged|::Preparation::Ready { root_end as _, name_start, end } ->
+            match name_start <= end && end <= path.length {
+                true ->
+                    match rows.length > 0u64 {
                         true ->
-                            match rows.length > 0u64 {
-                                true ->
-                                    blocks? |build|::load_with_prior(
-                                        inputs,
-                                        @path[..name_start],
-                                        @path[..end],
-                                        entry,
-                                        request.verbose,
-                                        request.mode in |compile|::ProjectBuildModeKind::Check,
-                                        false,
-                                        timings_enabled,
-                                        "",
-                                        |profile|::profile_target_name(rows[0].target),
-                                        project,
-                                        subject_bytes,
-                                        workspace,
-                                        @mutable slabs.root,
-                                        buffers
-                                    ),
-                                false -> false
-                            },
+                            blocks? |build|::load_with_prior(
+                                inputs,
+                                @path[..name_start],
+                                @path[..end],
+                                entry,
+                                request.verbose,
+                                request.mode in |compile|::ProjectBuildModeKind::Check,
+                                false,
+                                timings_enabled,
+                                "",
+                                |profile|::profile_target_name(rows[0].target),
+                                project,
+                                subject_bytes,
+                                workspace,
+                                @mutable slabs.root,
+                                buffers
+                            ),
                         false -> false
                     },
-                _ -> false
-            };
-            let open_t1: u64 = match timings_enabled {
-                true -> |time_host|::TimeHost::monotonic_ticks(),
-                false -> 0u64
-            };
-            match timings_enabled && open_t1 >= open_t0 {
-                true -> {
-                    project.timings.open_root_build_ticks = open_t1 - open_t0;
-                },
-                false -> {}
-            };
-            project.loaded = loaded;
-            mutable failed: [bool8; 15];
-            let count: u64 = blocks? plan_targets(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                subject_bytes,
-                library_bytes,
-                workspace,
-                emission,
-                artifact_buf,
-                retained_bytes,
-                slabs,
-                buffers,
-                @mutable failed[..],
-                0,
-                0
-            );
-            match batch && !request.input.saved && count > 0 {
-                true -> {
-                    write_count(count);
-                    |err|::ErrorConsole::write(" of ");
-                    write_count(rows.length);
-                    |err|::ErrorConsole::write(" targets failed: ");
-                    report_names(@rows[..], @failed[..], 0, false);
-                    |err|::ErrorConsole::write_line("");
-                },
-                false -> {}
-            };
-            transition {
-                count > 0 -> false,
-                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, @retained_bytes[..], @rows[..], request.psi),
-                _ -> true
-            }
-        }
+                false -> false
+            },
+        _ -> false
+    };
+    let open_t1: u64 = match timings_enabled {
+        true -> |time_host|::TimeHost::monotonic_ticks(),
+        false -> 0u64
+    };
+    match timings_enabled && open_t1 >= open_t0 {
+        true -> {
+            project.timings.open_root_build_ticks = open_t1 - open_t0;
+        },
+        false -> {}
+    };
+    project.loaded = loaded;
+    mutable failed: [bool8; 15];
+    let count: u64 = blocks? plan_targets(
+        artifact,
+        ids,
+        rows,
+        batch,
+        result,
+        entry,
+        path,
+        request,
+        inputs,
+        project,
+        subject_bytes,
+        library_bytes,
+        workspace,
+        emission,
+        artifact_buf,
+        retained_bytes,
+        slabs,
+        buffers,
+        @mutable failed[..],
+        0,
+        0
+    );
+    match batch && !request.input.saved && count > 0 {
+        true -> {
+            write_count(count);
+            |err|::ErrorConsole::write(" of ");
+            write_count(rows.length);
+            |err|::ErrorConsole::write(" targets failed: ");
+            report_names(@rows[..], @failed[..], 0, false);
+            |err|::ErrorConsole::write_line("");
+        },
+        false -> {}
+    };
+    transition {
+        count > 0 -> false,
+        request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, @retained_bytes[..], @rows[..], request.psi),
+        _ -> true
     }
 }
 

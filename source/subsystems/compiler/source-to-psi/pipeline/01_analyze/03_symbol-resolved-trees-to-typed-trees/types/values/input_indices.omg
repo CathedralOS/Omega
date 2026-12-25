@@ -17,9 +17,9 @@ public machine snapshot(
     transition id > 0 && id <= expressions.count && id <= expressions.nodes.length && id <= resolved.expr_syms.length {
         false -> |types|::IndexValue::Unknown,
         true ->
-            match expressions.nodes[id - 1] {
+            match |exprs|::expr_nodes_get(expressions, id - 1) {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < expressions.integer_expressions.length -> {
-                    let entry: @|exprs|::TableIntegerExpression = @expressions.integer_expressions[int_slot as u64];
+                    let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(expressions, int_slot as u64);
                     match !entry.value.negative && !entry.value.is_large {
                         true -> |types|::IndexValue::Literal { value: entry.value.magnitude },
                         false -> |types|::IndexValue::Unknown
@@ -28,21 +28,21 @@ public machine snapshot(
                 |exprs|::ExpressionNode::Member { slot as member_slot } -> {
                     let value: |exprs|::TableMemberExpression = |exprs|::member_at(expressions, member_slot);
                     let capture: u32 = capture_index(expressions, resolved, value, typed);
-                    match capture != 0 && id <= typed.member_fields.length && typed.member_fields[id - 1] != 0 && |types|::is_int_type(
+                    match capture != 0 && id <= typed.member_fields.length && |types|::member_fields_get(typed, id - 1) != 0 && |types|::is_int_type(
                             @typed.pool,
-                            typed.expr_types[id - 1]
+                            |types|::expr_types_get(typed, id - 1)
                         ) {
-                        true -> |types|::IndexValue::Input { symbol: typed.member_fields[id - 1], position: capture },
+                        true -> |types|::IndexValue::Input { symbol: |types|::member_fields_get(typed, id - 1), position: capture },
                         false -> |types|::IndexValue::Unknown
                     }
                 },
                 |exprs|::ExpressionNode::Name { .. } -> {
-                    let binding: u64 = resolved.expr_syms[id - 1] as u64;
-                    match |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[id - 1]) == |symbols|::KIND_GENERIC_PARAM && |types|::is_int_type(
+                    let binding: u64 = |symbols|::expr_syms_get(resolved, id - 1) as u64;
+                    match |type_declarations|::lookup_symbol_kind(resolved, |symbols|::expr_syms_get(resolved, id - 1)) == |symbols|::KIND_GENERIC_PARAM && |types|::is_int_type(
                             @typed.pool,
-                            |type_declarations|::get_sym_type(typed, resolved.expr_syms[id - 1])
+                            |type_declarations|::get_sym_type(typed, |symbols|::expr_syms_get(resolved, id - 1))
                         ) {
-                        true -> |types|::IndexValue::Input { symbol: resolved.expr_syms[id - 1], position: 0 },
+                        true -> |types|::IndexValue::Input { symbol: |symbols|::expr_syms_get(resolved, id - 1), position: 0 },
                         false -> binding_value(typed, binding)
                     }
                 },
@@ -55,7 +55,7 @@ public machine snapshot(
         binding: u64
     ) -> |types|::IndexValue {
         transition binding > 0 && binding <= typed.index_values.length {
-            true -> typed.index_values[binding - 1],
+            true -> |types|::index_values_get(typed, binding - 1),
             false -> |types|::IndexValue::Unknown
         }
     }
@@ -73,8 +73,8 @@ machine receiver_binding(
     let row: u64 = receiver.arena_index as u64;
     transition {
         receiver.generation == 0 || row == 0 || row > expressions.count || row > expressions.nodes.length || row > resolved.expr_syms.length -> 0,
-        expressions.nodes[row - 1] in |exprs|::ExpressionNode::Name -> {
-            let symbol: u32 = resolved.expr_syms[row - 1];
+        |exprs|::expr_nodes_get(expressions, row - 1) in |exprs|::ExpressionNode::Name -> {
+            let symbol: u32 = |symbols|::expr_syms_get(resolved, row - 1);
             let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, symbol);
             match kind == |symbols|::KIND_PARAMETER || kind == |symbols|::KIND_LOCAL {
                 true -> symbol as u64,
@@ -95,9 +95,12 @@ machine capture_index(
     let row: u64 = receiver.arena_index as u64;
     transition {
         receiver.generation == 0 || row == 0 || row > expressions.count || row > expressions.nodes.length -> 0,
-        projection.record_projection -> (|exprs|::SUBJECT_CAPTURE_CAPACITY + row) as u32,
+        projection.record_projection -> match row <= 4294967295u64 - |exprs|::SUBJECT_CAPTURE_CAPACITY {
+            true -> (|exprs|::SUBJECT_CAPTURE_CAPACITY + row) as u32,
+            false -> 0
+        },
         _ ->
-            match expressions.nodes[row - 1] {
+            match |exprs|::expr_nodes_get(expressions, row - 1) {
                 |exprs|::ExpressionNode::SavedSubject { value } -> {
                     let original: |rel|::PageHandle = |exprs|::captured_subject(expressions, value.capture, receiver.generation);
                     match original.arena_index != 0 && value.pattern_head.arena_index != 0 {
@@ -108,7 +111,7 @@ machine capture_index(
                 |exprs|::ExpressionNode::Name { .. } -> {
                     let binding: u64 = receiver_binding(expressions, resolved, receiver);
                     match binding > 0 && binding <= typed.receiver_captures.length {
-                        true -> typed.receiver_captures[binding - 1],
+                        true -> |types|::receiver_captures_get(typed, binding - 1),
                         false -> 0
                     }
                 },
@@ -139,7 +142,7 @@ public machine bind_projection(
             let position: u64 = |exprs|::SUBJECT_CAPTURE_CAPACITY + |exprs|::EXPRESSION_CAPACITY + (projection.receiver.arena_index as u64);
             match binding > 0 && binding <= typed.receiver_captures.length && position <= 4294967295u64 {
                 true -> {
-                    typed.receiver_captures[binding - 1] = position as u32;
+                    |types|::receiver_captures_set(typed, binding - 1, position as u32);
                     |types|::mark_symbol_dirty(typed, |types|::COLD_RECEIVER_CAPTURES, binding - 1);
                     position as u32
                 },
@@ -218,7 +221,7 @@ machine bind_indices(
         transition {
             count == 0u64 -> false,
             first >= pool.args.length -> false,
-            |types|::type_kind(pool, pool.args[first]) == |types|::TY_KIND_INPUT_INDEX -> true,
+            |types|::type_kind(pool, |types|::pool_args_get(pool, first)) == |types|::TY_KIND_INPUT_INDEX -> true,
             _ -> has_flat_input_index(pool, first +| 1u64, count - 1u64)
         }
     }
@@ -233,7 +236,7 @@ machine bind_indices(
             count == 0 -> false,
             first >= pool.args.length -> true,
             _ -> {
-                let arg: u32 = pool.args[first];
+                let arg: u32 = |types|::pool_args_get(pool, first);
                 let kind: u8 = |types|::type_kind(pool, arg);
                 transition {
                     kind == |types|::TY_KIND_INPUT_INDEX -> true,
@@ -260,7 +263,7 @@ machine bind_indices(
         // a callee parameter or an uncaptured sibling field needs a value.
         let bind: bool8 = match source {
             Source::Call { callee,.. } ->
-                kind == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(symbol - 1) as u64] == callee,
+                kind == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length && |symbols|::symbol_parent_get(resolved, (symbol - 1) as u64) == callee,
             _ -> kind == |symbols|::KIND_FIELD && position == 0
         };
         transition bind {
@@ -336,7 +339,7 @@ machine bind_indices(
                 transition slot >= typed.pool.args.length {
                     true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     false -> {
-                        let original: u32 = typed.pool.args[slot];
+                        let original: u32 = |types|::pool_args_get(@typed.pool, slot);
                         let kind: u8 = |types|::type_kind(@typed.pool, original);
                         let bound: u32 = match {
                             kind == |types|::TY_KIND_INPUT_INDEX -> bind_leaf(expressions, resolved, source, fields, original, typed),
@@ -385,7 +388,7 @@ machine bind_indices(
             count == 0 || !|types|::is_ok(typed) -> {},
             first >= typed.pool.args.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             _ -> {
-                let original: u32 = typed.pool.args[first];
+                let original: u32 = |types|::pool_args_get(@typed.pool, first);
                 let bound: u32 = match |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
                     false -> original,
                     true -> bind_leaf(expressions, resolved, source, fields, original, typed)
@@ -407,7 +410,7 @@ machine bind_indices(
         typed: @|types|::TypedSyntaxSideTable
     ) -> |types|::IndexValue {
         transition handle > 0 && handle <= expressions.handle_count as u64 && handle <= expressions.expression_handles.length {
-            true -> snapshot(expressions, resolved, expressions.expression_handles[handle - 1], typed),
+            true -> snapshot(expressions, resolved, |exprs|::expr_expression_handles_get(expressions, handle - 1), typed),
             false -> |types|::IndexValue::Unknown
         }
     }
@@ -425,7 +428,7 @@ machine bind_indices(
         let slot: u64 = base +| (count -| 1);
         transition {
             count == 0 || count > fields.length || slot >= expressions.fields.length -> |types|::IndexValue::Unknown,
-            fields[count - 1] == symbol -> snapshot(expressions, resolved, expressions.fields[slot].value, typed),
+            fields[count - 1] == symbol -> snapshot(expressions, resolved, |exprs|::expr_fields_get(expressions, slot).value, typed),
             _ -> capture_field(expressions, resolved, fields, base, count - 1, symbol, typed)
         }
     }
@@ -445,17 +448,17 @@ public machine unused_input(
     let target: u64 = callee as u64;
     transition {
         owner == 0 || owner > resolved.symbol_parent.length || target == 0 || target > resolved.machine_overloads.length -> false,
-        resolved.symbol_kind[target -1] != |symbols|::KIND_MACHINE || resolved.symbol_parent[owner - 1] != resolved.symbol_parent[target -1] -> false,
+        |symbols|::symbol_kind_get(resolved, target -1) != |symbols|::KIND_MACHINE || |symbols|::symbol_parent_get(resolved, owner - 1) != |symbols|::symbol_parent_get(resolved, target -1) -> false,
         |symbols|::body_deferred(resolved, callee) || |symbols|::overloaded(resolved, callee) || expressions.count > resolved.expr_syms.length -> false,
         _ -> {
-            let declaration: |symbols|::MachineOverload = resolved.machine_overloads[target -1];
+            let declaration: |symbols|::MachineOverload = |symbols|::machine_overloads_get(resolved, target -1);
             let slot: u64 = (declaration.parameters as u64) + (position as u64);
             transition declaration.free && declaration.has_body && declaration.parameters > 0 && position < declaration.parameter_count && slot > 0
                     && slot <= 4294967295 {
                 false -> false,
                 true -> {
                     let parameter: u32 = |symbols|::find_child_by_decl_and_kind(resolved, callee, (slot - 1) as u32, |symbols|::KIND_PARAMETER);
-                    parameter != 0 && absent(@resolved.expr_syms[..], parameter, expressions.count)
+                    parameter != 0 && absent(|symbols|::expr_syms_slice(resolved), parameter, expressions.count)
                 }
             }
         }
@@ -486,7 +489,7 @@ public machine invalidate_place(
     let row: u64 = target.arena_index as u64;
     transition row > 0 && row <= expressions.count && row <= expressions.nodes.length {
         true ->
-            match expressions.nodes[row - 1] {
+            match |exprs|::expr_nodes_get(expressions, row - 1) {
                 |exprs|::ExpressionNode::Member { slot as member_slot } -> invalidate(resolved, |exprs|::member_at(expressions, member_slot).receiver, typed),
                 _ -> invalidate(resolved, target, typed)
             },
@@ -501,7 +504,7 @@ public machine invalidate(
 ) {
     let id: u64 = target.arena_index as u64;
     transition id > 0 && id <= resolved.expr_syms.length {
-        true -> clear(typed, resolved.expr_syms[id - 1] as u64),
+        true -> clear(typed, |symbols|::expr_syms_get(resolved, id - 1) as u64),
         false -> {}
     }
 
@@ -511,8 +514,8 @@ public machine invalidate(
     ) {
         transition binding > 0 && binding <= typed.index_values.length {
             true -> {
-                typed.index_values[binding - 1] = |types|::IndexValue::Unknown;
-                typed.receiver_captures[binding - 1] = 0;
+                |types|::index_values_set(typed, binding - 1, |types|::IndexValue::Unknown);
+                |types|::receiver_captures_set(typed, binding - 1, 0);
             },
             false -> {}
         }

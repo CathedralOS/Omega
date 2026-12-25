@@ -51,7 +51,12 @@ machine check_member(
 public machine test_machine_body_member_dispatch()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let body: @[u8] = "} machine boundary/*gap*/public machine boundary() public entry";
     |tokens|::stream_init(@mutable stream, 63u32);
     push(@mutable stream, |delimiters|::RIGHT_BRACE, 0u32);
@@ -155,13 +160,21 @@ public machine test_machine_body_member_dispatch()
     check_member(entry, @stream, 9u64, 13u64, |bodies|::BODY_MEMBER_REFUSE_RETIRED_ENTRY);
     check_member(entry, @stream, 14u64, 18u64, |bodies|::BODY_MEMBER_REFUSE_RETIRED_ENTRY);
     check_member(entry, @stream, 19u64, 26u64, |bodies|::BODY_MEMBER_STATEMENT);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_unclosed_array_does_not_introduce_an_entry_signature()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap {
     let source: @[u8] = "entry([value) {";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 15u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |delimiters|::LEFT_PAREN, 5u32);
@@ -172,6 +185,9 @@ public machine test_unclosed_array_does_not_introduce_an_entry_signature()
     push(@mutable stream, |delimiters|::LEFT_BRACE, 14u32);
     |tokens|::stream_finish(@mutable stream);
     check_member(source, @stream, 0u64, 7u64, |bodies|::BODY_MEMBER_STATEMENT);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 // The three-token prefix is the same for a call and a retired signature.
@@ -181,7 +197,12 @@ machine check_entry_tail(
     expected: u8
 )
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, length);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |delimiters|::LEFT_PAREN, 5u32);
@@ -190,6 +211,9 @@ machine check_entry_tail(
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 8u32);
     |tokens|::stream_finish(@mutable stream);
     check_member(source, @stream, 0u64, 5u64, expected);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_entry_contract_tails()
@@ -317,15 +341,23 @@ public machine test_data_family_member_summary_and_item_prefix()
 public machine test_wired_all_nested_data_and_bodies_entrypoints()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     stream.finished = true;
     let empty_src: [u8; 0] = [];
     let empty_kinds: [u8; 0] = [];
     assert_true(!|entrypoints|::nested_data_assembly_prefix(@empty_src[..], @stream, @empty_kinds[..], 0u64));
     assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_src[..], @stream, 0u64, 0u64) == |bodies|::BODY_MEMBER_STATEMENT);
-    stream.kinds[0u64] = |delimiters|::RIGHT_BRACE;
+    |tokens|::stream_kind(stream, 0u64) = |delimiters|::RIGHT_BRACE;
     stream.token_len = 1u64;
     assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_src[..], @stream, 0u64, 1u64) == |bodies|::BODY_MEMBER_END_OF_BODY);
     assert_true(|entrypoints|::nested_data_classify_family_shape(0u64) == |nested_data_scopes|::DATA_FAMILY_SINGLE_ITEM);
     assert_true(|entrypoints|::nested_data_classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_SATISFIES, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_SATISFIES);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }

@@ -64,7 +64,7 @@ machine read(
                         |input|::IdentifierResult::Taken { member as binding, rest } -> {
                             let field: |tokens|::TokenSpan = spelling_span(output_field.source_span.span);
                             let name: |tokens|::TokenSpan = spelling_span(binding.source_span.span);
-                            let conflict: Conflict = check_prior(source, @page.outcome_proof_selectors[first..index], field, name, false);
+                            let conflict: Conflict = check_prior(source, @|flow|::disp_outcome_proof_selectors_slice(page)[first..index], field, name, false);
                             let separator: u8 = |input|::cursor_code(stream, rest);
                             transition {
                                 conflict in Conflict::Output ->
@@ -85,7 +85,7 @@ machine read(
                                 separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_BRACE ->
                                     |expr_state|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: rest },
                                 _ -> {
-                                    page.outcome_proof_selectors[index] = |flow|::TableOutcomeProofSelector { output_field: output_field, binding: binding };
+                                    |flow|::disp_outcome_proof_selectors_set(page, index, |flow|::TableOutcomeProofSelector { output_field: output_field, binding: binding });
                                     let next: |input|::ParserCursor = match separator == |input|::PUNCT_COMMA {
                                         true -> |input|::cursor_advance(stream, rest),
                                         false -> rest
@@ -159,7 +159,7 @@ public machine bind(
     transition {
         selectors.count == 0 -> true,
         first > 0 && first - 1 <= end && end <= page.outcome_proof_selectors.length && end - (first - 1) == selectors.count as u64 ->
-            bind_names(source, @page.outcome_proof_selectors[first - 1..end], pending, frame, field_end),
+            bind_names(source, @|flow|::disp_outcome_proof_selectors_slice(page)[first - 1..end], pending, frame, field_end),
         _ -> false
     }
 }

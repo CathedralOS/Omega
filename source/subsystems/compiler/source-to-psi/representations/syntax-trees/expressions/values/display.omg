@@ -33,11 +33,11 @@ public machine display_identifier(
     transition slot > 0 && slot <= table.count && slot <= table.nodes.length && slot <= table.spans.length {
         false -> |ids|::ident_missing(),
         true -> {
-            transition table.nodes[slot - 1] {
+            transition |values|::expr_nodes_get(table, slot - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
-                    let location: |spans|::SyntaxSourceSpan = table.spans[slot - 1];
+                    let location: |spans|::SyntaxSourceSpan = |values|::expr_spans_get(table, slot - 1);
                     mutable spelling: Spelling = Spelling { location: location, matched: location.span.start as u64, .. };
                     let base: u64 = arena.owned_len;
                     let loc_start: u64 = location.span.start as u64;
@@ -144,9 +144,9 @@ machine write_identifiers(
             let end: u64 = start + count;
             transition {
                 lifetimes && end <= (table.lifetime_count as u64) && end <= table.lifetimes.length ->
-                    write_list(source, table, arena, spelling, @table.lifetimes[start..end], true, 0),
+                    write_list(source, table, arena, spelling, @|values|::expr_lifetimes_slice(table)[start..end], true, 0),
                 !lifetimes && end <= (table.path_count as u64) && end <= table.path_members.length ->
-                    write_list(source, table, arena, spelling, @table.path_members[start..end], false, 0),
+                    write_list(source, table, arena, spelling, @|values|::expr_path_members_slice(table)[start..end], false, 0),
                 _ -> false
             }
         }
@@ -257,7 +257,7 @@ machine write_path_parts(
             };
             transition {
                 !accepted || slot >(table.static_count as u64) || slot > table.static_arguments.length -> false,
-                slot > 0 && !write_item(source, table, arena, spelling, table.static_arguments[slot - 1]) -> false,
+                slot > 0 && !write_item(source, table, arena, spelling, |values|::expr_static_arguments_get(table, slot - 1)) -> false,
                 _ -> write_path_parts(source, table, arena, spelling, remaining - 1)
             }
         }

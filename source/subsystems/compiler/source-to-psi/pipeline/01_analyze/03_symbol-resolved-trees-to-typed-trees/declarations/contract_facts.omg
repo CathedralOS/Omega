@@ -59,19 +59,19 @@ machine type_predicate_facts(
                 slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length || slot >= typed.fact_indices.length ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
-                    let fact: |machines|::ProofFact = clauses.facts[slot];
+                    let fact: |machines|::ProofFact = |machines|::clause_facts_get(clauses, slot);
                     let value: |rel|::PageHandle = match fact {
                         |machines|::ProofFact::Expression { value } -> {
-                            typed.fact_indices[slot] = |rel|::PageHandleSpan { .. };
+                            |tside|::fact_indices_set(typed, slot, |rel|::PageHandleSpan { .. });
                             value
                         },
                         |machines|::ProofFact::Membership { test } -> {
-                            typed.fact_indices[slot] = test.domain_arguments;
+                            |tside|::fact_indices_set(typed, slot, test.domain_arguments);
                             |work|::push_index_values(@tables.type_references, test.domain_arguments, test.domain_arguments.count, stack, typed);
                             test.value
                         }
                     };
-                    typed.fact_values[slot] = value;
+                    |tside|::fact_values_set(typed, slot, value);
                     local_ctx.predicate = match fact in |machines|::ProofFact::Expression {
                         true -> value,
                         false -> |rel|::PageHandle { .. }
@@ -123,11 +123,11 @@ machine type_predicate_facts(
                                 tables,
                                 resolved,
                                 test,
-                                resolved.fact_syms[slot],
-                                clauses.fact_spans[slot].span,
+                                |rside|::fact_syms_get(resolved, slot),
+                                |machines|::clause_fact_spans_get(clauses, slot).span,
                                 typed
                             );
-                            typed.fact_targets[slot] = selected;
+                            |tside|::fact_targets_set(typed, slot, selected);
                         },
                         |machines|::ProofFact::Expression -> {}
                     };
@@ -176,7 +176,7 @@ machine check_widths(
             let id: u64 = binder as u64;
             // An entry requirement can constrain a runtime value as well.
             // Widths also need a static parameter at the declaration.
-            let width: bool8 = id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1];
+            let width: bool8 = id > 0 && id <= resolved.width_parameter.length && |rside|::width_parameter_get(resolved, id - 1);
             transition width && (!|membership|::static_const_parameter(@tables.generics, resolved, binder) || !positive(
                     tables,
                     resolved,
@@ -204,7 +204,7 @@ machine check_widths(
         transition {
             left == 0 || contract.start.arena_index == 0 || index < 2 || index - 2 >= clauses.used || index - 2 >= clauses.items.length -> false,
             _ -> {
-                let clause: |machines|::OperationalClause = clauses.items[index - 2];
+                let clause: |machines|::OperationalClause = |machines|::clause_items_get(clauses, index - 2);
                 transition clause.kind in |machines|::ClauseKind::Requires && proves(tables, resolved, clauses, clause.facts, binder, clause.facts.count) {
                     true -> true,
                     false -> positive(tables, resolved, clauses, contract, binder, left - 1)
@@ -226,7 +226,7 @@ machine check_widths(
         transition {
             left == 0 || facts.start.arena_index == 0 || index < 2 || index - 2 >= clauses.fact_count || index - 2 >= clauses.facts.length -> false,
             _ -> {
-                let fact: |machines|::ProofFact = clauses.facts[index - 2];
+                let fact: |machines|::ProofFact = |machines|::clause_facts_get(clauses, index - 2);
                 let handle: |rel|::PageHandle = match fact {
                     |machines|::ProofFact::Expression { value } -> value,
                     _ -> |rel|::PageHandle { .. }
@@ -234,7 +234,7 @@ machine check_widths(
                 let id: u64 = handle.arena_index as u64;
                 let established: bool8 = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
                     true -> {
-                        match tables.expressions.nodes[id - 1] {
+                        match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                             |exprs|::ExpressionNode::Binary { expression } -> {
                                 let greater: bool8 = expression.operator in |exprs|::BinaryOperator::Greater;
                                 let less: bool8 = expression.operator in |exprs|::BinaryOperator::Less;
@@ -246,14 +246,14 @@ machine check_widths(
                                     true -> expression.left.arena_index as u64,
                                     false -> expression.right.arena_index as u64
                                 };
-                                match (greater || less) && subject > 0 && subject <= resolved.expr_syms.length && resolved.expr_syms[subject - 1] == binder
-                                        && subject <= tables.expressions.nodes.length && tables.expressions.nodes[subject - 1] in |exprs|::ExpressionNode::Name
+                                match (greater || less) && subject > 0 && subject <= resolved.expr_syms.length && |rside|::expr_syms_get(resolved, subject - 1) == binder
+                                        && subject <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, subject - 1) in |exprs|::ExpressionNode::Name
                                         && bound > 0 && bound <= tables.expressions.nodes.length {
                                     true -> {
-                                        match tables.expressions.nodes[bound - 1] {
+                                        match |exprs|::expr_nodes_get(@tables.expressions, bound - 1) {
                                             |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                                                (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.negative
-                                                    && !tables.expressions.integer_expressions[int_slot as u64].value.is_large && tables.expressions.integer_expressions[int_slot as u64].value.magnitude == 0,
+                                                (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative
+                                                    && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large && |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude == 0,
                                             _ -> false
                                         }
                                     },

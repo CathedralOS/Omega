@@ -28,7 +28,7 @@ public machine predicate(
         generation == 0 || facts.count != 1 || facts.start.generation != generation || start == 0 || start > roots.clauses.fact_count as u64 || start > roots.clauses.facts.length ->
             0,
         _ ->
-            match roots.clauses.facts[start - 1] {
+            match |machines|::clause_facts_get(@roots.clauses, start - 1) {
                 |machines|::ProofFact::Expression { value } ->
                     match node(@roots.tables.expressions, value, generation) {
                         |values|::ExpressionNode::Call { slot as call_slot } ->
@@ -38,7 +38,7 @@ public machine predicate(
                                         source,
                                         roots,
                                         @roots.tables.expressions,
-                                        roots.tables.expressions.call_expressions[call_slot as u64],
+                                        |values|::expr_call_expressions_get(@roots.tables.expressions, call_slot as u64),
                                         generation
                                     ),
                                 false -> 0
@@ -58,7 +58,7 @@ machine node(
 ) -> |values|::ExpressionNode {
     let index: u64 = handle.arena_index as u64;
     transition handle.generation == generation && index > 0 && index <= page.count && index <= page.nodes.length {
-        true -> page.nodes[index - 1],
+        true -> |values|::expr_nodes_get(page, index - 1),
         false -> |values|::ExpressionNode::Boolean { value: false }
     }
 }
@@ -75,7 +75,7 @@ machine observation(
         !call.target_is_static || call.receiver.arena_index != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> 0,
         call.lifetime_arguments.count != 0 || call.machine_arguments.count != 0 || call.evidence_arguments.count != 0 || call.arguments.count != 1 -> 0,
         call.arguments.start.generation != generation || start == 0 || start > page.handle_count as u64 || start > page.expression_handles.length -> 0,
-        !whole_subject(source, page, page.expression_handles[start - 1], generation) -> 0,
+        !whole_subject(source, page, |values|::expr_expression_handles_get(page, start - 1), generation) -> 0,
         _ ->
             match node(page, call.callee, generation) {
                 |values|::ExpressionNode::Name { members, extra } -> {

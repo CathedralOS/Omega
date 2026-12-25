@@ -32,10 +32,23 @@ machine compile_request(
     crashes? Trap
     crashes? Abort
     terminates? {
-    mutable workspace: |alpha_entry|::AlphaCompileWorkspace;
-    transition |alpha_entry|::dispatch(request, truncated, @mutable workspace, response) {
-        |alpha_entry|::Dispatch::Respond { outcome } -> outcome,
-        |alpha_entry|::Dispatch::Activate { subject } -> activate_workspace(request, subject, @mutable workspace, response)
+    mutable workspace_outcome: |alpha_entry|::AlphaCompileWorkspaceOutcome = |alpha_entry|::allocate_compile_workspace();
+    transition move workspace_outcome {
+        |alpha_entry|::AlphaCompileWorkspaceOutcome::Failed -> |alpha_entry|::unsupported_request(response),
+        |alpha_entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as allocated } -> {
+            mutable workspace: |alpha_entry|::AlphaCompileWorkspace = move allocated;
+            transition |alpha_entry|::dispatch(request, truncated, @mutable workspace, response) {
+                |alpha_entry|::Dispatch::Respond { outcome as ready } -> {
+                    |alpha_entry|::release_compile_workspace(move workspace);
+                    ready
+                },
+                |alpha_entry|::Dispatch::Activate { subject } -> {
+                    let outcome: |alpha_entry|::StandaloneDispatchOutcome = activate_workspace(request, subject, @mutable workspace, response);
+                    |alpha_entry|::release_compile_workspace(move workspace);
+                    outcome
+                }
+            }
+        }
     }
 }
 

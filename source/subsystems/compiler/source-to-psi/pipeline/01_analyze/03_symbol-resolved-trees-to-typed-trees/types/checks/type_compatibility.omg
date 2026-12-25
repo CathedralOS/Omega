@@ -6,6 +6,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 // The parser consumes the reference access before parsing the target.
 // For a shared scalar view, every bit pattern is valid on both sides.
@@ -96,9 +97,25 @@ machine compatible_application(
                 }
             },
             false -> {
-                mutable pending: [ArgumentPair; |tside|::MAX_TYPE_ARGS];
-                pending[0] = ArgumentPair { left: expected, right: actual };
-                walk(pool, infer, @mutable pending[..], 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
+                transition |dyn|::allocate::<ArgumentPair>(|tside|::MAX_TYPE_ARGS) {
+                    |dyn|::CreateOutcome::Failed -> false,
+                    |dyn|::CreateOutcome::Ok { buffer as pending_init } -> {
+                        mutable pending: |dyn|::DynamicBuffer<ArgumentPair> = move pending_init;
+                        let view: @mutable [ArgumentPair] = |dyn|::as_mut_slice::<ArgumentPair>(@mutable pending);
+                        let res: bool8 = match view.length >= 1u64 {
+                            false -> false,
+                            true -> match view.length <= |tside|::MAX_TYPE_ARGS {
+                                false -> false,
+                                true -> {
+                                    view[0] = ArgumentPair { left: expected, right: actual };
+                                    walk(pool, infer, view, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
+                                }
+                            }
+                        };
+                        |dyn|::release::<ArgumentPair>(move pending);
+                        res
+                    }
+                }
             }
         }
     }
@@ -163,7 +180,7 @@ machine compatible_application(
             offset == size -> true,
             first >= pool.args.length || second >= pool.args.length || first >= pool.args_count as u64 || second >= pool.args_count as u64 -> false,
             _ -> {
-                pending[start + offset] = ArgumentPair { left: pool.args[first], right: pool.args[second] };
+                pending[start + offset] = ArgumentPair { left: |tside|::pool_args_get(pool, first), right: |tside|::pool_args_get(pool, second) };
                 append(pool, pair, pending, start, offset + 1, size)
             }
         }
@@ -293,7 +310,7 @@ machine machine_types_compatible(
         transition offset >= count {
             true -> true,
             false -> {
-                transition machine_leaf_compatible(pool, pool.args[exp_start + offset], pool.args[act_start + offset], 0u8) {
+                transition machine_leaf_compatible(pool, |tside|::pool_args_get(pool, exp_start + offset), |tside|::pool_args_get(pool, act_start + offset), 0u8) {
                     false -> false,
                     true -> check_machine_params(pool, exp_start, act_start, offset + 1u64, count)
                 }
@@ -310,7 +327,7 @@ machine is_fresh_literal_expr(
     transition index > 0u64 && index <= expressions.count && index <= expressions.nodes.length {
         false -> false,
         true ->
-            match expressions.nodes[index - 1u64] {
+            match |exprs|::expr_nodes_get(expressions, index - 1u64) {
                 |exprs|::ExpressionNode::Integer { .. } -> true,
                 |exprs|::ExpressionNode::Float { .. } -> true,
                 |exprs|::ExpressionNode::Boolean { .. } -> true,

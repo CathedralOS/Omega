@@ -276,7 +276,7 @@ public machine binding_name(
             transition member.kind != |ids|::IDENT_KIND_MISSING && slot < 4294967295u32 && (slot as u64) < table.path_members.length {
                 false -> |relocation|::PageHandle { .. },
                 true -> {
-                    table.path_members[slot as u64] = member;
+                    |values|::expr_path_members_set(table, slot as u64, member);
                     table.path_count = slot + 1u32;
                     let members: |relocation|::PageHandleSpan = |values|::appended_span(slot, generation, 1u64);
                     |values|::insert_name(table, generation, member.source_span, member, members, |values|::StaticSymbolApplication { .. })
@@ -295,7 +295,7 @@ public machine save_subject(
     transition id > 0 && id <= table.subjects.length {
         false -> |relocation|::PageHandle { .. },
         true -> {
-            let original: u64 = table.subjects[id - 1].subject.arena_index as u64;
+            let original: u64 = |values|::expr_subjects_get(table, id - 1).subject.arena_index as u64;
             insert_saved(table, capture, original, head)
         }
     }
@@ -310,7 +310,7 @@ machine insert_saved(
     transition original > 0 && original <= table.spans.length {
         false -> |relocation|::PageHandle { .. },
         true -> {
-            let span: |relocation|::SyntaxSourceSpan = table.spans[original - 1];
+            let span: |relocation|::SyntaxSourceSpan = |values|::expr_spans_get(table, original - 1);
             let saved: |values|::ExpressionNode = |values|::ExpressionNode::SavedSubject {
                 value: |values|::TableSavedSubject { capture: capture, pattern_head: head, .. }
             };

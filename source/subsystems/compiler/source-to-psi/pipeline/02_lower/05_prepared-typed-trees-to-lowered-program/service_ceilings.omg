@@ -104,19 +104,19 @@ machine collect(
         remaining == 0 -> count,
         index >= types.arguments.length || index >= types.argument_count || count > row.length -> |ir|::MAX_SERVICE_REACH + 1,
         _ -> {
-            let handle: u64 = types.arguments[index].arena_index as u64;
+            let handle: u64 = |references|::tref_arguments_get(types, index).arena_index as u64;
             transition {
                 handle == 0 || handle > resolved.type_syms.length -> |ir|::MAX_SERVICE_REACH + 1,
                 _ -> {
-                    let owner: u64 = resolved.type_syms[handle - 1] as u64;
+                    let owner: u64 = |symbols|::type_syms_get(resolved, handle - 1) as u64;
                     let slot: u64 = owner -| 1;
                     transition {
                         owner == 0 || owner > resolved.symbol_count as u64 || slot >= resolved.symbol_is_boundary_trait.length -> |ir|::MAX_SERVICE_REACH + 1,
                         // OP_INDIRECT_CALL retains the callable operand. Only boundary
                         // services contribute identities to the synchronous entry row.
-                        invocation_owner != 0 && resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER && resolved.symbol_parent[slot] == invocation_owner && slot < typed.sym_types.length && |types|::type_kind(@typed.pool, typed.sym_types[slot]) == |types|::TY_KIND_MACHINE ->
+                        invocation_owner != 0 && |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_get(resolved, slot) == invocation_owner && slot < typed.sym_types.length && |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, slot)) == |types|::TY_KIND_MACHINE ->
                             collect(types, resolved, typed, invocation_owner, index + 1, remaining - 1, row, count),
-                        resolved.symbol_kind[slot] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[slot] -> |ir|::MAX_SERVICE_REACH + 1,
+                        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(resolved, slot) -> |ir|::MAX_SERVICE_REACH + 1,
                         _ -> {
                             let one: [u64; 1] = [owner];
                             let next: |reach|::UnionResult = |reach|::sorted_union_u64(row, count, @one[..], 0, 1);
@@ -154,16 +154,16 @@ public machine retain_requirements(
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         _ -> {
             let index: u64 = at -| 1;
-            match index < signatures.items.length && signatures.items[index].service_reaches.count != 0 {
+            match index < signatures.items.length && |machines|::mach_items_get(signatures, index).service_reaches.count != 0 {
                 true -> {
                     let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
                     let slot: u64 = (member as u64) -| 1;
                     let row: u64 = program.requirement_count;
                     match {
                         member == 0 || slot >= typed.boundary_owner.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
-                        typed.boundary_owner[slot] != owner -> {},
+                        |types|::boundary_owner_get(typed, slot) != owner -> {},
                         row >= program.requirement_members.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
-                        !retain_row(types, resolved, typed, 0, signatures.items[index].service_reaches, row, @mutable program.requirement_reach) ->
+                        !retain_row(types, resolved, typed, 0, |machines|::mach_items_get(signatures, index).service_reaches, row, @mutable program.requirement_reach) ->
                             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                         _ -> {
                             program.requirement_members[row] = member;
@@ -907,12 +907,12 @@ machine record_boundary(
     transition {
         application == 0 || index >= typed.boundary_applications.length || application > typed.boundary_count as u64 -> false,
         _ -> {
-            let id: u64 = |ir|::requirement_id(program, typed.boundary_applications[index].symbol);
+            let id: u64 = |ir|::requirement_id(program, |types|::boundary_applications_get(typed, index).symbol);
             transition {
                 id == 0 -> true,
                 id > program.requirement_count || at >= boundary_calls.length -> {
                     meta.failed_kind = |ir|::LOWER_REFUSAL_CAPACITY;
-                    meta.failed_symbol = typed.boundary_applications[index].symbol;
+                    meta.failed_symbol = |types|::boundary_applications_get(typed, index).symbol;
                     false
                 },
                 _ -> {

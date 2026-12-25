@@ -13,6 +13,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use properties.omg as props;
 use relation_families.omg as families;
 use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
@@ -66,15 +67,23 @@ public machine parse_generic_parameters(
     syntax: Syntax,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     transition |input|::cursor_code(stream, cursor) == LESS {
         false -> Result::Parsed {
                 binders: |decl|::GenericParameters { .. },
                 after_header: cursor
             },
         true -> {
-            mutable stack: |refs|::Stack;
-            parse_generic_parameters_with_stack(source, stream, cursor, generation, syntax, tables, @mutable stack)
+            transition |refs|::stack_create() {
+                |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
+                |refs|::StackCreateOutcome::Ok { stack as created } -> {
+                    mutable stack: |refs|::Stack = move created;
+                    let parsed: Result = parse_generic_parameters_with_stack(source, stream, cursor, generation, syntax, tables, @mutable stack);
+                    |refs|::stack_release(move stack);
+                    parsed
+                }
+            }
         }
     }
 }
@@ -200,8 +209,8 @@ machine duplicate(
     let named_type: bool8 = index < (page.type_count as u64) && index < page.types.length;
     transition {
         offset >= page.lifetime_count && offset >= page.type_count -> false,
-        named_lifetime && same_name(source, name, page.lifetimes[lifetime].source_span.span) -> true,
-        named_type && same_name(source, name, page.types[index].name.source_span.span) -> true,
+        named_lifetime && same_name(source, name, |decl|::gen_lifetimes_get(page, lifetime).source_span.span) -> true,
+        named_type && same_name(source, name, |decl|::gen_types_get(page, index).name.source_span.span) -> true,
         _ -> duplicate(source, name, page, lifetimes, types, offset + 1u32)
     }
 }
@@ -271,7 +280,7 @@ machine parse_binder(
                             transition (slot as u64) < tables.generics.lifetimes.length && slot < 4294967295u32 {
                                 false -> Binder::Incomplete,
                                 true -> {
-                                    tables.generics.lifetimes[slot as u64] = member;
+                                    |decl|::gen_lifetimes_set(@mutable tables.generics, slot as u64, member);
                                     tables.generics.lifetime_count = slot + 1u32;
                                     Binder::Taken { rest: rest }
                                 }
@@ -397,7 +406,7 @@ machine append(
                     transition (slot as u64) < page.types.length && slot < 4294967295u32 {
                         false -> Binder::Incomplete,
                         true -> {
-                            page.types[slot as u64] = |decl|::TypeParameter { name: member, kind: kind, bounds: properties };
+                            |decl|::gen_types_set(page, slot as u64, |decl|::TypeParameter { name: member, kind: kind, bounds: properties });
                             page.type_count = slot + 1u32;
                             Binder::Taken { rest: rest }
                         }

@@ -209,8 +209,8 @@ public machine parse_bare_decomposition(
     let first: u64 = span.start as u64;
     let last: u64 = span.end as u64;
     transition {
-        cursor.pos >= cursor.end || cursor.end > stream.kinds.length || first >= last || last > source.length -> BareDecomposition::None,
-        !|heads|::is_bare_binding_pattern_head(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], @source[first..last]) -> BareDecomposition::None,
+        cursor.pos >= cursor.end || cursor.end > |cm|::stream_kinds_len(stream) || first >= last || last > source.length -> BareDecomposition::None,
+        !|heads|::is_bare_binding_pattern_head(|cm|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), @source[first..last]) -> BareDecomposition::None,
         _ -> {
             let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
             transition pair.name.arena_index == 0 || pair.saved.arena_index == 0 {

@@ -6,6 +6,7 @@ use activation/returned_providers.omg as providers;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 use {source_admission}/custody.omg;
@@ -54,7 +55,7 @@ public machine select(
     items: @[|syntax|::Row],
     members: @[|ids|::Identifier],
     request: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     product_pool: @[u8],
     files: @[|custody|::SourceFile]
 ) -> Page {
@@ -153,7 +154,7 @@ machine operand(
     build: @[u8],
     alias: @[u8],
     name: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     product: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32,
     roots: @[u32],
@@ -166,10 +167,10 @@ machine operand(
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         member.length == 0 || id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-        product.symbol_parent[slot] != scope || product.symbol_name[slot] != id || product.symbol_kind[slot] != kind -> 0,
-        product.type_parameters[slot].count != 0 -> 0,
+        |symbols|::symbol_parent_get(product, slot) != scope || |symbols|::symbol_name_get(product, slot) != id || |symbols|::symbol_kind_get(product, slot) != kind -> 0,
+        |symbols|::type_parameters_get(product, slot).count != 0 -> 0,
         _ -> {
-            let index: u64 = product.symbol_decl_index[slot] as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(product, slot) as u64;
             match index < roots.length && roots[index] == symbol {
                 true -> symbol,
                 false -> 0
@@ -186,7 +187,7 @@ public machine resolve(
     source_id: u64,
     alias: @[u8],
     request: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     product: @|symbols|::ResolvedSyntaxSideTable,
     page: u64,
     scope: u32,
@@ -196,7 +197,7 @@ public machine resolve(
     transition {
         !|symbols|::is_ok(product) || !product.has_file_selection || scope == 0 || scope > product.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS ->
             Resolution::InvalidSubject,
-        (scope != |symbols|::ROOT_SYMBOL && product.symbol_kind[module_slot] != |symbols|::KIND_MODULE) || product.module_in_build_scope[module_slot] ->
+        (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(product, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(product, module_slot) ->
             Resolution::InvalidSubject,
         request.source_span.source_id != source_id || request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start ->
             Resolution::InvalidSubject,
@@ -207,10 +208,10 @@ public machine resolve(
             let outer: u64 = (subject as u64) -| 1;
             let slot: u64 = (provider as u64) -| 1;
             transition {
-                subject == 0 || outer >= product.symbol_is_boundary_trait.length || !product.symbol_is_boundary_trait[outer] -> Resolution::InvalidSubject,
+                subject == 0 || outer >= product.symbol_is_boundary_trait.length || !|symbols|::symbol_is_boundary_trait_get(product, outer) -> Resolution::InvalidSubject,
                 provider == 0 || slot >= product.implementation_heads.length -> Resolution::InvalidProvider,
                 _ -> {
-                    let head: |symbols|::ImplementationHead = product.implementation_heads[slot];
+                    let head: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(product, slot);
                     transition {
                         head.source_id != page || head.name == 0 -> Resolution::InvalidProvider,
                         head.selected_trait != subject && (head.qualifier != 0 || |symbols|::lookup_lexical(product, provider, head.name, |symbols|::NS_TYPE) != subject) ->

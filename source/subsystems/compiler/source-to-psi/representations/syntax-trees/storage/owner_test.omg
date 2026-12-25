@@ -2,6 +2,7 @@
 
 use storage/owner.omg as own;
 use storage/string_pool.omg as strings;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data OwnerTestBufs {
     left: |own|::SyntaxTextOwner;
@@ -14,12 +15,14 @@ public trait OwnerTests {
     machine run(
         bufs: @mutable OwnerTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data OwnerTestFn = machine(bufs: @mutable OwnerTestBufs) crashes? Trap;
+public data OwnerTestFn = machine(bufs: @mutable OwnerTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_owner_bufs<const Test: OwnerTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: OwnerTestBufs;
     Test(@mutable bufs);
@@ -47,6 +50,7 @@ public machine test_retain_lookup_merge_and_generation_validation(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Left owns generations 2, 6, 10; right owns 1, 6 (duplicate), 8, 12
     |own|::owner_init(@mutable bufs.left);
@@ -117,6 +121,7 @@ public machine test_overflow_preserves_previous_owner(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |own|::owner_init(@mutable bufs.left);
     |own|::owner_init(@mutable bufs.right);
@@ -161,27 +166,35 @@ public machine test_interned_spelling_ranges(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable pool: |strings|::StringPool;
-    |strings|::clear(@mutable pool);
-    require_true(|strings|::intern(@mutable pool, 0, "item"));
-    require_true(|strings|::intern(@mutable pool, 7, "12u8"));
-    require_true(|strings|::intern(@mutable pool, 20, "item"));
-    require_true(pool.used == 8 && pool.count == 3);
-    require_true(!|strings|::intern(@mutable pool, 20, "other"));
-    let suffix: @[u8] = |strings|::spelling(@pool, 9, 11);
-    require_true(suffix.length == 2 && suffix[0] == 117u8 && suffix[1] == 56u8);
-    require_true(|strings|::spelling(@pool, 3, 8).length == 0);
-    require_true(|strings|::spelling(@pool, 4, 6).length == 0);
-    require_true(|strings|::spelling(@pool, 20, 24).length == 4);
-    |strings|::clear(@mutable pool);
-    require_true(|strings|::spelling(@pool, 20, 24).length == 0);
+    match |strings|::string_pool_create() {
+        |strings|::StringPoolCreateOutcome::Failed -> { crash Trap; },
+        |strings|::StringPoolCreateOutcome::Ok { pool as pool_init } -> {
+            mutable pool: |strings|::StringPool = move pool_init;
+            |strings|::clear(@mutable pool);
+            require_true(|strings|::intern(@mutable pool, 0, "item"));
+            require_true(|strings|::intern(@mutable pool, 7, "12u8"));
+            require_true(|strings|::intern(@mutable pool, 20, "item"));
+            require_true(pool.used == 8 && pool.count == 3);
+            require_true(!|strings|::intern(@mutable pool, 20, "other"));
+            let suffix: @[u8] = |strings|::spelling(@pool, 9, 11);
+            require_true(suffix.length == 2 && suffix[0] == 117u8 && suffix[1] == 56u8);
+            require_true(|strings|::spelling(@pool, 3, 8).length == 0);
+            require_true(|strings|::spelling(@pool, 4, 6).length == 0);
+            require_true(|strings|::spelling(@pool, 20, 24).length == 4);
+            |strings|::clear(@mutable pool);
+            require_true(|strings|::spelling(@pool, 20, 24).length == 0);
+            |strings|::string_pool_release(move pool);
+        }
+    }
 }
 
 public machine test_spelling_borrows_only_the_bytes(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let bytes: @[u8] = "abcd";
     mutable entries: [|strings|::Occurrence; 1];
@@ -201,34 +214,41 @@ public machine test_string_pool_epoch_clear_and_wraparound(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable pool: |strings|::StringPool;
-    // Direct intern on a fresh zeroed pool without an initial clear activates epoch 1.
-    require_true(|strings|::intern(@mutable pool, 0u32, "alpha"));
-    require_true(|strings|::intern(@mutable pool, 10u32, "alpha"));
-    require_true(pool.epoch == 1u32 && pool.used == 5u64 && pool.count == 2u64);
+    match |strings|::string_pool_create() {
+        |strings|::StringPoolCreateOutcome::Failed -> { crash Trap; },
+        |strings|::StringPoolCreateOutcome::Ok { pool as pool_init } -> {
+            mutable pool: |strings|::StringPool = move pool_init;
+            // Direct intern on a fresh zeroed pool without an initial clear activates epoch 1.
+            require_true(|strings|::intern(@mutable pool, 0u32, "alpha"));
+            require_true(|strings|::intern(@mutable pool, 10u32, "alpha"));
+            require_true(pool.epoch == 1u32 && pool.used == 5u64 && pool.count == 2u64);
 
-    // Clear advances to epoch 2 without zeroing buckets; re-interning allocates fresh storage cleanly.
-    pool.bucket_slots[7].meta = (1u64 << 50u64) | (1u64 << 32u64);
-    |strings|::clear(@mutable pool);
-    require_true(pool.epoch == 2u32 && pool.used == 0u64 && pool.count == 0u64);
-    require_true(pool.bucket_slots[7].meta == ((1u64 << 50u64) | (1u64 << 32u64)));
-    require_true(|strings|::intern(@mutable pool, 0u32, "beta"));
-    require_true(|strings|::intern(@mutable pool, 8u32, "alpha"));
-    require_true(|strings|::intern(@mutable pool, 20u32, "alpha"));
-    require_true(pool.used == 9u64 && pool.count == 3u64);
-    let alpha_again: @[u8] = |strings|::spelling(@pool, 20u64, 25u64);
-    require_true(alpha_again.length == 5u64 && alpha_again[0] == 97u8 && alpha_again[4] == 97u8);
+            // Clear advances to epoch 2 without zeroing buckets; re-interning allocates fresh storage cleanly.
+            require_true(|strings|::string_pool_set_bucket_meta(@mutable pool, 7u64, (1u64 << 50u64) | (1u64 << 32u64)));
+            |strings|::clear(@mutable pool);
+            require_true(pool.epoch == 2u32 && pool.used == 0u64 && pool.count == 0u64);
+            require_true(|strings|::string_pool_bucket_meta(@pool, 7u64) == ((1u64 << 50u64) | (1u64 << 32u64)));
+            require_true(|strings|::intern(@mutable pool, 0u32, "beta"));
+            require_true(|strings|::intern(@mutable pool, 8u32, "alpha"));
+            require_true(|strings|::intern(@mutable pool, 20u32, "alpha"));
+            require_true(pool.used == 9u64 && pool.count == 3u64);
+            let alpha_again: @[u8] = |strings|::spelling(@pool, 20u64, 25u64);
+            require_true(alpha_again.length == 5u64 && alpha_again[0] == 97u8 && alpha_again[4] == 97u8);
 
-    // Out-of-range epoch fails closed on intern and recovers on clear.
-    pool.epoch = |strings|::MAX_BUCKET_EPOCH + 1u32;
-    require_true(!|strings|::intern(@mutable pool, 30u32, "gamma"));
+            // Out-of-range epoch fails closed on intern and recovers on clear.
+            pool.epoch = |strings|::MAX_BUCKET_EPOCH + 1u32;
+            require_true(!|strings|::intern(@mutable pool, 30u32, "gamma"));
 
-    // Epoch wraparound clears the bucket array and restarts at epoch 1.
-    pool.epoch = |strings|::MAX_BUCKET_EPOCH;
-    pool.bucket_slots[7].meta = (1u64 << 50u64) | (99u64 << 32u64);
-    |strings|::clear(@mutable pool);
-    require_true(pool.epoch == 1u32 && pool.bucket_slots[7].meta == 0u64);
-    require_true(|strings|::intern(@mutable pool, 0u32, "alpha"));
-    require_true(pool.used == 5u64 && pool.count == 1u64);
+            // Epoch wraparound clears the bucket array and restarts at epoch 1.
+            pool.epoch = |strings|::MAX_BUCKET_EPOCH;
+            require_true(|strings|::string_pool_set_bucket_meta(@mutable pool, 7u64, (1u64 << 50u64) | (99u64 << 32u64)));
+            |strings|::clear(@mutable pool);
+            require_true(pool.epoch == 1u32 && |strings|::string_pool_bucket_meta(@pool, 7u64) == 0u64);
+            require_true(|strings|::intern(@mutable pool, 0u32, "alpha"));
+            require_true(pool.used == 5u64 && pool.count == 1u64);
+            |strings|::string_pool_release(move pool);
+        }
+    }
 }

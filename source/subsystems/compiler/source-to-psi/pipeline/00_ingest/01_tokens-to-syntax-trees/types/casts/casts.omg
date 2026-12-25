@@ -50,8 +50,8 @@ public machine begin(
     base: u64
 ) -> Action {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let head: |suffix|::CastSuffixHead = match after.pos < after.end && after.end <= stream.kinds.length {
-        true -> |suffix|::classify_cast_suffix_head(@stream.kinds[(after.pos as u64)..(after.end as u64)]),
+    let head: |suffix|::CastSuffixHead = match after.pos < after.end && after.end <= |tokens|::stream_kinds_len(stream) {
+        true -> |suffix|::classify_cast_suffix_head(|tokens|::stream_kinds_range(stream, (after.pos as u64), (after.end as u64))),
         false -> |suffix|::CastSuffixHead::ValueType
     };
     mutable site: Site = Site {
@@ -152,7 +152,7 @@ public machine publish(
     match is_entry && slot < tables.type_references.nodes.length && rest.pos > 0 {
         true -> {
             // Typing supplies the operand's carrier for a domain-only cast.
-            tables.type_references.nodes[slot] = |types|::TypeReferenceNode::Unit;
+            |types|::tref_nodes_set(@mutable tables.type_references, slot, |types|::TypeReferenceNode::Unit);
             tables.type_references.count = slot + 1;
             site.node.target_type = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
             site.node.target_label.end = (|tokens|::stream_span(stream, (rest.pos as u64) - 1u64)).end;

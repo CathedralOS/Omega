@@ -45,7 +45,7 @@ public machine relation_family_signature(
         transition remaining > 0 && slot > 0 && slot <= (page.used.types as u64) && slot <= page.types.length && first <= count {
             false -> Result::Incomplete,
             true -> {
-                transition page.types[slot - 1] {
+                transition |math|::math_types_get(page, slot - 1) {
                     |math|::TypeNode::Application { .. } -> Result::Refused { issue: Issue::ResultSort },
                     |math|::TypeNode::Ordinary { reference } -> {
                         transition count == first {
@@ -63,7 +63,7 @@ public machine relation_family_signature(
                         let index: u64 = domain.arena_index as u64;
                         transition {
                             index == 0 || index >(page.used.types as u64) || index > page.types.length -> Result::Incomplete,
-                            !(page.types[index - 1] in |math|::TypeNode::Ordinary) -> Result::Refused { issue: Issue::Domain },
+                            !(|math|::math_types_get(page, index - 1) in |math|::TypeNode::Ordinary) -> Result::Refused { issue: Issue::Domain },
                             (count as u64) >= page.parameters.length -> Result::Incomplete,
                             _ -> {
                                 let member: |identifiers|::Identifier = match binder.kind == |identifiers|::IDENT_KIND_MISSING {
@@ -73,7 +73,7 @@ public machine relation_family_signature(
                                 transition member.kind == |identifiers|::IDENT_KIND_MISSING {
                                     true -> Result::Incomplete,
                                     false -> {
-                                        page.parameters[count as u64] = |math|::Parameter { name: member, erased: false, annotation: domain };
+                                        |math|::math_parameters_set(page, count as u64, |math|::Parameter { name: member, erased: false, annotation: domain });
                                         page.used.parameters = count + 1u32;
                                         domains(source, name, codomain, page, names, first, remaining - 1)
                                     }

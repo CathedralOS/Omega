@@ -41,7 +41,10 @@ machine assert_true(
 public machine test_record_let_projects_from_the_shared_subject()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap {
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let subject: |relocation|::PageHandle = |relocation|::PageHandle { generation: 1, arena_index: 1 };
     tables.expressions.nodes[0] = |values|::ExpressionNode::Name { .. };
@@ -70,7 +73,10 @@ public machine test_record_let_projects_from_the_shared_subject()
         |values|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length ->
             assert_true(tables.expressions.member_expressions[member_slot as u64].record_projection && tables.expressions.member_expressions[member_slot as u64].receiver.arena_index == subject.arena_index),
         _ -> assert_true(false)
-    }
+    };
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
 }
 
 public machine test_statement_word_dispatch()
@@ -221,7 +227,12 @@ public machine test_standalone_proof_outputs_rewind_before_retry()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap {
     let source: @[u8] = "(result;)=produce();";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 20u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1u32));
@@ -234,7 +245,10 @@ public machine test_standalone_proof_outputs_rewind_before_retry()
     assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 19u32));
     |tokens|::stream_finish(@mutable stream);
     let opening: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     assert_true(|entry|::try_parse_proof_output_binding(source, @stream, opening, 1u32, @mutable tables) in |proofs|::Result::Parsed);
     let expression_count: u64 = tables.expressions.count;
     let paths: u32 = tables.expressions.path_count;
@@ -254,7 +268,13 @@ public machine test_standalone_proof_outputs_rewind_before_retry()
             assert_true(|input|::cursor_code(@stream, rest) == |input|::PUNCT_SEMICOLON);
         },
         _ -> assert_true(false)
-    }
+    };
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 machine header(
@@ -340,7 +360,12 @@ public machine test_grouped_call_is_one_transition_subject()
         |tokens|::KIND_WHITESPACE,
         |input|::PUNCT_LEFT_BRACE
     ];
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     expect_captures(header(@mutable stream, @kinds[9u64..]), 0u64, 0u32, 0u32);
     assert_true(header(@mutable stream, @kinds[..9u64]) in |subjects|::SubjectStep::ExpectedBlock);
     let frame: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 0u64, 9u64, false);
@@ -365,6 +390,9 @@ public machine test_grouped_call_is_one_transition_subject()
         1u32
     );
     assert_true(page[0].subject.arena_index == 6u32 && (page[0].purpose in |values|::SubjectCapturePurpose::Transition));
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_transition_list_publishes_after_nested_subjects()
@@ -392,7 +420,12 @@ public machine test_transition_list_publishes_after_nested_subjects()
         space,
         |input|::PUNCT_LEFT_BRACE
     ];
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let first: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 1u64, 13u64, true);
     mutable pending: [|relocation|::PageHandle; 2];
     mutable page: [|values|::MatchSubjectCapture; 3];
@@ -432,6 +465,9 @@ public machine test_transition_list_publishes_after_nested_subjects()
     );
     expect_captures(ready, 13u64, 2u32, 2u32);
     assert_true(page[0].subject.arena_index == 8u32 && page[1].subject.arena_index == 5u32 && page[2].subject.arena_index == 9u32);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_transition_header_supplies_the_arm_arity()
@@ -447,7 +483,12 @@ public machine test_transition_header_supplies_the_arm_arity()
         |input|::PUNCT_RIGHT_PAREN,
         |input|::PUNCT_LEFT_BRACE
     ];
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let first: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 1u64, 5u64, true);
     mutable pending: [|relocation|::PageHandle; 2];
     mutable page: [|values|::MatchSubjectCapture; 2];
@@ -485,6 +526,9 @@ public machine test_transition_header_supplies_the_arm_arity()
             crash Trap;
         }
     };
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_bad_transition_subjects_publish_nothing()
@@ -501,7 +545,12 @@ public machine test_bad_transition_subjects_publish_nothing()
         id,
         |input|::PUNCT_LEFT_BRACE
     ];
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let first: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 1u64, 6u64, true);
     mutable pending: [|relocation|::PageHandle; 2];
     mutable page: [|values|::MatchSubjectCapture; 2];
@@ -544,6 +593,9 @@ public machine test_bad_transition_subjects_publish_nothing()
         }
     );
     assert_true(page[0].subject.arena_index == 0u32 && page[1].subject.arena_index == 0u32);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 machine handle(
@@ -671,7 +723,10 @@ public machine test_transition_values_and_fallbacks()
 public machine test_indexed_target_reuses_scratch_without_a_stale_collection()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap {
-    mutable table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
     table.nodes[0] = |values|::ExpressionNode::Name { .. };
     table.nodes[1] = |values|::ExpressionNode::Name { .. };
     table.nodes[2] = |values|::ExpressionNode::Indexed {
@@ -689,13 +744,19 @@ public machine test_indexed_target_reuses_scratch_without_a_stale_collection()
             assert_true(expression.collection.arena_index == 4 && expression.index.arena_index == 5);
         },
         _ -> assert_true(false)
-    }
+    };
+            |values|::expression_table_release(move table);
+        }
+    };
 }
 
 public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap {
-    mutable table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
     let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 7 };
     let second: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2, generation: 7 };
     let third: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3, generation: 7 };
@@ -719,6 +780,9 @@ public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     table.count = table.nodes.length;
     assert_true(|compound|::copy_target_with_scratch(@mutable table, first, @mutable stack[..]) in |compound|::CopyResult::Full);
     assert_true(table.count == table.nodes.length);
+            |values|::expression_table_release(move table);
+        }
+    };
 }
 
 // The dispatch consumes its own braces but leaves the machine delimiter.
@@ -726,7 +790,12 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap {
     let source: @[u8] = "transition{_->{} }}";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 19u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::compact_encode_keyword(|keywords|::KW_TRANSITION), 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 10u32));
@@ -738,7 +807,10 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
     assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 17u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 18u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let limit: u64 = tables.statements.targets.length;
@@ -764,6 +836,12 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
             crash Trap;
         }
     };
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 public machine test_statements_and_transitions_entrypoints_wiring()
@@ -781,13 +859,21 @@ public machine test_statements_and_transitions_entrypoints_wiring()
     )));
 
     let source: @[u8] = "{}";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 2u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 1u32));
     |tokens|::stream_finish(@mutable stream);
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
 
@@ -797,7 +883,12 @@ public machine test_statements_and_transitions_entrypoints_wiring()
     // sequence (#23958): `asm` inside a block value reports Issue::BlockStatement
     // before retired-statement rejection; top-level `asm` still reports RetiredStatement.
     let block_asm_source: @[u8] = "transition{_->{asm;}}";
-    mutable block_asm_stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as block_asm_stream_init } -> {
+            mutable block_asm_stream: |tokens|::CompactTokenStream = move block_asm_stream_init;
     |tokens|::stream_init(@mutable block_asm_stream, 21u32);
     assert_true(|tokens|::stream_push_raw(@mutable block_asm_stream, |tokens|::compact_encode_keyword(|keywords|::KW_TRANSITION), 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable block_asm_stream, |input|::PUNCT_LEFT_BRACE, 10u32));
@@ -819,7 +910,12 @@ public machine test_statements_and_transitions_entrypoints_wiring()
     };
 
     let top_asm_source: @[u8] = "asm;";
-    mutable top_asm_stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as top_asm_stream_init } -> {
+            mutable top_asm_stream: |tokens|::CompactTokenStream = move top_asm_stream_init;
     |tokens|::stream_init(@mutable top_asm_stream, 4u32);
     assert_true(|tokens|::stream_push_raw(@mutable top_asm_stream, |tokens|::KIND_IDENTIFIER, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable top_asm_stream, |input|::PUNCT_SEMICOLON, 3u32));
@@ -865,10 +961,47 @@ public machine test_statements_and_transitions_entrypoints_wiring()
     assert_true(!(|entry|::parse_assembly_machine_body(source, @stream, close_cursor, 1u32, @mutable tables) in |asm|::Result::Parsed));
 
     // transition_blocks: '}' without transition header fails closed without Parsed.
-    mutable pending: |tblocks|::Pending;
-    pending.subject_count = 0u64;
-    mutable type_stack: |refs|::Stack;
-    assert_true(!(|entry|::parse_transition_block(source, @stream, close_cursor, 1u32, @mutable tables, @mutable pending, @mutable type_stack) in |tblocks|::Result::Parsed));
+    match |tblocks|::pending_create() {
+        |tblocks|::PendingCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tblocks|::PendingCreateOutcome::Ok { pending as created_pending } -> {
+            mutable pending: |tblocks|::Pending = move created_pending;
+            match |refs|::stack_create() {
+                |refs|::StackCreateOutcome::Failed -> {
+                    |tblocks|::pending_release(move pending);
+                    crash Trap;
+                },
+                |refs|::StackCreateOutcome::Ok { stack as created_stack } -> {
+                    mutable type_stack: |refs|::Stack = move created_stack;
+                    let parsed: |tblocks|::Result = |entry|::parse_transition_block(
+                        source,
+                        @stream,
+                        close_cursor,
+                        1u32,
+                        @mutable tables,
+                        @mutable pending,
+                        @mutable type_stack
+                    );
+                    |refs|::stack_release(move type_stack);
+                    |tblocks|::pending_release(move pending);
+                    assert_true(!(parsed in |tblocks|::Result::Parsed));
+                }
+            };
+        }
+    };
+            |tokens|::compact_token_stream_release(move top_asm_stream);
+        }
+    };
+            |tokens|::compact_token_stream_release(move block_asm_stream);
+        }
+    };
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 machine fill_135_member_chain(
@@ -897,7 +1030,10 @@ machine fill_135_member_chain(
 public machine test_copy_target_with_scratch_above_128_depth()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap {
-    mutable exprs: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as exprs_init } -> {
+            mutable exprs: |values|::ExpressionTable = move exprs_init;
     exprs.nodes[0u64] = |values|::ExpressionNode::Name { .. };
     fill_135_member_chain(@mutable exprs, 0u64);
     exprs.count = 136u64;
@@ -913,4 +1049,7 @@ public machine test_copy_target_with_scratch_above_128_depth()
     // Caller-supplied 140-frame stack copies the 135-deep member chain cleanly.
     assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[..]) in |compound|::CopyResult::Copied);
     assert_true(exprs.count == 272u64);
+            |values|::expression_table_release(move exprs);
+        }
+    };
 }

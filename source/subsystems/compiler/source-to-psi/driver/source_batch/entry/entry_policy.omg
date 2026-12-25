@@ -58,7 +58,7 @@ public machine project(
             match {
                 generation != expected || !|calling|::valid_for(provider, generation) -> false,
                 plan_index >= imported.signatures.used as u64 || plan_index >= imported.signatures.items.length -> false,
-                !one_input(imported, imported.signatures.items[plan_index]) -> false,
+                !one_input(imported, |machines|::mach_items_get(@imported.signatures, plan_index)) -> false,
                 _ -> project_provider(source, source_id, generation, path, roots, provider, receiver)
             },
         _ -> false
@@ -88,7 +88,7 @@ machine one_input(
     let slot: u64 = declaration.parameters.start.arena_index as u64;
     transition declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
         true -> {
-            let arg: |machines|::StateParameterNode = roots.parameters.items[slot - 1];
+            let arg: |machines|::StateParameterNode = |machines|::param_items_get(@roots.parameters, slot - 1);
             !arg.is_mutable && !arg.is_const && !arg.is_erased
         },
         false -> false
@@ -113,7 +113,7 @@ machine project_named(
                 |parser|::Root::Conformance { declaration } -> declaration.alias,
                 _ -> |ids|::ident_missing()
             };
-            let member: |machines|::ConformanceMember = roots.conformances.items[plan];
+            let member: |machines|::ConformanceMember = |machines|::conf_items_get(@roots.conformances, plan);
             let ordinary: bool8 = match member {
                 |machines|::ConformanceMember::Machine { declaration,.. } -> one_input(roots, declaration),
                 _ -> false

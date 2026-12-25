@@ -24,7 +24,7 @@ public machine collect(
     let expressions: u64 = roots.tables.expressions.count;
     match {
         expressions > roots.tables.expressions.nodes.length || expressions > resolved.expr_syms.length || roots.count > roots.items.length -> count,
-        _ -> scan(roots, resolved, table, nodes, candidates, count, 0, expressions)
+        _ -> scan(roots, resolved, table, nodes, candidates, candidates.length, count, 0, expressions)
     }
 }
 
@@ -34,22 +34,25 @@ machine scan(
     table: @|headers|::Table,
     nodes: @[|analysis|::MachineEffectNode],
     candidates: @mutable [|plan|::RewriteCandidateRow],
+    cap: u64,
     count: u64,
     offset: u64,
     limit: u64
 ) -> u64
-    requires count <= candidates.length
+    requires cap == candidates.length
+    requires count <= cap
     requires offset <= limit && limit <= roots.tables.expressions.nodes.length && limit <= resolved.expr_syms.length
     requires roots.count <= roots.items.length
-    ensures result <= candidates.length
+    ensures result <= cap
     terminates by limit - offset {
-    transition offset == limit || count == candidates.length {
-        true -> count,
-        false -> {
-            let next: u64 = match roots.tables.expressions.nodes[offset] {
+    transition {
+        count >= cap -> cap,
+        offset >= limit -> count,
+        _ -> {
+            let next: u64 = match |values|::expr_nodes_get(@roots.tables.expressions, offset) {
                 |values|::ExpressionNode::Call { slot as call_slot } -> {
                     let value: |values|::TableCallExpression = |values|::call_at(@roots.tables.expressions, call_slot);
-                    let decision: |analysis|::CallMarkerStripDecision = select_markers(roots, resolved, table, nodes, resolved.expr_syms[offset], value);
+                    let decision: |analysis|::CallMarkerStripDecision = select_markers(roots, resolved, table, nodes, |symbols|::expr_syms_get(resolved, offset), value);
                     match decision.emit {
                         false -> count,
                         true -> {
@@ -67,7 +70,7 @@ machine scan(
                 },
                 _ -> count
             };
-            scan(roots, resolved, table, nodes, candidates, next, offset + 1, limit)
+            scan(roots, resolved, table, nodes, candidates, cap, next, offset + 1, limit)
         }
     }
 }
@@ -87,7 +90,7 @@ machine direct_symbol(
             let slot: u64 = |values|::expression_slot(@roots.tables.expressions, call.callee, roots.tables.text.sources[0].generation);
             transition {
                 slot >= roots.tables.expressions.nodes.length || slot >= resolved.expr_syms.length -> |symbols|::SYMBOL_NONE,
-                roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name -> resolved.expr_syms[slot],
+                |values|::expr_nodes_get(@roots.tables.expressions, slot) in |values|::ExpressionNode::Name -> |symbols|::expr_syms_get(resolved, slot),
                 _ -> |symbols|::SYMBOL_NONE
             }
         }
@@ -112,7 +115,7 @@ machine select_markers(
         !call.target_is_static || call.receiver.arena_index != 0 || target.source_id != 0 || target.span.start >= target.span.end -> keep,
         identifier == 0 || identifier > resolved.symbol_decl_index.length || symbol > resolved.symbol_count || |symbols|::overloaded(resolved, symbol) -> keep,
         _ -> {
-            let root: u64 = resolved.symbol_decl_index[identifier - 1] as u64;
+            let root: u64 = |symbols|::symbol_decl_index_get(resolved, identifier - 1) as u64;
             transition root >= table.items.length || table.items[root].symbol != symbol || table.items[root].has_type_parameters || table.items[root].slot >= nodes.length {
                 true -> keep,
                 false -> {

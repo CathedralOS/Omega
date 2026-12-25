@@ -13,7 +13,7 @@ public machine proven(
     prepared: @|preparation|::PreparedSyntaxSideTable,
     facts: |syntax|::PageHandleSpan
 ) -> bool8 {
-    proven_on(roots, @typed.pool, @typed.fact_values[..], @typed.expr_types[..], @prepared.expr_const[..], facts)
+    proven_on(roots, @typed.pool, |types|::fact_values_slice(typed), |types|::expr_types_slice(typed), |preparation|::expr_const_slice(prepared), facts)
 }
 
 // The type pool is shared by the Product. The three slices must come
@@ -47,7 +47,7 @@ machine visit(
         remaining == 0 -> true,
         slot >= roots.clauses.fact_count as u64 || slot >= roots.clauses.facts.length -> false,
         _ -> {
-            let accepted: bool8 = match roots.clauses.facts[slot] {
+            let accepted: bool8 = match |machines|::clause_facts_get(@roots.clauses, slot) {
                 |machines|::ProofFact::Expression { value } -> proven_fact(roots, pool, fact_values, expr_types, expr_const, slot, value),
                 _ -> false
             };
@@ -76,7 +76,7 @@ machine proven_fact(
         value.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.expressions.count || id > roots.tables.expressions.nodes.length ->
             false,
         _ ->
-            match roots.tables.expressions.nodes[id - 1] {
+            match |values|::expr_nodes_get(@roots.tables.expressions, id - 1) {
                 |values|::ExpressionNode::Boolean { value as literal } -> literal,
                 _ ->
                     slot < fact_values.length && fact_values[slot].arena_index == value.arena_index && fact_values[slot].generation == value.generation

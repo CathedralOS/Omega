@@ -38,24 +38,24 @@ machine default_application(
             |types|::find_type(@typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, 0, 0),
         generation == 0 || binders.count != 1 || binders.start.generation != generation || first == 0 || first >(tables.generics.type_count as u64) || first > tables.generics.types.length ->
             0,
-        !(tables.generics.types[first - 1].kind in |decl|::TypeParameterKind::Const) -> 0,
+        !(|decl|::gen_types_get(@tables.generics, first - 1).kind in |decl|::TypeParameterKind::Const) -> 0,
         facts.count != 1 || facts.start.generation != generation || index == 0 || index >(clauses.fact_count as u64) || index > clauses.facts.length || index > typed.fact_values.length ->
             0,
         _ ->
-            match clauses.facts[index - 1] {
+            match |machines|::clause_facts_get(clauses, index - 1) {
                 |machines|::ProofFact::Expression { value } -> {
                     let term: u64 = value.arena_index as u64;
                     let slot: u64 = term -| 1;
                     let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, binders.start.arena_index -| 1, |symbols|::KIND_GENERIC_PARAM);
                     let symbol: u64 = binder as u64;
                     transition {
-                        symbol == 0 || symbol > typed.sym_types.length || typed.sym_types[symbol - 1] != |types|::TYPE_U64 -> 0,
+                        symbol == 0 || symbol > typed.sym_types.length || |types|::sym_types_get(typed, symbol - 1) != |types|::TYPE_U64 -> 0,
                         term == 0 || term > tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.call_targets.length -> 0,
-                        typed.call_targets[slot] != 0 -> 0,
-                        value.generation != generation || typed.fact_values[index - 1].generation != generation || typed.fact_values[index - 1].arena_index != value.arena_index ->
+                        |types|::call_targets_get(typed, slot) != 0 -> 0,
+                        value.generation != generation || |types|::fact_values_get(typed, index - 1).generation != generation || |types|::fact_values_get(typed, index - 1).arena_index != value.arena_index ->
                             0,
                         _ ->
-                            match tables.expressions.nodes[slot] {
+                            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                                 |exprs|::ExpressionNode::Binary { expression } -> {
                                     transition expression.operator in |exprs|::BinaryOperator::Equal && !expression.negation {
                                         false -> 0,
@@ -90,15 +90,15 @@ machine default_application(
         let index: u64 = constant.arena_index as u64;
         transition {
             subject.generation != tables.text.sources[0].generation || constant.generation != subject.generation -> 0,
-            name == 0 || name > tables.expressions.count || name > tables.expressions.nodes.length || name > resolved.expr_syms.length || resolved.expr_syms[name - 1] != binder ->
+            name == 0 || name > tables.expressions.count || name > tables.expressions.nodes.length || name > resolved.expr_syms.length || |symbols|::expr_syms_get(resolved, name - 1) != binder ->
                 0,
-            index == 0 || index > tables.expressions.count || index > prepared.expr_const.length || prepared.expr_const[index - 1].kind != |prep|::CONST_UINT ->
+            index == 0 || index > tables.expressions.count || index > prepared.expr_const.length || |prep|::expr_const_get(prepared, index - 1).kind != |prep|::CONST_UINT ->
                 0,
             _ ->
-                match tables.expressions.nodes[name - 1] {
+                match |exprs|::expr_nodes_get(@tables.expressions, name - 1) {
                     |exprs|::ExpressionNode::Name { members, extra } -> {
                         let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
-                        let value: u64 = prepared.expr_const[index - 1].u64_val;
+                        let value: u64 = |prep|::expr_const_get(prepared, index - 1).u64_val;
                         let argument: u32 = |types|::find_type(
                             @typed.pool,
                             |types|::TY_KIND_CONST_INTEGER,
@@ -521,7 +521,7 @@ public machine can_default_payload(
     transition {
         id == 0 || id > typed.variant_owner.length || symbol == 0 || ty == 0 -> false,
         _ ->
-            match |ir|::payload_for(program, typed.variant_owner[id - 1], variant) {
+            match |ir|::payload_for(program, |types|::variant_owner_get(typed, id - 1), variant) {
                 |ir|::SourceRecord::Fields { first, count } -> find(@typed.pool, program, symbol, ty, first as u64, count as u64),
                 _ -> false
             }
@@ -629,7 +629,7 @@ public machine plain_storage(
         transition {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
-            !direct_field(tables, resolved, typed, tables.payload_fields[first - 1], match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
+            !direct_field(tables, resolved, typed, |trees|::tables_payload_fields_get(tables, first - 1), match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
                 false,
             _ -> payload_fields(tables, resolved, typed, first + 1, count - 1, defaulting)
         }
@@ -648,7 +648,7 @@ public machine plain_storage(
         transition slot < end {
             false -> true,
             true -> {
-                let member: |decl|::DataMember = tables.data_members[slot];
+                let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, slot);
                 let supported: bool8 = match member {
                     |decl|::DataMember::Field { value } ->
                         direct_field(
@@ -713,7 +713,7 @@ machine direct_field(
     transition {
         !(context in FieldUse::Default) && field.is_erased -> true,
         !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length && ref <= typed.type_ref_types.length -> {
-            let ty: u32 = typed.type_ref_types[ref - 1];
+            let ty: u32 = |types|::type_ref_types_get(typed, ref - 1);
             supported(tables, resolved, typed, ref, ty, context, typed.pool.count)
         },
         _ -> false
@@ -732,10 +732,10 @@ machine direct_field(
     ) -> bool8
         terminates by depth {
         transition {
-            ref == 0 || ref > tables.type_references.count || ref > tables.type_references.nodes.length || ref > typed.type_ref_types.length || ty == 0 || typed.type_ref_types[ref - 1] != ty ->
+            ref == 0 || ref > tables.type_references.count || ref > tables.type_references.nodes.length || ref > typed.type_ref_types.length || ty == 0 || |types|::type_ref_types_get(typed, ref - 1) != ty ->
                 false,
             _ -> {
-                let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
+                let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(@tables.type_references, ref - 1);
                 transition node {
                     |references|::TypeReferenceNode::Named { .. } ->
                         named(tables, resolved, typed, ref, ty, context) || lifetime_field(tables, resolved, typed, ref, ty, context),
@@ -783,10 +783,10 @@ machine direct_field(
         context: FieldUse
     ) -> bool8 {
         transition {
-            reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > typed.type_ref_types.length || typed.type_ref_types[reference - 1] != field_type ->
+            reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > typed.type_ref_types.length || |types|::type_ref_types_get(typed, reference - 1) != field_type ->
                 false,
             _ ->
-                match tables.type_references.nodes[reference - 1] {
+                match |references|::tref_nodes_get(@tables.type_references, reference - 1) {
                     |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                         let index: u64 = constraints.start.arena_index as u64;
                         let generation: u32 = tables.text.sources[0].generation;
@@ -801,8 +801,8 @@ machine direct_field(
                             |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || !named(tables, resolved, typed, base_type.arena_index as u64, carrier, context) ->
                                 false,
                             _ -> {
-                                let constraint: |references|::DomainConstraint = tables.type_references.constraints[index - 1];
-                                constraint.arguments.count == 0 && tagged && reference <= resolved.type_syms.length && resolved.type_syms[reference - 1] == runtime.domain
+                                let constraint: |references|::DomainConstraint = |references|::tref_constraints_get(@tables.type_references, index - 1);
+                                constraint.arguments.count == 0 && tagged && reference <= resolved.type_syms.length && |symbols|::type_syms_get(resolved, reference - 1) == runtime.domain
                                     && |policies|::lower_type(typed, field_type).policy != 0
                             }
                         }
@@ -833,7 +833,7 @@ machine direct_field(
     ) -> bool8 {
         let owner: u64 = |types|::type_data_a(@typed.pool, instance) as u64;
         !(context in FieldUse::Default) && reference > 0 && reference <= resolved.type_syms.length && owner > 0 && owner <= resolved.symbol_count
-            && owner <= resolved.symbol_kind.length && resolved.symbol_kind[owner - 1] == |symbols|::KIND_DATA && resolved.type_syms[reference - 1] as u64 == owner
+            && owner <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, owner - 1) == |symbols|::KIND_DATA && |symbols|::type_syms_get(resolved, reference - 1) as u64 == owner
             && |types|::valid_data_application(typed, instance)
     }
 
@@ -847,7 +847,7 @@ machine direct_field(
     ) -> bool8 {
         let owner: u64 = |types|::type_data_a(@typed.pool, instance) as u64;
         reference > 0 && reference <= resolved.type_syms.length && reference <= tables.type_references.count && owner > 0 && owner <= resolved.data_lifetime_count.length
-            && resolved.data_lifetime_count[owner - 1] > 0 && resolved.type_syms[reference - 1] as u64 == owner && |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE
+            && |symbols|::data_lifetime_count_get(resolved, owner - 1) > 0 && |symbols|::type_syms_get(resolved, reference - 1) as u64 == owner && |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE
             && |types|::type_data_c(@typed.pool, instance) == 0
     }
 
@@ -860,24 +860,24 @@ machine direct_field(
         context: FieldUse
     ) -> bool8 {
         transition ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length && ref <= resolved.type_syms.length
-                && ref <= typed.type_ref_types.length && typed.type_ref_types[ref - 1] == ty && tables.type_references.nodes[ref - 1] in |references|::TypeReferenceNode::Named {
+                && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == ty && |references|::tref_nodes_get(@tables.type_references, ref - 1) in |references|::TypeReferenceNode::Named {
             false -> false,
             true -> {
-                let symbol: u64 = resolved.type_syms[ref - 1] as u64;
+                let symbol: u64 = |symbols|::type_syms_get(resolved, ref - 1) as u64;
                 transition symbol > 0 {
                     false -> false,
                     true -> {
                         let slot: u64 = symbol - 1;
                         transition {
                             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_count -> false,
-                            resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE ->
+                            |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_BUILTIN_TYPE ->
                                 plain_scalar(@typed.pool, ty) || (!(context in FieldUse::Default) && ty == |types|::TYPE_ADDRESS),
-                            !(context in FieldUse::Default) && resolved.symbol_kind[slot] == |symbols|::KIND_GENERIC_PARAM ->
+                            !(context in FieldUse::Default) && |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_GENERIC_PARAM ->
                                 |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, ty) as u64 == symbol,
                             _ -> {
                                 let target: u64 = |symbols|::named_declaration(resolved, symbol as u32) as u64;
                                 target > 0 && target <= resolved.symbol_kind.length && target <= resolved.symbol_parent.length && (context in FieldUse::Default
-                                    || resolved.symbol_parent[target -1] == |symbols|::ROOT_SYMBOL) && resolved.symbol_kind[target -1] == |symbols|::KIND_DATA
+                                    || |symbols|::symbol_parent_get(resolved, target -1) == |symbols|::ROOT_SYMBOL) && |symbols|::symbol_kind_get(resolved, target -1) == |symbols|::KIND_DATA
                                     && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) as u64 == target
                             }
                         }
@@ -920,7 +920,7 @@ public machine lower(
                 definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0 && definition.access_policy.arena_index == 0 && definition.retired.count == 0 -> {
                     |ir|::set_record_at(program, id - 1, |ir|::SourceRecord::Opaque);
                 },
-                count > 0 && base < tables.data_members.length && tables.data_members[base] in |decl|::DataMember::Variant -> {
+                count > 0 && base < tables.data_members.length && |trees|::tables_data_members_get(tables, base) in |decl|::DataMember::Variant -> {
                     let begin: u64 = program.case_count;
                     transition begin <= program.cases.length && count <= program.cases.length - begin {
                         false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
@@ -976,12 +976,12 @@ machine constraint_has_backed(
     transition offset >= count || backed_name == 0u32 || c_idx >= tables.type_references.constraints.length {
         true -> false,
         false -> {
-            let third: |references|::DomainConstraint = tables.type_references.constraints[c_idx];
+            let third: |references|::DomainConstraint = |references|::tref_constraints_get(@tables.type_references, c_idx);
             let p_start: u64 = third.name.path.start.arena_index as u64;
             let p_count: u64 = third.name.path.count as u64;
             let last_idx: u64 = (p_start -| 1u64) +| (p_count -| 1u64);
             let is_backed: bool8 = match p_start > 0u64 && p_count > 0u64 && last_idx < tables.type_references.names.length {
-                true -> type_ident_name_id(tables, resolved, tables.type_references.names[last_idx]) == backed_name,
+                true -> type_ident_name_id(tables, resolved, |references|::tref_names_get(@tables.type_references, last_idx)) == backed_name,
                 false -> false
             };
             transition is_backed {
@@ -1022,7 +1022,7 @@ machine find_owner_field_ordinal(
             true -> 0u32,
             false -> {
                 let sym: u64 = program.fields[f_idx].symbol as u64;
-                let matches: bool8 = sym > 0u64 && sym <= resolved.symbol_name.length && resolved.symbol_name[sym - 1u64] == name_id;
+                let matches: bool8 = sym > 0u64 && sym <= resolved.symbol_name.length && |symbols|::symbol_name_get(resolved, sym - 1u64) == name_id;
                 transition matches {
                     true -> (offset + 1u64) as u32,
                     false -> scan(program, resolved, first, offset + 1u64, count, name_id)
@@ -1038,32 +1038,33 @@ machine has_attached_domain(
     leaf_name: u32
 ) -> bool8 {
     let o_slot: u64 = (owner_sym as u64) -| 1u64;
-    let limit: u64 = match resolved.domain_count <= resolved.domains.length {
+    let domains: @[|symbols|::MembershipDomain] = |symbols|::domains_slice(resolved);
+    let limit: u64 = match resolved.domain_count <= domains.length {
         true -> resolved.domain_count,
-        false -> resolved.domains.length
+        false -> domains.length
     };
     transition owner_sym == 0u32 || o_slot >= resolved.symbol_name.length || o_slot >= resolved.symbol_parent.length || leaf_name == 0u32 {
         true -> false,
-        false -> scan(resolved, resolved.symbol_name[o_slot], resolved.symbol_parent[o_slot], leaf_name, 0u64, limit)
+        false -> scan(domains, |symbols|::symbol_name_get(resolved, o_slot), |symbols|::symbol_parent_get(resolved, o_slot), leaf_name, 0u64, limit)
     }
 
     machine scan(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        domains: @[|symbols|::MembershipDomain],
         owner_name: u32,
         owner_scope: u32,
         leaf_name: u32,
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= resolved.domains.length
+        requires index <= limit && limit <= domains.length
         terminates by limit - index {
         transition index >= limit {
             true -> false,
             false -> {
-                let item: |symbols|::MembershipDomain = resolved.domains[index];
+                let item: |symbols|::MembershipDomain = domains[index];
                 transition item.leaf_name == leaf_name && item.owner_name == owner_name && item.owner_scope == owner_scope {
                     true -> true,
-                    false -> scan(resolved, owner_name, owner_scope, leaf_name, index + 1u64, limit)
+                    false -> scan(domains, owner_name, owner_scope, leaf_name, index + 1u64, limit)
                 }
             }
         }
@@ -1081,12 +1082,12 @@ machine type_arg_sibling_field_ord(
     transition index == 0u64 || index > tables.type_references.nodes.length {
         true -> 0u32,
         false ->
-            match tables.type_references.nodes[index - 1u64] {
+            match |references|::tref_nodes_get(@tables.type_references, index - 1u64) {
                 |references|::TypeReferenceNode::Named { name } -> {
                     let first: u64 = name.path.start.arena_index as u64;
                     transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1u32 && first > 0u64 && first <= tables.type_references.names.length {
                         true -> {
-                            let nid: u32 = type_ident_name_id(tables, resolved, tables.type_references.names[first - 1u64]);
+                            let nid: u32 = type_ident_name_id(tables, resolved, |references|::tref_names_get(@tables.type_references, first - 1u64));
                             find_owner_field_ordinal(program, resolved, owner, nid)
                         },
                         false -> 0u32
@@ -1097,9 +1098,9 @@ machine type_arg_sibling_field_ord(
                     transition eslot == 0u64 || eslot > resolved.expr_syms.length {
                         true -> 0u32,
                         false -> {
-                            let fsym: u64 = resolved.expr_syms[eslot - 1u64] as u64;
+                            let fsym: u64 = |symbols|::expr_syms_get(resolved, eslot - 1u64) as u64;
                             transition fsym > 0u64 && fsym <= resolved.symbol_name.length {
-                                true -> find_owner_field_ordinal(program, resolved, owner, resolved.symbol_name[fsym - 1u64]),
+                                true -> find_owner_field_ordinal(program, resolved, owner, |symbols|::symbol_name_get(resolved, fsym - 1u64)),
                                 false -> 0u32
                             }
                         }
@@ -1120,7 +1121,7 @@ machine try_retain_region_field_no_wrap(
     transition tref == 0u64 || tref > tables.type_references.nodes.length {
         true -> {},
         false ->
-            match tables.type_references.nodes[tref - 1u64] {
+            match |references|::tref_nodes_get(@tables.type_references, tref - 1u64) {
                 |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                     let bslot: u64 = base_type.arena_index as u64;
                     let backed_name: u32 = |symbols|::lookup_name_id(@resolved.names, "Backed");
@@ -1134,16 +1135,16 @@ machine try_retain_region_field_no_wrap(
                         constraints.count as u64
                     );
                     let base_sym: u32 = match bslot > 0u64 && bslot <= resolved.type_syms.length {
-                        true -> resolved.type_syms[bslot - 1u64],
+                        true -> |symbols|::type_syms_get(resolved, bslot - 1u64),
                         false -> 0u32
                     };
                     let is_region_backed: bool8 = has_backed && base_sym != 0u32 && (base_sym as u64) <= resolved.symbol_name.length && |symbols|::name_equals(
                         @resolved.names,
-                        resolved.symbol_name[(base_sym - 1u32) as u64],
+                        |symbols|::symbol_name_get(resolved, (base_sym - 1u32) as u64),
                         "Region"
                     ) && has_attached_domain(resolved, base_sym, backed_name);
                     match is_region_backed && bslot > 0u64 && bslot <= tables.type_references.nodes.length {
-                        true -> retain_from_region_generic(tables, resolved, owner, tables.type_references.nodes[bslot - 1u64], program),
+                        true -> retain_from_region_generic(tables, resolved, owner, |references|::tref_nodes_get(@tables.type_references, bslot - 1u64), program),
                         false -> {}
                     }
                 },
@@ -1174,8 +1175,8 @@ machine retain_from_region_generic(
             let a_start: u64 = arguments.start.arena_index as u64;
             match arguments.count == 5u32 && a_start > 0u64 && a_start + 3u64 < tables.type_references.arguments.length {
                 true -> {
-                    let base_ord: u32 = type_arg_sibling_field_ord(tables, resolved, program, owner, tables.type_references.arguments[a_start + 2u64]);
-                    let len_ord: u32 = type_arg_sibling_field_ord(tables, resolved, program, owner, tables.type_references.arguments[a_start + 3u64]);
+                    let base_ord: u32 = type_arg_sibling_field_ord(tables, resolved, program, owner, |references|::tref_arguments_get(@tables.type_references, a_start + 2u64));
+                    let len_ord: u32 = type_arg_sibling_field_ord(tables, resolved, program, owner, |references|::tref_arguments_get(@tables.type_references, a_start + 3u64));
                     match base_ord != 0u32 && len_ord != 0u32 && program.guard_count < |ir|::MAX_ENTRY_GUARDS {
                         true -> {
                             let g_slot: u64 = program.guard_count;
@@ -1223,7 +1224,7 @@ machine retain_backed_region_field_no_wrap(
     transition offset >= count || !|ir|::is_ok(program) {
         true -> {},
         false -> {
-            match tables.data_members[base + offset] {
+            match |trees|::tables_data_members_get(tables, base + offset) {
                 |decl|::DataMember::Field { value } ->
                     try_retain_region_field_no_wrap(tables, resolved, owner, value.type_reference.arena_index as u64, program),
                 |decl|::DataMember::Variant { .. } -> {}
@@ -1251,7 +1252,7 @@ machine cases(
         offset == count || !|ir|::is_ok(program) -> {},
         slot >= program.cases.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
         _ -> {
-            let member: |decl|::DataMember = tables.data_members[base + offset];
+            let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, base + offset);
             transition member {
                 |decl|::DataMember::Field { .. } -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                 |decl|::DataMember::Variant { identity, payload, retired,.. } -> {
@@ -1345,15 +1346,15 @@ machine fields(
             transition {
                 index == 0 || index > typed.sym_types.length || (|prep|::get_sym_field_offset(prepared, symbol) as u64) != offset -> false,
                 _ -> {
-                    mutable row: |ir|::SourceField = field_at(tables, payload, at, symbol, typed.sym_types[index - 1]);
+                    mutable row: |ir|::SourceField = field_at(tables, payload, at, symbol, |types|::sym_types_get(typed, index - 1));
                     transition row.symbol != 0 {
                         false -> false,
                         true -> {
                             match payload && at < tables.payload_fields.length {
                                 true -> {
-                                    let source: |decl|::DataField = tables.payload_fields[at];
+                                    let source: |decl|::DataField = |trees|::tables_payload_fields_get(tables, at);
                                     let ref: u64 = source.type_reference.arena_index as u64;
-                                    row.permits_payload_default = ref > 0 && ref <= typed.type_ref_types.length && typed.type_ref_types[ref - 1] == row.type_id
+                                    row.permits_payload_default = ref > 0 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == row.type_id
                                         && direct_field(tables, resolved, typed, source, FieldUse::Default);
                                 },
                                 false -> {}
@@ -1376,9 +1377,9 @@ machine field_at(
     type_id: u32
 ) -> |ir|::SourceField {
     transition {
-        payload && at < tables.payload_fields.length -> field(tables.payload_fields[at], symbol, type_id),
+        payload && at < tables.payload_fields.length -> field(|trees|::tables_payload_fields_get(tables, at), symbol, type_id),
         !payload && at < tables.data_members.length -> {
-            let member: |decl|::DataMember = tables.data_members[at];
+            let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, at);
             transition member {
                 |decl|::DataMember::Field { value } -> field(value, symbol, type_id),
                 |decl|::DataMember::Variant { .. } -> |ir|::SourceField { .. }

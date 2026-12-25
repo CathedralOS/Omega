@@ -29,7 +29,7 @@ public machine subject(
         core.content == 0 || (core.interval == 0 && core.quantity == 0) || core.natural == 0 || declaration.parameters.count != 1 -> 0,
         declaration.statements.count != 1 || declaration.nested_machines.count != 0 || declaration.clauses.count != 0 -> 0,
         _ -> {
-            let target: u64 = clauses.realizations[clause - 1].trait_reference.arena_index as u64;
+            let target: u64 = |machines|::clause_realizations_get(clauses, clause - 1).trait_reference.arena_index as u64;
             trait_application(tables, resolved, target, owner, typed)
         }
     }
@@ -46,10 +46,10 @@ machine trait_application(
         false -> 0,
         true -> {
             let slot: u64 = index - 1;
-            match resolved.type_syms[slot] == typed.projection.content {
+            match |symbols|::type_syms_get(resolved, slot) == typed.projection.content {
                 false -> 0,
                 true -> {
-                    let node: |references|::TypeReferenceNode = tables.type_references.nodes[slot];
+                    let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(@tables.type_references, slot);
                     match node {
                         |references|::TypeReferenceNode::Generic { arguments,.. } -> applied_subject(tables, resolved, arguments, owner, typed),
                         _ -> 0
@@ -81,8 +81,8 @@ machine applied_subject(
         |side|::type_kind(@typed.pool, result) != |side|::TY_KIND_GENERIC_INSTANCE || !algebra_ok || |side|::type_data_c(@typed.pool, result) != 1 || index >= typed.pool.args.length ->
             0,
         _ -> {
-            let parameter: u32 = typed.pool.args[start];
-            let space: u32 = typed.pool.args[index];
+            let parameter: u32 = |side|::pool_args_get(@typed.pool, start);
+            let space: u32 = |side|::pool_args_get(@typed.pool, index);
             let carrier: u32 = |side|::type_data_a(@typed.pool, parameter);
             let carrier_kind: u8 = |side|::type_kind(@typed.pool, carrier);
             let carrier_sym: u32 = |side|::type_data_a(@typed.pool, carrier);
@@ -94,8 +94,8 @@ machine applied_subject(
                 |side|::type_kind(@typed.pool, parameter) != |side|::TY_KIND_REFERENCE || |side|::type_data_b(@typed.pool, parameter) != |side|::REF_ACCESS_SHARED ->
                     0,
                 !carrier_is_data || space == |side|::TYPE_NONE -> 0,
-                |declared|::lower_type_reference(tables, resolved, tables.type_references.arguments[first - 1], typed) != carrier -> 0,
-                |declared|::lower_type_reference(tables, resolved, tables.type_references.arguments[first], typed) != result -> 0,
+                |declared|::lower_type_reference(tables, resolved, |references|::tref_arguments_get(@tables.type_references, first - 1), typed) != carrier -> 0,
+                |declared|::lower_type_reference(tables, resolved, |references|::tref_arguments_get(@tables.type_references, first), typed) != result -> 0,
                 _ -> carrier_sym
             }
         }
@@ -131,8 +131,8 @@ public machine embedding(
         call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
             false,
         first == 0 || first > tables.expressions.expression_handles.length || first >(tables.expressions.handle_count as u64) -> false,
-        contract_embed != 0 -> integer_carrier(resolved, tables.expressions.expression_handles[first - 1], typed),
-        _ -> subject_field(tables, resolved, tables.expressions.expression_handles[first - 1], typed)
+        contract_embed != 0 -> integer_carrier(resolved, |exprs|::expr_expression_handles_get(@tables.expressions, first - 1), typed),
+        _ -> subject_field(tables, resolved, |exprs|::expr_expression_handles_get(@tables.expressions, first - 1), typed)
     };
     transition {
         !ok || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> {
@@ -140,7 +140,7 @@ public machine embedding(
             0
         },
         _ -> {
-            typed.call_targets[slot] = resolved.expr_syms[slot];
+            |side|::call_targets_set(typed, slot, |symbols|::expr_syms_get(resolved, slot));
             let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
             match result == 0 {
                 true -> |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
@@ -162,7 +162,7 @@ machine integer_carrier(
     transition id > 0 && id <= typed.expr_types.length {
         false -> false,
         true -> {
-            let ty: u32 = typed.expr_types[id - 1];
+            let ty: u32 = |side|::expr_types_get(typed, id - 1);
             let kind: u8 = |side|::type_kind(@typed.pool, ty);
             let policy_int: bool8 = |side|::runtime_type(@typed.pool, ty).domain != 0;
             ty == |side|::TYPE_ADDRESS || kind == |side|::TY_KIND_INT || policy_int || |declared|::policy_integer_parameter(resolved, typed, ty)
@@ -242,9 +242,9 @@ public machine literals_into(
                 transition id > 0u64 && id <= table.count && id <= table.nodes.length {
                     false -> false,
                     true -> {
-                        transition table.nodes[id - 1u64] {
+                        transition |exprs|::expr_nodes_get(table, id - 1u64) {
                             |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
-                                transition (int_slot as u64) < table.integer_expressions.length && table.integer_expressions[int_slot as u64].value.has_landing {
+                                transition (int_slot as u64) < table.integer_expressions.length && |exprs|::expr_integer_expressions_get(table, int_slot as u64).value.has_landing {
                                     true -> false,
                                     false -> visit(table, pending, top - 1u64, fuel - 1u64)
                                 }
@@ -279,21 +279,21 @@ machine subject_field(
         id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.member_fields.length || id > typed.expr_types.length ->
             false,
         _ -> {
-            let ty: u32 = typed.expr_types[id - 1];
+            let ty: u32 = |side|::expr_types_get(typed, id - 1);
             let unsigned: bool8 = ty == |side|::TYPE_U8 || ty == |side|::TYPE_U16 || ty == |side|::TYPE_U32 || ty == |side|::TYPE_U64 || ty == |side|::TYPE_ADDRESS;
-            match tables.expressions.nodes[id - 1] {
+            match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
-                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
+                    let value: |exprs|::TableMemberExpression = |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64);
                     let root: u64 = value.receiver.arena_index as u64;
-                    match unsigned && typed.member_fields[id - 1] != 0 && root > 0 && root <= resolved.expr_syms.length {
+                    match unsigned && |side|::member_fields_get(typed, id - 1) != 0 && root > 0 && root <= resolved.expr_syms.length {
                         false -> false,
-                        true -> parameter(resolved, resolved.expr_syms[root - 1], typed.projection.machine_symbol)
+                        true -> parameter(resolved, |symbols|::expr_syms_get(resolved, root - 1), typed.projection.machine_symbol)
                     }
                 },
                 |exprs|::ExpressionNode::Name { members,.. } if members.count == 1 -> {
                     match unsigned && id <= resolved.expr_syms.length {
                         false -> false,
-                        true -> generic_value_parameter(resolved, resolved.expr_syms[id - 1], typed.projection.machine_symbol)
+                        true -> generic_value_parameter(resolved, |symbols|::expr_syms_get(resolved, id - 1), typed.projection.machine_symbol)
                     }
                 },
                 _ -> false
@@ -311,7 +311,7 @@ machine generic_value_parameter(
         false -> false,
         true -> {
             let slot: u64 = (symbol - 1) as u64;
-            resolved.symbol_kind[slot] == |symbols|::KIND_GENERIC_PARAM && resolved.symbol_parent[slot] == owner
+            |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_GENERIC_PARAM && |symbols|::symbol_parent_get(resolved, slot) == owner
         }
     }
 }
@@ -325,7 +325,7 @@ machine parameter(
         false -> false,
         true -> {
             let slot: u64 = (symbol - 1) as u64;
-            resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER && resolved.symbol_parent[slot] == owner
+            |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_get(resolved, slot) == owner
         }
     }
 }

@@ -7,6 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "compiler_alpha" };
     let system_allowed: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_allowed[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }), @system_allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/driver/alpha_native_pipeline" }), @system_allowed[..]);
 }

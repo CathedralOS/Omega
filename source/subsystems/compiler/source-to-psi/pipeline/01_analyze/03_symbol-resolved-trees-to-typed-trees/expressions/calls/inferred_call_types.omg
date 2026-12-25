@@ -94,7 +94,7 @@ machine operand(
 ) -> u32 {
     let index: u64 = (base as u64) + (offset as u64);
     transition index < pool.args.length && index < (pool.args_count as u64) {
-        true -> pool.args[index],
+        true -> |types|::pool_args_get(pool, index),
         false -> |types|::TYPE_NONE
     }
 }
@@ -171,10 +171,10 @@ machine infer_const_from_array_equation(
         transition {
             pid == 0 || aid == 0 || pid > tables.expressions.count || aid > tables.expressions.count || pid > resolved.expr_syms.length || aid > typed.expr_types.length ->
                 |types|::FixedArrayLength::Missing,
-            !(tables.expressions.nodes[pid - 1] in |exprs|::ExpressionNode::Name) || !(tables.expressions.nodes[aid - 1] in |exprs|::ExpressionNode::TypeExpression) ->
+            !(|exprs|::expr_nodes_get(@tables.expressions, pid - 1) in |exprs|::ExpressionNode::Name) || !(|exprs|::expr_nodes_get(@tables.expressions, aid - 1) in |exprs|::ExpressionNode::TypeExpression) ->
                 |types|::FixedArrayLength::Missing,
             _ -> {
-                let array_ty: u32 = typed.expr_types[aid - 1];
+                let array_ty: u32 = |types|::expr_types_get(typed, aid - 1);
                 match |types|::array_length(@typed.pool, array_ty) {
                     |types|::FixedArrayLength::ConstParameter { symbol } ->
                         match symbol == const_binder {
@@ -186,7 +186,7 @@ machine infer_const_from_array_equation(
                                     parameters,
                                     start,
                                     inferred_count,
-                                    resolved.expr_syms[pid - 1],
+                                    |symbols|::expr_syms_get(resolved, pid - 1),
                                     @typed.pool,
                                     0
                                 );
@@ -231,7 +231,7 @@ machine infer_const_from_array_equation(
                     inferred_count,
                     const_binder,
                     typed,
-                    tables.expressions.nodes[index]
+                    |exprs|::expr_nodes_get(@tables.expressions, index)
                 );
                 let is_literal: bool8 = matched in |types|::FixedArrayLength::Literal;
                 let literal_value: u64 = match matched {
@@ -368,8 +368,8 @@ machine binding(
                     rest.remaining == 0u32 -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count, pending, top, fuel - 1u64),
                     formal_slot >= used || actual_slot >= used || formal_slot >= pool.args.length || actual_slot >= pool.args.length -> |types|::TYPE_NONE,
                     _ -> {
-                        let next_formal: u32 = pool.args[formal_slot];
-                        let next_actual: u32 = pool.args[actual_slot];
+                        let next_formal: u32 = |types|::pool_args_get(pool, formal_slot);
+                        let next_actual: u32 = |types|::pool_args_get(pool, actual_slot);
                         pending[top] = PendingArguments {
                             formal: formal_slot +| 1u64,
                             actual: actual_slot +| 1u64,
@@ -444,7 +444,7 @@ machine infer(
             transition {
                 slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) -> |types|::TYPE_NONE,
                 _ -> {
-                    let arg: |rel|::PageHandle = tables.expressions.expression_handles[slot];
+                    let arg: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
                     transition arg.generation == arguments.start.generation {
                         false -> |types|::TYPE_NONE,
                         true -> {
@@ -473,8 +473,8 @@ machine argument_type(
             let index: u64 = (id - 1) as u64;
             transition {
                 index >= typed.expr_types.length || index >= tables.expressions.count || index >= tables.expressions.nodes.length -> |types|::TYPE_NONE,
-                typed.expr_types[index] != |types|::TYPE_UNTYPED_INT -> typed.expr_types[index],
-                tables.expressions.nodes[index] in |exprs|::ExpressionNode::Integer -> |types|::TYPE_UNTYPED_INT,
+                |types|::expr_types_get(typed, index) != |types|::TYPE_UNTYPED_INT -> |types|::expr_types_get(typed, index),
+                |exprs|::expr_nodes_get(@tables.expressions, index) in |exprs|::ExpressionNode::Integer -> |types|::TYPE_UNTYPED_INT,
                 _ -> |types|::TYPE_NONE
             }
         }

@@ -20,19 +20,17 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// The contract inventory and its calling vocabulary page can be reused
-// when several targets select policies from the same installed sources.
+// The contract inventory can be reused when several targets select policies
+// from the same installed sources.
 public data InstalledSources {
     contracts: |seed|::EntryContractSeeds;
     bytes: [u8; 204800];
-    calling_page: |syntax|::ParsedText;
     calling_page_dirty: bool8;
 }
 
 public data DynamicInstalledSources [linear] {
     contracts: |seed|::EntryContractSeeds;
     bytes: |dynamic_buffer|::DynamicBuffer<u8>;
-    calling_page: |syntax|::ParsedText;
     calling_page_dirty: bool8;
 }
 
@@ -52,7 +50,6 @@ public machine allocate_dynamic_installed_sources(
                 sources: DynamicInstalledSources {
                     contracts: |seed|::EntryContractSeeds { .. },
                     bytes: move buffer,
-                    calling_page: |syntax|::ParsedText { .. },
                     calling_page_dirty: false
                 }
             }
@@ -66,7 +63,6 @@ public machine release_dynamic_installed_sources(
     let {
         contracts as _,
         bytes,
-        calling_page as _,
         calling_page_dirty as _
     } = move sources;
     |dynamic_buffer|::release::<u8>(move bytes);
@@ -96,7 +92,7 @@ public machine append_dynamic_installed_target(
                 skip_clear,
                 @mutable workspace.candidates,
                 @mutable workspace.surface,
-                @mutable sources.calling_page,
+                @mutable workspace.calling_page,
                 @mutable workspace.helpers,
                 @mutable workspace.storage,
                 @mutable workspace.names
@@ -118,13 +114,88 @@ public machine append_dynamic_installed_target(
     }
 }
 
-public data InstalledProjection {
+public data InstalledProjection [linear] {
     candidates: |frontend|::Workspace;
     surface: |projection|::LocalSurface;
     helpers: |plans|::Shapes;
     storage: |storage_parent|::Page;
+    calling_page: |syntax|::ParsedText;
     names: |identity|::Names;
     initialized: bool8;
+}
+
+public data InstalledProjectionCreateOutcome {
+    case Ok(projection: InstalledProjection);
+    case Failed;
+}
+
+public machine installed_projection_create() -> InstalledProjectionCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |frontend|::workspace_create() {
+        |frontend|::WorkspaceCreateOutcome::Failed -> InstalledProjectionCreateOutcome::Failed,
+        |frontend|::WorkspaceCreateOutcome::Ok { workspace as candidates } -> {
+            transition |projection|::local_surface_create() {
+                |projection|::LocalSurfaceCreateOutcome::Failed -> {
+                    |frontend|::workspace_release(move candidates);
+                    InstalledProjectionCreateOutcome::Failed
+                },
+                |projection|::LocalSurfaceCreateOutcome::Ok { surface } -> {
+                    transition |storage_parent|::page_create() {
+                        |storage_parent|::PageCreateOutcome::Failed -> {
+                            |projection|::local_surface_release(move surface);
+                            |frontend|::workspace_release(move candidates);
+                            InstalledProjectionCreateOutcome::Failed
+                        },
+                        |storage_parent|::PageCreateOutcome::Ok { page as storage } -> {
+                            transition |syntax|::parsed_text_create() {
+                                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                                    |storage_parent|::page_release(move storage);
+                                    |projection|::local_surface_release(move surface);
+                                    |frontend|::workspace_release(move candidates);
+                                    InstalledProjectionCreateOutcome::Failed
+                                },
+                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as calling_page } -> {
+                                    transition |plans|::shapes_create() {
+                                        |plans|::ShapesCreateOutcome::Failed -> {
+                                            |syntax|::parsed_text_release(move calling_page);
+                                            |storage_parent|::page_release(move storage);
+                                            |projection|::local_surface_release(move surface);
+                                            |frontend|::workspace_release(move candidates);
+                                            InstalledProjectionCreateOutcome::Failed
+                                        },
+                                        |plans|::ShapesCreateOutcome::Ok { shapes as helpers } ->
+                                            InstalledProjectionCreateOutcome::Ok {
+                                                projection: InstalledProjection {
+                                                    candidates: move candidates,
+                                                    surface: move surface,
+                                                    helpers: move helpers,
+                                                    storage: move storage,
+                                                    calling_page: move calling_page,
+                                                    names: zero_value::<|identity|::Names>(),
+                                                    initialized: false
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine installed_projection_release(
+    projection: InstalledProjection
+)
+    reaches |vm|::OsPageMemory {
+    let { candidates, surface, helpers, storage, calling_page, names as _, initialized as _ } = move projection;
+    |plans|::shapes_release(move helpers);
+    |syntax|::parsed_text_release(move calling_page);
+    |storage_parent|::page_release(move storage);
+    |projection|::local_surface_release(move surface);
+    |frontend|::workspace_release(move candidates);
 }
 
 // Project once per target. The previous page can be reused as soon as the
@@ -152,7 +223,7 @@ public machine append_installed_target(
                 skip_clear,
                 @mutable workspace.candidates,
                 @mutable workspace.surface,
-                @mutable sources.calling_page,
+                @mutable workspace.calling_page,
                 @mutable workspace.helpers,
                 @mutable workspace.storage,
                 @mutable workspace.names
@@ -507,9 +578,11 @@ machine project_installed_entry_in(
         }
     };
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
-    transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
-        false -> |vocabulary|::Binding::Refused,
-        true -> {
+    transition {
+        !profile.has_entry_contract -> |vocabulary|::Binding::Refused,
+        sources.byte_count > bytes.length -> |vocabulary|::Binding::Refused,
+        sources.file_count > sources.files.length -> |vocabulary|::Binding::Refused,
+        _ -> {
             let file: |driver|::EntryContractSourceFile = |seed|::installed_calling_file(sources, bytes, profile.entry_contract);
             let input: @[u8] = @bytes[..sources.byte_count];
             // Only UEFI has a target-specific helper closure without entry_shapes.omg.

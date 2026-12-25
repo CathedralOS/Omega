@@ -1,20 +1,20 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use prepare_syntax_test.omg as prepare_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "typed_trees_to_prepared_typed_trees" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/bignum" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/layouts/geometry" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/type_records/type_system_indices" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/prepared-source" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/type_records/type_system_indices" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/prepared-source" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/applications/applied_conformances" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/applications/applied_implementation_args" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/applications/call_sites" }));

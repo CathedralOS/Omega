@@ -12,6 +12,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
 use clauses/facts.omg;
+use {syntax_trees_text}/types/types.omg as tref_mod;
 
 public data Clause [copy] {
     case Reaches;
@@ -106,8 +107,11 @@ public machine publish_slice(
         _ -> {
             let invoke_start: u64 = first + reaches;
             let end: u64 = invoke_start + invokes;
-            copy_reaches(@handles[0..reaches], @mutable table.type_references.arguments[first..invoke_start], 0);
-            publish_invokes(@handles[capacity - invokes..], @mutable table.type_references.arguments[invoke_start..end], 0);
+            transition invoke_start >= 4294967295u64 || first >= 4294967295u64 {
+                true -> false,
+                false -> {
+            copy_reaches(@handles[0..reaches], @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[first..invoke_start], 0);
+            publish_invokes(@handles[capacity - invokes..], @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[invoke_start..end], 0);
             table.type_references.argument_count = end;
             item.service_reaches = |args|::span(first, reaches, generation);
             item.invokes = |args|::span(invoke_start, invokes, generation);
@@ -116,6 +120,8 @@ public machine publish_slice(
             state.reaches_count = 0;
             state.invoke_count = 0;
             true
+                }
+            }
         }
     }
 

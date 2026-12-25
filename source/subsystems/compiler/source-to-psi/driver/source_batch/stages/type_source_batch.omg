@@ -26,6 +26,8 @@ use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg;
 use {symbol_resolved_trees_to_typed_trees}/declarations/policy_operators.omg;
 use {symbol_resolved_trees_to_typed_trees}/expressions/projection_embeddings.omg as projections;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Single-pass summary of top-level root kinds so Stage 03 and Stage 04 skip
 // empty passes without re-scanning all roots.
@@ -130,9 +132,9 @@ public machine collect_file_root_syms(
         terminates by limit - slot {
         transition {
             limit >= 4u64 && slot <= limit - 4u64 -> {
-                match resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL {
+                match |rside|::symbol_parent_get(resolved, slot) == |rside|::ROOT_SYMBOL {
                     true -> {
-                        let d0: u64 = resolved.symbol_decl_index[slot] as u64;
+                        let d0: u64 = |rside|::symbol_decl_index_get(resolved, slot) as u64;
                         match d0 < out_syms.length {
                             true -> {
                                 out_syms[d0] = (slot + 1u64) as u32;
@@ -142,9 +144,9 @@ public machine collect_file_root_syms(
                     },
                     false -> {}
                 };
-                match resolved.symbol_parent[slot + 1u64] == |rside|::ROOT_SYMBOL {
+                match |rside|::symbol_parent_get(resolved, slot + 1u64) == |rside|::ROOT_SYMBOL {
                     true -> {
-                        let d1: u64 = resolved.symbol_decl_index[slot + 1u64] as u64;
+                        let d1: u64 = |rside|::symbol_decl_index_get(resolved, slot + 1u64) as u64;
                         match d1 < out_syms.length {
                             true -> {
                                 out_syms[d1] = (slot + 2u64) as u32;
@@ -154,9 +156,9 @@ public machine collect_file_root_syms(
                     },
                     false -> {}
                 };
-                match resolved.symbol_parent[slot + 2u64] == |rside|::ROOT_SYMBOL {
+                match |rside|::symbol_parent_get(resolved, slot + 2u64) == |rside|::ROOT_SYMBOL {
                     true -> {
-                        let d2: u64 = resolved.symbol_decl_index[slot + 2u64] as u64;
+                        let d2: u64 = |rside|::symbol_decl_index_get(resolved, slot + 2u64) as u64;
                         match d2 < out_syms.length {
                             true -> {
                                 out_syms[d2] = (slot + 3u64) as u32;
@@ -166,9 +168,9 @@ public machine collect_file_root_syms(
                     },
                     false -> {}
                 };
-                match resolved.symbol_parent[slot + 3u64] == |rside|::ROOT_SYMBOL {
+                match |rside|::symbol_parent_get(resolved, slot + 3u64) == |rside|::ROOT_SYMBOL {
                     true -> {
-                        let d3: u64 = resolved.symbol_decl_index[slot + 3u64] as u64;
+                        let d3: u64 = |rside|::symbol_decl_index_get(resolved, slot + 3u64) as u64;
                         match d3 < out_syms.length {
                             true -> {
                                 out_syms[d3] = (slot + 4u64) as u32;
@@ -181,9 +183,9 @@ public machine collect_file_root_syms(
                 fill_loop(resolved, slot + 4u64, limit, out_syms)
             },
             slot < limit -> {
-                match resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL {
+                match |rside|::symbol_parent_get(resolved, slot) == |rside|::ROOT_SYMBOL {
                     true -> {
-                        let decl_idx: u64 = resolved.symbol_decl_index[slot] as u64;
+                        let decl_idx: u64 = |rside|::symbol_decl_index_get(resolved, slot) as u64;
                         match decl_idx < out_syms.length {
                             true -> {
                                 out_syms[decl_idx] = (slot + 1u64) as u32;
@@ -338,7 +340,9 @@ public machine type_file_headers(
                                 match mask != 0u8 {
                                     true -> {
                                         let domain_slot: u64 = (domain_sym - 1u32) as u64;
-                                        typed.domain_predicates[domain_slot].byte_mask = mask;
+                                        mutable row_w_343: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, domain_slot);
+                                        row_w_343.byte_mask = mask;
+                                        |tside|::domain_predicates_set(typed, domain_slot, row_w_343);
                                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_DOMAIN_PREDICATES, domain_slot);
                                     },
                                     false -> {}
@@ -436,8 +440,8 @@ machine seed_alias_constants(
                     match handle.arena_index != 0 && handle.generation == roots.tables.text.sources[0].generation && reference < resolved.type_syms.length
                             && reference < roots.tables.type_references.nodes.length && target < typed.index_values.length && symbol != 0 {
                         true -> {
-                            let node: |references|::TypeReferenceNode = roots.tables.type_references.nodes[reference];
-                            let annotation: u32 = resolved.type_syms[reference];
+                            let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(@roots.tables.type_references, reference);
+                            let annotation: u32 = |rside|::type_syms_get(resolved, reference);
                             match node in |references|::TypeReferenceNode::Named {
                                 true -> {
                                     let ann_ty: u32 = |type_declarations|::get_sym_type(typed, annotation);
@@ -465,7 +469,7 @@ machine seed_alias_constants(
 machine seed_constants_fixpoint(
     roots: @|parser|::ParsedRootItems,
     entry_binding: @|resolve_batch|::ResolvedPage,
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -487,7 +491,7 @@ machine seed_constants_fixpoint(
     }
 
     machine walk_seed(
-        additional: @[|batch|::ParsedSource],
+        additional: |packed|::View,
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -692,19 +696,49 @@ machine matches_binder(
     transition {
         id == 0 || id > roots.tables.type_references.count || id > roots.tables.type_references.nodes.length -> false,
         _ ->
-            match roots.tables.type_references.nodes[id - 1] {
-                |references|::TypeReferenceNode::Reference { lifetime,.. } -> {
-                    let left: |rel|::SyntaxSpan = binder.source_span.span;
-                    let right: |rel|::SyntaxSpan = lifetime.source_span.span;
-                    binder.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lifetime.kind == binder.kind && lifetime.source_gen == binder.source_gen
-                        && binder.source_gen == reference.generation && left.start < left.end && left.end <= source.length && right.start < right.end
-                        && right.end <= source.length && |keywords|::lexeme_equals(
-                        @source[(left.start as u64)..(left.end as u64)],
-                        @source[(right.start as u64)..(right.end as u64)]
-                    )
+            match |references|::tref_nodes_get(@roots.tables.type_references, id - 1) {
+                |references|::TypeReferenceNode::Reference { lifetime,.. } -> lifetime_matches_binder(source, lifetime, binder, reference.generation),
+                |references|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> {
+                    let first: u64 = lifetime_arguments.start.arena_index as u64;
+                    match lifetime_arguments.count == 0 || first == 0 || lifetime_arguments.start.generation != reference.generation {
+                        true -> false,
+                        false -> any_lifetime_matches_binder(source, roots, first, lifetime_arguments.count, binder, reference.generation)
+                    }
                 },
                 _ -> false
             }
+    }
+
+    machine lifetime_matches_binder(
+        source: @[u8],
+        lifetime: |ids|::Identifier,
+        binder: |ids|::Identifier,
+        generation: u32
+    ) -> bool8 {
+        let left: |rel|::SyntaxSpan = binder.source_span.span;
+        let right: |rel|::SyntaxSpan = lifetime.source_span.span;
+        binder.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lifetime.kind == binder.kind && lifetime.source_gen == binder.source_gen
+            && binder.source_gen == generation && left.start < left.end && left.end <= source.length && right.start < right.end
+            && right.end <= source.length && |keywords|::lexeme_equals(
+            @source[(left.start as u64)..(left.end as u64)],
+            @source[(right.start as u64)..(right.end as u64)]
+        )
+    }
+
+    machine any_lifetime_matches_binder(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        at: u64,
+        remaining: u32,
+        binder: |ids|::Identifier,
+        generation: u32
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 || at == 0 || at > roots.tables.type_references.lifetime_count as u64 || at > roots.tables.type_references.lifetimes.length -> false,
+            lifetime_matches_binder(source, |references|::tref_lifetimes_get(@roots.tables.type_references, at - 1), binder, generation) -> true,
+            _ -> any_lifetime_matches_binder(source, roots, at + 1, remaining - 1, binder, generation)
+        }
     }
 }
 
@@ -724,7 +758,7 @@ machine result_lifetime_deps(
             |tside|::ResultLifetimeDeps { .. },
         ret_id == 0 || ret_id > roots.tables.type_references.count || ret_id > roots.tables.type_references.nodes.length -> |tside|::ResultLifetimeDeps { .. },
         _ ->
-            match roots.tables.type_references.nodes[ret_id - 1] {
+            match |references|::tref_nodes_get(@roots.tables.type_references, ret_id - 1) {
                 |references|::TypeReferenceNode::Reference { lifetime,.. } ->
                     match lifetime.kind == |ids|::IDENT_KIND_SOURCE_BACKED && has_binder(source, roots, first, binders.count, lifetime) {
                         false -> |tside|::ResultLifetimeDeps { .. },
@@ -737,8 +771,50 @@ machine result_lifetime_deps(
                             |tside|::ResultLifetimeDeps { has_binder: true, param_mask: mask }
                         }
                     },
+                |references|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> {
+                    let arg_first: u64 = lifetime_arguments.start.arena_index as u64;
+                    match lifetime_arguments.count == 0 || arg_first == 0 || lifetime_arguments.start.generation != declaration.return_type.generation {
+                        true -> |tside|::ResultLifetimeDeps { .. },
+                        false -> generic_result_deps(source, roots, declaration, first, binders.count, arg_first, lifetime_arguments.count, false, 0u64)
+                    }
+                },
                 _ -> |tside|::ResultLifetimeDeps { .. }
             }
+    }
+
+    machine generic_result_deps(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        declaration: |machine_decl|::Machine,
+        binder_first: u64,
+        binder_count: u32,
+        at: u64,
+        remaining: u32,
+        found: bool8,
+        acc_mask: u64
+    ) -> |tside|::ResultLifetimeDeps
+        terminates by remaining {
+        transition {
+            remaining == 0 || at == 0 || at > roots.tables.type_references.lifetime_count as u64 || at > roots.tables.type_references.lifetimes.length ->
+                match found {
+                    true -> |tside|::ResultLifetimeDeps { has_binder: true, param_mask: acc_mask },
+                    false -> |tside|::ResultLifetimeDeps { .. }
+                },
+            _ -> {
+                let lifetime: |ids|::Identifier = |references|::tref_lifetimes_get(@roots.tables.type_references, at - 1);
+                match lifetime.kind == |ids|::IDENT_KIND_SOURCE_BACKED && has_binder(source, roots, binder_first, binder_count, lifetime) {
+                    false -> generic_result_deps(source, roots, declaration, binder_first, binder_count, at + 1, remaining - 1, found, acc_mask),
+                    true -> {
+                        let params: |rel|::PageHandleSpan = declaration.parameters;
+                        let mask: u64 = match params.count == 0 || params.start.arena_index == 0 {
+                            true -> 0u64,
+                            false -> param_mask(source, roots, lifetime, params.start.arena_index as u64, 0u64, params.count, 0u64)
+                        };
+                        generic_result_deps(source, roots, declaration, binder_first, binder_count, at + 1, remaining - 1, true, acc_mask | mask)
+                    }
+                }
+            }
+        }
     }
 
     machine same_lifetime(
@@ -765,7 +841,7 @@ machine result_lifetime_deps(
         terminates by remaining {
         transition {
             remaining == 0 || at == 0 || at > roots.tables.generics.lifetime_count as u64 || at > roots.tables.generics.lifetimes.length -> false,
-            same_lifetime(source, roots.tables.generics.lifetimes[at - 1], target) -> true,
+            same_lifetime(source, |decl|::gen_lifetimes_get(@roots.tables.generics, at - 1), target) -> true,
             _ -> has_binder(source, roots, at + 1, remaining - 1, target)
         }
     }
@@ -784,7 +860,7 @@ machine result_lifetime_deps(
             // Later parameters cannot contribute a bit to this mask.
             index >= 64u64 || remaining == 0 || at == 0 || at > roots.parameters.used as u64 || at > roots.parameters.items.length -> accumulator,
             _ -> {
-                let param: |machine_decl|::StateParameterNode = roots.parameters.items[at - 1];
+                let param: |machine_decl|::StateParameterNode = |machine_decl|::param_items_get(@roots.parameters, at - 1);
                 let next_acc: u64 = match !param.is_const && !param.is_erased && matches_binder(source, roots, param.type_reference, target) {
                     true -> accumulator | (1u64 << index),
                     false -> accumulator
@@ -849,7 +925,7 @@ machine type_signatures(
                             // The resolver has checked the annotations. Form the term
                             // for a queried premise, or for every executable pass.
                             let id: u64 = owner as u64;
-                            match headers_only && id > 0 && id <= resolved.expression_references.length && !resolved.expression_references[id - 1] {
+                            match headers_only && id > 0 && id <= resolved.expression_references.length && !|rside|::expression_references_get(resolved, id - 1) {
                                 true -> {},
                                 false -> |type_declarations|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed)
                             };
@@ -885,7 +961,7 @@ machine type_signatures(
                                             let owner: u32 = |primitives|::owner(@resolved.primitives, machine_sym);
                                             match owner != 0 {
                                                 true -> {
-                                                    typed.boundary_owner[id - 1] = owner;
+                                                    |tside|::boundary_owner_set(typed, id - 1, owner);
                                                     |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, id - 1);
                                                 },
                                                 false -> {}
@@ -895,7 +971,7 @@ machine type_signatures(
                                     };
                                     match !headers_only && id > 0 && id <= typed.result_lifetime_deps.length && declaration.generics.lifetime_parameters.count > 0 {
                                         true -> {
-                                            typed.result_lifetime_deps[id - 1] = result_lifetime_deps(source, roots, declaration);
+                                            |tside|::result_lifetime_deps_set(typed, id - 1, result_lifetime_deps(source, roots, declaration));
                                             |tside|::mark_symbol_dirty(typed, |tside|::COLD_RESULT_LIFETIME_DEPS, id - 1);
                                         },
                                         false -> {}
@@ -954,25 +1030,27 @@ machine type_signatures(
                 transition symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
-                        type_signature(roots, resolved, roots.signatures.items[slot], symbol, headers_only, typed);
+                        type_signature(roots, resolved, |machine_decl|::mach_items_get(@roots.signatures, slot), symbol, headers_only, typed);
                         let id: u64 = symbol as u64;
                         match boundary && id > 0 && id <= typed.boundary_owner.length && id <= typed.boundary_crashes.length && id <= typed.callable_contracts.length {
                             true -> {
-                                let allow_generics: bool8 = !resolved.generic_binders[id - 1].bounded && (resolved.generic_binders[id - 1].plain_types
-                                    || const_only_type_parameters(roots, roots.signatures.items[slot].generics.type_parameters));
-                                let crash_mask: u8 = supported_requirement_crash_mask(roots, roots.signatures.items[slot], allow_generics);
+                                let allow_generics: bool8 = !|rside|::generic_binders_get(resolved, id - 1).bounded && (|rside|::generic_binders_get(resolved, id - 1).plain_types
+                                    || const_only_type_parameters(roots, |machine_decl|::mach_items_get(@roots.signatures, slot).generics.type_parameters));
+                                let crash_mask: u8 = supported_requirement_crash_mask(roots, |machine_decl|::mach_items_get(@roots.signatures, slot), allow_generics);
                                 match crash_mask != 255u8 {
                                     true -> {
-                                        |declared|::retain(source, roots, roots.signatures.items[slot], symbol, @mutable typed.boundary_types);
-                                        typed.boundary_owner[id - 1] = owner;
+                                        |declared|::retain(source, roots, |machine_decl|::mach_items_get(@roots.signatures, slot), symbol, @mutable typed.boundary_types);
+                                        |tside|::boundary_owner_set(typed, id - 1, owner);
                                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, id - 1);
-                                        typed.boundary_crashes[id - 1] = crash_mask;
+                                        |tside|::boundary_crashes_set(typed, id - 1, crash_mask);
                                         match crash_mask != 0u8 {
                                             true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_CRASHES, id - 1),
                                             false -> {}
                                         };
-                                        typed.callable_contracts[id - 1].may_diverge = !roots.signatures.items[slot].terminates_guarantee;
-                                        match !roots.signatures.items[slot].terminates_guarantee {
+                                        mutable row_w_976: |tside|::CallableContract = |tside|::callable_contracts_get(typed, id - 1);
+                                        row_w_976.may_diverge = !|machine_decl|::mach_items_get(@roots.signatures, slot).terminates_guarantee;
+                                        |tside|::callable_contracts_set(typed, id - 1, row_w_976);
+                                        match !|machine_decl|::mach_items_get(@roots.signatures, slot).terminates_guarantee {
                                             true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_CALLABLE_CONTRACTS, id - 1),
                                             false -> {}
                                         };
@@ -1008,7 +1086,7 @@ machine type_signatures(
             generation == 0 || span.start.generation != generation || first == 0 -> false,
             first - 1 > roots.tables.generics.types.length || count > roots.tables.generics.types.length - (first - 1) -> false,
             first - 1 >(roots.tables.generics.type_count as u64) || count >(roots.tables.generics.type_count as u64) - (first - 1) -> false,
-            _ -> scan_const_params(@roots.tables.generics.types[first - 1..first - 1 + count], 0u64)
+            _ -> scan_const_params(@|decl|::gen_types_slice(@roots.tables.generics)[first - 1..first - 1 + count], 0u64)
         }
 
         machine scan_const_params(
@@ -1041,7 +1119,7 @@ machine type_signatures(
             signature.service_reach_is_installation_bound || signature.invokes.count != 0 || clause_mask == 255u8 -> 255u8,
             count == 0 -> clause_mask,
             used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
-            runtime_parameters(@parameters.items[..used], first - 1, count) -> clause_mask,
+            runtime_parameters(@|machine_decl|::param_items_slice(parameters)[..used], first - 1, count) -> clause_mask,
             _ -> 255u8
         }
     }
@@ -1058,7 +1136,7 @@ machine type_signatures(
             count == 0 -> 0u8,
             generation == 0 || span.start.generation != generation -> 255u8,
             used > page.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
-            _ -> scan_clauses(@page.items[..used], first - 1, count, 0u8)
+            _ -> scan_clauses(@|machine_decl|::clause_items_slice(page)[..used], first - 1, count, 0u8)
         }
 
         machine scan_clauses(
@@ -1141,7 +1219,7 @@ machine type_signatures(
                 transition slot < roots.conformances.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
-                        let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                        let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
                         match item {
                             |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
                                 let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
@@ -1198,7 +1276,7 @@ machine select_projection(
                         false -> 0
                     };
                     let domain: u64 = |declarations|::attached_domain(resolved, name, owner as u32, resolved.domain_count) as u64;
-                    match domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module
+                    match domain > 0 && domain <= resolved.symbol_parent.length && |rside|::symbol_parent_get(resolved, domain - 1) == resolved.active_module
                             && |tside|::type_data_a(@typed.pool, |type_declarations|::get_sym_type(typed, domain as u32)) as u64 == owner {
                         true -> {
                             typed.projection.machine_symbol = machine_sym;
@@ -1359,7 +1437,9 @@ machine type_bodies(
                             match mask != 0u8 {
                                 true -> {
                                     let domain_slot: u64 = (domain_sym - 1u32) as u64;
-                                    typed.domain_predicates[domain_slot].byte_mask = mask;
+                                    mutable row_w_1364: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, domain_slot);
+                                    row_w_1364.byte_mask = mask;
+                                    |tside|::domain_predicates_set(typed, domain_slot, row_w_1364);
                                     |tside|::mark_symbol_dirty(typed, |tside|::COLD_DOMAIN_PREDICATES, domain_slot);
                                 },
                                 false -> {}
@@ -1435,7 +1515,7 @@ machine type_bodies(
             _ -> {
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 let id: u64 = symbol as u64;
-                let member: |machine_decl|::Machine = roots.signatures.items[slot];
+                let member: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                 // A default is a machine body in the trait's own scope.
                 // Bodyless requirements still own their contract expressions.
                 match (id == 0 || id > typed.boundary_owner.length) {
@@ -1483,7 +1563,7 @@ machine type_bodies(
                 transition slot < roots.conformances.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
-                        let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                        let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
                         match item {
                             |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
                                 let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
@@ -1530,8 +1610,8 @@ public machine lookup_root(
             transition sym > 0 && sym <= resolved.symbol_count {
                 true -> {
                     let slot: u64 = (sym - 1) as u64;
-                    transition slot < |rside|::MAX_SYMBOLS && resolved.symbol_parent[slot] == resolved.active_module && resolved.symbol_kind[slot] == kind
-                            && (resolved.symbol_decl_index[slot] as u64) == index {
+                    transition slot < |rside|::MAX_SYMBOLS && |rside|::symbol_parent_get(resolved, slot) == resolved.active_module && |rside|::symbol_kind_get(resolved, slot) == kind
+                            && (|rside|::symbol_decl_index_get(resolved, slot) as u64) == index {
                         true -> sym,
                         false -> |rside|::SYMBOL_NONE
                     }
@@ -1645,33 +1725,41 @@ public machine restore_binding(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
     resolved.active_module = saved.module_scope;
-    resolved.static_syms = saved.static_syms;
-    resolved.type_syms = saved.type_syms;
-    resolved.local_syms = saved.local_syms;
+    _ = |slice|::copy_range::<u32>(@saved.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, saved.static_syms.length);
+    _ = |slice|::copy_range::<u32>(@saved.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, saved.type_syms.length);
+    _ = |slice|::copy_range::<u32>(@saved.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, saved.local_syms.length);
     // The snapshot does not say how many of its rows are in use.
     resolved.expression_extent = |rside|::ExpressionExtent::Unknown;
     resolved.syntax_extent = |rside|::SyntaxExtent::Unknown;
-    resolved.result_owner = saved.result_owner;
-    resolved.expr_syms = saved.expr_syms;
-    resolved.call_routes = saved.call_routes;
-    resolved.scalar_guarantee_owner = saved.scalar_guarantee_owner;
-    resolved.fact_syms = saved.fact_syms;
+    _ = |slice|::copy_range::<u32>(@saved.result_owner[..], |rside|::result_owner_mut_slice(resolved), 0, 0, saved.result_owner.length);
+    _ = |slice|::copy_range::<u32>(@saved.expr_syms[..], |rside|::expr_syms_mut_slice(resolved), 0, 0, saved.expr_syms.length);
+    _ = |slice|::copy_range::<|rside|::CallRoute>(@saved.call_routes[..], |rside|::call_routes_mut_slice(resolved), 0, 0, saved.call_routes.length);
+    _ = |slice|::copy_range::<u32>(@saved.scalar_guarantee_owner[..], |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, saved.scalar_guarantee_owner.length);
+    _ = |slice|::copy_range::<u32>(@saved.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, saved.fact_syms.length);
 }
 
 public machine current_binding(
     resolved: @|rside|::ResolvedSyntaxSideTable
 ) -> ActiveBinding {
-    ActiveBinding {
-        module_scope: resolved.active_module,
-        static_syms: resolved.static_syms,
-        type_syms: resolved.type_syms,
-        local_syms: resolved.local_syms,
-        result_owner: resolved.result_owner,
-        expr_syms: resolved.expr_syms,
-        call_routes: resolved.call_routes,
-        scalar_guarantee_owner: resolved.scalar_guarantee_owner,
-        fact_syms: resolved.fact_syms
-    }
+    mutable out: ActiveBinding;
+    out.module_scope = resolved.active_module;
+    let static_len: u64 = out.static_syms.length;
+    let type_len: u64 = out.type_syms.length;
+    let local_len: u64 = out.local_syms.length;
+    let ro_len: u64 = out.result_owner.length;
+    let expr_len: u64 = out.expr_syms.length;
+    let cr_len: u64 = out.call_routes.length;
+    let sgo_len: u64 = out.scalar_guarantee_owner.length;
+    let fact_len: u64 = out.fact_syms.length;
+    _ = |slice|::copy_range::<u32>(|rside|::static_syms_slice(resolved), @mutable out.static_syms[..], 0, 0, static_len);
+    _ = |slice|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable out.type_syms[..], 0, 0, type_len);
+    _ = |slice|::copy_range::<u32>(|rside|::local_syms_slice(resolved), @mutable out.local_syms[..], 0, 0, local_len);
+    _ = |slice|::copy_range::<u32>(|rside|::result_owner_slice(resolved), @mutable out.result_owner[..], 0, 0, ro_len);
+    _ = |slice|::copy_range::<u32>(|rside|::expr_syms_slice(resolved), @mutable out.expr_syms[..], 0, 0, expr_len);
+    _ = |slice|::copy_range::<|rside|::CallRoute>(|rside|::call_routes_slice(resolved), @mutable out.call_routes[..], 0, 0, cr_len);
+    _ = |slice|::copy_range::<u32>(|rside|::scalar_guarantee_owner_slice(resolved), @mutable out.scalar_guarantee_owner[..], 0, 0, sgo_len);
+    _ = |slice|::copy_range::<u32>(|rside|::fact_syms_slice(resolved), @mutable out.fact_syms[..], 0, 0, fact_len);
+    out
 }
 
 public machine load_binding(
@@ -1687,16 +1775,16 @@ machine copy_expression_prefix_to_page(
     count: u64
 )
     requires count <= |tside|::MAX_EXPR_TYPES {
-    _ = |slice|::copy_range::<u32>(@typed.expr_types[..], @mutable page.expr_types[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@typed.member_fields[..], @mutable page.member_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@typed.initializer_fields[..], @mutable page.initializer_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@typed.call_targets[..], @mutable page.call_targets[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@typed.selection_ids[..], @mutable page.selection_ids[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@typed.inferred_calls[..], @mutable page.inferred_calls[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@typed.default_trait_applications[..], @mutable page.default_trait_applications[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@typed.membership_domains[..], @mutable page.membership_domains[..], 0, 0, count);
-    _ = |slice|::copy_bytes_range(@typed.expr_meaning_kinds[..], @mutable page.expr_meaning_kinds[..], 0, 0, count);
-    _ = |slice|::copy_bytes_range(@typed.expr_result_routes[..], @mutable page.expr_result_routes[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::expr_types_slice(typed), @mutable page.expr_types[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::member_fields_slice(typed), @mutable page.member_fields[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::call_targets_slice(typed), @mutable page.call_targets[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..], 0, 0, count);
+    _ = |slice|::copy_bytes_range(|tside|::expr_meaning_kinds_slice(typed), @mutable page.expr_meaning_kinds[..], 0, 0, count);
+    _ = |slice|::copy_bytes_range(|tside|::expr_result_routes_slice(typed), @mutable page.expr_result_routes[..], 0, 0, count);
 }
 
 machine copy_expression_prefix_to_typed(
@@ -1705,16 +1793,16 @@ machine copy_expression_prefix_to_typed(
     count: u64
 )
     requires count <= |tside|::MAX_EXPR_TYPES {
-    _ = |slice|::copy_range::<u32>(@page.expr_types[..], @mutable typed.expr_types[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.member_fields[..], @mutable typed.member_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.initializer_fields[..], @mutable typed.initializer_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.call_targets[..], @mutable typed.call_targets[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.selection_ids[..], @mutable typed.selection_ids[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.inferred_calls[..], @mutable typed.inferred_calls[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.default_trait_applications[..], @mutable typed.default_trait_applications[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.membership_domains[..], @mutable typed.membership_domains[..], 0, 0, count);
-    _ = |slice|::copy_bytes_range(@page.expr_meaning_kinds[..], @mutable typed.expr_meaning_kinds[..], 0, 0, count);
-    _ = |slice|::copy_bytes_range(@page.expr_result_routes[..], @mutable typed.expr_result_routes[..], 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.initializer_fields[..], |tside|::initializer_fields_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.default_trait_applications[..], |tside|::default_trait_applications_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_range::<u32>(@page.membership_domains[..], |tside|::membership_domains_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_bytes_range(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, count);
+    _ = |slice|::copy_bytes_range(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, count);
 }
 
 machine clear_expression_tail_in_page(
@@ -1813,21 +1901,36 @@ public machine save_page(
         false -> {
             page.expr_count = page.expr_types.length;
             page.syntax_extent = |rside|::SyntaxExtent::Unknown;
-            page.static_types = typed.static_types;
-            page.type_ref_types = typed.type_ref_types;
-            page.expr_types = typed.expr_types;
-            page.member_fields = typed.member_fields;
-            page.initializer_fields = typed.initializer_fields;
-            page.call_targets = typed.call_targets;
-            page.selection_ids = typed.selection_ids;
-            page.inferred_calls = typed.inferred_calls;
-            page.default_trait_applications = typed.default_trait_applications;
-            page.membership_domains = typed.membership_domains;
-            page.fact_indices = typed.fact_indices;
-            page.fact_values = typed.fact_values;
-            page.fact_targets = typed.fact_targets;
-            page.expr_meaning_kinds = typed.expr_meaning_kinds;
-            page.expr_result_routes = typed.expr_result_routes;
+            let static_len: u64 = page.static_types.length;
+            let type_ref_len: u64 = page.type_ref_types.length;
+            let expr_len: u64 = page.expr_types.length;
+            let member_len: u64 = page.member_fields.length;
+            let init_len: u64 = page.initializer_fields.length;
+            let call_len: u64 = page.call_targets.length;
+            let sel_len: u64 = page.selection_ids.length;
+            let inf_len: u64 = page.inferred_calls.length;
+            let def_len: u64 = page.default_trait_applications.length;
+            let mem_len: u64 = page.membership_domains.length;
+            let fact_idx_len: u64 = page.fact_indices.length;
+            let fact_val_len: u64 = page.fact_values.length;
+            let fact_tgt_len: u64 = page.fact_targets.length;
+            let kind_len: u64 = page.expr_meaning_kinds.length;
+            let route_len: u64 = page.expr_result_routes.length;
+            _ = |slice|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, static_len);
+            _ = |slice|::copy_range::<u32>(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..], 0, 0, type_ref_len);
+            _ = |slice|::copy_range::<u32>(|tside|::expr_types_slice(typed), @mutable page.expr_types[..], 0, 0, expr_len);
+            _ = |slice|::copy_range::<u32>(|tside|::member_fields_slice(typed), @mutable page.member_fields[..], 0, 0, member_len);
+            _ = |slice|::copy_range::<u32>(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..], 0, 0, init_len);
+            _ = |slice|::copy_range::<u32>(|tside|::call_targets_slice(typed), @mutable page.call_targets[..], 0, 0, call_len);
+            _ = |slice|::copy_range::<u32>(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..], 0, 0, sel_len);
+            _ = |slice|::copy_range::<u32>(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..], 0, 0, inf_len);
+            _ = |slice|::copy_range::<u32>(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..], 0, 0, def_len);
+            _ = |slice|::copy_range::<u32>(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..], 0, 0, mem_len);
+            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, fact_idx_len);
+            _ = |slice|::copy_range::<|rel|::PageHandle>(|tside|::fact_values_slice(typed), @mutable page.fact_values[..], 0, 0, fact_val_len);
+            _ = |slice|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, fact_tgt_len);
+            _ = |slice|::copy_range::<u8>(|tside|::expr_meaning_kinds_slice(typed), @mutable page.expr_meaning_kinds[..], 0, 0, kind_len);
+            _ = |slice|::copy_range::<u8>(|tside|::expr_result_routes_slice(typed), @mutable page.expr_result_routes[..], 0, 0, route_len);
         }
     };
 }
@@ -1847,11 +1950,11 @@ machine clear_page_fixed_columns(
 machine clear_typed_fixed_columns(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-    typed.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
-    typed.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-    typed.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-    typed.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    |dyn|::clear::<u32>(@mutable typed.static_types);
+    |dyn|::clear::<u32>(@mutable typed.type_ref_types);
+    |dyn|::clear::<|rel|::PageHandleSpan>(@mutable typed.fact_indices);
+    |dyn|::clear::<|rel|::PageHandle>(@mutable typed.fact_values);
+    |dyn|::clear::<u32>(@mutable typed.fact_targets);
 }
 
 // A wholesale column clear stages its zero value in the frame of the machine
@@ -1860,56 +1963,56 @@ machine clear_typed_fixed_columns(
 machine clear_typed_expr_types(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u32>(@mutable typed.expr_types);
 }
 
 machine clear_typed_member_fields(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    typed.initializer_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u32>(@mutable typed.member_fields);
+    |dyn|::clear::<u32>(@mutable typed.initializer_fields);
 }
 
 machine clear_typed_call_targets(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u32>(@mutable typed.call_targets);
 }
 
 machine clear_typed_selection_ids(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u32>(@mutable typed.selection_ids);
 }
 
 machine clear_typed_inferred_calls(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u32>(@mutable typed.inferred_calls);
 }
 
 machine clear_typed_default_trait_applications(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u32>(@mutable typed.default_trait_applications);
 }
 
 machine clear_typed_membership_domains(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u32>(@mutable typed.membership_domains);
 }
 
 machine clear_typed_expr_meaning_kinds(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u8>(@mutable typed.expr_meaning_kinds);
 }
 
 machine clear_typed_expr_result_routes(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    typed.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+    |dyn|::clear::<u8>(@mutable typed.expr_result_routes);
 }
 
 machine clear_page_expr_types(
@@ -1993,11 +2096,11 @@ public machine load_page(
             let cleared_fixed: bool8 = match typed.syntax_extent {
                 |rside|::SyntaxExtent::Rows { rows } ->
                     clear_rows(
-                        @mutable typed.static_types[..],
-                        @mutable typed.type_ref_types[..],
-                        @mutable typed.fact_indices[..],
-                        @mutable typed.fact_values[..],
-                        @mutable typed.fact_targets[..],
+                        |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
+                        |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
+                        |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
+                        |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
+                        |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
                         rows
                     ),
                 |rside|::SyntaxExtent::Unknown -> false
@@ -2022,21 +2125,21 @@ public machine load_page(
         true -> {},
         false -> {
             |tside|::forget_page(typed);
-            typed.static_types = page.static_types;
-            typed.type_ref_types = page.type_ref_types;
-            typed.expr_types = page.expr_types;
-            typed.member_fields = page.member_fields;
-            typed.initializer_fields = page.initializer_fields;
-            typed.call_targets = page.call_targets;
-            typed.selection_ids = page.selection_ids;
-            typed.inferred_calls = page.inferred_calls;
-            typed.default_trait_applications = page.default_trait_applications;
-            typed.membership_domains = page.membership_domains;
-            typed.fact_indices = page.fact_indices;
-            typed.fact_values = page.fact_values;
-            typed.fact_targets = page.fact_targets;
-            typed.expr_meaning_kinds = page.expr_meaning_kinds;
-            typed.expr_result_routes = page.expr_result_routes;
+            _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
+            _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
+            _ = |slice|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, page.expr_types.length);
+            _ = |slice|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, page.member_fields.length);
+            _ = |slice|::copy_range::<u32>(@page.initializer_fields[..], |tside|::initializer_fields_mut_slice(typed), 0, 0, page.initializer_fields.length);
+            _ = |slice|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, page.call_targets.length);
+            _ = |slice|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, page.selection_ids.length);
+            _ = |slice|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, page.inferred_calls.length);
+            _ = |slice|::copy_range::<u32>(@page.default_trait_applications[..], |tside|::default_trait_applications_mut_slice(typed), 0, 0, page.default_trait_applications.length);
+            _ = |slice|::copy_range::<u32>(@page.membership_domains[..], |tside|::membership_domains_mut_slice(typed), 0, 0, page.membership_domains.length);
+            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
+            _ = |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
+            _ = |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
+            _ = |slice|::copy_range::<u8>(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, page.expr_meaning_kinds.length);
+            _ = |slice|::copy_range::<u8>(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, page.expr_result_routes.length);
         }
     };
 }
@@ -2053,28 +2156,28 @@ machine load_fixed_rows(
     let copied: bool8 = match page.syntax_extent {
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } ->
-            |slice|::copy_range::<u32>(@page.static_types[..], @mutable typed.static_types[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
+            |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
                 @page.type_ref_types[..],
-                @mutable typed.type_ref_types[..],
+                |tside|::type_ref_types_mut_slice(typed),
                 0,
                 0,
                 rows.type_references
-            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], @mutable typed.fact_indices[..], 0, 0, rows.facts) && |slice|::copy_range::<|rel|::PageHandle>(
+            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, rows.facts) && |slice|::copy_range::<|rel|::PageHandle>(
                 @page.fact_values[..],
-                @mutable typed.fact_values[..],
+                |tside|::fact_values_mut_slice(typed),
                 0,
                 0,
                 rows.facts
-            ) && |slice|::copy_range::<u32>(@page.fact_targets[..], @mutable typed.fact_targets[..], 0, 0, rows.facts)
+            ) && |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, rows.facts)
     };
     match copied {
         true -> {},
         false -> {
-            typed.static_types = page.static_types;
-            typed.type_ref_types = page.type_ref_types;
-            typed.fact_indices = page.fact_indices;
-            typed.fact_values = page.fact_values;
-            typed.fact_targets = page.fact_targets;
+            _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
+            _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
+            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
+            _ = |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
+            _ = |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
         }
     };
 }
@@ -2088,11 +2191,11 @@ public machine clear_fixed_rows(
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } ->
             clear_rows(
-                @mutable typed.static_types[..],
-                @mutable typed.type_ref_types[..],
-                @mutable typed.fact_indices[..],
-                @mutable typed.fact_values[..],
-                @mutable typed.fact_targets[..],
+                |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
+                |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
+                |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
+                |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
+                |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
                 rows
             )
     };
@@ -2184,16 +2287,16 @@ machine load_expression_rows(
     transition count != 0 {
         true -> {
             let slot: u64 = count - 1;
-            typed.expr_types[slot] = page.expr_types[slot];
-            typed.member_fields[slot] = page.member_fields[slot];
-            typed.initializer_fields[slot] = page.initializer_fields[slot];
-            typed.call_targets[slot] = page.call_targets[slot];
-            typed.selection_ids[slot] = page.selection_ids[slot];
-            typed.inferred_calls[slot] = page.inferred_calls[slot];
-            typed.default_trait_applications[slot] = page.default_trait_applications[slot];
-            typed.membership_domains[slot] = page.membership_domains[slot];
-            typed.expr_meaning_kinds[slot] = page.expr_meaning_kinds[slot];
-            typed.expr_result_routes[slot] = page.expr_result_routes[slot];
+            |tside|::expr_types_set(typed, slot, page.expr_types[slot]);
+            |tside|::member_fields_set(typed, slot, page.member_fields[slot]);
+            |tside|::initializer_fields_set(typed, slot, page.initializer_fields[slot]);
+            |tside|::call_targets_set(typed, slot, page.call_targets[slot]);
+            |tside|::selection_ids_set(typed, slot, page.selection_ids[slot]);
+            |tside|::inferred_calls_set(typed, slot, page.inferred_calls[slot]);
+            |tside|::default_trait_applications_set(typed, slot, page.default_trait_applications[slot]);
+            |tside|::membership_domains_set(typed, slot, page.membership_domains[slot]);
+            |tside|::expr_meaning_kinds_set(typed, slot, page.expr_meaning_kinds[slot]);
+            |tside|::expr_result_routes_set(typed, slot, page.expr_result_routes[slot]);
             load_expression_rows(page, typed, slot)
         },
         false -> {}
@@ -2218,28 +2321,33 @@ machine publish_fixed_rows(
     let copied: bool8 = match page.syntax_extent {
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } ->
-            |slice|::copy_range::<u32>(@typed.static_types[..], @mutable page.static_types[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
-                @typed.type_ref_types[..],
+            |slice|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
+                |tside|::type_ref_types_slice(typed),
                 @mutable page.type_ref_types[..],
                 0,
                 0,
                 rows.type_references
-            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(@typed.fact_indices[..], @mutable page.fact_indices[..], 0, 0, rows.facts) && |slice|::copy_range::<|rel|::PageHandle>(
-                @typed.fact_values[..],
+            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, rows.facts) && |slice|::copy_range::<|rel|::PageHandle>(
+                |tside|::fact_values_slice(typed),
                 @mutable page.fact_values[..],
                 0,
                 0,
                 rows.facts
-            ) && |slice|::copy_range::<u32>(@typed.fact_targets[..], @mutable page.fact_targets[..], 0, 0, rows.facts)
+            ) && |slice|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, rows.facts)
     };
     match copied {
         true -> {},
         false -> {
-            page.static_types = typed.static_types;
-            page.type_ref_types = typed.type_ref_types;
-            page.fact_indices = typed.fact_indices;
-            page.fact_values = typed.fact_values;
-            page.fact_targets = typed.fact_targets;
+            let static_len: u64 = page.static_types.length;
+            let type_ref_len: u64 = page.type_ref_types.length;
+            let fact_idx_len: u64 = page.fact_indices.length;
+            let fact_val_len: u64 = page.fact_values.length;
+            let fact_tgt_len: u64 = page.fact_targets.length;
+            _ = |slice|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, static_len);
+            _ = |slice|::copy_range::<u32>(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..], 0, 0, type_ref_len);
+            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, fact_idx_len);
+            _ = |slice|::copy_range::<|rel|::PageHandle>(|tside|::fact_values_slice(typed), @mutable page.fact_values[..], 0, 0, fact_val_len);
+            _ = |slice|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, fact_tgt_len);
         }
     };
 }
@@ -2254,16 +2362,16 @@ machine publish_expression_rows(
     transition count != 0 {
         true -> {
             let slot: u64 = count - 1;
-            page.expr_types[slot] = typed.expr_types[slot];
-            page.member_fields[slot] = typed.member_fields[slot];
-            page.initializer_fields[slot] = typed.initializer_fields[slot];
-            page.call_targets[slot] = typed.call_targets[slot];
-            page.selection_ids[slot] = typed.selection_ids[slot];
-            page.inferred_calls[slot] = typed.inferred_calls[slot];
-            page.default_trait_applications[slot] = typed.default_trait_applications[slot];
-            page.membership_domains[slot] = typed.membership_domains[slot];
-            page.expr_meaning_kinds[slot] = typed.expr_meaning_kinds[slot];
-            page.expr_result_routes[slot] = typed.expr_result_routes[slot];
+            page.expr_types[slot] = |tside|::expr_types_get(typed, slot);
+            page.member_fields[slot] = |tside|::member_fields_get(typed, slot);
+            page.initializer_fields[slot] = |tside|::initializer_fields_get(typed, slot);
+            page.call_targets[slot] = |tside|::call_targets_get(typed, slot);
+            page.selection_ids[slot] = |tside|::selection_ids_get(typed, slot);
+            page.inferred_calls[slot] = |tside|::inferred_calls_get(typed, slot);
+            page.default_trait_applications[slot] = |tside|::default_trait_applications_get(typed, slot);
+            page.membership_domains[slot] = |tside|::membership_domains_get(typed, slot);
+            page.expr_meaning_kinds[slot] = |tside|::expr_meaning_kinds_get(typed, slot);
+            page.expr_result_routes[slot] = |tside|::expr_result_routes_get(typed, slot);
             |tside|::clear_expression(typed, slot);
             publish_expression_rows(typed, page, slot)
         },
@@ -2444,15 +2552,23 @@ public machine type_with_entry(
     roots: @|parser|::ParsedRootItems,
     entry_binding: @|resolve_batch|::ResolvedPage,
     bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable [TypedPage]
-) -> ModuleResult {
-    mutable scratch: |syntax|::ParsedText;
-    mutable scratch_page: TypedPage;
-    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false, @mutable scratch, @mutable scratch_page)
+) -> ModuleResult
+    reaches |vm|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            mutable scratch_page: TypedPage;
+            let result: ModuleResult = type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false, @mutable scratch, @mutable scratch_page);
+            |syntax|::parsed_text_release(move scratch);
+            result
+        }
+    }
 }
 
 // A query still checks aliases, signatures, constants and domain
@@ -2462,15 +2578,23 @@ public machine type_imported_headers(
     roots: @|parser|::ParsedRootItems,
     entry_binding: @|resolve_batch|::ResolvedPage,
     bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable [TypedPage]
-) -> ModuleResult {
-    mutable scratch: |syntax|::ParsedText;
-    mutable scratch_page: TypedPage;
-    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true, @mutable scratch, @mutable scratch_page)
+) -> ModuleResult
+    reaches |vm|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            mutable scratch_page: TypedPage;
+            let result: ModuleResult = type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true, @mutable scratch, @mutable scratch_page);
+            |syntax|::parsed_text_release(move scratch);
+            result
+        }
+    }
 }
 
 // Callers that keep these pages between batches enter here. The scratch page
@@ -2480,7 +2604,7 @@ public machine type_imports(
     roots: @|parser|::ParsedRootItems,
     entry_binding: @|resolve_batch|::ResolvedPage,
     bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -2540,7 +2664,7 @@ public machine type_imports(
         roots: @|parser|::ParsedRootItems,
         entry_binding: @|resolve_batch|::ResolvedPage,
         bytes: @[u8],
-        additional: @[|batch|::ParsedSource],
+        additional: |packed|::View,
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -2623,7 +2747,7 @@ public machine type_imports(
 
     machine walk(
         bytes: @[u8],
-        additional: @[|batch|::ParsedSource],
+        additional: |packed|::View,
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -2681,7 +2805,7 @@ public machine type_imports(
                                         let is_policy: bool8 = |installed|::is_numeric_policy(bytes, |packed|::source_file(additional, index));
                                         match is_policy {
                                             true -> {
-                                                typed.numeric_policy_modules[scope - 1] = true;
+                                                |tside|::numeric_policy_modules_set(typed, scope - 1, true);
                                                 |tside|::mark_symbol_dirty(typed, |tside|::COLD_NUMERIC_POLICY_MODULES, scope - 1);
                                             },
                                             false -> {}

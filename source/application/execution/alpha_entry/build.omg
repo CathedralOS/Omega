@@ -1,5 +1,6 @@
 use alpha_entry_test.omg as test;
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -15,7 +16,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/dependencies/declarations-edit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/anonymous-owner" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/anonymous-owner" }), @alpha_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/source-acquisition/identity" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 4] = [

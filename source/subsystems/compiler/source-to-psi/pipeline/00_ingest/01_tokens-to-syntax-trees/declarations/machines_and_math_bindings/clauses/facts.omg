@@ -105,11 +105,11 @@ machine domain_boundary(
     let end: u64 = (cursor.end as u64);
     transition {
         first >= end -> true,
-        !stream.finished || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > stream.kinds.length -> false,
+        !stream.finished || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > |tokens|::stream_kinds_len(stream) -> false,
         _ -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, first));
             let named: bool8 = !after_separator && |items|::named_implementation_prefix(source, stream, first, end);
-            |rules|::domain_requires_terminator(@stream.kinds[first..end], word, after_separator, named)
+            |rules|::domain_requires_terminator(|tokens|::stream_kinds_range(stream, first, end), word, after_separator, named)
         }
     }
 }
@@ -145,7 +145,7 @@ machine boundary_at(
         },
         owner in FactOwner::Capability -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-            cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], word)
+            cursor.end <= |tokens|::stream_kinds_len(stream) && |rules|::capability_contract_terminator(|tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), word)
         },
         _ -> {
             let assembly: bool8 = match owner {
@@ -311,7 +311,7 @@ machine starts_following_item(
     let tail: u8 = |input|::cursor_code(stream, next);
     transition {
         item_keyword(code) || item == |items|::ITEM_WORD_CAPABILITY || item == |items|::ITEM_WORD_LET || item == |items|::ITEM_WORD_PUBLIC -> true,
-        stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64)) ->
+        stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && cursor.end <= |tokens|::stream_kinds_len(stream) && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64)) ->
             true,
         item == |items|::ITEM_WORD_BOUNDARY ->
             item_keyword(tail) || tail == |tokens|::KEYWORD_BASE + |keywords|::KW_LET || |keywords|::lexeme_equals(
@@ -491,16 +491,17 @@ machine may_have_top_level_logical_operator(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    let stream_len: u64 = match stream.token_len <= stream.kinds.length {
+    let stream_len: u64 = match stream.token_len <= |tokens|::stream_kinds_len(stream) {
         true -> stream.token_len,
-        false -> stream.kinds.length
+        false -> |tokens|::stream_kinds_len(stream)
     };
     let limit: u64 = match cursor.end <= stream_len {
         true -> (cursor.end as u64),
         false -> stream_len
     };
-    match cursor.pos < limit {
-        true -> scan(@stream.kinds[..limit], (cursor.pos as u64), 0u64),
+    let kinds_view: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, limit);
+    match cursor.pos < limit && (cursor.pos as u64) <= kinds_view.length {
+        true -> scan(kinds_view, (cursor.pos as u64), 0u64),
         false -> false
     }
 
@@ -594,8 +595,8 @@ machine authored_logical(
     transition index > 0 && index <= table.nodes.length && index <= table.spans.length {
         false -> false,
         true -> {
-            let span: |spans|::SyntaxSpan = table.spans[index - 1].span;
-            transition table.nodes[index - 1] {
+            let span: |spans|::SyntaxSpan = |values|::expr_spans_get(table, index - 1).span;
+            transition |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Binary { expression } ->
                     span.start < span.end && ((expression.operator in |values|::BinaryOperator::And) || (expression.operator in |values|::BinaryOperator::Or)),
                 _ -> false
@@ -709,7 +710,7 @@ machine append(
     transition (slot as u64) < page.facts.length && slot < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
-            page.facts[slot as u64] = fact;
+            |syntax|::clause_facts_set(page, slot as u64, fact);
             page.fact_count = slot + 1u32;
             Result::Parsed { rest: rest }
         }
@@ -875,7 +876,7 @@ machine record_spans(
         index == end -> true,
         index > end || index >= page.fact_spans.length -> false,
         _ -> {
-            page.fact_spans[index] = span;
+            |syntax|::clause_fact_spans_set(page, index, span);
             record_spans(page, span, index + 1, end)
         }
     }

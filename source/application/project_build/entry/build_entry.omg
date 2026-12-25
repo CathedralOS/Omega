@@ -110,16 +110,16 @@ public machine successor_literal(
     transition {
         generation == 0 || slot >= expressions.count || slot >= expressions.nodes.length -> SuccessorLiteral::Absent,
         _ ->
-            match expressions.nodes[slot] {
+            match |values|::expr_nodes_get(expressions, slot) {
                 |values|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < expressions.struct_literals.length -> {
-                    let value: @|values|::TableStructLiteral = @expressions.struct_literals[lit_slot as u64];
+                    let value: |values|::TableStructLiteral = |values|::expr_struct_literals_get(expressions, lit_slot as u64);
                     let first: u64 = value.fields.start.arena_index as u64;
                     transition {
                         value.fields.count != 1 || value.fields.start.generation != generation || first == 0 || first > expressions.fields.length || first > expressions.field_count as u64 ->
                             SuccessorLiteral::Absent,
                         !matches_name(source, @expressions.path_text, value.constructor_name, "BuildProduct::InterpretedBuild") -> SuccessorLiteral::Absent,
                         _ -> {
-                            let field: |values|::TableStructLiteralField = expressions.fields[first - 1];
+                            let field: |values|::TableStructLiteralField = |values|::expr_fields_get(expressions, first - 1);
                             let id: u64 = field.value.arena_index as u64;
                             transition {
                                 field.qualifier.kind != |ids|::IDENT_KIND_MISSING || !matches_name(source, @expressions.path_text, field.name, "entry") ->
@@ -127,7 +127,7 @@ public machine successor_literal(
                                 field.value.generation != generation || id == 0 || id > expressions.count || id > expressions.nodes.length ->
                                     SuccessorLiteral::Absent,
                                 _ ->
-                                    match expressions.nodes[id - 1] {
+                                    match |values|::expr_nodes_get(expressions, id - 1) {
                                         |values|::ExpressionNode::String { byte_start, byte_end } -> {
                                             let start: u64 = byte_start as u64;
                                             let end: u64 = byte_end as u64;

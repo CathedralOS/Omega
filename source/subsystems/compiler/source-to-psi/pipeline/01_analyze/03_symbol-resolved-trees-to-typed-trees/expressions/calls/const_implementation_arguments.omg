@@ -12,6 +12,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as refs;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 machine operand(
     tables: @|trees|::SyntaxTreeTables,
@@ -26,13 +27,13 @@ machine operand(
         index == 0 || index >(tables.expressions.static_count as u64) -> empty,
         slot >= tables.expressions.static_arguments.length -> empty,
         _ -> {
-            let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[slot];
+            let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, slot);
             match argument {
                 |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
                     let reference: u64 = type_reference.arena_index as u64;
                     match reference > 0 && reference <= tables.type_references.count && reference <= tables.type_references.nodes.length && type_reference.generation == arguments.start.generation {
                         true -> {
-                            let node: |refs|::TypeReferenceNode = tables.type_references.nodes[reference - 1];
+                            let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@tables.type_references, reference - 1);
                             match node {
                                 |refs|::TypeReferenceNode::ConstExpression { expression } -> expression,
                                 _ -> empty
@@ -60,8 +61,8 @@ public machine check(
     let id: u64 = owner as u64;
     transition {
         id == 0 || id > resolved.type_parameters.length || arguments.count == 0 -> {},
-        resolved.generic_binders[id - 1].plain_types || resolved.type_parameters[id - 1].start.generation != tables.text.sources[0].generation -> {},
-        _ -> visit(bytes, tables, resolved, owner, resolved.type_parameters[id - 1], arguments, start, end, arguments.count, typed)
+        |symbols|::generic_binders_get(resolved, id - 1).plain_types || |symbols|::type_parameters_get(resolved, id - 1).start.generation != tables.text.sources[0].generation -> {},
+        _ -> visit(bytes, tables, resolved, owner, |symbols|::type_parameters_get(resolved, id - 1), arguments, start, end, arguments.count, typed)
     }
 
     machine visit(
@@ -83,8 +84,8 @@ public machine check(
             index < 2 || index - 2 >= tables.expressions.static_arguments.length || index - 2 >= resolved.static_syms.length ->
                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, owner, 0),
             _ -> {
-                let provider: u32 = resolved.static_syms[index - 2];
-                let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[index - 2];
+                let provider: u32 = |symbols|::static_syms_get(resolved, index - 2);
+                let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, index - 2);
                 match argument {
                     |exprs|::StaticMachineArgument::Name { application,.. } -> {
                         let supplied: |rel|::PageHandle = operand(tables, application.arguments, 0);
@@ -136,11 +137,11 @@ machine matches_provider(
     let selected: u64 = provider as u64;
     transition {
         formal >= tables.generics.types.length || formal >= tables.generics.type_count as u64 || selected == 0 || selected > |symbols|::MAX_SYMBOLS -> false,
-        resolved.type_parameters[selected - 1].count != 1 || resolved.type_parameters[selected - 1].start.generation != tables.text.sources[0].generation ->
+        |symbols|::type_parameters_get(resolved, selected - 1).count != 1 || |symbols|::type_parameters_get(resolved, selected - 1).start.generation != tables.text.sources[0].generation ->
             false,
         _ -> {
-            let head: |symbols|::ImplementationHead = resolved.implementation_heads[selected - 1];
-            let binder: |decl|::TypeParameterKind = tables.generics.types[formal].kind;
+            let head: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, selected - 1);
+            let binder: |decl|::TypeParameterKind = |decl|::gen_types_get(@tables.generics, formal).kind;
             let reference: u64 = match binder {
                 |decl|::TypeParameterKind::Const { type_reference } -> type_reference.arena_index as u64,
                 _ -> 0
@@ -149,9 +150,9 @@ machine matches_provider(
                 reference == 0 || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length || head.name == 0 || head.qualifier != 0 || head.subject_name == 0 ->
                     false,
                 _ -> {
-                    let required: u32 = resolved.type_syms[reference - 1];
+                    let required: u32 = |symbols|::type_syms_get(resolved, reference - 1);
                     let parameter: u32 = |symbols|::lookup_lexical(resolved, provider, head.subject_name, |symbols|::NS_TYPE);
-                    let node: |refs|::TypeReferenceNode = tables.type_references.nodes[reference - 1];
+                    let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@tables.type_references, reference - 1);
                     let source: u64 = match node {
                         |refs|::TypeReferenceNode::Generic { arguments as indices,.. } ->
                             match indices.count == 1 {
@@ -165,7 +166,7 @@ machine matches_provider(
                             false,
                         !|declarations|::binder_of(resolved, parameter, provider) || source == 0 || source > resolved.type_syms.length -> false,
                         _ -> {
-                            let subject: u32 = resolved.type_syms[source - 1];
+                            let subject: u32 = |symbols|::type_syms_get(resolved, source - 1);
                             let id: u64 = subject as u64;
                             transition {
                                 !|declarations|::binder_of(resolved, subject, owner) || id == 0 || id > resolved.symbol_decl_index.length -> false,
@@ -201,7 +202,7 @@ machine argument_position(
     transition index > 0 && index <= resolved.symbol_decl_index.length {
         false -> formals.count,
         true -> {
-            let parameter: u32 = resolved.symbol_decl_index[index - 1] +| 1;
+            let parameter: u32 = |symbols|::symbol_decl_index_get(resolved, index - 1) +| 1;
             match parameter >= formals.start.arena_index {
                 true -> parameter - formals.start.arena_index,
                 false -> formals.count
@@ -228,9 +229,9 @@ public machine same_value(
         left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
             false,
         _ -> {
-            match tables.expressions.nodes[left - 1] {
+            match |exprs|::expr_nodes_get(@tables.expressions, left - 1) {
                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
-                    match tables.expressions.nodes[right - 1] {
+                    match |exprs|::expr_nodes_get(@tables.expressions, right - 1) {
                         |exprs|::ExpressionNode::ArrayLiteral { elements as actual } ->
                             match |types|::array_length(@typed.pool, carrier) {
                                 |types|::FixedArrayLength::Literal { value } ->
@@ -248,13 +249,13 @@ public machine same_value(
                         _ -> false
                     },
                 |exprs|::ExpressionNode::StructLiteral { slot as left_slot } if (left_slot as u64) < tables.expressions.struct_literals.length ->
-                    match tables.expressions.nodes[right - 1] {
+                    match |exprs|::expr_nodes_get(@tables.expressions, right - 1) {
                         |exprs|::ExpressionNode::StructLiteral { slot as right_slot } if (right_slot as u64) < tables.expressions.struct_literals.length -> {
-                            let value: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[left_slot as u64];
-                            let actual: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[right_slot as u64];
+                            let value: |exprs|::TableStructLiteral = |exprs|::expr_struct_literals_get(@tables.expressions, left_slot as u64);
+                            let actual: |exprs|::TableStructLiteral = |exprs|::expr_struct_literals_get(@tables.expressions, right_slot as u64);
                             let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
                             |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_DATA && owner != 0 && left <= resolved.expr_syms.length
-                                && right <= resolved.expr_syms.length && resolved.expr_syms[left - 1] == owner && resolved.expr_syms[right - 1] == owner
+                                && right <= resolved.expr_syms.length && |symbols|::expr_syms_get(resolved, left - 1) == owner && |symbols|::expr_syms_get(resolved, right - 1) == owner
                                 && !value.zero_omitted_fields && !actual.zero_omitted_fields && value.fields.count == actual.fields.count && compare_fields(
                                 bytes,
                                 tables,
@@ -289,7 +290,7 @@ machine compare_elements(
     transition {
         remaining == 0 -> true,
         left < 2 || right < 2 || left - 2 >= tables.expressions.expression_handles.length || right - 2 >= tables.expressions.expression_handles.length -> false,
-        !scalar(tables, resolved, tables.expressions.expression_handles[left - 2], tables.expressions.expression_handles[right - 2], carrier, typed, tables.expressions.count) ->
+        !scalar(tables, resolved, |exprs|::expr_expression_handles_get(@tables.expressions, left - 2), |exprs|::expr_expression_handles_get(@tables.expressions, right - 2), carrier, typed, tables.expressions.count) ->
             false,
         _ -> compare_elements(tables, resolved, expected, supplied, carrier, typed, remaining - 1)
     }
@@ -332,8 +333,8 @@ machine compare_fields(
         remaining == 0 -> true,
         left < 2 || right < 2 || left - 2 >= tables.expressions.fields.length || right - 2 >= tables.expressions.fields.length -> false,
         _ -> {
-            let formal: |exprs|::TableStructLiteralField = tables.expressions.fields[left - 2];
-            let actual: |exprs|::TableStructLiteralField = tables.expressions.fields[right - 2];
+            let formal: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, left - 2);
+            let actual: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, right - 2);
             let symbol: u32 = field(bytes, resolved, owner, formal);
             transition {
                 symbol == 0 || symbol != field(bytes, resolved, owner, actual) -> false,
@@ -407,9 +408,25 @@ machine scalar(
                 }
             },
             false -> {
-                mutable stack: [Pair; |exprs|::EXPRESSION_CAPACITY];
-                stack[0] = Pair { expected: expected, supplied: supplied };
-                compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) in ScalarMatch::Equal
+                transition |dyn|::allocate::<Pair>(|exprs|::EXPRESSION_CAPACITY) {
+                    |dyn|::CreateOutcome::Failed -> false,
+                    |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
+                        mutable stack: |dyn|::DynamicBuffer<Pair> = move stack_init;
+                        let view: @mutable [Pair] = |dyn|::as_mut_slice::<Pair>(@mutable stack);
+                        let res: bool8 = match view.length >= 1u64 {
+                            false -> false,
+                            true -> match view.length <= |exprs|::EXPRESSION_CAPACITY {
+                                false -> false,
+                                true -> {
+                                    view[0] = Pair { expected: expected, supplied: supplied };
+                                    compare(tables, resolved, view, 1, carrier, typed, fuel) in ScalarMatch::Equal
+                                }
+                            }
+                        };
+                        |dyn|::release::<Pair>(move stack);
+                        res
+                    }
+                }
             }
         }
     }
@@ -457,14 +474,14 @@ machine scalar(
                     left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
                         ScalarMatch::Different,
                     _ -> {
-                        let next: u64 = match tables.expressions.nodes[left - 1] {
+                        let next: u64 = match |exprs|::expr_nodes_get(@tables.expressions, left - 1) {
                             |exprs|::ExpressionNode::Name { .. } -> {
-                                match left <= resolved.expr_syms.length && right <= resolved.expr_syms.length && tables.expressions.nodes[right - 1] in |exprs|::ExpressionNode::Name {
+                                match left <= resolved.expr_syms.length && right <= resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, right - 1) in |exprs|::ExpressionNode::Name {
                                     false -> count,
                                     true -> {
-                                        let symbol: u32 = resolved.expr_syms[left - 1];
+                                        let symbol: u32 = |symbols|::expr_syms_get(resolved, left - 1);
                                         let kind: u8 = |declarations|::lookup_symbol_kind(resolved, symbol);
-                                        match symbol != 0 && symbol == resolved.expr_syms[right - 1] && (kind == |symbols|::KIND_GENERIC_PARAM
+                                        match symbol != 0 && symbol == |symbols|::expr_syms_get(resolved, right - 1) && (kind == |symbols|::KIND_GENERIC_PARAM
                                                 || kind == |symbols|::KIND_CONSTANT) && carrier != 0 && carrier == |declarations|::get_sym_type(typed, symbol) {
                                             true -> count - 1,
                                             false -> count
@@ -473,10 +490,10 @@ machine scalar(
                                 }
                             },
                             |exprs|::ExpressionNode::Integer { slot as left_slot } if (left_slot as u64) < tables.expressions.integer_expressions.length ->
-                                match tables.expressions.nodes[right - 1] {
+                                match |exprs|::expr_nodes_get(@tables.expressions, right - 1) {
                                     |exprs|::ExpressionNode::Integer { slot as right_slot } if (right_slot as u64) < tables.expressions.integer_expressions.length -> {
-                                        let left_int: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[left_slot as u64];
-                                        let right_int: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[right_slot as u64];
+                                        let left_int: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(@tables.expressions, left_slot as u64);
+                                        let right_int: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(@tables.expressions, right_slot as u64);
                                         match |types|::is_int_type(@typed.pool, carrier) && !left_int.value.is_large && !right_int.value.is_large
                                                 && !left_int.value.has_landing && !right_int.value.has_landing && left_int.value.negative == right_int.value.negative
                                                 && left_int.value.magnitude == right_int.value.magnitude {
@@ -487,7 +504,7 @@ machine scalar(
                                     _ -> count
                                 },
                             |exprs|::ExpressionNode::Binary { expression } ->
-                                match tables.expressions.nodes[right - 1] {
+                                match |exprs|::expr_nodes_get(@tables.expressions, right - 1) {
                                     |exprs|::ExpressionNode::Binary { expression as actual } -> {
                                         let same: bool8 = (expression.operator in |exprs|::BinaryOperator::Add && actual.operator in |exprs|::BinaryOperator::Add)
                                             || (expression.operator in |exprs|::BinaryOperator::Subtract && actual.operator in |exprs|::BinaryOperator::Subtract)

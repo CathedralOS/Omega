@@ -110,7 +110,7 @@ public machine parse_machine_prefix_reusing(
             ),
         position >= end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS -> MachineResult::Incomplete,
         // The two bars in a file-qualified path are not an operator binding.
-        trait_name.kind == |ids|::IDENT_KIND_MISSING && head == |input|::PUNCT_PIPE && |tokens|::code_at(@stream.kinds[position..end], 2) == head ->
+        trait_name.kind == |ids|::IDENT_KIND_MISSING && head == |input|::PUNCT_PIPE && |tokens|::code_at(|tokens|::stream_kinds_range(stream, position, end), 2) == head ->
             parse_machine_path(
                 source,
                 page,
@@ -130,8 +130,8 @@ public machine parse_machine_prefix_reusing(
         _ -> {
             let scanned: |operators|::OperatorSliceResult = |operators|::scan_operator_spelling(
                 source,
-                @stream.kinds[position..end],
-                @stream.starts[position..end + 1]
+                |tokens|::stream_kinds_range(stream, position, end),
+                |tokens|::stream_starts_range(stream, position, end + 1)
             );
             let count: u64 = scanned.tokens_consumed;
             transition {

@@ -61,7 +61,7 @@ machine direct_clauses(
         count == 0 -> true,
         first == 0 || first > roots.clauses.used as u64 || first > roots.clauses.items.length -> false,
         _ -> {
-            let clause: |machines|::OperationalClause = roots.clauses.items[first - 1];
+            let clause: |machines|::OperationalClause = |machines|::clause_items_get(@roots.clauses, first - 1);
             let allowed: bool8 = match clause.kind {
                 |machines|::ClauseKind::Requires -> |closed_contracts|::proven_on(roots, @typed.pool, fact_values, expr_types, expr_const, clause.facts),
                 |machines|::ClauseKind::Ensures -> |closed_contracts|::proven_on(roots, @typed.pool, fact_values, expr_types, expr_const, clause.facts),
@@ -98,7 +98,7 @@ machine permitted(
 ) -> bool8 {
     let at: u64 = (symbol as u64) -| 1;
     transition {
-        symbol == 0 || at >= typed.sym_types.length || at >= typed.boundary_owner.length || typed.boundary_owner[at] != 0 -> false,
+        symbol == 0 || at >= typed.sym_types.length || at >= typed.boundary_owner.length || |types|::boundary_owner_get(typed, at) != 0 -> false,
         body.boundary || body.parameters.count != arity || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
         body.generics.type_parameters.count != binders || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
         body.clauses.count != 0 && body.clauses.start.generation != generation -> false,
@@ -106,7 +106,7 @@ machine permitted(
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound -> false,
         body.suspend_modality > |semantics|::MODALITY_MAY || body.block_modality > |semantics|::MODALITY_MAY -> false,
         _ -> {
-            let signature: u32 = typed.sym_types[at];
+            let signature: u32 = |types|::sym_types_get(typed, at);
             |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == arity && |types|::type_data_c(
                 @typed.pool,
                 signature
@@ -128,7 +128,7 @@ machine trait_name(
             transition {
                 target.qualifier.kind != |ids|::IDENT_KIND_MISSING || target.path.count != 1 || target.path.start.generation != binding.generation -> 0,
                 part == 0 || part > roots.tables.type_references.used || part > roots.tables.type_references.names.length -> 0,
-                _ -> name(source, binding, table, roots.tables.type_references.names[part - 1])
+                _ -> name(source, binding, table, |references|::tref_names_get(@roots.tables.type_references, part - 1))
             }
         },
         _ -> 0
@@ -187,7 +187,7 @@ machine requirement(
         handle.generation != binding.generation || clause == 0 || clause >(roots.clauses.realization_count as u64) || clause > roots.clauses.realizations.length ->
             missing,
         _ -> {
-            let edge: |machines|::SatisfiesClause = roots.clauses.realizations[clause - 1];
+            let edge: |machines|::SatisfiesClause = |machines|::clause_realizations_get(@roots.clauses, clause - 1);
             let reference: u64 = edge.trait_reference.arena_index as u64;
             transition {
                 edge.alias.kind != |ids|::IDENT_KIND_MISSING || edge.trait_reference.generation != binding.generation -> missing,
@@ -195,7 +195,7 @@ machine requirement(
                     missing,
                 // Only the primary file has its syntax bindings loaded in the
                 // shared table. Imported references belong to their own page.
-                binding.module_scope == |symbols|::ROOT_SYMBOL && (reference > table.type_syms.length || binding.type_syms[reference - 1] != table.type_syms[reference - 1]) ->
+                binding.module_scope == |symbols|::ROOT_SYMBOL && (reference > table.type_syms.length || binding.type_syms[reference - 1] != |symbols|::type_syms_get(table, reference - 1)) ->
                     missing,
                 _ -> {
                     let owner: u32 = binding.type_syms[reference - 1];
@@ -205,23 +205,23 @@ machine requirement(
                     let at: u64 = (id as u64) -| 1;
                     transition {
                         key == 0 || owner <= |symbols|::ROOT_SYMBOL || owner > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> missing,
-                        table.symbol_kind[slot] != |symbols|::KIND_TRAIT || table.symbol_parent[slot] != binding.module_scope || table.symbol_is_boundary_trait[slot] ->
+                        |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_TRAIT || |symbols|::symbol_parent_get(table, slot) != binding.module_scope || |symbols|::symbol_is_boundary_trait_get(table, slot) ->
                             missing,
-                        trait_name(source, roots, binding, table, roots.tables.type_references.nodes[reference - 1]) != table.symbol_name[slot] -> missing,
-                        table.type_parameters[slot].count != 0 || table.generic_binders[slot].lifetimes != 0 || id == 0 || id > table.symbol_count || at >= |symbols|::MAX_SYMBOLS ->
+                        trait_name(source, roots, binding, table, |references|::tref_nodes_get(@roots.tables.type_references, reference - 1)) != |symbols|::symbol_name_get(table, slot) -> missing,
+                        |symbols|::type_parameters_get(table, slot).count != 0 || |symbols|::generic_binders_get(table, slot).lifetimes != 0 || id == 0 || id > table.symbol_count || at >= |symbols|::MAX_SYMBOLS ->
                             missing,
                         _ -> {
-                            let index: u64 = table.symbol_decl_index[at] as u64;
+                            let index: u64 = |symbols|::symbol_decl_index_get(table, at) as u64;
                             transition {
                                 index >= (roots.signatures.used as u64) || index >= roots.signatures.items.length -> missing,
-                                !roots.signatures.items[index].bodyless -> missing,
+                                !|machines|::mach_items_get(@roots.signatures, index).bodyless -> missing,
                                 _ ->
                                     Requirement {
                                         symbol: id,
                                         permitted: permitted_requirement(
                                             roots,
                                             binding.generation,
-                                            roots.signatures.items[index],
+                                            |machines|::mach_items_get(@roots.signatures, index),
                                             body,
                                             typed,
                                             fact_values,
@@ -249,10 +249,10 @@ machine checked_requirement(
         edge == 0 || edge > page.realization_count || edge as u64 > page.realizations.length -> false,
         member <= |symbols|::ROOT_SYMBOL || member > table.symbol_count || member as u64 > |symbols|::MAX_SYMBOLS -> false,
         _ -> {
-            let reference: u64 = page.realizations[(edge - 1) as u64].trait_reference.arena_index as u64;
+            let reference: u64 = |machines|::clause_realizations_get(page, (edge - 1) as u64).trait_reference.arena_index as u64;
             let slot: u64 = (member - 1) as u64;
-            reference > 0 && reference <= table.type_syms.length && table.symbol_kind[slot] == |symbols|::KIND_STATE && table.symbol_parent[slot] > |symbols|::ROOT_SYMBOL
-                && table.symbol_parent[slot] == table.type_syms[reference - 1]
+            reference > 0 && reference <= table.type_syms.length && |symbols|::symbol_kind_get(table, slot) == |symbols|::KIND_STATE && |symbols|::symbol_parent_get(table, slot) > |symbols|::ROOT_SYMBOL
+                && |symbols|::symbol_parent_get(table, slot) == |symbols|::type_syms_get(table, reference - 1)
         }
     }
 }
@@ -276,7 +276,7 @@ public machine application_sibling(
         !table.has_file_selection || entry_name == 0 || roots.tables.text.count != 1 || edge.arena_index == 0 || edge.generation != roots.tables.text.sources[0].generation ->
             false,
         symbol <= |symbols|::ROOT_SYMBOL || symbol > table.symbol_count || symbol as u64 > |symbols|::MAX_SYMBOLS -> false,
-        table.symbol_name[(symbol - 1) as u64] == entry_name -> false,
+        |symbols|::symbol_name_get(table, (symbol - 1) as u64) == entry_name -> false,
         _ -> {
             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
             let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
@@ -286,7 +286,7 @@ public machine application_sibling(
                     false,
                 declaration.parameters.count != 0 -> true,
                 _ ->
-                    permitted(roots, edge.generation, declaration, typed, @typed.fact_values[..], @typed.expr_types[..], @prepared.expr_const[..], symbol, 0, 0)
+                    permitted(roots, edge.generation, declaration, typed, |types|::fact_values_slice(typed), |types|::expr_types_slice(typed), |preparation|::expr_const_slice(prepared), symbol, 0, 0)
             }
         }
     }
@@ -310,9 +310,9 @@ public machine discover(
         table,
         typed,
         prepared,
-        @typed.fact_values[..],
-        @typed.expr_types[..],
-        @prepared.expr_const[..],
+        |types|::fact_values_slice(typed),
+        |types|::expr_types_slice(typed),
+        |preparation|::expr_const_slice(prepared),
         program,
         verdict,
         output
@@ -334,7 +334,7 @@ machine checked_page(
     transition {
         !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|ir|::is_ok(program) || !|checking|::is_admitted(verdict) ->
             false,
-        verdict.checked_machine_count != program.machine_count || !table.has_file_selection || table.module_in_build_scope[0] -> false,
+        verdict.checked_machine_count != program.machine_count || !table.has_file_selection || |symbols|::module_in_build_scope_get(table, 0) -> false,
         binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation -> false,
         _ -> (roots.tables.text.sources[0].text_len as u64) == source.length
     }
@@ -391,12 +391,12 @@ machine walk(
                     match {
                         declaration.satisfies_clause.arena_index == 0 -> true,
                         symbol <= |symbols|::ROOT_SYMBOL || symbol > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-                        declaration.bodyless || table.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
-                        table.symbol_parent[slot] != binding.module_scope || (table.symbol_decl_index[slot] as u64) != index || table.machine_name_spans[slot].source_id != binding.source_id ->
+                        declaration.bodyless || |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_MACHINE -> false,
+                        |symbols|::symbol_parent_get(table, slot) != binding.module_scope || (|symbols|::symbol_decl_index_get(table, slot) as u64) != index || |symbols|::machine_name_spans_get(table, slot).source_id != binding.source_id ->
                             false,
                         path.count != 1 || path.start.generation != binding.generation || component == 0 || component >(roots.used as u64) || component > roots.members.length ->
                             false,
-                        name(source, binding, table, roots.members[component - 1]) != table.symbol_name[slot] -> false,
+                        name(source, binding, table, roots.members[component - 1]) != |symbols|::symbol_name_get(table, slot) -> false,
                         _ -> {
                             let target: Requirement = requirement(source, roots, binding, table, typed, fact_values, expr_types, expr_const, declaration);
                             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
@@ -479,7 +479,7 @@ machine registered_body(
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         index >= roots.count || index >= roots.items.length || slot >= |symbols|::MAX_SYMBOLS -> false,
-        table.symbol_parent[slot] != binding.module_scope || table.machine_attached_data[slot] != 0 || table.machine_name_spans[slot].source_id != binding.source_id ->
+        |symbols|::symbol_parent_get(table, slot) != binding.module_scope || |symbols|::machine_attached_data_get(table, slot) != 0 || |symbols|::machine_name_spans_get(table, slot).source_id != binding.source_id ->
             false,
         _ -> {
             transition roots.items[index] {
@@ -488,7 +488,7 @@ machine registered_body(
                     let part: u64 = path.start.arena_index as u64;
                     transition {
                         declaration.bodyless || path.count != 1 || path.start.generation != binding.generation -> false,
-                        part == 0 || part >(roots.used as u64) || part > roots.members.length || name(source, binding, table, roots.members[part - 1]) != table.symbol_name[slot] ->
+                        part == 0 || part >(roots.used as u64) || part > roots.members.length || name(source, binding, table, roots.members[part - 1]) != |symbols|::symbol_name_get(table, slot) ->
                             false,
                         required_symbol == 0 ->
                             declaration.satisfies_clause.arena_index == 0 && permitted(
@@ -559,8 +559,8 @@ machine imported_page(
         page.module_scope != scope || facts.module_scope != scope || scope <= |symbols|::ROOT_SYMBOL || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS ->
             false,
         _ ->
-            table.symbol_kind[slot] == |symbols|::KIND_MODULE && table.symbol_name[slot] == 0 && table.symbol_parent[slot] == |symbols|::SYMBOL_NONE
-                && !table.module_in_build_scope[slot] && table.module_filename[slot] != 0
+            |symbols|::symbol_kind_get(table, slot) == |symbols|::KIND_MODULE && |symbols|::symbol_name_get(table, slot) == 0 && |symbols|::symbol_parent_get(table, slot) == |symbols|::SYMBOL_NONE
+                && !|symbols|::module_in_build_scope_get(table, slot) && |symbols|::module_filename_get(table, slot) != 0
     }
 }
 
@@ -611,9 +611,9 @@ public machine adapter_id(
                 @product.parsed.roots,
                 binding,
                 product,
-                @product.typed.fact_values[..],
-                @product.typed.expr_types[..],
-                @product.prepared.expr_const[..],
+                |types|::fact_values_slice(@product.typed),
+                |types|::expr_types_slice(@product.typed),
+                |preparation|::expr_const_slice(@product.prepared),
                 machine_id,
                 machine_symbol,
                 required_symbol,

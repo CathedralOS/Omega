@@ -1,3 +1,4 @@
+use driver/source_batch/support/packed_syntax.omg as packed;
 use source-syntax/source_syntax.omg as syntax;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -45,18 +46,29 @@ machine selected(
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
     let entry: @[u8] = @bytes[..split];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     match |resolve_batch|::resolve_imported_with_entry(
             entry,
             files[0],
-            @pages[0].parsed.roots,
+            @pages_entry.roots,
             bytes,
-            @pages[1..],
+            |packed|::tail(|packed|::view(@pages)),
             |sources|::SourceRoots { shared_count: 0, .. },
             @imports[..],
             @mutable first,
@@ -76,8 +88,8 @@ machine selected(
                 },
                 true -> {
                     let slot: u64 = (owner - 1) as u64;
-                    check(symbols.symbol_is_public[slot] && symbols.symbol_decl_index[slot] == 2);
-                    check(symbols.type_parameters[slot].count == 2);
+                    check(|side|::symbol_is_public_get(@symbols, slot) && |side|::symbol_decl_index_get(@symbols, slot) == 2);
+                    check(|side|::type_parameters_get(@symbols, slot).count == 2);
                 }
             };
             let param: u32 = |side|::find_child_by_name_and_kind(@symbols, owner, |side|::lookup_name_id(@symbols.names, "T"), |side|::KIND_GENERIC_PARAM);
@@ -91,6 +103,15 @@ machine selected(
             crash Trap;
         }
     };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 machine resolve(
@@ -98,11 +119,23 @@ machine resolve(
     expected: u8
 )
     crashes? Trap {
-    mutable page: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
+            mutable page: |syntax|::ParsedText = move page_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
     check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
     check(resolved.refusal.kind == expected);
+            |syntax|::parsed_text_release(move page);
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
 }
 
 public machine test_selected_conformance_names()
@@ -121,13 +154,19 @@ public machine test_machine_satisfaction_uses_the_declaring_trait()
     satisfies ConformanceNamesTests::run
     crashes? Trap {
     let source: @[u8] = "machine impl_step() satisfies Runner::step {} trait Runner { machine step(); }";
-    mutable page: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
+            mutable page: |syntax|::ParsedText = move page_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
     check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
     let owner: u32 = |side|::find_child_by_name_and_kind(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "Runner"), |side|::KIND_TRAIT);
-    check(owner != 0 && resolved.type_syms[0] == owner);
+    check(owner != 0 && |side|::type_syms_get(@resolved, 0) == owner);
     let member: u32 = |side|::find_child_by_name_and_kind(@resolved, owner, |side|::lookup_name_id(@resolved.names, "step"), |side|::KIND_STATE);
     check(member != 0 && |side|::find_child_by_decl_and_kind(@resolved, owner, 0, |side|::KIND_STATE) == member);
     resolve("trait Runner { machine step(); } machine impl_step() satisfies Runner::missing {}", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
@@ -135,14 +174,26 @@ public machine test_machine_satisfaction_uses_the_declaring_trait()
     resolve("trait Runner<T> { machine step(); } machine f<U>() satisfies Runner<U>::step {}", |side|::REFUSAL_NONE);
     resolve("trait Runner<T> { machine step(); } machine f() satisfies Runner::step {}", |side|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH);
     resolve("trait Runner { machine step(); } machine f() { machine g() satisfies Runner::missing {} }", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+            |syntax|::parsed_text_release(move page);
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
 }
 
 public machine test_inline_machine_reference_keeps_its_declaring_implementation()
     satisfies ConformanceNamesTests::run
     crashes? Trap {
     let source: @[u8] = "machine hold() -> Row { Selected::row } data Row = machine() -> u32 reaches none; trait Show { machine row() -> u32; } Other satisfies Show { machine row() -> u32 { 3 } } Selected satisfies Show { machine row() -> u32 { 7 } }";
-    mutable page: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
+            mutable page: |syntax|::ParsedText = move page_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
     check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
@@ -154,11 +205,17 @@ public machine test_inline_machine_reference_keeps_its_declaring_implementation(
     );
     let member: u32 = |side|::find_child_by_name_and_kind(@resolved, owner, |side|::lookup_name_id(@resolved.names, "row"), |side|::KIND_MACHINE);
     // The first expression in the file is the value returned by hold.
-    check(owner != 0 && member != 0 && resolved.expr_syms[0] == member);
+    check(owner != 0 && member != 0 && |side|::expr_syms_get(@resolved, 0) == member);
     resolve(
         "trait Family { machine row<const Width: u32>() -> u32 requires Width == 16 || Width == 32; } Selected satisfies Family { machine row<const Width: u32>() -> u32 requires Width == 16 || Width == 32 { Width } } machine hold() -> Row { Selected::row } data Row = machine<const Width: u32>() -> u32 requires Width == 16 || Width == 32 reaches none;",
         |side|::REFUSAL_NONE
     );
+            |syntax|::parsed_text_release(move page);
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
 }
 
 public machine test_static_call_uses_the_concrete_implementation()
@@ -222,8 +279,14 @@ public machine test_qualified_machine_value_selects_the_full_declaration_name()
     satisfies ConformanceNamesTests::run
     crashes? Trap {
     let source: @[u8] = "machine hold() -> Row { N::row } data Row = machine() -> u32 reaches none; machine M::row() -> u32 { 2 } machine N::row() -> u32 { 1 }";
-    mutable page: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
+            mutable page: |syntax|::ParsedText = move page_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
     check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
@@ -233,7 +296,7 @@ public machine test_qualified_machine_value_selects_the_full_declaration_name()
         |side|::lookup_name_id(@resolved.names, "N::row"),
         |side|::KIND_MACHINE
     );
-    check(member != 0 && resolved.expr_syms[0] == member);
+    check(member != 0 && |side|::expr_syms_get(@resolved, 0) == member);
     resolve("machine hold(N: u32) -> Row { N::row } data Row = machine() -> u32 reaches none; machine N::row() -> u32 { 1 }", |side|::REFUSAL_NONE);
     resolve("machine hold() -> Row { N::M::row } data Row = machine() -> u32 reaches none; machine N::M::row() -> u32 { 1 }", |side|::REFUSAL_NONE);
     resolve(
@@ -244,4 +307,10 @@ public machine test_qualified_machine_value_selects_the_full_declaration_name()
         "machine hold() -> Row { N::row } data Row = machine() -> u32 reaches none; machine N::row(v: u32) -> u32 { v } machine N::row(v: u8) -> u32 { 0 }",
         |side|::REFUSAL_AMBIGUOUS_NAME
     );
+            |syntax|::parsed_text_release(move page);
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
 }

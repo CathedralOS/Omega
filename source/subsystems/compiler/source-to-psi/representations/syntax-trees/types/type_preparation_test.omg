@@ -2,8 +2,9 @@
 
 use types/type_preparation.omg as tp;
 use types/type_preparation_index.omg as prep_index;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data TypePrepTestBufs {
+public data TypePrepTestBufs [linear] {
     prep: |tp|::TypePreparation;
     src_decls: [u32; 4];
     dst_decls: [u32; 4];
@@ -13,15 +14,30 @@ public trait TypePreparationTests {
     machine run(
         bufs: @mutable TypePrepTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data TypePrepTestFn = machine(bufs: @mutable TypePrepTestBufs) crashes? Trap;
+public data TypePrepTestFn = machine(bufs: @mutable TypePrepTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_type_prep_bufs<const Test: TypePrepTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: TypePrepTestBufs;
-    Test(@mutable bufs);
+    transition |tp|::tp_create() {
+        |tp|::TypePreparationCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tp|::TypePreparationCreateOutcome::Ok { prep } -> {
+            mutable bufs: TypePrepTestBufs = TypePrepTestBufs {
+                prep: move prep,
+                src_decls: zero_value::<[u32; 4]>(),
+                dst_decls: zero_value::<[u32; 4]>()
+            };
+            Test(@mutable bufs);
+            let { prep as release_prep, src_decls as _, dst_decls as _ } = move bufs;
+            |tp|::tp_release(move release_prep);
+        }
+    }
 }
 
 machine assert_check(
@@ -41,6 +57,7 @@ public machine test_alias_headers_generic_origins_and_visibility(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |tp|::tp_init(@mutable bufs.prep);
 
@@ -83,6 +100,7 @@ public machine test_operand_owners_conflict_copy_and_remap(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |tp|::tp_init(@mutable bufs.prep);
 
@@ -122,6 +140,7 @@ public machine test_replace_occurrence_const_norm_and_rewind(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |tp|::tp_init(@mutable bufs.prep);
 
@@ -169,6 +188,7 @@ public machine test_flat_preparation_index_targets_origins_and_visibility(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |tp|::tp_init(@mutable bufs.prep);
     let empty_target: |prep_index|::TargetCountEntry = |prep_index|::empty_target_count_entry();

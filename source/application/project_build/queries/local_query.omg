@@ -1,4 +1,5 @@
 use project_build/inputs/hosted_sources.omg;
+use project_build/inputs/page_slabs.omg;
 use {compiler_facade}/publication/build_publication.omg;
 // Drive the checked local Product request on the paused Build. The Product
 // is typed separately and retains its own symbol and source IDs. The Build
@@ -6,8 +7,6 @@ use {compiler_facade}/publication/build_publication.omg;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
-use project_build/inputs/page_slabs.omg;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use project_build/planning/check_subject.omg as subject;
 use project_build/queries/query_inputs.omg as inputs;
 use project_build/queries/queried_product.omg as answered;
@@ -136,16 +135,16 @@ machine prepare(
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
                 !(blocks? |hosted_sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, scratch_slabs, |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product }) in |batch|::BatchResult::Complete) ->
                     false,
-                !(|sources|::resolve_entry(@product.parsed.roots, scratch, @scratch_slabs.additional[..], @mutable scratch_slabs.additional_bindings[..], @mutable scratch_slabs.scratch[..], @scratch_slabs.product_pool[..], @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
+                !(|sources|::resolve_entry(@product.parsed.roots, scratch, scratch_slabs.additional, @mutable scratch_slabs.additional_bindings[..], scratch_slabs.scratch, @scratch_slabs.product_pool[..], @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
                     false,
                 _ ->
                     |sources|::type_entry(
                         @product.parsed.roots,
                         scratch,
-                        @scratch_slabs.additional[..],
+                        scratch_slabs.additional,
                         @scratch_slabs.additional_bindings[..],
                         @mutable scratch_slabs.typed_pages[..],
-                        @mutable scratch_slabs.scratch[..],
+                        scratch_slabs.scratch,
                         @scratch_slabs.product_pool[..],
                         @mutable product.resolved,
                         @mutable product.typed
@@ -364,57 +363,52 @@ machine drive_step(
     crashes? Abort {
     let entry: u64 = execution.published_entry;
     let written: u64 = execution.published_length;
-    transition scratch_slabs.scratch.length == 0 {
-        true -> refuse(execution, vm, session_buffers),
-        false -> {
-            let selection: |inputs|::Request = |inputs|::request(
-                entry,
-                publication,
-                execution,
-                vm,
-                roots,
-                build,
-                @build_slabs.additional[..],
-                @build_slabs.typed_pages[..],
-                @build_slabs.product_pool[..],
-                @mutable scratch_slabs.scratch[0].parsed,
-                @mutable work.imports
-            );
-            blocks? drive_step_with_additional(
-                selection,
-                id,
-                serial,
-                variant,
-                length,
-                entry,
-                written,
-                root,
-                prefix,
-                inventory,
-                artifact,
-                publication,
-                roots,
-                build,
-                @build_slabs.product_pool[..],
-                @build_slabs.additional[..],
-                subject,
-                subject_bytes,
-                scratch,
-                scratch_slabs,
-                work,
-                product,
-                encoded,
-                payload,
-                page_loaded,
-                execution,
-                vm,
-                session_buffers
-            )
-        }
-    }
+    let selection: |inputs|::Request = |inputs|::request(
+        entry,
+        publication,
+        execution,
+        vm,
+        roots,
+        build,
+        build_slabs.additional,
+        @build_slabs.typed_pages[..],
+        @build_slabs.product_pool[..],
+        @mutable scratch_slabs.scratch.parsed,
+        @mutable work.imports
+    );
+    blocks? drive_step_with_additional(
+        selection,
+        id,
+        serial,
+        variant,
+        length,
+        entry,
+        written,
+        root,
+        prefix,
+        inventory,
+        artifact,
+        publication,
+        roots,
+        build,
+        @build_slabs.product_pool[..],
+        |packed|::view(build_slabs.additional),
+        subject,
+        subject_bytes,
+        scratch,
+        scratch_slabs,
+        work,
+        product,
+        encoded,
+        payload,
+        page_loaded,
+        execution,
+        vm,
+        session_buffers
+    )
 }
 
-machine drive_step_with_additional(
+machine drive_step_with_additional<'a>(
     selection: |inputs|::Request,
     id: u64,
     serial: u64,
@@ -430,7 +424,7 @@ machine drive_step_with_additional(
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
     build_pool: @[u8],
-    build_additional: @[|batch|::ParsedSource],
+    build_additional: |packed|::View<'a>,
     subject: @mutable |subject|::Subject,
     subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
@@ -457,7 +451,7 @@ machine drive_step_with_additional(
                     refuse(execution, vm, session_buffers),
                 written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length ->
                     refuse(execution, vm, session_buffers),
-                scratch_slabs.scratch.length == 0 || file >= build.files.length || build.prepared.byte_count > build_pool.length ->
+                file >= build.files.length || build.prepared.byte_count > build_pool.length ->
                     refuse(execution, vm, session_buffers),
                 _ -> {
                     match subject.path_len == 0 {
@@ -508,10 +502,10 @@ machine drive_step_with_additional(
                                         session_buffers
                                     ),
                                 false -> {
-                                    transition scratch_slabs.scratch.length == 0 || !|packed|::read(
+                                    transition !|packed|::read(
                                             build_additional,
                                             file - 1,
-                                            @mutable scratch_slabs.scratch[0].parsed
+                                            @mutable scratch_slabs.scratch.parsed
                                         ) {
                                         true -> refuse(execution, vm, session_buffers),
                                         false ->
@@ -523,7 +517,7 @@ machine drive_step_with_additional(
                                                 entry,
                                                 @artifact[..written],
                                                 publication,
-                                                @scratch_slabs.scratch[0].parsed.roots,
+                                                @scratch_slabs.scratch.parsed.roots,
                                                 joined,
                                                 scratch,
                                                 @scratch_slabs.product_pool[..],
@@ -647,7 +641,7 @@ machine drive_with_product(
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
-    slots: @mutable [|frontend|::Stage03Workspace],
+    product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -657,41 +651,37 @@ machine drive_with_product(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition slots.length > 0 {
-        false -> refuse(execution, vm, session_buffers),
-        true ->
-            match allocate_query_buffers() {
-                QueryBuffersOutcome::Failed -> refuse(execution, vm, session_buffers),
-                QueryBuffersOutcome::Ok { buffers as owned_bufs } -> {
-                    mutable bufs: QueryBuffers = move owned_bufs;
-                    mutable page_loaded: bool8 = false;
-                    let final_result: |receiver|::Invocation = blocks? drive_loop(
-                        result,
-                        root,
-                        prefix,
-                        inventory,
-                        artifact,
-                        publication,
-                        roots,
-                        build,
-                        build_slabs,
-                        subject,
-                        subject_bytes,
-                        scratch,
-                        scratch_slabs,
-                        work,
-                        @mutable slots[0],
-                        |db|::as_mut_slice::<u8>(@mutable bufs.encoded),
-                        |db|::as_mut_slice::<u8>(@mutable bufs.payload),
-                        @mutable page_loaded,
-                        execution,
-                        vm,
-                        session_buffers
-                    );
-                    release_query_buffers(move bufs);
-                    final_result
-                }
-            }
+    match allocate_query_buffers() {
+        QueryBuffersOutcome::Failed -> refuse(execution, vm, session_buffers),
+        QueryBuffersOutcome::Ok { buffers as owned_bufs } -> {
+            mutable bufs: QueryBuffers = move owned_bufs;
+            mutable page_loaded: bool8 = false;
+            let final_result: |receiver|::Invocation = blocks? drive_loop(
+                result,
+                root,
+                prefix,
+                inventory,
+                artifact,
+                publication,
+                roots,
+                build,
+                build_slabs,
+                subject,
+                subject_bytes,
+                scratch,
+                scratch_slabs,
+                work,
+                product,
+                |db|::as_mut_slice::<u8>(@mutable bufs.encoded),
+                |db|::as_mut_slice::<u8>(@mutable bufs.payload),
+                @mutable page_loaded,
+                execution,
+                vm,
+                session_buffers
+            );
+            release_query_buffers(move bufs);
+            final_result
+        }
     }
 }
 
@@ -722,10 +712,10 @@ public machine drive(
     transition result in |receiver|::Invocation::Query {
         false -> result,
         true -> {
-            transition |page_slabs|::allocate_stage03() {
-                |page_slabs|::Stage03Allocation::Failed -> refuse(execution, vm, session_buffers),
-                |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
-                    mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
+            transition |frontend|::stage03_workspace_create() {
+                |frontend|::Stage03WorkspaceCreateOutcome::Failed -> refuse(execution, vm, session_buffers),
+                |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+                    mutable storage: |frontend|::Stage03Workspace = move owned;
                     let final_result: |receiver|::Invocation = blocks? drive_with_product(
                         result,
                         root,
@@ -741,12 +731,12 @@ public machine drive(
                         scratch,
                         scratch_slabs,
                         work,
-                        |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage),
+                        @mutable storage,
                         execution,
                         vm,
                         session_buffers
                     );
-                    |page_slabs|::release_stage03(move storage);
+                    |frontend|::stage03_workspace_release(move storage);
                     final_result
                 }
             }

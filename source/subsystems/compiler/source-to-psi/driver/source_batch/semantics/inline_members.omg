@@ -36,7 +36,7 @@ machine member_at(
     transition {
         slot >= roots.conformances.items.length || slot >= (roots.conformances.used as u64) -> Member::Invalid,
         _ ->
-            match roots.conformances.items[slot] {
+            match |machines|::conf_items_get(@roots.conformances, slot) {
                 |machines|::ConformanceMember::Selection { requirement,.. } ->
                     match requirement.source_gen == generation {
                         true -> Member::Selection { slot: slot as u32, requirement: requirement },
@@ -58,7 +58,7 @@ public machine symbol(
 ) -> u32 {
     transition {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> |rside|::SYMBOL_NONE,
-        resolved.symbol_kind[(owner - 1) as u64] != |rside|::KIND_CONFORMANCE -> |rside|::SYMBOL_NONE,
+        |rside|::symbol_kind_get(resolved, (owner - 1) as u64) != |rside|::KIND_CONFORMANCE -> |rside|::SYMBOL_NONE,
         _ -> |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_MACHINE)
     }
 }

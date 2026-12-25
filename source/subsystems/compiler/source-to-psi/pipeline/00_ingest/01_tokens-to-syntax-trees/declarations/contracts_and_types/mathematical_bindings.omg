@@ -70,7 +70,7 @@ machine parameter(
                                     transition (slot as u64) < tables.mathematics.parameters.length {
                                         false -> Read::Incomplete,
                                         true -> {
-                                            tables.mathematics.parameters[slot as u64] = |math|::Parameter { name: member, erased: erased, annotation: handle };
+                                            |math|::math_parameters_set(@mutable tables.mathematics, slot as u64, |math|::Parameter { name: member, erased: erased, annotation: handle });
                                             tables.mathematics.used.parameters = slot + 1u32;
                                             Read::Parsed {
                                                 handle: |spans|::PageHandle { arena_index: slot + 1u32, generation: generation },

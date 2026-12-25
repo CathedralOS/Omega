@@ -23,7 +23,7 @@ public const DEC_SCRATCH_BYTES: u64 = 1048576u64;
 // Work pages shared by every batch over one set of slabs. A single file or
 // saved snapshot occupies each at a time. No result survives here: parsing
 // and unpacking replace the previous file before a stage reads its rows.
-public data Scratch {
+public data Scratch [linear] {
     parsed: |syntax|::ParsedText;
     types: |typing|::TypedPage;
     facts: |preparation|::PreparedPage;

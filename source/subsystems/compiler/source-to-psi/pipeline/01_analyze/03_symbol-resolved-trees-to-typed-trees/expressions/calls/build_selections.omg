@@ -29,7 +29,7 @@ machine type_build_selection(
     let expressions: @|exprs|::ExpressionTable = @tables.expressions;
     let args: |rel|::PageHandleSpan = site.arguments;
     let at: u64 = args.start.arena_index as u64;
-    let route: |rside|::CallRoute = resolved.call_routes[slot];
+    let route: |rside|::CallRoute = |rside|::call_routes_get(resolved, slot);
     let root: bool8 = route.kind != |rside|::CALL_PRODUCT;
     let facet: bool8 = !root && |build_ops|::build_op_uses_tests_facet(route.operation);
     let description: bool8 = route.kind == |rside|::CALL_ROOT_DESCRIPTION;
@@ -86,7 +86,7 @@ machine type_build_selection(
         _ -> {
             let index: u64 = typed.selection_count;
             let operand: |rel|::PageHandle = match !facet && at > 0 && at <= expressions.expression_handles.length {
-                true -> expressions.expression_handles[at - 1],
+                true -> |exprs|::expr_expression_handles_get(expressions, at - 1),
                 false -> site.receiver
             };
             let builder: u32 = |queries|::get_expr_type(typed, operand);
@@ -102,15 +102,15 @@ machine type_build_selection(
                     let first_value: u32 = limit -| (arity - 1);
                     let preparation: u32 = |tside|::retain_boundary_application(typed, prepare, 0, 0, setup, start, end);
                     let member: u64 = commit as u64;
-                    let applied: u32 = match member > 0 && member <= resolved.type_parameters.length && resolved.type_parameters[member - 1].count != 0 {
+                    let applied: u32 = match member > 0 && member <= resolved.type_parameters.length && |rside|::type_parameters_get(resolved, member - 1).count != 0 {
                         true ->
-                            |inferred_call_types|::complete_arguments(tables, resolved, commit, resolved.type_parameters[member - 1], call, 0, 0, args, typed),
+                            |inferred_call_types|::complete_arguments(tables, resolved, commit, |rside|::type_parameters_get(resolved, member - 1), call, 0, 0, args, typed),
                         false -> 0
                     };
                     let signature: u32 = |substitution|::instantiate(resolved, applied, call, typed);
                     let committed: u32 = |tside|::retain_boundary_application(typed, commit, 0, applied, signature, start, end);
                     match preparation == 0 || committed == 0 || signature == |tside|::TYPE_NONE || (member > 0 && member <= resolved.type_parameters.length
-                            && resolved.type_parameters[member - 1].count > 0 && applied == 0) {
+                            && |rside|::type_parameters_get(resolved, member - 1).count > 0 && applied == 0) {
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, commit, 0),
                         false -> {}
                     };
@@ -130,11 +130,11 @@ machine type_build_selection(
                         true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |tside|::ProductOperands { .. }
                     };
-                    transition (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (designated && operands.subject.name == 0)
+                    transition index >= 4294967295u64 || (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (designated && operands.subject.name == 0)
                             || (paired && operands.provider.name == 0) {
                         true -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                         false -> {
-                            typed.selections[index] = |tside|::BuildSelection {
+                            |tside|::selections_set(typed, index, |tside|::BuildSelection {
                                 root: request_row,
                                 operands: operands,
                                 route: route,
@@ -157,11 +157,15 @@ machine type_build_selection(
                                     false -> site.machine_arguments
                                 },
                                 values: |rel|::page_handle_span(first_value, limit, args.start.generation)
+                            });
+                            let next_sel_id: u32 = match index < 4294967295u64 {
+                                true -> (index + 1u64) as u32,
+                                false -> 0u32
                             };
                             typed.selection_count = index + 1;
-                            typed.selection_ids[slot] = (index + 1) as u32;
+                            |tside|::selection_ids_set(typed, slot, next_sel_id);
                             typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_SELECTION_IDS;
-                            typed.call_targets[slot] = commit;
+                            |tside|::call_targets_set(typed, slot, commit);
                             result_type
                         }
                     }
@@ -194,7 +198,7 @@ machine type_build_selection(
             slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= typed.selections.length ->
                 refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
             _ -> {
-                let declaration: u32 = resolved.expr_syms[slot];
+                let declaration: u32 = |rside|::expr_syms_get(resolved, slot);
                 let query: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, declaration);
                 let original: u32 = |type_declarations|::get_sym_type(typed, declaration);
                 let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
@@ -208,13 +212,13 @@ machine type_build_selection(
                     _ -> false
                 };
                 transition {
-                    declaration == 0 || (declaration as u64) > resolved.symbol_kind.length || resolved.symbol_kind[(declaration - 1) as u64] != |rside|::KIND_MACHINE ->
+                    declaration == 0 || (declaration as u64) > resolved.symbol_kind.length || |rside|::symbol_kind_get(resolved, (declaration - 1) as u64) != |rside|::KIND_MACHINE ->
                         refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
                     !query.found || query.vocab.tag != |vocabulary|::CV_REFLECTION || !record.found || record.vocab.tag != |vocabulary|::CV_REFLECTION || !paired ->
                         refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
                     !|rside|::body_deferred(resolved, declaration) && (!signature(@typed.pool, original, 1, result_type) || parameter(@typed.pool, original, 0) != |tside|::TYPE_UNIT) ->
                         refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
-                    owner == 0 || (owner as u64) > resolved.data_lifetime_count.length || resolved.data_lifetime_count[(owner - 1) as u64] != 1 ->
+                    owner == 0 || (owner as u64) > resolved.data_lifetime_count.length || |rside|::data_lifetime_count_get(resolved, (owner - 1) as u64) != 1 ->
                         refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
                     plan.needs_preparation || plan.helper_count != 0 || !signature(@typed.pool, call, 0, result_type) ->
                         refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
@@ -228,8 +232,10 @@ machine type_build_selection(
                         let application: u32 = |tside|::retain_boundary_application(typed, commit, 0, 0, call, start, end);
                         match application != 0 && (application as u64) <= typed.boundary_applications.length {
                             true -> {
-                                typed.boundary_applications[(application - 1) as u64].description_protocol = plan.protocol_op;
-                                typed.boundary_applications[(application - 1) as u64].description_declaration = declaration;
+                                mutable app_row: |tside|::BoundaryApplication = |tside|::boundary_applications_get(typed, (application - 1) as u64);
+                                app_row.description_protocol = plan.protocol_op;
+                                app_row.description_declaration = declaration;
+                                |tside|::boundary_applications_set(typed, (application - 1) as u64, app_row);
                             },
                             false -> {}
                         };
@@ -242,14 +248,14 @@ machine type_build_selection(
                             names: site.arguments,
                             ..
                         };
-                        transition |tside|::valid_description(typed, row) {
+                        transition |tside|::valid_description(typed, row) && index < 4294967295u64 {
                             false -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
                             true -> {
-                                typed.selections[index] = row;
+                                |tside|::selections_set(typed, index, row);
                                 typed.selection_count = index + 1;
-                                typed.selection_ids[slot] = (index + 1) as u32;
+                                |tside|::selection_ids_set(typed, slot, (index + 1) as u32);
                                 typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_SELECTION_IDS;
-                                typed.call_targets[slot] = commit;
+                                |tside|::call_targets_set(typed, slot, commit);
                                 result_type
                             }
                         }
@@ -268,7 +274,7 @@ machine type_build_selection(
         transition {
             route.kind != |rside|::CALL_PRODUCT || span.count != 1 || first == 0 || first > resolved.static_syms.length -> |rside|::SYMBOL_NONE,
             route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE || route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION || route.operation == |build_ops|::BUILD_OP_SERVICE_AUDIT ->
-                resolved.static_syms[first - 1],
+                |rside|::static_syms_get(resolved, first - 1),
             _ -> |rside|::SYMBOL_NONE
         }
     }
@@ -286,10 +292,10 @@ machine type_build_selection(
         let used: u64 = expressions.static_count as u64;
         let req_slot: u64 = (requirement as u64) -| 1u64;
         transition {
-            requirement == |rside|::SYMBOL_NONE || req_slot >= resolved.type_parameters.length || resolved.type_parameters[req_slot].count != 0u32 -> false,
+            requirement == |rside|::SYMBOL_NONE || req_slot >= resolved.type_parameters.length || |rside|::type_parameters_get(resolved, req_slot).count != 0u32 -> false,
             span.count != 1u32 || used > expressions.static_arguments.length || first == 0u64 || first > used -> false,
             _ ->
-                match expressions.static_arguments[first - 1u64] {
+                match |exprs|::expr_static_arguments_get(expressions, first - 1u64) {
                     |exprs|::StaticMachineArgument::Name { application,.. } -> !|exprs|::has_application(application) && application.member.arena_index == 0u32,
                     _ -> false
                 }
@@ -303,7 +309,7 @@ machine type_build_selection(
         let index: u64 = (symbol as u64) -| 1;
         transition {
             symbol == 0 || symbol > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.symbol_is_boundary_trait.length -> false,
-            _ -> resolved.symbol_kind[index] == |rside|::KIND_TRAIT && resolved.symbol_is_boundary_trait[index]
+            _ -> |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_TRAIT && |rside|::symbol_is_boundary_trait_get(resolved, index)
         }
     }
 
@@ -335,7 +341,7 @@ machine type_build_selection(
             site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 || span.start.generation != site.callee.generation -> false,
             used > expressions.static_arguments.length || first == 0 || first > used || count > used - first + 1 -> false,
             operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE ->
-                match expressions.static_arguments[first - 1] {
+                match |exprs|::expr_static_arguments_get(expressions, first - 1) {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         selected.found && selected.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM && path.count == 1 && path.start.generation == span.start.generation
                             && application.member.arena_index == 0 && !|exprs|::has_application(application),
@@ -358,7 +364,7 @@ machine type_build_selection(
                 index == count -> true,
                 base + index >= expressions.static_arguments.length -> false,
                 _ -> {
-                    let operand: |exprs|::StaticMachineArgument = expressions.static_arguments[base + index];
+                    let operand: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(expressions, base + index);
                     match operand {
                         |exprs|::StaticMachineArgument::Name { path, application } -> {
                             let at: u64 = path.start.arena_index as u64;
@@ -412,7 +418,7 @@ machine type_build_selection(
             },
             _ -> {
                 let expected: u32 = parameter(@typed.pool, call, index);
-                let actual: u32 = |queries|::get_expr_type(typed, expressions.expression_handles[slot]);
+                let actual: u32 = |queries|::get_expr_type(typed, |exprs|::expr_expression_handles_get(expressions, slot));
                 let target: bool8 = plan.helper1_kind == |selections|::HELPER_TARGET && index == (plan.helper1_pos as u32);
                 let helper: u32 = |type_declarations|::get_sym_type(typed, resolved.selection_target);
                 let input: u32 = match target {
@@ -443,7 +449,7 @@ machine type_build_selection(
             true -> |rside|::SYMBOL_NONE,
             false -> {
                 let state_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.selection_protocol, name, |rside|::KIND_STATE);
-                transition state_sym != |rside|::SYMBOL_NONE || !resolved.module_in_build_scope[0] {
+                transition state_sym != |rside|::SYMBOL_NONE || !|rside|::module_in_build_scope_get(resolved, 0) {
                     true -> state_sym,
                     false -> |rside|::find_child_by_name_and_kind(resolved, resolved.selection_protocol, name, |rside|::KIND_MACHINE)
                 }
@@ -467,7 +473,7 @@ machine type_build_selection(
     ) -> u32 {
         let slot: u64 = (|tside|::type_data_a(pool, ty) as u64) + (index as u64);
         transition index < |tside|::type_data_b(pool, ty) && slot < (pool.args_count as u64) && slot < pool.args.length {
-            true -> pool.args[slot],
+            true -> |tside|::pool_args_get(pool, slot),
             false -> |tside|::TYPE_NONE
         }
     }

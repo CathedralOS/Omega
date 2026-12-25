@@ -44,8 +44,14 @@ machine binding(
     refusal: u8
 )
     crashes? Trap {
-    mutable page: |syntax|::ParsedText;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
+            mutable page: |syntax|::ParsedText = move page_init;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
     |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
     check(resolved.refusal.kind == refusal);
@@ -53,7 +59,8 @@ machine binding(
         true -> {
             let start: u64 = resolved.refusal.span_start;
             let end: u64 = resolved.refusal.span_end;
-            check(start < end && end <= source.length);
+            check(start < end);
+            check(end <= source.length);
             check((source[start] == 98 && end - start == 4) || (source[start] == 48 && end - start == 1));
         },
         false -> {}
@@ -61,9 +68,16 @@ machine binding(
     match refusal == 0 {
         true -> {
             let count: u64 = page.roots.tables.expressions.count;
-            check(count > 0 && count <= resolved.call_routes.length);
-            check(resolved.call_routes[count - 1].kind == expected);
+            check(count > 0);
+            check(count <= resolved.call_routes.length);
+            check(|symbols|::call_routes_get(@resolved, count - 1).kind == expected);
         },
         false -> {}
+    };
+            |syntax|::parsed_text_release(move page);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
     };
 }

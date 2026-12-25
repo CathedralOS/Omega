@@ -10,6 +10,8 @@ use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const OPEN: u8 = |input|::PUNCT_LEFT_PAREN;
 const CLOSE: u8 = |input|::PUNCT_RIGHT_PAREN;
@@ -37,9 +39,17 @@ public machine term(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Read
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable stack: |refs|::Stack;
-    term_with_stack(source, stream, cursor, generation, tables, @mutable stack)
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> Read::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: Read = term_with_stack(source, stream, cursor, generation, tables, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine term_with_stack(
@@ -69,7 +79,7 @@ machine push_type(
     transition (slot as u64) < page.types.length {
         false -> Read::Incomplete,
         true -> {
-            page.types[slot as u64] = node;
+            |math|::math_types_set(page, slot as u64, node);
             page.used.types = slot + 1u32;
             Read::Parsed {
                 handle: |spans|::PageHandle { arena_index: slot + 1u32, generation: generation },
@@ -127,9 +137,17 @@ public machine annotation(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Read
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable stack: |refs|::Stack;
-    annotation_with_stack(source, stream, cursor, generation, tables, @mutable stack)
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> Read::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: Read = annotation_with_stack(source, stream, cursor, generation, tables, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine annotation_with_stack(
@@ -140,9 +158,17 @@ public machine annotation_with_stack(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Read
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable frames: [Frame; 1024];
-    walk(source, stream, cursor, generation, tables, stack, @mutable frames[..], 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS)
+    transition |dyn|::allocate::<Frame>(0u64) {
+        |dyn|::CreateOutcome::Failed -> Read::Incomplete,
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable frames: |dyn|::DynamicBuffer<Frame> = move buffer;
+            let parsed: Read = walk(source, stream, cursor, generation, tables, stack, @mutable frames, 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS);
+            |dyn|::release::<Frame>(move frames);
+            parsed
+        }
+    }
 
     machine walk(
         source: @[u8],
@@ -151,14 +177,15 @@ public machine annotation_with_stack(
         generation: u32,
         tables: @mutable |trees|::SyntaxTreeTables,
         stack: @mutable |refs|::Stack,
-        frames: @mutable [Frame],
+        frames: @mutable |dyn|::DynamicBuffer<Frame>,
         depth: u64,
         step: Step,
         fuel: u64
     ) -> Read
+        reaches |vm|::OsPageMemory
         terminates by fuel
         crashes? Trap {
-        transition fuel == 0 || depth > frames.length {
+        transition fuel == 0 {
             true -> Read::Incomplete,
             false -> {
                 let next: Progress = advance(source, stream, cursor, generation, tables, stack, frames, depth, step);
@@ -179,11 +206,11 @@ machine advance(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
-    frames: @mutable [Frame],
+    frames: @mutable |dyn|::DynamicBuffer<Frame>,
     depth: u64,
     step: Step
 ) -> Progress
-    requires depth <= frames.length
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition step {
@@ -205,11 +232,18 @@ machine advance(
                         true -> |input|::cursor_advance(stream, colon),
                         false -> after
                     };
-                    transition depth < frames.length {
+                    transition depth != 18446744073709551615u64
+                            && |dyn|::ensure_len_zeroed_in_place::<Frame>(frames, depth + 1u64) {
                         false -> Progress::Done { result: Read::Incomplete },
                         true -> {
-                            frames[depth] = Frame::Group { binder: binder };
-                            Progress::Next { cursor: start, depth: depth + 1, step: Step::Atom }
+                            let frames_view: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(frames);
+                            transition depth < frames_view.length {
+                                false -> Progress::Done { result: Read::Incomplete },
+                                true -> {
+                                    frames_view[depth] = Frame::Group { binder: binder };
+                                    Progress::Next { cursor: start, depth: depth + 1, step: Step::Atom }
+                                }
+                            }
                         }
                     }
                 },
@@ -238,12 +272,19 @@ machine advance(
         },
         Step::Domain { handle, binder } -> {
             transition {
-                code == ARROW && depth < frames.length -> {
-                    frames[depth] = Frame::Arrow { binder: binder, domain: handle };
-                    Progress::Next {
-                        cursor: |input|::cursor_advance(stream, cursor),
-                        depth: depth + 1,
-                        step: Step::Atom
+                code == ARROW && depth != 18446744073709551615u64
+                        && |dyn|::ensure_len_zeroed_in_place::<Frame>(frames, depth + 1u64) -> {
+                    let frames_view: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(frames);
+                    transition depth < frames_view.length {
+                        false -> Progress::Done { result: Read::Incomplete },
+                        true -> {
+                            frames_view[depth] = Frame::Arrow { binder: binder, domain: handle };
+                            Progress::Next {
+                                cursor: |input|::cursor_advance(stream, cursor),
+                                depth: depth + 1,
+                                step: Step::Atom
+                            }
+                        }
                     }
                 },
                 code == ARROW -> Progress::Done { result: Read::Incomplete },
@@ -271,37 +312,43 @@ machine advance(
             transition depth == 0 {
                 true -> Progress::Done { result: Read::Parsed { handle: handle, rest: cursor } },
                 false -> {
-                    let frame: Frame = frames[depth - 1];
-                    transition frame {
-                        Frame::Group { binder } -> {
-                            transition {
-                                binder.kind != |ids|::IDENT_KIND_MISSING && code == |input|::PUNCT_COMMA ->
-                                    Progress::Done { result: Read::Refused { error: Error::Comma, site: cursor } },
-                                code != CLOSE -> Progress::Done {
-                                        result: Read::Refused { error: Error::Expected { code: CLOSE }, site: cursor }
-                                    },
-                                _ ->
-                                    Progress::Next {
-                                        cursor: |input|::cursor_advance(stream, cursor),
-                                        depth: depth - 1,
-                                        step: Step::Domain { handle: handle, binder: binder }
+                    let frames_view: @[Frame] = |dyn|::as_slice::<Frame>(frames);
+                    transition depth <= frames_view.length {
+                        false -> Progress::Done { result: Read::Incomplete },
+                        true -> {
+                            let frame: Frame = frames_view[depth - 1];
+                            transition frame {
+                                Frame::Group { binder } -> {
+                                    transition {
+                                        binder.kind != |ids|::IDENT_KIND_MISSING && code == |input|::PUNCT_COMMA ->
+                                            Progress::Done { result: Read::Refused { error: Error::Comma, site: cursor } },
+                                        code != CLOSE -> Progress::Done {
+                                                result: Read::Refused { error: Error::Expected { code: CLOSE }, site: cursor }
+                                            },
+                                        _ ->
+                                            Progress::Next {
+                                                cursor: |input|::cursor_advance(stream, cursor),
+                                                depth: depth - 1,
+                                                step: Step::Domain { handle: handle, binder: binder }
+                                            }
                                     }
-                            }
-                        },
-                        Frame::Arrow { binder, domain } -> {
-                            let result: Read = push_type(
-                                @mutable tables.mathematics,
-                                |math|::TypeNode::Arrow { binder: binder, domain: domain, codomain: handle },
-                                generation,
-                                cursor
-                            );
-                            transition result {
-                                Read::Parsed { handle as node,.. } -> Progress::Next {
-                                        cursor: cursor,
-                                        depth: depth - 1,
-                                        step: Step::Reduce { handle: node }
-                                    },
-                                _ -> Progress::Done { result: result }
+                                },
+                                Frame::Arrow { binder, domain } -> {
+                                    let result: Read = push_type(
+                                        @mutable tables.mathematics,
+                                        |math|::TypeNode::Arrow { binder: binder, domain: domain, codomain: handle },
+                                        generation,
+                                        cursor
+                                    );
+                                    transition result {
+                                        Read::Parsed { handle as node,.. } -> Progress::Next {
+                                                cursor: cursor,
+                                                depth: depth - 1,
+                                                step: Step::Reduce { handle: node }
+                                            },
+                                        _ -> Progress::Done { result: result }
+                                    }
+                                }
                             }
                         }
                     }

@@ -3,8 +3,10 @@
 use compact.omg as cm;
 use keywords.omg;
 use punctuation.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data CompactTestBufs {
+public data CompactTestBufs [linear] {
     stream: |cm|::CompactTokenStream;
 }
 
@@ -12,15 +14,26 @@ public trait CompactTests {
     machine run(
         bufs: @mutable CompactTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data CompactTestFn = machine(bufs: @mutable CompactTestBufs) crashes? Trap;
+public data CompactTestFn = machine(bufs: @mutable CompactTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_compact_bufs<const Test: CompactTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: CompactTestBufs;
-    Test(@mutable bufs);
+    transition |cm|::compact_token_stream_create() {
+        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cm|::CompactTokenStreamCreateOutcome::Ok { stream } -> {
+            mutable bufs: CompactTestBufs = CompactTestBufs { stream: move stream };
+            Test(@mutable bufs);
+            let { stream as done } = move bufs;
+            |cm|::compact_token_stream_release(move done);
+        }
+    }
 }
 
 machine require_true(
@@ -173,9 +186,18 @@ public machine test_compact_stream_spans_and_literal_lookup(
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 5u32));
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::compact_encode_punctuation(|punctuation|::PUNCT_EQUAL), 6u32));
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 7u32));
-    bufs.stream.decoded_bytes[0u64] = 104u8;
-    bufs.stream.decoded_bytes[1u64] = 105u8;
-    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 8u32, |cm|::COMPACT_MAX_LITERAL_BYTES + 1u64));
+    require_true(|cm|::stream_reserve_literal_bytes(@mutable bufs.stream, 2u64));
+    let dec_view: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.stream.decoded_bytes);
+    match dec_view.length >= 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            dec_view[0u64] = 104u8;
+            dec_view[1u64] = 105u8;
+        }
+    };
+    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 8u32, 4294967296u64));
     require_true(bufs.stream.token_len == 6u64 && bufs.stream.decoded_len == 0u64 && bufs.stream.decoded_byte_len == 0u64);
     require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 8u32, 2u64));
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON), 12u32));
@@ -192,7 +214,8 @@ public machine test_compact_stream_spans_and_literal_lookup(
     // String literal binary search finds token 6; non-string & out-of-bounds fail closed.
     let lit: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(@bufs.stream, 6u64);
     require_true(lit.found && lit.byte_start == 0u32 && lit.byte_end == 2u32);
-    require_true(bufs.stream.decoded_bytes[0u64] == 104u8 && bufs.stream.decoded_bytes[1u64] == 105u8);
+    let dec_read: @[u8] = |cm|::stream_decoded_bytes(@bufs.stream);
+    require_true(dec_read.length >= 2u64 && dec_read[0u64] == 104u8 && dec_read[1u64] == 105u8);
     require_true(!|cm|::stream_literal_bytes(@bufs.stream, 2u64).found);
     require_true(!|cm|::stream_literal_bytes(@bufs.stream, 99u64).found);
 }
@@ -212,10 +235,26 @@ public machine test_packed_literal_capacity_and_lookup(
     require_true(!|cm|::stream_literal_bytes(@bufs.stream, 0u64).found);
     bufs.stream.decoded_len = 24u64;
     // Neither a reversed payload range nor a missing token exposes bytes.
-    bufs.stream.decoded_entries[1].byte_end = 0u32;
+    let entries_view: @mutable [|cm|::DecodedLiteralEntry] = |dyn|::as_mut_slice::<|cm|::DecodedLiteralEntry>(@mutable bufs.stream.decoded_entries);
+    match entries_view.length > 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            entries_view[1].byte_end = 0u32;
+        }
+    };
     let reversed: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(@bufs.stream, 1u64);
     require_true(!reversed.found && reversed.byte_start == 0u32 && reversed.byte_end == 0u32);
-    bufs.stream.decoded_entries[1].byte_end = 2u32;
+    let entries_fix: @mutable [|cm|::DecodedLiteralEntry] = |dyn|::as_mut_slice::<|cm|::DecodedLiteralEntry>(@mutable bufs.stream.decoded_entries);
+    match entries_fix.length > 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            entries_fix[1].byte_end = 2u32;
+        }
+    };
     require_true(!|cm|::stream_literal_bytes(@bufs.stream, bufs.stream.token_len).found);
     require_true(!|cm|::stream_literal_bytes(@bufs.stream, 18446744073709551615u64).found);
     bufs.stream.decoded_byte_len = 23u64;
@@ -226,11 +265,21 @@ public machine test_packed_literal_capacity_and_lookup(
         index: u64
     )
         requires index <= 24u64
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by 24u64 - index {
         transition index < 24u64 {
             true -> {
-                stream.decoded_bytes[index] = index as u8;
+                require_true(|cm|::stream_reserve_literal_bytes(stream, index + 1u64));
+                let dec_view: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable stream.decoded_bytes);
+                match index < dec_view.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        dec_view[index] = index as u8;
+                    }
+                };
                 require_true(|cm|::stream_finish_string_literal(stream, (3u64 * index) as u32, 1u64));
                 fill(stream, index + 1u64)
             },
@@ -262,28 +311,22 @@ public machine test_last_token_and_literal_slots(
     bufs: @mutable CompactTestBufs
 )
     satisfies CompactTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    let count: u64 = |cm|::COMPACT_MAX_TOKENS;
+    // Dynamic growth past the retired 204,800-token and 262,144-byte caps.
+    let count: u64 = |cm|::COMPACT_MAX_TOKENS + 16u64;
     |cm|::stream_init(@mutable bufs.stream, count as u32);
-    bufs.stream.token_len = count - 1;
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, (count - 1) as u32));
-    require_true(!|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, count as u32));
-    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, count as u32, 0));
+    bufs.stream.token_len = count - 1u64;
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, (count - 1u64) as u32));
     |cm|::stream_finish(@mutable bufs.stream);
-    let last: |cm|::TokenSpan = |cm|::stream_span(@bufs.stream, count - 1);
+    let last: |cm|::TokenSpan = |cm|::stream_span(@bufs.stream, count - 1u64);
     require_true(bufs.stream.finished && bufs.stream.token_len == count);
-    require_true(last.start == (count - 1) as u32 && last.end == count as u32);
-    let key: u64 = |cm|::COMPACT_MAX_LITERALS;
-    let bytes: u64 = |cm|::COMPACT_MAX_LITERAL_BYTES;
+    require_true(last.start == (count - 1u64) as u32 && last.end == count as u32);
     |cm|::stream_init(@mutable bufs.stream, 500000u32);
-    bufs.stream.token_len = key - 1;
-    bufs.stream.decoded_len = key - 1;
-    bufs.stream.decoded_byte_len = bytes - 1;
-    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 400000u32, 2));
-    require_true(bufs.stream.token_len == key - 1 && bufs.stream.decoded_len == key - 1 && bufs.stream.decoded_byte_len == bytes - 1);
-    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 400000u32, 1));
-    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 400003u32, 0));
-    require_true(bufs.stream.token_len == key && bufs.stream.decoded_len == key && bufs.stream.decoded_byte_len == bytes);
+    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 400000u32, 4294967296u64));
+    require_true(bufs.stream.token_len == 0u64 && bufs.stream.decoded_len == 0u64 && bufs.stream.decoded_byte_len == 0u64);
+    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 400000u32, 300000u64));
+    require_true(bufs.stream.token_len == 1u64 && bufs.stream.decoded_len == 1u64 && bufs.stream.decoded_byte_len == 300000u64);
 }
 
 // A file can have few quoted tokens and a large decoded payload. Exercise

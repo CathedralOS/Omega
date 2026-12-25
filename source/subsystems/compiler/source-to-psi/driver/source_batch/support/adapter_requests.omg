@@ -21,7 +21,7 @@ public machine specialization(
 ) -> u32 {
     let arguments: [u32; 1] = [test];
     let hash: u64 = |stage04|::compute_specialization_key_hash(adapter, @arguments[..]);
-    |preparation|::find_parameterized_spec(@prepared.specs, @prepared.spec_hashes[..], adapter, hash, @arguments[..])
+    |preparation|::find_parameterized_spec(@prepared.specs, |preparation|::spec_hashes_slice(prepared), adapter, hash, @arguments[..])
 }
 
 // Declaration indices are local to a file. Both symbols must round-trip
@@ -36,10 +36,10 @@ public machine root(
     transition {
         symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || id > |symbols|::MAX_SYMBOLS || |symbols|::body_deferred(resolved, symbol) ->
             roots.count,
-        entry.module_scope == |symbols|::SYMBOL_NONE || resolved.symbol_parent[id - 1] != entry.module_scope || resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE ->
+        entry.module_scope == |symbols|::SYMBOL_NONE || |symbols|::symbol_parent_get(resolved, id - 1) != entry.module_scope || |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_MACHINE ->
             roots.count,
         _ -> {
-            let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(resolved, id - 1) as u64;
             transition index < roots.count && index < roots.items.length && index < entry.root_syms.length && entry.root_syms[index] == symbol {
                 true -> index,
                 false -> roots.count
@@ -55,11 +55,11 @@ machine runnable(
 ) -> bool8 {
     let id: u64 = symbol as u64;
     transition {
-        id == 0 || id > typed.sym_types.length || typed.boundary_owner[id - 1] != 0 -> false,
+        id == 0 || id > typed.sym_types.length || |types|::boundary_owner_get(typed, id - 1) != 0 -> false,
         body.bodyless || body.boundary || body.native_callback_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 -> false,
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound || body.invokes.count != 0 -> false,
         _ -> {
-            let signature: u32 = typed.sym_types[id - 1];
+            let signature: u32 = |types|::sym_types_get(typed, id - 1);
             |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == body.parameters.count
                 && |types|::type_data_c(@typed.pool, signature) == |types|::TYPE_UNIT
         }
@@ -129,7 +129,7 @@ public machine seed_page(
             match {
                 request.adapter <= |symbols|::ROOT_SYMBOL || request.adapter > resolved.symbol_count || owner == 0 || owner > resolved.type_parameters.length ->
                     |preparation|::record_refusal(prepared, |preparation|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, request.adapter),
-                resolved.type_parameters[owner - 1].start.generation != binding.generation -> {},
+                |symbols|::type_parameters_get(resolved, owner - 1).start.generation != binding.generation -> {},
                 coverage.remaining == 0 || !prepare_pair(roots, binding, resolved, typed, request, prepared) ->
                     |preparation|::record_refusal(prepared, |preparation|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, request.adapter),
                 _ -> {

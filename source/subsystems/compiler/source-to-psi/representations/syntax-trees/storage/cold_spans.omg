@@ -3,6 +3,8 @@
 // hot AST nodes and compute `(line, column)` lazily only on diagnostics).
 
 use storage/relocation.omg as rel;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const COLD_SPAN_CAPACITY: u64 = 6144u64;
 
@@ -23,10 +25,39 @@ public data ColdSpanCheckpoint [copy] {
 }
 
 // Parallel cold span array indexed by 1-based `PageHandle.arena_index`.
-public data ColdSpanTable {
+public data ColdSpanTable [linear] {
     source_id: u32;
-    spans: [ColdByteSpan; COLD_SPAN_CAPACITY];
+    spans: |dyn|::DynamicBuffer<ColdByteSpan>;
     count: u32;
+}
+
+public data ColdSpanTableCreateOutcome {
+    case Ok(table: ColdSpanTable);
+    case Failed;
+}
+
+public machine cold_span_table_create(
+) -> ColdSpanTableCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<ColdByteSpan>(0u64) {
+        |dyn|::CreateOutcome::Failed -> ColdSpanTableCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } ->
+            ColdSpanTableCreateOutcome::Ok {
+                table: ColdSpanTable {
+                    source_id: 0u32,
+                    spans: move buffer,
+                    count: 0u32
+                }
+            }
+    }
+}
+
+public machine cold_span_table_release(
+    table: ColdSpanTable
+)
+    reaches |vm|::OsPageMemory {
+    let { source_id as _, spans, count as _ } = move table;
+    |dyn|::release::<ColdByteSpan>(move spans);
 }
 
 public machine cold_span_from_offsets(
@@ -63,17 +94,24 @@ public machine cold_span_table_init(
 }
 
 // Appends `span` and returns its 1-based slot index (matching `PageHandle.arena_index`),
-// or `0u32` if `table` is at capacity.
+// or `0u32` if `table` is at capacity or page allocation fails.
 public machine cold_span_table_push(
     table: @mutable ColdSpanTable,
     span: ColdByteSpan
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let index: u64 = table.count as u64;
-    transition index < COLD_SPAN_CAPACITY {
+    transition index < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<ColdByteSpan>(@mutable table.spans, index + 1u64) {
         true -> {
-            table.spans[index] = span;
-            table.count = (index + 1u64) as u32;
-            (index + 1u64) as u32
+            let view: @mutable [ColdByteSpan] = |dyn|::as_mut_slice::<ColdByteSpan>(@mutable table.spans);
+            transition index < view.length {
+                true -> {
+                    view[index] = span;
+                    table.count = (index + 1u64) as u32;
+                    (index + 1u64) as u32
+                },
+                false -> 0u32
+            }
         },
         false -> 0u32
     }
@@ -84,8 +122,9 @@ public machine cold_span_table_get(
     arena_index: u32
 ) -> ColdByteSpan {
     let slot: u64 = arena_index as u64;
-    match slot > 0u64 && slot <= (table.count as u64) && slot <= COLD_SPAN_CAPACITY {
-        true -> table.spans[slot - 1u64],
+    let view: @[ColdByteSpan] = |dyn|::as_slice::<ColdByteSpan>(@table.spans);
+    match slot > 0u64 && slot <= (table.count as u64) && slot <= view.length {
+        true -> view[slot - 1u64],
         false -> ColdByteSpan { .. }
     }
 }

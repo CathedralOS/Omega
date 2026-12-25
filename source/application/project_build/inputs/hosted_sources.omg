@@ -164,8 +164,8 @@ public machine retain_with_extra<'stage, 'library>(
                                         logical_path,
                                         private_count,
                                         workspace,
-                                        @mutable slabs.additional[..],
-                                        @mutable slabs.scratch[..],
+                                        slabs.additional,
+                                        slabs.scratch,
                                         @mutable slabs.product_pool[..],
                                         result
                                     ),
@@ -206,8 +206,8 @@ machine discover<'stage, 'library>(
                     let parsed: |batch|::BatchResult = |shared|::admit_pages(
                         source_origin(origin),
                         workspace,
-                        @mutable slabs.additional[..],
-                        @mutable slabs.scratch[..],
+                        slabs.additional,
+                        slabs.scratch,
                         @slabs.product_pool[..],
                         cursor,
                         limit,
@@ -429,7 +429,15 @@ machine capture_successors(
                     let ok: bool8 = match result {
                         |local|::Stored::Capacity -> false,
                         |local|::Stored::Present ->
-                            scan_successor(@workspace.packages, @mutable workspace.successors, @successor_pool[..], @mutable workspace.successor_page, slot),
+                            match |syntax|::parsed_text_create() {
+                                |syntax|::ParsedTextCreateOutcome::Failed -> false,
+                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
+                                    mutable page: |syntax|::ParsedText = move owned_page;
+                                    let scanned: bool8 = scan_successor(@workspace.packages, @mutable workspace.successors, @successor_pool[..], @mutable page, slot);
+                                    |syntax|::parsed_text_release(move page);
+                                    scanned
+                                }
+                            },
                         _ -> {
                             workspace.successors.captured.files[slot] = |custody|::SourceFile { .. };
                             true

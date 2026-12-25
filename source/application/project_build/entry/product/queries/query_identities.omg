@@ -3,7 +3,6 @@
 // The owner application is a separate normalized type. The host cannot
 // substitute its Build import alias for either spelling.
 use product/queries/query_answers.omg as answers;
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use product/queries/query_nominal.omg as nominal_type;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
@@ -134,26 +133,26 @@ public machine prepare(
         limit > tables.data_member_count || limit > tables.data_members.length || definition.quotient.carrier.arena_index != 0 -> false,
         definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
         _ -> {
-            let owner: u32 = product.symbol_parent[slot];
+            let owner: u32 = |symbols|::symbol_parent_get(product, slot);
             let outer: u64 = (owner as u64) -| 1;
-            let at: u64 = product.symbol_decl_index[slot] as u64;
+            let at: u64 = |symbols|::symbol_decl_index_get(product, slot) as u64;
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             transition {
                 owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS || outer >= typed.sym_types.length || outer >= typed.data_parameters.length ->
                     false,
-                product.active_module == 0 || product.symbol_kind[outer] != |symbols|::KIND_DATA || product.symbol_parent[outer] != product.active_module || product.symbol_is_public[outer] != definition.is_public ->
+                product.active_module == 0 || |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_DATA || |symbols|::symbol_parent_get(product, outer) != product.active_module || |symbols|::symbol_is_public_get(product, outer) != definition.is_public ->
                     false,
-                typed.data_parameters[outer].arguments != 0 || typed.data_parameters[outer].lifetimes != 0 || product.data_lifetime_count[outer] != 0 || product.type_parameters[outer].count != 0 ->
+                |typing|::data_parameters_get(typed, outer).arguments != 0 || |typing|::data_parameters_get(typed, outer).lifetimes != 0 || |symbols|::data_lifetime_count_get(product, outer) != 0 || |symbols|::type_parameters_get(product, outer).count != 0 ->
                     false,
-                |typing|::type_kind(@typed.pool, typed.sym_types[outer]) != |typing|::TY_KIND_DATA || |typing|::type_data_a(@typed.pool, typed.sym_types[outer]) != owner ->
+                |typing|::type_kind(@typed.pool, |typing|::sym_types_get(typed, outer)) != |typing|::TY_KIND_DATA || |typing|::type_data_a(@typed.pool, |typing|::sym_types_get(typed, outer)) != owner ->
                     false,
-                !authored(definition.name, file, source, first.generation, @product.names, product.symbol_name[outer]) -> false,
+                !authored(definition.name, file, source, first.generation, @product.names, |symbols|::symbol_name_get(product, outer)) -> false,
                 at < base || at >= limit || at >= tables.data_members.length -> false,
                 _ -> {
                     mutable writer: |encoding|::Writer = |encoding|::start();
                     mutable parent: |answers|::Declaration = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
                     mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
-                    let valid: bool8 = match tables.data_members[at] {
+                    let valid: bool8 = match |trees|::tables_data_members_get(tables, at) {
                         |decl|::DataMember::Field { value } -> {
                             field(file, source, first.generation, tables, product, typed, value, slot, @mutable child, identities, @mutable writer)
                         },
@@ -161,14 +160,14 @@ public machine prepare(
                             child.name = name.source_span;
                             child.has_stable_number = identity.some;
                             child.stable_number = identity.value;
-                            product.symbol_kind[slot] == |symbols|::KIND_VARIANT && typed.sym_types[slot] == typed.sym_types[outer] && slot < typed.variant_owner.length
-                                && slot < typed.variant_arity.length && typed.variant_owner[slot] == owner && typed.variant_arity[slot] == payload.count
-                                && authored(name, file, source, first.generation, @product.names, product.symbol_name[slot])
+                            |symbols|::symbol_kind_get(product, slot) == |symbols|::KIND_VARIANT && |typing|::sym_types_get(typed, slot) == |typing|::sym_types_get(typed, outer) && slot < typed.variant_owner.length
+                                && slot < typed.variant_arity.length && |typing|::variant_owner_get(typed, slot) == owner && |typing|::variant_arity_get(typed, slot) == payload.count
+                                && authored(name, file, source, first.generation, @product.names, |symbols|::symbol_name_get(product, slot))
                         }
                     };
                     transition {
                         !valid -> false,
-                        !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[slot]), @mutable parent, @mutable child, identities, @mutable writer) ->
+                        !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), @mutable parent, @mutable child, identities, @mutable writer) ->
                             false,
                         _ -> {
                             rows[0] = parent;
@@ -196,8 +195,8 @@ machine field(
     writer: @mutable |encoding|::Writer
 ) -> bool8 {
     transition {
-        slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || product.symbol_kind[slot] != |symbols|::KIND_FIELD -> false,
-        !authored(value.name, file, source, generation, @product.names, product.symbol_name[slot]) -> false,
+        slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_FIELD -> false,
+        !authored(value.name, file, source, generation, @product.names, |symbols|::symbol_name_get(product, slot)) -> false,
         _ -> {
             child.name = value.name.source_span;
             child.has_stable_number = value.identity.some;
@@ -211,7 +210,7 @@ machine field(
                 tables,
                 product,
                 typed,
-                typed.sym_types[slot],
+                |typing|::sym_types_get(typed, slot),
                 identities,
                 writer
             );
@@ -241,24 +240,24 @@ public machine prepare_member(
     transition {
         selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
         _ -> {
-            let parent: u32 = product.symbol_parent[slot];
+            let parent: u32 = |symbols|::symbol_parent_get(product, slot);
             let owner: u64 = (parent as u64) -| 1;
             transition {
                 parent <= |symbols|::ROOT_SYMBOL || parent > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS -> 0,
-                product.symbol_kind[owner] != |symbols|::KIND_VARIANT ->
+                |symbols|::symbol_kind_get(product, owner) != |symbols|::KIND_VARIANT ->
                     match prepare(file, source_pool, product, typed, tables, definition, selected, rows, identities) {
                         true -> 2,
                         false -> 0
                     },
                 _ -> {
                     mutable enclosing: [|answers|::Declaration; 2];
-                    let index: u64 = product.symbol_decl_index[owner] as u64;
+                    let index: u64 = |symbols|::symbol_decl_index_get(product, owner) as u64;
                     transition {
                         index >= tables.data_members.length || !prepare(file, source_pool, product, typed, tables, definition, parent, @mutable enclosing[..], identities) ->
                             0,
                         file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> 0,
                         _ -> {
-                            transition tables.data_members[index] {
+                            transition |trees|::tables_data_members_get(tables, index) {
                                 |decl|::DataMember::Variant { payload,.. } ->
                                     payload_field(
                                         file,
@@ -301,7 +300,7 @@ machine payload_field(
     let base: u64 = (payload.start.arena_index as u64) -| 1;
     let end: u64 = base + (payload.count as u64);
     let at: u64 = match slot < |symbols|::MAX_SYMBOLS {
-        true -> product.symbol_decl_index[slot] as u64,
+        true -> |symbols|::symbol_decl_index_get(product, slot) as u64,
         false -> 0
     };
     let path: |records|::ByteSpan = enclosing[1].identity;
@@ -313,10 +312,10 @@ machine payload_field(
             mutable writer: |encoding|::Writer = |encoding|::Writer { ok: true, length: path.start + path.len };
             mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
             |encoding|::append(identities, @mutable writer, "::");
-            |encoding|::append(identities, @mutable writer, |executed|::path(@product.names, product.symbol_name[slot]));
+            |encoding|::append(identities, @mutable writer, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)));
             child.identity = span(path.start, writer.length);
             transition {
-                !writer.ok || !field(file, source, payload.start.generation, tables, product, typed, tables.payload_fields[at], slot, @mutable child, identities, @mutable writer) ->
+                !writer.ok || !field(file, source, payload.start.generation, tables, product, typed, |trees|::tables_payload_fields_get(tables, at), slot, @mutable child, identities, @mutable writer) ->
                     0,
                 _ -> {
                     rows[0] = enclosing[0];

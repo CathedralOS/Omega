@@ -52,7 +52,7 @@ machine evidence_terms(
             transition slot >= base && slot < 4294967295u32 && (slot as u64) < table.path_members.length {
                 false -> Lanes::Full,
                 true -> {
-                    table.path_members[slot as u64] = member;
+                    |values|::expr_path_members_set(table, slot as u64, member);
                     let comma: bool8 = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
                     let next: |input|::ParserCursor = match comma {
                         true -> |input|::cursor_advance(stream, rest),
@@ -85,7 +85,7 @@ public machine is_applied_name(
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true -> {
-            match table.nodes[index - 1] {
+            match |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Name { extra,.. } -> extra > 0u32 && |values|::has_application(|values|::name_application(table, extra)),
                 _ -> false
             }
@@ -140,7 +140,7 @@ public machine build_call_expression_handle(
                 operational_acknowledgement: |semantics|::ack_default(),
                 ..
             };
-            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
             let valid: bool8 = match node {
                 |values|::ExpressionNode::Name { members, extra } ->
                     !|values|::has_application(|values|::name_application(table, extra)) && static_target(
@@ -157,7 +157,7 @@ public machine build_call_expression_handle(
                     (member_slot as u64) < table.member_expressions.length && member_receiver(source, table, @mutable call)
                 },
                 _ -> {
-                    let span: |rel|::SyntaxSourceSpan = table.spans[index - 1];
+                    let span: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
                     call.target = |ids|::ident_new_owned(@mutable table.path_text, "$callable", span);
                     call.target.kind != |ids|::IDENT_KIND_MISSING
                 }
@@ -199,7 +199,7 @@ machine static_target(
     transition used <= table.path_members.length {
         false -> false,
         true -> {
-            let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(@table.path_members[..used], call.callee.generation, members);
+            let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(@|values|::expr_path_members_slice(table)[..used], call.callee.generation, members);
             call.target = path.target;
             call.target_is_static = true;
             transition {
@@ -226,7 +226,7 @@ machine member_receiver(
         index == 0 || index > table.count || index > table.nodes.length || call.receiver.generation != call.callee.generation -> false,
         call.machine_arguments.count == 0 -> true,
         _ -> {
-            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
             transition node {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let name: |ids|::Identifier = |values|::name_identifier(table, members, extra);
@@ -274,7 +274,7 @@ machine name_receiver(
             let facet: |postfix|::CallPath = |postfix|::spell_test_group_facet(
                 source,
                 @table.path_text,
-                @table.path_members[..used],
+                @|values|::expr_path_members_slice(table)[..used],
                 generation,
                 path,
                 call.machine_arguments.count as u64
@@ -334,8 +334,8 @@ machine receiver_name(
     let end: u64 = (path.receiver.start.arena_index as u64) + (path.receiver.count as u64);
     transition {
         end < 2 || end - 2 >= table.path_members.length -> |ids|::ident_missing(),
-        path.receiver.count == 1 -> table.path_members[end - 2],
-        _ -> prefix_name(name, table.path_members[end - 2], path.target)
+        path.receiver.count == 1 -> |values|::expr_path_members_get(table, end - 2),
+        _ -> prefix_name(name, |values|::expr_path_members_get(table, end - 2), path.target)
     }
 }
 

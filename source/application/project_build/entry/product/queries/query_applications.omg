@@ -1,4 +1,3 @@
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // The Stage 03 carrier is shared by constrained and ordinary parameters.
 // A declaration identity must also include the selected domains.
@@ -52,9 +51,9 @@ public machine parameter_reason(
     transition {
         reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
             ParamResult { span: empty, err: 1u8 },
-        index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> ParamResult { span: empty, err: 2u8 },
+        index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected -> ParamResult { span: empty, err: 2u8 },
         _ -> {
-            transition tables.type_references.nodes[index] {
+            transition |types|::tref_nodes_get(@tables.type_references, index) {
                 |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                     let start: u64 = writer.length;
                     |encoding|::append(output, writer, "constrained(");
@@ -101,12 +100,12 @@ machine installed(
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-        product.symbol_kind[slot] != kind || product.type_parameters[slot].count != arity || product.generic_binders[slot].lifetimes != 0 -> false,
+        |symbols|::symbol_kind_get(product, slot) != kind || |symbols|::type_parameters_get(product, slot).count != arity || |symbols|::generic_binders_get(product, slot).lifetimes != 0 -> false,
         _ -> {
-            let scope: u32 = product.symbol_parent[slot];
+            let scope: u32 = |symbols|::symbol_parent_get(product, slot);
             let at: u64 = (scope as u64) -| 1;
-            scope > |symbols|::ROOT_SYMBOL && scope <= product.symbol_count && at < |symbols|::MAX_SYMBOLS && product.symbol_kind[at] == |symbols|::KIND_MODULE
-                && product.module_is_toolchain[at] && !product.module_in_build_scope[at] && !product.module_contract[at]
+            scope > |symbols|::ROOT_SYMBOL && scope <= product.symbol_count && at < |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(product, at) == |symbols|::KIND_MODULE
+                && |symbols|::module_is_toolchain_get(product, at) && !|symbols|::module_in_build_scope_get(product, at) && !|symbols|::module_contract_get(product, at)
         }
     }
 }
@@ -125,25 +124,25 @@ machine checked_subject(
         |typing|::type_kind(@typed.pool, instance) != |typing|::TY_KIND_GENERIC_INSTANCE || |typing|::type_data_c(@typed.pool, instance) != 2 -> 0,
         count > typed.pool.args.length || start >= count || start +| 1 >= count || start +| 1 >= typed.pool.args.length -> 0,
         _ -> {
-            let proof: |symbols|::ProviderAlias = product.provider_aliases[slot];
+            let proof: |symbols|::ProviderAlias = |symbols|::provider_aliases_get(product, slot);
             let at: u64 = (proof.provider as u64) -| 1;
-            let argument: u32 = typed.pool.args[start];
-            let implementation: u32 = typed.pool.args[start +| 1];
+            let argument: u32 = |typing|::pool_args_get(@typed.pool, start);
+            let implementation: u32 = |typing|::pool_args_get(@typed.pool, start +| 1);
             let subject: u32 = |typing|::type_data_a(@typed.pool, argument);
             let id: u64 = (subject as u64) -| 1;
             transition {
                 !installed(product, proof.owner, |symbols|::KIND_DATA, 2) || !installed(product, proof.provider, |symbols|::KIND_CONFORMANCE, 1) || !installed(product, proof.requirement, |symbols|::KIND_TRAIT, 1) ->
                     0,
-                at >= |symbols|::MAX_SYMBOLS || product.symbol_parent[at] != product.symbol_parent[slot] || |typing|::type_data_a(@typed.pool, instance) != proof.owner ->
+                at >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(product, at) != |symbols|::symbol_parent_get(product, slot) || |typing|::type_data_a(@typed.pool, instance) != proof.owner ->
                     0,
                 |typing|::type_kind(@typed.pool, implementation) != |typing|::TY_KIND_CONST_IMPLEMENTATION || |typing|::type_data_a(@typed.pool, implementation) != proof.provider ->
                     0,
                 |typing|::type_data_b(@typed.pool, implementation) != proof.requirement || |typing|::type_data_c(@typed.pool, implementation) != argument -> 0,
                 |typing|::type_kind(@typed.pool, argument) != |typing|::TY_KIND_DATA || subject <= |symbols|::ROOT_SYMBOL || subject > product.symbol_count || id >= |symbols|::MAX_SYMBOLS ->
                     0,
-                id >= typed.sym_types.length || id >= typed.data_parameters.length || typed.sym_types[id] != argument || product.symbol_kind[id] != |symbols|::KIND_DATA || product.symbol_decl_index[id] == |symbols|::NO_ROOT_DECLARATION ->
+                id >= typed.sym_types.length || id >= typed.data_parameters.length || |typing|::sym_types_get(typed, id) != argument || |symbols|::symbol_kind_get(product, id) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, id) == |symbols|::NO_ROOT_DECLARATION ->
                     0,
-                product.type_parameters[id].count != 0 || product.data_lifetime_count[id] != 0 || typed.data_parameters[id].arguments != 0 || typed.data_parameters[id].lifetimes != 0 ->
+                |symbols|::type_parameters_get(product, id).count != 0 || |symbols|::data_lifetime_count_get(product, id) != 0 || |typing|::data_parameters_get(typed, id).arguments != 0 || |typing|::data_parameters_get(typed, id).lifetimes != 0 ->
                     0,
                 _ -> subject
             }
@@ -162,7 +161,7 @@ machine begin_application(
     transition {
         symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_name.length -> false,
         _ -> {
-            let label: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+            let label: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
             mutable nominal: [u8; 4096];
             mutable value: |encoding|::Writer = |encoding|::start();
             |encoding|::append(@mutable nominal[..], @mutable value, "nominal(toolchain-owner,");
@@ -202,9 +201,9 @@ machine expansion(
     transition {
         subject == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
         _ -> {
-            let id: u32 = |nominal_type|::filename(file, product, product.symbol_parent[slot]);
-            let path: @[u8] = |executed|::path(@product.names, id);
-            let label: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+            let id: u32 = |nominal_type|::filename(file, product, |symbols|::symbol_parent_get(product, slot));
+            let path: @[u8] = |symbols|::name_path(@product.names, id);
+            let label: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
             transition {
                 !begin_application(product, proof.owner, false, output, writer) -> false,
                 |nominal_type|::write_name(file, path, label, output, writer).len == 0 -> false,
@@ -273,27 +272,27 @@ machine simple(
             Base { carrier: 0, spelling: absent.spelling, err: 2u8 },
         reference.arena_index == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
             Base { carrier: 0, spelling: absent.spelling, err: 3u8 },
-        !(tables.type_references.nodes[index] in |types|::TypeReferenceNode::Named) || index >= product.type_syms.length || index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected ->
+        !(|types|::tref_nodes_get(@tables.type_references, index) in |types|::TypeReferenceNode::Named) || index >= product.type_syms.length || index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected ->
             Base { carrier: 0, spelling: absent.spelling, err: 4u8 },
         _ -> {
-            let alias: u32 = product.type_syms[index];
+            let alias: u32 = |symbols|::type_syms_get(product, index);
             let slot: u64 = (alias as u64) -| 1;
             transition {
                 alias <= |symbols|::ROOT_SYMBOL || alias > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.provider_alias_targets.length || slot >= typed.direct_provider_targets.length ->
                     Base { carrier: 0, spelling: absent.spelling, err: 5u8 },
-                typed.direct_provider_targets[slot] != 0 || product.symbol_kind[slot] != |symbols|::KIND_TYPE_ALIAS || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION || typed.sym_types[slot] != expected ->
+                |typing|::direct_provider_targets_get(typed, slot) != 0 || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_TYPE_ALIAS || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, slot) != expected ->
                     Base { carrier: 0, spelling: absent.spelling, err: 6u8 },
-                product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 || |nominal_type|::filename(file, product, product.symbol_parent[slot]) == 0 ->
+                |symbols|::type_parameters_get(product, slot).count != 0 || |symbols|::generic_binders_get(product, slot).lifetimes != 0 || |nominal_type|::filename(file, product, |symbols|::symbol_parent_get(product, slot)) == 0 ->
                     Base { carrier: 0, spelling: absent.spelling, err: 7u8 },
                 _ -> {
-                    let template: u32 = typed.provider_alias_targets[slot];
+                    let template: u32 = |typing|::provider_alias_targets_get(typed, slot);
                     let at: u64 = (template as u64) -| 1;
                     let subject: u32 = checked_subject(product, typed, expected, template);
                     let start: u64 = writer.length;
                     transition {
                         subject == 0 -> Base { carrier: 0, spelling: absent.spelling, err: 8u8 },
                         at >= product.provider_aliases.length -> Base { carrier: 0, spelling: absent.spelling, err: 9u8 },
-                        !expansion(file, product, product.provider_aliases[at], subject, qualified, output, writer) ->
+                        !expansion(file, product, |symbols|::provider_aliases_get(product, at), subject, qualified, output, writer) ->
                             Base { carrier: 0, spelling: absent.spelling, err: 10u8 },
                         _ -> Base {
                                 carrier: subject,

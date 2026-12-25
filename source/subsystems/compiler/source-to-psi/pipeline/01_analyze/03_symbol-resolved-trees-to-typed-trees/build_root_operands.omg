@@ -21,10 +21,10 @@ public machine retain(
         site.arguments.count != 3 || index == 0 || index + 1 >= table.expression_handles.length || index + 1 >= table.handle_count as u64 ->
             |types|::RootBindingRequest { .. },
         _ -> {
-            let slot: u32 = product_path(source, table, table.expression_handles[index], names);
+            let slot: u32 = product_path(source, table, |exprs|::expr_expression_handles_get(table, index), names);
             let implementation: u32 = match description {
                 true -> 0,
-                false -> product_path(source, table, table.expression_handles[index + 1], names)
+                false -> product_path(source, table, |exprs|::expr_expression_handles_get(table, index + 1), names)
             };
             |types|::RootBindingRequest {
                 source_span: site.target.source_span,
@@ -45,7 +45,7 @@ machine product_path(
     transition {
         id == 0 || id > table.count || id > table.nodes.length -> 0,
         _ ->
-            match table.nodes[id - 1] {
+            match |exprs|::expr_nodes_get(table, id - 1) {
                 |exprs|::ExpressionNode::Name { members,.. } -> {
                     let first: u64 = members.start.arena_index as u64;
                     let count: u64 = members.count as u64;
@@ -58,7 +58,7 @@ machine product_path(
                                 owned_len: table.path_text.owned_len,
                                 owned_bytes: table.path_text.owned_bytes
                             };
-                            let fragment: @[|ids|::Identifier] = @table.path_members[base..end];
+                            let fragment: @[|ids|::Identifier] = @|exprs|::expr_path_members_slice(table)[base..end];
                             let path: |ids|::Identifier = match fragment.length >= 1 {
                                 true -> |ids|::pooled_path(source, @mutable arena, fragment),
                                 false -> |ids|::ident_missing()
@@ -89,15 +89,15 @@ public machine retain_description(
         args.count != 1 || generation == 0 || generation != site.callee.generation -> empty,
         index == 0 || index > table.handle_count as u64 || index > table.expression_handles.length -> empty,
         _ -> {
-            let handle: |rel|::PageHandle = table.expression_handles[index - 1];
+            let handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(table, index - 1);
             let id: u64 = handle.arena_index as u64;
             transition {
                 handle.generation != generation || id == 0 || id > table.count || id > table.nodes.length || id > table.spans.length -> empty,
                 _ ->
-                    match table.nodes[id - 1] {
+                    match |exprs|::expr_nodes_get(table, id - 1) {
                         |exprs|::ExpressionNode::Name { members, extra } -> {
                             let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(table, extra);
-                            let written: |rel|::SyntaxSourceSpan = table.spans[id - 1];
+                            let written: |rel|::SyntaxSourceSpan = |exprs|::expr_spans_get(table, id - 1);
                             let target: |rel|::SyntaxSourceSpan = site.target.source_span;
                             transition {
                                 |exprs|::has_application(application) || application.member.arena_index != 0 || members.start.generation != generation -> empty,
@@ -172,18 +172,18 @@ public machine retain_product(
         names: @mutable |symbols|::NamePool
     ) -> |types|::ProductOperand
         requires index < table.static_arguments.length && index < table.static_argument_ends.length {
-        let item: |exprs|::StaticMachineArgument = table.static_arguments[index];
+        let item: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(table, index);
         let empty: |types|::ProductOperand = |types|::ProductOperand { .. };
         transition item {
             |exprs|::StaticMachineArgument::Name { path, application } -> {
                 let first: u64 = path.start.arena_index as u64;
-                let end: u64 = table.static_argument_ends[index] as u64;
+                let end: u64 = |exprs|::expr_static_argument_ends_get(table, index) as u64;
                 let used: u64 = table.path_count as u64;
                 transition {
                     path.start.generation != generation || first == 0 || first > used || used > table.path_members.length -> empty,
                     path.count == 0 || (path.count as u64) > used - first + 1 || end >= source.length -> empty,
                     _ -> {
-                        let start: |rel|::SyntaxSourceSpan = table.path_members[first - 1].source_span;
+                        let start: |rel|::SyntaxSourceSpan = |exprs|::expr_path_members_get(table, first - 1).source_span;
                         transition start.source_id == source_id && after < start.span.start && start.span.start < start.span.end && start.span.end <= end {
                             false -> empty,
                             true -> {
@@ -195,8 +195,8 @@ public machine retain_product(
                                     source,
                                     @mutable arena,
                                     item,
-                                    @table.path_members[..used],
-                                    @table.static_arguments[..index]
+                                    @|exprs|::expr_path_members_slice(table)[..used],
+                                    @|exprs|::expr_static_arguments_slice(table)[..index]
                                 );
                                 |types|::ProductOperand {
                                     name: intern_path(source, @arena, name, names),
@@ -226,7 +226,7 @@ public machine test_requirement(
         !|exprs|::has_application(application) -> member == 0,
         member == 0 || member > index || member > table.static_arguments.length || application.member.generation != generation -> false,
         _ ->
-            match table.static_arguments[member - 1] {
+            match |exprs|::expr_static_arguments_get(table, member - 1) {
                 |exprs|::StaticMachineArgument::Name { path, application as tail } ->
                     path.count == 1 && path.start.generation == generation && tail.member.arena_index == 0 && !|exprs|::has_application(tail),
                 _ -> false

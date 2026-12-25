@@ -20,6 +20,7 @@ use sequence.omg;
 use statements.omg;
 use transitions/transition_blocks.omg as tblocks;
 use transitions/transitions.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine parse_statements(
     source: @[u8],
@@ -56,9 +57,17 @@ public machine parse_assembly_machine_body(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |asm|::Result
-    crashes? Trap {
-    mutable stack: |refs|::Stack;
-    |asm|::parse_machine_body(source, stream, cursor, generation, table, @mutable stack)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> |asm|::Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: |asm|::Result = |asm|::parse_machine_body(source, stream, cursor, generation, table, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine copy_compound_assignment_target(
@@ -108,21 +117,28 @@ public machine try_parse_proof_output_binding(
     opening: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
-) -> |proofs|::Result {
-    mutable stack: |refs|::Stack;
-    let operand: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
-    let selectors: u32 = table.statements.selector_count;
-    let names: u64 = table.statements.generated_names.owned_len;
-    let parsed: |proofs|::Result = |proofs|::parse_proof_output_binding(source, stream, opening, generation, table, @mutable stack);
-    match parsed {
-        |proofs|::Result::Parsed { .. } -> {},
-        _ -> {
-            |trees|::rewind_operand(table, operand);
-            table.statements.selector_count = selectors;
-            table.statements.generated_names.owned_len = names;
+) -> |proofs|::Result
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> |proofs|::Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let operand: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+            let selectors: u32 = table.statements.selector_count;
+            let names: u64 = table.statements.generated_names.owned_len;
+            let parsed: |proofs|::Result = |proofs|::parse_proof_output_binding(source, stream, opening, generation, table, @mutable stack);
+            match parsed {
+                |proofs|::Result::Parsed { .. } -> {},
+                _ -> {
+                    |trees|::rewind_operand(table, operand);
+                    table.statements.selector_count = selectors;
+                    table.statements.generated_names.owned_len = names;
+                }
+            };
+            |refs|::stack_release(move stack);
+            parsed
         }
-    };
-    parsed
+    }
 }
 
 public machine parse_transition_block(

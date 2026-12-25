@@ -35,7 +35,7 @@ public machine parse_static_name(
                                 source_id: cursor.source_id as u32,
                                 span: |spans|::SyntaxSpan { start: token_span.start as u32, end: token_span.end as u32 }
                             };
-                            table.names[slot] = |ids|::ident_source_backed(generation, location);
+                            |types|::tref_names_set(table, slot, |ids|::ident_source_backed(generation, location));
                             table.used = slot + 1u64;
                             let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
                                 start: |spans|::PageHandle { arena_index: (slot + 1u64) as u32, generation: generation },
@@ -115,18 +115,58 @@ machine members(
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition slot < table.names.length {
+            let start: u64 = table.used;
+            transition start <= slot && slot < table.names.length && table.names.length <= 4294967294u64 {
                 false -> PathResult::Full,
                 true -> {
-                    table.names[slot] = member;
+                    let names: @mutable [|ids|::Identifier] = |types|::tref_names_mut_slice(table);
+                    names[slot] = member;
                     transition allow_members && |input|::at_path_member(stream, rest) {
-                        true -> members(stream, |input|::cursor_advance(stream, rest), generation, allow_members, slot + 1, table),
+                        true -> {
+                            mutable next_used: u64 = start;
+                            let step_result: PathResult = members_step(stream, |input|::cursor_advance(stream, rest), generation, allow_members, start, slot + 1, names, @mutable next_used);
+                            table.used = next_used;
+                            step_result
+                        },
                         false -> {
-                            let start: u64 = table.used;
                             let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
                             let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: (slot + 1 - start) as u32 };
                             table.used = slot + 1;
                             PathResult::Parsed { path: path, rest: rest }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine members_step(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        generation: u32,
+        allow_members: bool8,
+        start: u64,
+        slot: u64,
+        names: @mutable [|ids|::Identifier],
+        used_out: @mutable u64
+    ) -> PathResult
+        requires start <= slot && slot <= names.length && names.length <= 4294967294u64
+        terminates by names.length - slot {
+        transition |input|::take_identifier(stream, cursor, generation) {
+            |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
+            |input|::IdentifierResult::Taken { member, rest } -> {
+                transition slot < names.length {
+                    false -> PathResult::Full,
+                    true -> {
+                        names[slot] = member;
+                        transition allow_members && |input|::at_path_member(stream, rest) {
+                            true -> members_step(stream, |input|::cursor_advance(stream, rest), generation, allow_members, start, slot + 1, names, used_out),
+                            false -> {
+                                let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
+                                let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: (slot + 1 - start) as u32 };
+                                $used_out = slot + 1;
+                                PathResult::Parsed { path: path, rest: rest }
+                            }
                         }
                     }
                 }

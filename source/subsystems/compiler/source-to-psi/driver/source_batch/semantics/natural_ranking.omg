@@ -25,16 +25,16 @@ public machine check_supply(
         false -> {
             transition (|side|::is_ok(resolved) && index > 0 && index <= resolved.symbol_name.length) {
                 true -> {
-                    let name: u64 = resolved.symbol_name[index - 1] as u64;
+                    let name: u64 = |side|::symbol_name_get(resolved, index - 1) as u64;
                     let row: |catalog|::RankingViewCatalogRow = lookup(@resolved.names, name);
                     match {
                         !row.valid -> {},
                         installed && valid_header(source, roots, declaration, row.subject_count) -> {
                             |side|::mark_cold(resolved, |side|::COLD_NATURAL_RANKING_VIEW, index - 1);
-                            resolved.natural_ranking_view[index - 1] = row.view_id;
+                            |side|::natural_ranking_view_set(resolved, index - 1, row.view_id);
                         },
                         _ -> {
-                            let span: |rel|::SyntaxSpan = resolved.machine_name_spans[index - 1].span;
+                            let span: |rel|::SyntaxSpan = |side|::machine_name_spans_get(resolved, index - 1).span;
                             |side|::record_refusal(
                                 resolved,
                                 |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION,
@@ -60,12 +60,12 @@ machine lookup(
     transition name > 0 && name <= names.starts.length {
         false -> |catalog|::RankingViewCatalogRow { .. },
         true -> {
-            let start: u64 = names.starts[name - 1] as u64;
-            let stop: u64 = start + (names.lengths[name - 1] as u64);
+            let start: u64 = |side|::name_starts_get(names, name - 1) as u64;
+            let stop: u64 = start + (|side|::name_lengths_get(names, name - 1) as u64);
             transition start < stop && stop <= names.bytes.length {
                 false -> |catalog|::RankingViewCatalogRow { .. },
                 true -> {
-                    let path: @[u8] = @names.bytes[start..stop];
+                    let path: @[u8] = @|side|::name_bytes_slice(names)[start..stop];
                     let supply: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(|core_files|::BF_CORE_NAT, path);
                     transition supply.found && supply.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && supply.intrinsic.sub == |sealed|::CP_NATURAL_RANKING {
                         true -> |catalog|::ranking_view_catalog_row(|catalog|::ranking_view_from_canonical_path(path)),
@@ -103,7 +103,7 @@ machine valid_header(
         transition {
             remaining == 0 -> true,
             slot < (roots.parameters.used as u64) && slot < roots.parameters.items.length -> {
-                let param: |machines|::StateParameterNode = roots.parameters.items[slot];
+                let param: |machines|::StateParameterNode = |machines|::param_items_get(@roots.parameters, slot);
                 transition {
                     param.is_const || param.is_mutable || !named_u64(source, @roots.tables.type_references, param.type_reference, generation) -> false,
                     _ -> parameters(source, roots, generation, slot + 1, remaining - 1)
@@ -124,7 +124,7 @@ machine named_u64(
     transition handle.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true ->
-            match table.nodes[index - 1] {
+            match |types|::tref_nodes_get(table, index - 1) {
                 |types|::TypeReferenceNode::Named { name } -> u64_path(source, table, name, generation),
                 _ -> false
             }
@@ -140,7 +140,7 @@ machine named_u64(
         transition {
             name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
             first > 0 && first <= table.used && first <= table.names.length -> {
-                let ident: |ids|::Identifier = table.names[first - 1];
+                let ident: |ids|::Identifier = |types|::tref_names_get(table, first - 1);
                 let start: u64 = ident.source_span.span.start as u64;
                 let end: u64 = ident.source_span.span.end as u64;
                 transition ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {

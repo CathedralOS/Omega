@@ -9,6 +9,7 @@ use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as
 use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as prep;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
 
 public machine discover<'a>(
@@ -16,7 +17,7 @@ public machine discover<'a>(
     source: @[u8],
     binding: @|resolution|::ResolvedPage,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery {
     let entry: |tests|::Discovery = |tests|::discover(source, binding, product, output);
@@ -34,7 +35,7 @@ public machine discover<'a>(
 machine append<'a>(
     pages: |product_pages|::Pages<'a>,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry],
     page: u64,
     written: u64
@@ -57,15 +58,15 @@ machine discover_page<'a>(
     pages: |product_pages|::Pages<'a>,
     page: u64,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery {
     mutable types: |typing|::TypedPage;
     mutable facts: |prep|::PreparedPage;
     mutable entries: [|driver|::Entry; |driver|::ENTRY_CAPACITY];
     transition {
-        parsed_scratch.length == 0 || page == 0 || page >= pages.files.length || page > pages.bindings.length -> |tests|::Discovery::Refused,
-        !|product_pages|::read(pages, page, @mutable parsed_scratch[0], @mutable types, @mutable facts) -> |tests|::Discovery::Refused,
+        page == 0 || page >= pages.files.length || page > pages.bindings.length -> |tests|::Discovery::Refused,
+        !|product_pages|::read(pages, page, parsed_scratch, @mutable types, @mutable facts) -> |tests|::Discovery::Refused,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
             transition {
@@ -73,7 +74,7 @@ machine discover_page<'a>(
                 _ -> {
                     let result: |driver|::Discovery = |driver|::discover_imported(
                         @pages.pool[body.start..body.start + body.len],
-                        @parsed_scratch[0].roots,
+                        @parsed_scratch.roots,
                         @pages.bindings[page - 1],
                         @types,
                         @facts,
@@ -94,7 +95,7 @@ public machine verify_adapters<'a>(
     source: @[u8],
     binding: @|resolution|::ResolvedPage,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     index: u64
 ) -> bool8
     requires index <= tests.length
@@ -116,15 +117,15 @@ machine valid_adapter<'a>(
     source: @[u8],
     binding: @|resolution|::ResolvedPage,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     row: |roster|::Test
 ) -> bool8 {
     let id: u64 = row.symbol as u64;
     transition {
         id == 0 || id > product.resolved.machine_name_spans.length -> false,
-        product.resolved.machine_name_spans[id - 1].source_id == binding.source_id ->
+        |symbols|::machine_name_spans_get(@product.resolved, id - 1).source_id == binding.source_id ->
             |frontend|::valid_test_adapter(source, binding, row.requirement, row.symbol, row.adapter, product),
-        _ -> valid_imported_adapter(pages, product.resolved.machine_name_spans[id - 1].source_id as u64, row, product, parsed_scratch)
+        _ -> valid_imported_adapter(pages, |symbols|::machine_name_spans_get(@product.resolved, id - 1).source_id as u64, row, product, parsed_scratch)
     }
 }
 
@@ -133,13 +134,13 @@ machine valid_imported_adapter<'a>(
     page: u64,
     row: |roster|::Test,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText]
+    parsed_scratch: @mutable |syntax|::ParsedText
 ) -> bool8 {
     mutable types: |typing|::TypedPage;
     mutable facts: |prep|::PreparedPage;
     transition {
-        parsed_scratch.length == 0 || page == 0 || page >= pages.files.length || page > pages.bindings.length -> false,
-        !|product_pages|::read(pages, page, @mutable parsed_scratch[0], @mutable types, @mutable facts) -> false,
+        page == 0 || page >= pages.files.length || page > pages.bindings.length -> false,
+        !|product_pages|::read(pages, page, parsed_scratch, @mutable types, @mutable facts) -> false,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
             transition {
@@ -147,7 +148,7 @@ machine valid_imported_adapter<'a>(
                 _ ->
                     |frontend|::valid_imported_test_adapter(
                         @pages.pool[body.start..body.start + body.len],
-                        @parsed_scratch[0].roots,
+                        @parsed_scratch.roots,
                         @pages.bindings[page - 1],
                         @types,
                         @facts,
@@ -170,7 +171,7 @@ public machine publish<'a>(
     adapter: u32,
     target: u8,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
@@ -180,7 +181,7 @@ public machine publish<'a>(
     transition {
         id == 0 || id > product.resolved.machine_name_spans.length -> refused,
         _ -> {
-            let page: u64 = product.resolved.machine_name_spans[id - 1].source_id as u64;
+            let page: u64 = |symbols|::machine_name_spans_get(@product.resolved, id - 1).source_id as u64;
             transition {
                 adapter != 0 && page == binding.source_id ->
                     |frontend|::publish_checked_adapter(source, binding, requirement, symbol, adapter, target, product, workspace, output),
@@ -204,7 +205,7 @@ machine publish_imported<'a>(
     adapter: u32,
     target: u8,
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
@@ -213,8 +214,8 @@ machine publish_imported<'a>(
     mutable facts: |prep|::PreparedPage;
     let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
     transition {
-        parsed_scratch.length == 0 || page == 0 || page >= pages.files.length || page > pages.bindings.length -> refused,
-        !|product_pages|::read(pages, page, @mutable parsed_scratch[0], @mutable types, @mutable facts) -> refused,
+        page == 0 || page >= pages.files.length || page > pages.bindings.length -> refused,
+        !|product_pages|::read(pages, page, parsed_scratch, @mutable types, @mutable facts) -> refused,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
             transition {
@@ -222,7 +223,7 @@ machine publish_imported<'a>(
                 adapter != 0 ->
                     |frontend|::publish_checked_imported_adapter(
                         @pages.pool[body.start..body.start + body.len],
-                        @parsed_scratch[0].roots,
+                        @parsed_scratch.roots,
                         @pages.bindings[page - 1],
                         @types,
                         @facts,
@@ -237,7 +238,7 @@ machine publish_imported<'a>(
                 _ ->
                     |frontend|::publish_checked_imported_test(
                         @pages.pool[body.start..body.start + body.len],
-                        @parsed_scratch[0].roots,
+                        @parsed_scratch.roots,
                         @pages.bindings[page - 1],
                         @types,
                         @facts,

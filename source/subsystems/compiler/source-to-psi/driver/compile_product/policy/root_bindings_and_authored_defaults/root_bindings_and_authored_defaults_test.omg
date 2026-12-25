@@ -223,7 +223,10 @@ public machine test_authored_bindings_use_their_own_visibility()
 public machine test_empty_product_and_invalid_binding_mode()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
     crashes? Trap {
-    mutable product: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as product_init } -> {
+            mutable product: |symbols|::ResolvedSyntaxSideTable = move product_init;
     mutable rows: [|bindings|::MachineBindingCandidate; 2];
     |member|::candidates(@product, |symbols|::ROOT_SYMBOL, 0u64, 0u64, 1u32, @mutable rows[..], 0u64);
     require_true(!rows[0u64].in_scope);
@@ -232,6 +235,9 @@ public machine test_empty_product_and_invalid_binding_mode()
     req.mode = 255u8;
     let outcome: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(req, @rows[..]);
     require_true(outcome.status == |bindings|::ROOT_BIND_INVALID_MODE);
+            |symbols|::resolved_syntax_side_table_release(move product);
+        }
+    };
 }
 
 public machine test_root_binding_capacity_and_late_duplicate()

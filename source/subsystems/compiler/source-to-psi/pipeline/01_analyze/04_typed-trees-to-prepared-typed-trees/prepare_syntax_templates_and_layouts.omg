@@ -21,7 +21,7 @@ public machine seed_build_prelude_specs(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     let limit: u64 = resolved.symbol_count as u64;
-    transition resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE && limit <= |rside|::MAX_SYMBOLS && |pside|::is_ok(prepared) {
+    transition |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && limit <= |rside|::MAX_SYMBOLS && |pside|::is_ok(prepared) {
         false -> {},
         true -> walk(resolved, typed, 0u64, limit, prepared)
     }
@@ -155,7 +155,7 @@ public machine symbol_is_copyable_type(
             transition symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |rside|::MAX_SYMBOLS {
                 false -> false,
                 true -> {
-                    let symbol_kind: u8 = resolved.symbol_kind[symbol_slot];
+                    let symbol_kind: u8 = |rside|::symbol_kind_get(resolved, symbol_slot);
                     match symbol_kind == |rside|::KIND_BUILTIN_TYPE {
                         true -> true,
                         false -> |pside|::has_sym_flag_bits(prepared, type_symbol, |pside|::SYM_FLAG_COPYABLE)
@@ -266,7 +266,7 @@ machine validate_generic_machine_template(
         has_bodyless_signature: declaration.bodyless,
         supply_mode: supply_mode,
         specializes_sealed_header: declaration.bodyless && (declaration.boundary || (machine_symbol > 0u32 && (machine_symbol as u64) <= resolved.installed_machine_header.length
-            && resolved.installed_machine_header[(machine_symbol - 1u32) as u64])),
+            && |rside|::installed_machine_header_get(resolved, (machine_symbol - 1u32) as u64))),
         has_attached_data_symbol: false,
         has_attached_data_application: false,
         has_generic_data_template: false,
@@ -291,7 +291,7 @@ machine validate_generic_machine_template(
     };
     let owner: u64 = machine_symbol as u64;
     let custody: |tside|::RankingExpressionCustody = match owner > 0 && owner <= typed.ranking_expression_custody.length {
-        true -> typed.ranking_expression_custody[owner - 1],
+        true -> |tside|::ranking_expression_custody_get(typed, owner - 1),
         false -> |tside|::RankingExpressionCustody { .. }
     };
     let custody_check: |copy_val|::RankingCustodyCheck = |copy_val|::RankingCustodyCheck {
@@ -367,7 +367,7 @@ public machine prepare_data_layout(
                                     let data_slot: u64 = (data_sym - 1u32) as u64;
                                     match data_slot < prepared.sym_field_count.length {
                                         true -> {
-                                            prepared.sym_field_count[data_slot] = field_count;
+                                            |pside|::sym_field_count_set(prepared, data_slot, field_count);
                                             prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FIELD_COUNT;
                                         },
                                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, data_sym)
@@ -397,7 +397,7 @@ public machine prepare_data_layout(
         transition offset < member_count && |pside|::is_ok(prepared) {
             true -> {
                 let member_slot: u64 = base_slot + offset;
-                let member: |decl|::DataMember = tables.data_members[member_slot];
+                let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, member_slot);
                 let updated_idx: u32 = match member {
                     |decl|::DataMember::Field { .. } -> {
                         assign_field(resolved, data_sym, member_slot as u32, next_field_idx, prepared);
@@ -407,7 +407,7 @@ public machine prepare_data_layout(
                         let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_VARIANT);
                         match owner > 0 && owner as u64 <= prepared.sym_field_count.length {
                             true -> {
-                                prepared.sym_field_count[(owner - 1) as u64] = payload.count;
+                                |pside|::sym_field_count_set(prepared, (owner - 1) as u64, payload.count);
                                 prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FIELD_COUNT;
                                 assign_payload(tables, resolved, owner, payload.start.arena_index, payload.count, prepared);
                             },
@@ -436,7 +436,7 @@ public machine prepare_data_layout(
             true -> {
                 let position: u32 = remaining - 1;
                 let handle: u64 = (first as u64) + (position as u64);
-                transition first > 0 && handle > 0 && handle <= tables.payload_field_count && handle <= tables.payload_fields.length {
+                transition first > 0 && handle > 0 && handle <= 4294967295u64 && handle <= tables.payload_field_count && handle <= tables.payload_fields.length {
                     true -> {
                         assign_field(resolved, owner, (handle - 1) as u32, position, prepared);
                         assign_payload(tables, resolved, owner, first, position, prepared)
@@ -458,7 +458,7 @@ public machine prepare_data_layout(
         let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, declaration, |rside|::KIND_FIELD);
         transition symbol > 0 && symbol as u64 <= prepared.sym_field_offset.length {
             true -> {
-                prepared.sym_field_offset[(symbol - 1) as u64] = position;
+                |pside|::sym_field_offset_set(prepared, (symbol - 1) as u64, position);
                 prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FIELD_OFFSET;
             },
             false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
@@ -480,7 +480,7 @@ public machine enqueue_nested_specs(
         _ -> {
             let base_slot: u64 = (span.start.arena_index - 1u32) as u64;
             let nested_count: u64 = span.count as u64;
-            transition base_slot <= tables.nested_machines.items.length && nested_count <= tables.nested_machines.items.length - base_slot {
+            transition base_slot <= tables.nested_machines.items.length && nested_count <= tables.nested_machines.items.length - base_slot && base_slot <= 4294967294u64 && nested_count <= 4294967294u64 - base_slot {
                 true -> enqueue_loop(resolved, parent_sym, parent_generic_count, base_slot, 0u64, nested_count, prepared),
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_sym)
             }
@@ -496,7 +496,7 @@ public machine enqueue_nested_specs(
         nested_count: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires offset <= nested_count && base_slot <= |machines|::MACHINE_PAGE_CAPACITY && nested_count <= |machines|::MACHINE_PAGE_CAPACITY - base_slot
+        requires offset <= nested_count && base_slot <= 4294967294u64 && nested_count <= 4294967294u64 - base_slot
         terminates by nested_count - offset {
         transition offset < nested_count && |pside|::is_ok(prepared) {
             true -> {
@@ -509,13 +509,17 @@ public machine enqueue_nested_specs(
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
                         let stack_index: u64 = prepared.machine_work_length;
-                        match stack_index < |pside|::MACHINE_WORKLIST_CAP {
+                        match stack_index < prepared.machine_work_items.length {
                             true -> {
-                                prepared.machine_work_items[stack_index] = |pside|::MachineWorkItem {
-                                    machine_slot: machine_slot,
-                                    machine_sym: found_sym,
-                                    parent_generic_count: parent_generic_count
-                                };
+                                |pside|::machine_work_items_set(
+                                    prepared,
+                                    stack_index,
+                                    |pside|::MachineWorkItem {
+                                        machine_slot: machine_slot,
+                                        machine_sym: found_sym,
+                                        parent_generic_count: parent_generic_count
+                                    }
+                                );
                                 prepared.machine_work_length = stack_index + 1u64;
                             },
                             false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, found_sym)
@@ -604,7 +608,7 @@ machine validate_nested_child_binders(
         transition offset < child_count {
             false -> {},
             true -> {
-                let param_decl: |decl|::TypeParameter = tables.generics.types[base_slot + offset];
+                let param_decl: |decl|::TypeParameter = |decl|::gen_types_get(@tables.generics, base_slot + offset);
                 let param_kind: u8 = match param_decl.kind {
                     |decl|::TypeParameterKind::Type -> |copy_val|::PARAMETER_KIND_TYPE,
                     |decl|::TypeParameterKind::SomeType -> |copy_val|::PARAMETER_KIND_TYPE,
@@ -655,7 +659,7 @@ machine static_arity(
             let all_values: bool8 = record_values(@tables.generics, resolved, symbol, base, total_count, true, prepared);
             match all_values {
                 true -> {
-                    prepared.runtime_formals[(symbol - 1) as u64] = parameters.count;
+                    |pside|::runtime_formals_set(prepared, (symbol - 1) as u64, parameters.count);
                     prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_RUNTIME_FORMALS;
                     0
                 },
@@ -679,13 +683,13 @@ machine static_arity(
             true -> all_so_far,
             false -> {
                 let decl_idx: u64 = base + count - 1;
-                let is_val: bool8 = page.types[decl_idx].kind in |decl|::TypeParameterKind::Value;
+                let is_val: bool8 = |decl|::gen_types_get(page, decl_idx).kind in |decl|::TypeParameterKind::Value;
                 match is_val && decl_idx <= 4294967295u64 {
                     true -> {
                         let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, decl_idx as u32, |rside|::KIND_GENERIC_PARAM);
                         match binder > 0u32 && (binder as u64) <= prepared.runtime_value_binder.length {
                             true -> {
-                                prepared.runtime_value_binder[(binder - 1u32) as u64] = 1u8;
+                                |pside|::runtime_value_binder_set(prepared, (binder - 1u32) as u64, 1u8);
                                 prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_RUNTIME_VALUE_BINDER;
                             },
                             false -> {}
@@ -709,7 +713,7 @@ machine register_closed_machine(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     let signature: u32 = match symbol > 0 && symbol as u64 <= typed.sym_types.length {
-        true -> typed.sym_types[(symbol - 1u32) as u64],
+        true -> |tside|::sym_types_get(typed, (symbol - 1u32) as u64),
         false -> |tside|::TYPE_NONE
     };
     let proof_only: bool8 = |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && (mathematical(
@@ -740,7 +744,7 @@ machine register_closed_machine(
         terminates by remaining {
         transition {
             remaining == 0 || index >= typed.pool.args_count as u64 || index >= typed.pool.args.length -> false,
-            mathematical(typed, typed.pool.args[index]) -> true,
+            mathematical(typed, |tside|::pool_args_get(@typed.pool, index)) -> true,
             _ -> mathematical_input(typed, index + 1, remaining - 1)
         }
     }
@@ -763,7 +767,7 @@ public machine prepare_machine_spec(
         false -> {
             let symbol_slot: u64 = (machine_sym - 1u32) as u64;
             let resolved_kind: u8 = match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |rside|::MAX_SYMBOLS {
-                true -> resolved.symbol_kind[symbol_slot],
+                true -> |rside|::symbol_kind_get(resolved, symbol_slot),
                 false -> |rside|::KIND_MACHINE
             };
             let lookup_route: u8 = |copy_val|::classify_callable_entry_lookup(true, to_copy_val_symbol_kind(resolved_kind));
@@ -781,7 +785,7 @@ public machine prepare_machine_spec(
                     |pside|::set_sym_generic_param_count(prepared, machine_sym, declaration.generics.type_parameters.count);
                     match declaration.generics.type_parameters.count == 1 && symbol_slot < prepared.forwarded_callback.length {
                         true -> {
-                            prepared.forwarded_callback[symbol_slot] = |ps_cc|::forwarded_callback(tables, resolved, machine_sym, declaration.statements);
+                            |pside|::forwarded_callback_set(prepared, symbol_slot, |ps_cc|::forwarded_callback(tables, resolved, machine_sym, declaration.statements));
                             prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FORWARDED_CALLBACK;
                         },
                         false -> {}
@@ -789,8 +793,8 @@ public machine prepare_machine_spec(
                     |pside|::set_sym_lifetime_param_count(prepared, machine_sym, declaration.generics.lifetime_parameters.count);
                     // Only a declared, closed-effect root body can be evaluated
                     // by the compile-time interpreter. Keep its ordinary spec.
-                    match resolved_kind == |rside|::KIND_MACHINE && symbol_slot < resolved.symbol_parent.length && (resolved.symbol_parent[symbol_slot] == |rside|::ROOT_SYMBOL
-                            || resolved.symbol_parent[symbol_slot] == resolved.active_module) && !declaration.bodyless && !declaration.boundary
+                    match resolved_kind == |rside|::KIND_MACHINE && symbol_slot < resolved.symbol_parent.length && (|rside|::symbol_parent_get(resolved, symbol_slot) == |rside|::ROOT_SYMBOL
+                            || |rside|::symbol_parent_get(resolved, symbol_slot) == resolved.active_module) && !declaration.bodyless && !declaration.boundary
                             && declaration.service_reaches.count == 0 && !declaration.service_reach_is_installation_bound && declaration.invokes.count == 0 {
                         true -> |pside|::set_sym_flag_bits(prepared, machine_sym, |pside|::SYM_FLAG_INITIALIZER_BODY),
                         false -> {}
@@ -801,7 +805,7 @@ public machine prepare_machine_spec(
                     };
 
                     let view: u32 = match symbol_slot < resolved.natural_ranking_view.length {
-                        true -> resolved.natural_ranking_view[symbol_slot],
+                        true -> |rside|::natural_ranking_view_get(resolved, symbol_slot),
                         false -> |catalog|::RANKING_VIEW_NULL
                     };
                     match declaration.generics.type_parameters.count > 0u32 {
@@ -921,9 +925,9 @@ public machine prepare_machine_spec(
             false -> {
                 let top_idx: u64 = prepared.machine_work_length - 1u64;
                 prepared.machine_work_length = top_idx;
-                match top_idx < |pside|::MACHINE_WORKLIST_CAP {
+                match top_idx < prepared.machine_work_items.length {
                     true -> {
-                        let item: |pside|::MachineWorkItem = prepared.machine_work_items[top_idx];
+                        let item: |pside|::MachineWorkItem = |pside|::machine_work_items_get(prepared, top_idx);
                         prepare_nested_machine_item(tables, resolved, typed, enclosing_binders, enclosing_count, item, prepared);
                     },
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
@@ -948,7 +952,7 @@ machine prepare_nested_machine_item(
     match machine_slot < tables.nested_machines.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, item.machine_sym),
         true -> {
-            let nested_decl: |machines|::Machine = tables.nested_machines.items[machine_slot];
+            let nested_decl: |machines|::Machine = |machines|::mach_items_get(@tables.nested_machines, machine_slot);
             |pside|::set_sym_param_count(prepared, item.machine_sym, nested_decl.parameters.count);
             |pside|::set_sym_generic_param_count(prepared, item.machine_sym, nested_decl.generics.type_parameters.count);
             |pside|::set_sym_enclosing_generic_param_count(prepared, item.machine_sym, item.parent_generic_count);
@@ -1039,7 +1043,7 @@ public machine push_item(
             let slot_index: u64 = prepared.prep_work_length;
             transition slot_index < |ps_root|::WORKLIST_CAP {
                 true -> {
-                    prepared.prep_work_items[slot_index] = item;
+                    |pside|::prep_work_items_set(prepared, slot_index, item);
                     prepared.prep_work_length = slot_index + 1u64;
                 },
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)

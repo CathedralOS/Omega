@@ -3,6 +3,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;
@@ -12,7 +13,7 @@ use {omega_source}/source.omg;
 use {source_rewrite}/plan.omg as edits;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
-public data TestWorkspace {
+public data TestWorkspace [linear] {
     parsed: |syntax|::ParsedText;
     resolved: |symbols|::ResolvedSyntaxSideTable;
     program: |lowered|::LoweredProgram;
@@ -32,8 +33,24 @@ public data AnalysisTest = machine(workspace: @mutable TestWorkspace) crashes? T
 
 public machine with_workspace<const Test: AnalysisTest>()
     crashes? Trap {
-    mutable workspace: TestWorkspace;
-    Test(@mutable workspace);
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
+            match |symbols|::resolved_syntax_side_table_create() {
+                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |syntax|::parsed_text_release(move parsed);
+                    crash Trap;
+                },
+                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                    mutable workspace: TestWorkspace = TestWorkspace { parsed: move parsed, resolved: move resolved, .. };
+                    Test(@mutable workspace);
+                    let { parsed as p_out, resolved as r_out, .. } = move workspace;
+                    |symbols|::resolved_syntax_side_table_release(move r_out);
+                    |syntax|::parsed_text_release(move p_out);
+                }
+            };
+        }
+    };
 }
 
 machine require_true(
@@ -56,11 +73,11 @@ machine set_helper_declaration(
     helper.span.span.end = 32; // End of the declaration in plan_helper.
     helper.clauses = |spans|::page_handle_span(0, 1, 1);
     workspace.parsed.roots.clauses.used = 1;
-    workspace.parsed.roots.clauses.items[0] = |machines|::OperationalClause {
+    |machines|::clause_items_set(@mutable workspace.parsed.roots.clauses, 0, |machines|::OperationalClause {
         kind: |machines|::ClauseKind::TerminatesQuestion,
         keyword: |spans|::SyntaxSourceSpan { span: |spans|::SyntaxSpan { start: 17, end: 27 }, .. },
         ..
-    };
+    });
     workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: helper };
 }
 
@@ -69,12 +86,16 @@ machine prepare_helper(
 ) {
     workspace.parsed.roots.count = 1;
     set_helper_declaration(workspace, |machines|::Machine { .. });
-    workspace.resolved.machine_name_spans[0].span.start = 8;
-    workspace.resolved.machine_name_spans[0].span.end = 14;
+    mutable row_w_73: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
+    row_w_73.span.start = 8;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 0, row_w_73);
+    mutable row_w_74: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
+    row_w_74.span.end = 14;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 0, row_w_74);
     workspace.resolved.symbol_count = 1;
-    workspace.resolved.symbol_kind[0] = |symbols|::KIND_MACHINE;
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 0, |symbols|::KIND_MACHINE);
     let helper_name: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "helper");
-    workspace.resolved.symbol_name[0] = helper_name;
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 0, helper_name);
     workspace.program.machine_count = 1;
     workspace.program.machines[0].sym_id = 1;
     workspace.program.machines[0].block_count = 1;
@@ -131,9 +152,9 @@ public machine test_protected_declarations(
     require_protected(workspace, |machines|::Machine { boundary: true,.. });
     require_protected(workspace, |machines|::Machine { bodyless: true,.. });
     workspace.parsed.roots.tables.statements.handle_count = 1;
-    workspace.parsed.roots.tables.statements.handles[0] = first;
+    |flow|::stmt_handles_set(@mutable workspace.parsed.roots.tables.statements, 0, first);
     workspace.parsed.roots.tables.statements.count = 1;
-    workspace.parsed.roots.tables.statements.statements[0] = |flow|::StatementNode::AuthoredAssembly { handle: first };
+    |flow|::stmt_statements_set(@mutable workspace.parsed.roots.tables.statements, 0, |flow|::StatementNode::AuthoredAssembly { handle: first });
     let body: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: 1 };
     require_protected(workspace, |machines|::Machine { statements: body,.. });
 
@@ -153,12 +174,20 @@ public machine test_name_must_belong_to_the_writable_declaration(
     satisfies AnalysisTests::run
     crashes? Trap {
     prepare_helper(workspace);
-    workspace.resolved.machine_name_spans[0].source_id = 1;
+    mutable mns0: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
+    mns0.source_id = 1;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 0, mns0);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    workspace.resolved.machine_name_spans[0].source_id = 0;
-    workspace.resolved.machine_name_spans[0].span.start = 9;
+    mutable mns0b: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
+    mns0b.source_id = 0;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 0, mns0b);
+    mutable mns0c: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
+    mns0c.span.start = 9;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 0, mns0c);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    workspace.resolved.machine_name_spans[0].span.start = 8;
+    mutable mns0d: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
+    mns0d.span.start = 8;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 0, mns0d);
     mutable other: |machines|::Machine;
     other.span.span.start = 16;
     other.span.span.end = 32;
@@ -173,10 +202,12 @@ public machine test_same_spelling_on_an_imported_page(
     crashes? Trap {
     prepare_helper(workspace);
     workspace.resolved.symbol_count = 2;
-    workspace.resolved.symbol_kind[1] = |symbols|::KIND_MACHINE;
-    workspace.resolved.symbol_name[1] = workspace.resolved.symbol_name[0];
-    workspace.resolved.machine_name_spans[1] = workspace.resolved.machine_name_spans[0];
-    workspace.resolved.machine_name_spans[1].source_id = 1;
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 1, |symbols|::KIND_MACHINE);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 1, |symbols|::symbol_name_get(@workspace.resolved, 0));
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 1, |symbols|::machine_name_spans_get(@workspace.resolved, 0));
+    mutable mns1: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 1);
+    mns1.source_id = 1;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 1, mns1);
     workspace.program.machine_count = 2;
     workspace.program.machines[1].sym_id = 2;
     workspace.program.machines[1].block_start = 1;
@@ -191,7 +222,9 @@ public machine test_same_spelling_on_an_imported_page(
         }
     };
     // A second body claiming the writable declaration must prevent the edit.
-    workspace.resolved.machine_name_spans[1].source_id = 0;
+    mutable mns1b: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 1);
+    mns1b.source_id = 0;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 1, mns1b);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
@@ -304,7 +337,7 @@ machine plan_marker(
     let count: u64 = workspace.parsed.roots.tables.expressions.count;
     match count > 0 && count <= workspace.resolved.expr_syms.length {
         true -> {
-            workspace.resolved.expr_syms[count - 1] = callee;
+            |symbols|::expr_syms_set(@mutable workspace.resolved, count - 1, callee);
         },
         false -> {
             crash Trap;
@@ -399,16 +432,20 @@ public machine test_call_markers_follow_the_remaining_contract(
     workspace.program.insts[0].arg_a = 19;
     workspace.program.machines[1].sym_id = 2;
     workspace.resolved.symbol_count = 2;
-    workspace.resolved.symbol_kind[1] = |symbols|::KIND_MACHINE;
-    workspace.resolved.symbol_decl_index[1] = 1;
-    workspace.resolved.machine_name_spans[1].span.start = 37;
-    workspace.resolved.machine_name_spans[1].span.end = 43;
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 1, |symbols|::KIND_MACHINE);
+    |symbols|::symbol_decl_index_set(@mutable workspace.resolved, 1, 1);
+    mutable row_w_417: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 1);
+    row_w_417.span.start = 37;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 1, row_w_417);
+    mutable row_w_418: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 1);
+    row_w_418.span.end = 43;
+    |symbols|::machine_name_spans_set(@mutable workspace.resolved, 1, row_w_418);
     let caller: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "caller");
-    workspace.resolved.symbol_name[1] = caller;
-    workspace.resolved.symbol_is_public[0] = true;
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 1, caller);
+    |symbols|::symbol_is_public_set(@mutable workspace.resolved, 0, true);
     let protected: |analysis|::Outcome = plan_marker(workspace, program_text, combined, 1);
     require_replacement(workspace, protected, 1, "machine helper() blocks? { }\nmachine caller() blocks? { blocks? helper(); }");
-    workspace.resolved.symbol_is_public[0] = false;
+    |symbols|::symbol_is_public_set(@mutable workspace.resolved, 0, false);
     let private_result: |analysis|::Outcome = plan_marker(workspace, program_text, combined, 1);
     require_replacement(workspace, private_result, 4, "machine helper() { }\nmachine caller() { helper(); }");
 }
@@ -619,14 +656,14 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
             true -> offset,
             false -> {
                 let next: u64 = |text|::append_bytes(header, offset, "blocks? ");
-                page.items[page.used as u64] = |machines|::OperationalClause {
+                |machines|::clause_items_set(page, page.used as u64, |machines|::OperationalClause {
                     kind: |machines|::ClauseKind::Blocks,
                     keyword: |spans|::SyntaxSourceSpan {
                         span: |spans|::SyntaxSpan { start: offset as u32, end: (offset +| 6) as u32 },
                         ..
                     },
                     ..
-                };
+                });
                 page.used = page.used +| 1;
                 repeat_clause(header, page, next, remaining - 1)
             }

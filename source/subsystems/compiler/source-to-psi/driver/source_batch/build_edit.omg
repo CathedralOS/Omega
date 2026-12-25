@@ -6,6 +6,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/token_stream.omg as stream;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {psi_tokens}/keywords.omg;
@@ -29,7 +30,7 @@ public machine valid_literal(
     start: u64,
     end: u64
 ) -> bool8 {
-    start <= end && end <= page.tokens.decoded_byte_len && end <= page.tokens.decoded_bytes.length
+    start <= end && end <= page.tokens.decoded_byte_len && end <= |tokens|::stream_decoded_bytes_len(@page.tokens)
 }
 
 public machine literal(
@@ -37,10 +38,10 @@ public machine literal(
     start: u64,
     end: u64
 ) -> @[u8] {
-    transition start <= end && end <= page.tokens.decoded_byte_len && end <= page.tokens.decoded_bytes.length {
-        true -> @page.tokens.decoded_bytes[start..end],
-        false -> @page.tokens.decoded_bytes[..0]
-    }
+    |tokens|::stream_decoded_range(@page.tokens, start, match end <= page.tokens.decoded_byte_len {
+        true -> end,
+        false -> 0u64
+    })
 }
 
 public machine dependency_import(
@@ -160,7 +161,7 @@ machine find_semantic_token_at_span_loop(
     transition token_index < token_len {
         false -> TokenIndexLookup { found: false, index: 0u64 },
         true -> {
-            let is_trivia: bool8 = |tokens|::compact_is_trivia(toks.kinds[token_index]) == true;
+            let is_trivia: bool8 = |tokens|::compact_is_trivia(|tokens|::stream_kind(toks, token_index)) == true;
             transition is_trivia {
                 true -> find_semantic_token_at_span_loop(source, toks, token_len, token_index + 1u64, prev_semantic, has_prev, target_start, target_end),
                 false -> {
@@ -191,7 +192,7 @@ machine expect_semantic_spelling(
     requires token_len <= toks.kinds.length
     requires after_index <= token_len
     ensures !result.found || result.index < token_len {
-    let next_idx: u64 = |tokens|::next_semantic(@toks.kinds[0u64..token_len], after_index);
+    let next_idx: u64 = |tokens|::stream_next_semantic(toks, after_index, token_len);
     transition next_idx < token_len && token_spelling_equals(source, toks, next_idx, expected) {
         true -> TokenIndexLookup { found: true, index: next_idx },
         false -> TokenIndexLookup { found: false, index: 0u64 }
@@ -211,7 +212,7 @@ machine find_matching_brace_loop(
     transition token_index < token_len {
         false -> TokenIndexLookup { found: false, index: 0u64 },
         true -> {
-            let code: u8 = toks.kinds[token_index];
+            let code: u8 = |tokens|::stream_kind(toks, token_index);
             transition {
                 code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE ->
                     match depth < 65535u64 {
@@ -282,12 +283,12 @@ machine first_control_boundary_loop(
     transition stmt_offset < stmt_count {
         false -> BoundaryLookup { found: false, offset: 0u64 },
         true -> {
-            let stmt_handle: |rel|::PageHandle = parsed.roots.tables.statements.handles[handle_base + stmt_offset];
+            let stmt_handle: |rel|::PageHandle = |flow|::stmt_handles_get(@parsed.roots.tables.statements, handle_base + stmt_offset);
             let slot: u64 = stmt_handle.arena_index as u64;
             match slot > 0u64 && slot <= (parsed.roots.tables.statements.count as u64) && slot <= parsed.roots.tables.statements.statements.length {
                 false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64),
                 true -> {
-                    let stmt: |flow|::StatementNode = parsed.roots.tables.statements.statements[slot - 1u64];
+                    let stmt: |flow|::StatementNode = |flow|::stmt_statements_get(@parsed.roots.tables.statements, slot - 1u64);
                     match stmt {
                         |flow|::StatementNode::Dispatch { handle } -> {
                             let dslot: u64 = handle.arena_index as u64;
@@ -295,7 +296,7 @@ machine first_control_boundary_loop(
                                 true ->
                                     BoundaryLookup {
                                         found: true,
-                                        offset: parsed.roots.tables.statements.dispatches.items[dslot - 1u64].source_span.span.start as u64
+                                        offset: |flow|::disp_items_get(@parsed.roots.tables.statements.dispatches, dslot - 1u64).source_span.span.start as u64
                                     },
                                 false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
                             }
@@ -303,7 +304,7 @@ machine first_control_boundary_loop(
                         |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < parsed.roots.tables.statements.transitions.length ->
                             BoundaryLookup {
                                 found: true,
-                                offset: parsed.roots.tables.statements.transitions[stmt_slot as u64].source_span.span.start as u64
+                                offset: |flow|::stmt_transitions_get(@parsed.roots.tables.statements, stmt_slot as u64).source_span.span.start as u64
                             },
                         _ -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
                     }
@@ -346,7 +347,7 @@ machine entry_insertion_start_loop(
     transition token_index < body_close {
         false -> BoundaryLookup { found: false, offset: 0u64 },
         true -> {
-            let is_trivia: bool8 = |tokens|::compact_is_trivia(toks.kinds[token_index]) == true;
+            let is_trivia: bool8 = |tokens|::compact_is_trivia(|tokens|::stream_kind(toks, token_index)) == true;
             transition is_trivia {
                 true -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, has_start, start_offset),
                 false -> {
@@ -358,7 +359,7 @@ machine entry_insertion_start_loop(
                     transition (sp.start as u64) >= bound {
                         true -> BoundaryLookup { found: true, offset: cur_start },
                         false -> {
-                            let token_class: u8 = classify_body_token(toks.kinds[token_index]);
+                            let token_class: u8 = classify_body_token(|tokens|::stream_kind(toks, token_index));
                             transition token_class {
                                 1u8 ->
                                     match depth < 65535u64 {
@@ -390,7 +391,7 @@ public machine discover_build_layout(
     parsed: @|syntax|::ParsedText,
     receiver: @[u8]
 ) -> LayoutDiscovery {
-    transition parsed.roots.count > parsed.roots.items.length || parsed.tokens.token_len > parsed.tokens.kinds.length {
+    transition parsed.roots.count > parsed.roots.items.length || parsed.tokens.token_len > |tokens|::stream_kinds_len(@parsed.tokens) {
         true -> LayoutDiscovery::NonCanonicalBodyLayout,
         false -> {
             let found_root: TokenIndexLookup = find_build_machine_item_loop(source, parsed, 0u64);
@@ -504,7 +505,7 @@ public machine discover_build_layout(
                                                                         true ->
                                                                             BoundaryLookup {
                                                                                 found: true,
-                                                                                offset: parsed.roots.tables.nested_machines.items[nested_first - 1u64].span.span.start as u64
+                                                                                offset: |machines|::mach_items_get(@parsed.roots.tables.nested_machines, nested_first - 1u64).span.span.start as u64
                                                                             },
                                                                         false -> BoundaryLookup { found: false, offset: 0u64 }
                                                                     }

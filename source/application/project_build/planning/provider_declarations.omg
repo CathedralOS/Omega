@@ -17,6 +17,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -327,12 +328,12 @@ public machine request_root_providers(
         transition {
             member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
             _ -> {
-                match resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE {
+                match |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_MACHINE {
                     true -> {
-                        resolved.call_demanded[slot] = false;
-                        match resolved.machine_bodies[slot] in |symbols|::MachineBody::Deferred {
+                        |symbols|::call_demanded_set(resolved, slot, false);
+                        match |symbols|::machine_bodies_get(resolved, slot) in |symbols|::MachineBody::Deferred {
                             true -> {
-                                resolved.machine_bodies[slot] = |symbols|::MachineBody::Requested;
+                                |symbols|::machine_bodies_set(resolved, slot, |symbols|::MachineBody::Requested);
                                 resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
                             },
                             false -> {}
@@ -488,7 +489,7 @@ machine lookup_in_bindings(
             );
             let subject: u32 = subject_hit.symbol;
             let outer: u64 = (subject as u64) -| 1;
-            transition subject == 0 || outer >= resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[outer] {
+            transition subject == 0 || outer >= resolved.symbol_is_boundary_trait.length || !|symbols|::symbol_is_boundary_trait_get(resolved, outer) {
                 true -> |declarations|::Resolution::InvalidSubject,
                 false -> {
                     let provider_hit: OperandSymbol = resolve_operand(
@@ -510,7 +511,7 @@ machine lookup_in_bindings(
                     transition provider == 0 || slot >= resolved.implementation_heads.length {
                         true -> |declarations|::Resolution::InvalidProvider,
                         false -> {
-                            let head: |symbols|::ImplementationHead = resolved.implementation_heads[slot];
+                            let head: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, slot);
                             transition {
                                 head.source_id != provider_hit.page || head.name == 0 -> |declarations|::Resolution::InvalidProvider,
                                 head.selected_trait != subject && (head.qualifier != 0 || |symbols|::lookup_lexical(resolved, provider, head.name, |symbols|::NS_TYPE) != subject) ->
@@ -550,7 +551,7 @@ machine resolve_operand(
     items: @[|syntax|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     pages: @|sources|::Workspace,
     pages_pool: @[u8],
     limit: u64,
@@ -567,7 +568,7 @@ machine resolve_operand_mode(
     items: @[|syntax|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     pages: @|sources|::Workspace,
     pages_pool: @[u8],
     limit: u64,
@@ -756,17 +757,17 @@ machine lookup_in_page(
     transition {
         (!allow_headers_only && page.headers_only) || page.source_id != index || page.generation == 0 || (scope == |symbols|::ROOT_SYMBOL) != (index == 0) -> 0,
         scope == 0 || scope > resolved.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS -> 0,
-        (scope != |symbols|::ROOT_SYMBOL && resolved.symbol_kind[module_slot] != |symbols|::KIND_MODULE) || resolved.module_in_build_scope[module_slot] -> 0,
+        (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(resolved, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(resolved, module_slot) -> 0,
         _ -> {
             let id: u32 = |symbols|::lookup_name_id(@resolved.names, member);
             let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, scope, id, kind);
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-                resolved.symbol_parent[slot] != scope || resolved.symbol_name[slot] != id || resolved.symbol_kind[slot] != kind -> 0,
-                resolved.type_parameters[slot].count != 0 -> 0,
+                |symbols|::symbol_parent_get(resolved, slot) != scope || |symbols|::symbol_name_get(resolved, slot) != id || |symbols|::symbol_kind_get(resolved, slot) != kind -> 0,
+                |symbols|::type_parameters_get(resolved, slot).count != 0 -> 0,
                 _ -> {
-                    let decl: u64 = resolved.symbol_decl_index[slot] as u64;
+                    let decl: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
                     match decl < page.root_syms.length && page.root_syms[decl] == symbol {
                         true -> symbol,
                         false -> 0

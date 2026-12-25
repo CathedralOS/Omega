@@ -31,7 +31,10 @@ machine require_true(
 public machine test_indexed_data_symbols_prefer_active_module_and_fallback_globally()
     satisfies SideTableFnvLookupTests::run
     crashes? Trap {
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
     mutable bytes_entries: [|fnv|::FlatFnvBytesEntry; 32];
     mutable buckets_64: [u32; 64];
     mutable bad_buckets: [u32; 10];
@@ -48,23 +51,23 @@ public machine test_indexed_data_symbols_prefer_active_module_and_fallback_globa
     // Symbol 3: KIND_DATA "Header" in mod_a.
     // Symbol 4: KIND_MACHINE "NotData" in mod_b (must NOT be indexed as data).
     let sym_layout_a: u32 = 1u32;
-    resolved.symbol_kind[0u64] = |rside|::KIND_DATA;
-    resolved.symbol_name[0u64] = name_layout;
-    resolved.symbol_parent[0u64] = mod_a;
+    |rside|::symbol_kind_set(@mutable resolved, 0u64, |rside|::KIND_DATA);
+    |rside|::symbol_name_set(@mutable resolved, 0u64, name_layout);
+    |rside|::symbol_parent_set(@mutable resolved, 0u64, mod_a);
 
     let sym_layout_b: u32 = 2u32;
-    resolved.symbol_kind[1u64] = |rside|::KIND_DATA;
-    resolved.symbol_name[1u64] = name_layout;
-    resolved.symbol_parent[1u64] = mod_b;
+    |rside|::symbol_kind_set(@mutable resolved, 1u64, |rside|::KIND_DATA);
+    |rside|::symbol_name_set(@mutable resolved, 1u64, name_layout);
+    |rside|::symbol_parent_set(@mutable resolved, 1u64, mod_b);
 
     let sym_header_a: u32 = 3u32;
-    resolved.symbol_kind[2u64] = |rside|::KIND_DATA;
-    resolved.symbol_name[2u64] = name_only_a;
-    resolved.symbol_parent[2u64] = mod_a;
+    |rside|::symbol_kind_set(@mutable resolved, 2u64, |rside|::KIND_DATA);
+    |rside|::symbol_name_set(@mutable resolved, 2u64, name_only_a);
+    |rside|::symbol_parent_set(@mutable resolved, 2u64, mod_a);
 
-    resolved.symbol_kind[3u64] = |rside|::KIND_MACHINE;
-    resolved.symbol_name[3u64] = name_machine;
-    resolved.symbol_parent[3u64] = mod_b;
+    |rside|::symbol_kind_set(@mutable resolved, 3u64, |rside|::KIND_MACHINE);
+    |rside|::symbol_name_set(@mutable resolved, 3u64, name_machine);
+    |rside|::symbol_parent_set(@mutable resolved, 3u64, mod_b);
     resolved.symbol_count = 4u32;
 
     mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
@@ -89,6 +92,9 @@ public machine test_indexed_data_symbols_prefer_active_module_and_fallback_globa
     // Negative twin: machine symbol "NotData" and unknown symbol return SYMBOL_NONE.
     require_true(|lookups|::lookup_indexed_data_symbol_by_name(@resolved, @header, @bytes_entries[..], @buckets_64[..], "NotData") == |rside|::SYMBOL_NONE);
     require_true(|lookups|::lookup_indexed_data_symbol_by_name(@resolved, @header, @bytes_entries[..], @buckets_64[..], "Missing") == |rside|::SYMBOL_NONE);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_stage03_field_variant_and_symbol_fnv_lookups_twins()

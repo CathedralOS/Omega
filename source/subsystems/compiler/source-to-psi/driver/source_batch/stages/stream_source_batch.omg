@@ -5,6 +5,7 @@
 // (`resolve -> type -> prepare -> lower`), retaining body side-table entries
 // only when generic specialization or cross-body comptime demands it.
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -19,6 +20,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare_batch;
 use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
+use {psi_tokens}/compact.omg as tokens;
 
 public const STREAM_MACHINE_CAPACITY: u64 = |parser|::ROOT_ITEM_CAPACITY;
 
@@ -61,7 +63,7 @@ public data StreamingMetrics [copy] {
 }
 
 // Single reusable per-machine ScratchArena + whole-program StreamingManifest.
-public data StreamingScratchArena {
+public data StreamingScratchArena [linear] {
     root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
     manifest: StreamingManifest;
     checkpoint: ScratchCheckpoint;
@@ -70,6 +72,50 @@ public data StreamingScratchArena {
     typed: |tside|::TypedSyntaxSideTable;
     prepared: |pside|::PreparedSyntaxSideTable;
     lowering: |stage05|::ExprValueMap;
+}
+
+public data StreamingScratchArenaCreateOutcome {
+    case Ok(arena: StreamingScratchArena);
+    case Failed;
+}
+
+public machine streaming_scratch_arena_create() -> StreamingScratchArenaCreateOutcome reaches |vm|::OsPageMemory {
+    transition |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> StreamingScratchArenaCreateOutcome::Failed,
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+            transition |tside|::typed_syntax_side_table_create() {
+                |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    StreamingScratchArenaCreateOutcome::Failed
+                },
+                |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
+                    transition |pside|::prepared_syntax_side_table_create() {
+                        |pside|::PreparedCreateOutcome::Failed -> {
+                            |tside|::typed_syntax_side_table_release(move typed);
+                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            StreamingScratchArenaCreateOutcome::Failed
+                        },
+                        |pside|::PreparedCreateOutcome::Ok { prepared } ->
+                            StreamingScratchArenaCreateOutcome::Ok {
+                                arena: StreamingScratchArena {
+                                    resolved: move resolved,
+                                    typed: move typed,
+                                    prepared: move prepared,
+                                    ..
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine streaming_scratch_arena_release(arena: StreamingScratchArena) reaches |vm|::OsPageMemory {
+    let { root_syms as _, manifest as _, checkpoint as _, metrics as _, resolved, typed, prepared, lowering as _ } = move arena;
+    |pside|::prepared_syntax_side_table_release(move prepared);
+    |tside|::typed_syntax_side_table_release(move typed);
+    |rside|::resolved_syntax_side_table_release(move resolved);
 }
 
 public data StreamResult [copy] {
@@ -138,14 +184,14 @@ machine reset_body_scratch(
         transition index < limit && index < resolved.symbol_parent.length && index < typed.sym_types.length && index < prepared.sym_flags.length {
             false -> {},
             true -> {
-                resolved.symbol_parent[index] = 0u32;
-                resolved.symbol_kind[index] = 0u8;
-                resolved.symbol_name[index] = 0u32;
-                resolved.symbol_decl_index[index] = 0u32;
-                typed.sym_types[index] = 0u32;
-                prepared.sym_flags[index] = 0u8;
-                prepared.sym_param_count[index] = 0u32;
-                prepared.bodies[index] = |pside|::BodyDemand::Unselected;
+                |rside|::symbol_parent_set(resolved, index, 0u32);
+                |rside|::symbol_kind_set(resolved, index, 0u8);
+                |rside|::symbol_name_set(resolved, index, 0u32);
+                |rside|::symbol_decl_index_set(resolved, index, 0u32);
+                |tside|::sym_types_set(typed, index, 0u32);
+                |pside|::sym_flags_set(prepared, index, 0u8);
+                |pside|::sym_param_count_set(prepared, index, 0u32);
+                |pside|::bodies_set(prepared, index, |pside|::BodyDemand::Unselected);
                 clear_symbol_slots(index + 1u64, limit, resolved, typed, prepared)
             }
         }
@@ -214,7 +260,7 @@ public machine stream_compile_file(
     let item_count: u64 = parsed.roots.count;
     let member_count: u64 = parsed.roots.used as u64;
     let decoded_used: u64 = parsed.tokens.decoded_byte_len;
-    transition item_count <= parsed.roots.items.length && member_count <= parsed.roots.members.length && decoded_used <= parsed.tokens.decoded_bytes.length {
+    transition item_count <= parsed.roots.items.length && member_count <= parsed.roots.members.length && decoded_used <= |tokens|::stream_decoded_bytes_len(@parsed.tokens) {
         false -> StreamResult::InvalidInput,
         true -> {
             scratch.manifest.count = 0u64;

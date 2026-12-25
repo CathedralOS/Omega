@@ -232,7 +232,12 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap {
     let source: @[u8] = " count/*gap*/if count";
-    mutable stream: |cm|::CompactTokenStream;
+    match |cm|::compact_token_stream_create() {
+        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |cm|::CompactTokenStream = move stream_init;
     |cm|::stream_init(@mutable stream, 21u32);
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 0u32));
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 1u32));
@@ -243,7 +248,10 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
     |cm|::stream_finish(@mutable stream);
     match stream.finished && stream.token_len == 6u64 {
         true -> {
-            mutable table: |values|::ExpressionTable;
+            match |values|::expression_table_create() {
+                |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+                |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+                    mutable table: |values|::ExpressionTable = move table_init;
             |values|::rewind(@mutable table, |values|::ExpressionCheckpoint { .. });
             let subject: |relocation|::PageHandle = |values|::insert(
                 @mutable table,
@@ -272,13 +280,13 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                 |pr|::BareDecomposition::Bound { dispatch, field, next_pos } -> {
                     assert_true(next_pos == 3u64 && field.name.start == 1u32 && field.name.end == 6u32);
                     assert_true(dispatch.capture.arena_index == 2u32 && dispatch.capture.generation == 3u32);
-                    assert_true(|pr|::classify_dispatch_row_path(1u64, @stream.kinds[..6u64], dispatch.pattern) == |pr|::ROW_PATH_DECOMPOSITION);
-                    assert_true(|pr|::classify_dispatch_row_path(0u64, @stream.kinds[..6u64], dispatch.pattern) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+                    assert_true(|pr|::classify_dispatch_row_path(1u64, |cm|::stream_kinds_range(stream, 0u64, 6u64), dispatch.pattern) == |pr|::ROW_PATH_DECOMPOSITION);
+                    assert_true(|pr|::classify_dispatch_row_path(0u64, |cm|::stream_kinds_range(stream, 0u64, 6u64), dispatch.pattern) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
                     let pending: [|control_flow|::DispatchPattern; 1] = [dispatch];
                     mutable page: [|values|::MatchPattern; 1];
                     let entry: [|pr|::BindingSubjectEntry; 1] = [field];
                     let span: |relocation|::PageHandleSpan = expect_row(
-                        |pr|::finish_match_row(source, @stream.kinds[..6u64], 1u64, @pending[..], @entry[..], saved, @mutable page[..], 0u32, 4u32),
+                        |pr|::finish_match_row(source, |cm|::stream_kinds_range(stream, 0u64, 6u64), 1u64, @pending[..], @entry[..], saved, @mutable page[..], 0u32, 4u32),
                         saved
                     );
                     assert_true(
@@ -301,8 +309,14 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                 },
                 _ -> assert_true(false)
             };
+                    |values|::expression_table_release(move table);
+                }
+            };
         },
         _ -> assert_true(false)
+    };
+            |cm|::compact_token_stream_release(move stream);
+        }
     };
 }
 
@@ -310,7 +324,12 @@ public machine test_bare_row_respects_the_input_limit()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap {
     let source: @[u8] = "count::other";
-    mutable stream: |cm|::CompactTokenStream;
+    match |cm|::compact_token_stream_create() {
+        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |cm|::CompactTokenStream = move stream_init;
     |cm|::stream_init(@mutable stream, 12u32);
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 0u32));
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON), 5u32));
@@ -318,7 +337,10 @@ public machine test_bare_row_respects_the_input_limit()
     |cm|::stream_finish(@mutable stream);
     match stream.finished && stream.token_len == 3u64 {
         true -> {
-            mutable table: |values|::ExpressionTable;
+            match |values|::expression_table_create() {
+                |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+                |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+                    mutable table: |values|::ExpressionTable = move table_init;
             |values|::rewind(@mutable table, |values|::ExpressionCheckpoint { .. });
             let subject: |relocation|::PageHandle = |values|::insert(
                 @mutable table,
@@ -350,8 +372,14 @@ public machine test_bare_row_respects_the_input_limit()
                     _ -> false
                 }
             );
+                    |values|::expression_table_release(move table);
+                }
+            };
         },
         _ -> assert_true(false)
+    };
+            |cm|::compact_token_stream_release(move stream);
+        }
     };
 }
 
@@ -567,7 +595,12 @@ public machine test_tuple_destructure_cross_subject_validation()
 public machine test_wired_all_pattern_rows_entrypoints()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap {
-    mutable stream: |cm|::CompactTokenStream;
+    match |cm|::compact_token_stream_create() {
+        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |cm|::CompactTokenStream = move stream_init;
     stream.finished = true;
     let header: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let step: |ds|::SubjectStep = |ds|::begin_dispatch_subjects(@stream, header);
@@ -575,4 +608,7 @@ public machine test_wired_all_pattern_rows_entrypoints()
 
     assert_true(!|pr|::needs_arm_duplicate_check(0u64, 0u64));
     assert_true(|pr|::needs_arm_duplicate_check(2u64, 0u64));
+            |cm|::compact_token_stream_release(move stream);
+        }
+    };
 }

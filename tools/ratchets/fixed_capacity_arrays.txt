@@ -39,7 +39,6 @@
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/prepare_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/resolve_source_batch.omg
 18 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg
-2 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/declarations/record_casts.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/type_declarations.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/lower_syntax.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/coverage/match_rows.omg
@@ -68,7 +67,4 @@
 115 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg
 36 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_types.omg
 31 source/subsystems/compiler/source-to-psi/representations/lowered-program/publication_facts.omg
-33 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg
-62 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg
 1 source/subsystems/compiler/source-to-psi/representations/syntax-trees/storage/owner.omg
-53 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg

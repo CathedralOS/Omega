@@ -37,12 +37,12 @@ public machine register_boundary_contract(
     let first: u64 = requirement.invokes.start.arena_index as u64;
     let limit: u64 = (first -| 1) + (requirement.invokes.count as u64);
     transition {
-        member == 0 || member > resolved.type_parameters.length || resolved.type_parameters[member - 1].count != parameters.count ->
+        member == 0 || member > resolved.type_parameters.length || |rside|::type_parameters_get(resolved, member - 1).count != parameters.count ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         requirement.invokes.count > 0 && (first == 0 || requirement.invokes.start.generation != tables.text.sources[0].generation || limit > tables.type_references.argument_count || limit > tables.type_references.arguments.length) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         !requirement.bodyless || (requirement.invokes.count == 0 && parameters.count == 0) || requirement.generics.lifetime_parameters.count != 0 || requirement.native_callback_parameters.count != 0 || requirement.service_reach_is_installation_bound -> {},
-        parameters.count > 0 && (parameters.start.arena_index != resolved.type_parameters[member - 1].start.arena_index || parameters.start.generation != resolved.type_parameters[member - 1].start.generation || !constant_parameters(tables, parameters, parameters.count)) -> {},
+        parameters.count > 0 && (parameters.start.arena_index != |rside|::type_parameters_get(resolved, member - 1).start.arena_index || parameters.start.generation != |rside|::type_parameters_get(resolved, member - 1).start.generation || !constant_parameters(tables, parameters, parameters.count)) -> {},
         _ -> {
             |pside|::set_sym_param_count(prepared, symbol, requirement.parameters.count);
             |pside|::set_sym_generic_param_count(prepared, symbol, parameters.count);
@@ -61,7 +61,7 @@ public machine register_boundary_contract(
             remaining == 0 -> true,
             parameters.start.arena_index == 0 || parameters.start.generation != tables.text.sources[0].generation || end < 2 || end - 2 >= tables.generics.types.length || end - 2 >= (tables.generics.type_count as u64) ->
                 false,
-            !(tables.generics.types[end - 2].kind in |decl|::TypeParameterKind::Const) -> false,
+            !(|decl|::gen_types_get(@tables.generics, end - 2).kind in |decl|::TypeParameterKind::Const) -> false,
             _ -> constant_parameters(tables, parameters, remaining - 1)
         }
     }
@@ -88,19 +88,19 @@ machine bind_contract(
     let explicit_count: u64 = arguments.count as u64;
     let owner: u64 = symbol as u64;
     let expected_count: u64 = match owner > 0 && owner <= resolved.type_parameters.length {
-        true -> resolved.type_parameters[owner - 1].count as u64,
+        true -> |rside|::type_parameters_get(resolved, owner - 1).count as u64,
         false -> 0u64
     };
     let can_infer: bool8 = explicit_count < expected_count && runtime_arguments.count > 0u32 && expected_count <= |ps_root|::MAX_SPEC_TYPE_ARGS;
     transition {
         owner == 0 || owner > resolved.type_parameters.length || (!can_infer && explicit_count != expected_count) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
-        first > prepared.open_arguments.length || expected_count > prepared.open_arguments.length - first ->
+        first > prepared.open_arguments.length || expected_count > prepared.open_arguments.length - first || first > 4294967295u64 || expected_count > 4294967295u64 - first ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, start, end, symbol),
         explicit_count > 0 && (arguments.start.arena_index == 0 || arguments.start.generation == 0 || arguments.start.generation != tables.text.sources[0].generation) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, symbol),
         _ -> {
-            let formals: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let formals: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, owner - 1);
             let open_explicit: bool8 = bind(tables, resolved, typed, caller, symbol, formals, arguments, first, 0, false, prepared);
             match {
                 !|pside|::is_ok(prepared) -> {},
@@ -124,25 +124,33 @@ machine bind_contract(
                         @mutable inferred_has_consts[..],
                         @mutable inferred_consts[..]
                     );
-                    transition total_inferred != expected_count {
+                    transition total_inferred != expected_count || first > prepared.open_arguments.length || expected_count > prepared.open_arguments.length - first {
                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
                         false -> {
-                            let open_all: bool8 = bind_inferred(
-                                resolved,
-                                typed,
-                                caller,
-                                symbol,
-                                formals,
-                                first,
-                                explicit_count,
-                                expected_count,
-                                @inferred_has_consts[..],
-                                @inferred_consts[..],
-                                @inferred_types[..],
-                                open_explicit,
-                                prepared
-                            );
-                            finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_all, prepared);
+                            let has_consts_v: @[bool8] = @inferred_has_consts[..];
+                            let consts_v: @[u64] = @inferred_consts[..];
+                            let types_v: @[u32] = @inferred_types[..];
+                            transition expected_count <= has_consts_v.length && expected_count <= consts_v.length && expected_count <= types_v.length {
+                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
+                                true -> {
+                                    let open_all: bool8 = bind_inferred(
+                                        resolved,
+                                        typed,
+                                        caller,
+                                        symbol,
+                                        formals,
+                                        first,
+                                        explicit_count,
+                                        expected_count,
+                                        has_consts_v,
+                                        consts_v,
+                                        types_v,
+                                        open_explicit,
+                                        prepared
+                                    );
+                                    finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_all, prepared);
+                                }
+                            }
                         }
                     }
                 },
@@ -171,12 +179,14 @@ machine bind_contract(
             _ -> {
                 match !open {
                     true -> {
-                        prepared.calls[site].target = |pside|::CallTarget::BoundaryContract {
+                        mutable call_row_174: |pside|::PreparedCall = |pside|::calls_get(prepared, site);
+                        call_row_174.target = |pside|::CallTarget::BoundaryContract {
                             symbol: symbol,
                             signature: signature,
                             first: first as u32,
                             count: count as u32
                         };
+                        |pside|::calls_set(prepared, site, call_row_174);
                     },
                     false -> {}
                 };
@@ -229,7 +239,7 @@ machine bind_contract(
                                 false
                             },
                             true -> {
-                                prepared.open_arguments[first + offset] = operand;
+                                |pside|::open_arguments_set(prepared, first + offset, operand);
                                 let next_open: bool8 = open || (!has_consts[offset] && |static_args|::caller_binder(
                                     resolved,
                                     caller,
@@ -284,8 +294,8 @@ machine bind_contract(
             },
             _ -> {
                 let parameter: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, formal as u32, |rside|::KIND_GENERIC_PARAM);
-                let supplied: u32 = resolved.static_syms[argument];
-                let written: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[argument];
+                let supplied: u32 = |rside|::static_syms_get(resolved, argument);
+                let written: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, argument);
                 let operand: |pside|::OpenArgument = match written {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count != 0 && path.start.generation == arguments.start.generation && !|exprs|::has_application(application)
@@ -294,7 +304,7 @@ machine bind_contract(
                             false -> |pside|::OpenArgument::Symbol { symbol: 0 }
                         },
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
-                        match !value.negative && !value.is_large && typed.static_types[argument] == 0 {
+                        match !value.negative && !value.is_large && |tside|::static_types_get(typed, argument) == 0 {
                             true -> |pside|::OpenArgument::Constant { value: value.magnitude },
                             false -> |pside|::OpenArgument::Symbol { symbol: 0 }
                         },
@@ -306,7 +316,7 @@ machine bind_contract(
                         false
                     },
                     true -> {
-                        prepared.open_arguments[position] = operand;
+                        |pside|::open_arguments_set(prepared, position, operand);
                         bind(
                             tables,
                             resolved,
@@ -338,7 +348,7 @@ public machine contract_operand(
     transition {
         binder == 0 || binder > typed.sym_types.length -> false,
         _ -> {
-            let expected: u32 = typed.sym_types[binder - 1];
+            let expected: u32 = |tside|::sym_types_get(typed, binder - 1);
             match operand {
                 |pside|::OpenArgument::Constant { value } ->
                     |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_INT && !|ps_cc|::integer_overflows(
@@ -351,13 +361,13 @@ public machine contract_operand(
                     transition {
                         actual == 0 || actual >(resolved.symbol_count as u64) || actual > typed.sym_types.length || actual > resolved.symbol_kind.length || expected == 0 ->
                             false,
-                        caller != 0 && |static_args|::caller_binder(resolved, caller, symbol) -> typed.sym_types[actual - 1] == expected,
-                        resolved.symbol_kind[actual - 1] == |rside|::KIND_CONSTANT -> typed.sym_types[actual - 1] == expected,
-                        resolved.symbol_kind[actual - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[actual - 1].count != 0 -> false,
+                        caller != 0 && |static_args|::caller_binder(resolved, caller, symbol) -> |tside|::sym_types_get(typed, actual - 1) == expected,
+                        |rside|::symbol_kind_get(resolved, actual - 1) == |rside|::KIND_CONSTANT -> |tside|::sym_types_get(typed, actual - 1) == expected,
+                        |rside|::symbol_kind_get(resolved, actual - 1) != |rside|::KIND_MACHINE || |rside|::type_parameters_get(resolved, actual - 1).count != 0 -> false,
                         _ -> {
                             let signature: u32 = |ps_cc|::resolve_callable_machine_type(typed, expected, 8);
-                            signature != 0 && typed.sym_types[actual - 1] == signature && typed.waiting[actual - 1].suspend_modality == typed.waiting[binder - 1].suspend_modality
-                                && typed.waiting[actual - 1].block_modality == typed.waiting[binder - 1].block_modality
+                            signature != 0 && |tside|::sym_types_get(typed, actual - 1) == signature && |tside|::waiting_get(typed, actual - 1).suspend_modality == |tside|::waiting_get(typed, binder - 1).suspend_modality
+                                && |tside|::waiting_get(typed, actual - 1).block_modality == |tside|::waiting_get(typed, binder - 1).block_modality
                         }
                     }
                 },
@@ -382,13 +392,13 @@ public machine close_contract(
     let base: u64 = prepared.open_argument_count as u64;
     let member: u64 = symbol as u64;
     transition {
-        member == 0 || member > resolved.type_parameters.length || resolved.type_parameters[member - 1].count != count || (first as u64) + (count as u64) > base ->
+        member == 0 || member > resolved.type_parameters.length || |rside|::type_parameters_get(resolved, member - 1).count != count || (first as u64) + (count as u64) > base ->
             |pside|::CallTarget::Missing,
-        base > prepared.open_arguments.length || (count as u64) > prepared.open_arguments.length - base -> {
+        base > prepared.open_arguments.length || (count as u64) > prepared.open_arguments.length - base || base > 4294967295u64 - (count as u64) -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
             |pside|::CallTarget::Missing
         },
-        !substitute(resolved, typed, cursor, caller, symbol, resolved.type_parameters[member - 1], first, base, count, prepared) -> |pside|::CallTarget::Missing,
+        !substitute(resolved, typed, cursor, caller, symbol, |rside|::type_parameters_get(resolved, member - 1), first, base, count, prepared) -> |pside|::CallTarget::Missing,
         _ -> {
             prepared.open_argument_count = (base + (count as u64)) as u32;
             |pside|::CallTarget::BoundaryContract {
@@ -424,7 +434,7 @@ public machine close_contract(
                 false,
             _ -> {
                 let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, formal as u32, |rside|::KIND_GENERIC_PARAM);
-                let written: |pside|::OpenArgument = prepared.open_arguments[source];
+                let written: |pside|::OpenArgument = |pside|::open_arguments_get(prepared, source);
                 let operand: |pside|::OpenArgument = match written {
                     |pside|::OpenArgument::Symbol { symbol as argument } -> {
                         let actual: |ps_body|::ClosedArgument = |ps_body|::close_type(resolved, @prepared.specs, cursor, caller, argument);
@@ -443,7 +453,7 @@ public machine close_contract(
                 transition contract_operand(resolved, typed, 0, binder, operand) {
                     false -> false,
                     true -> {
-                        prepared.open_arguments[destination] = operand;
+                        |pside|::open_arguments_set(prepared, destination, operand);
                         substitute(resolved, typed, cursor, caller, symbol, formals, first, base, remaining - 1, prepared)
                     }
                 }
@@ -468,12 +478,12 @@ machine receiver_argument(
     let generation: u32 = tables.text.sources[0].generation;
     transition {
         !call.target_is_static || call.machine_arguments.count != 1 || call.machine_arguments.start.generation != generation || generation == 0 -> 0,
-        requirement == 0 || requirement > resolved.type_parameters.length || resolved.type_parameters[requirement - 1].count != 0 -> 0,
+        requirement == 0 || requirement > resolved.type_parameters.length || |rside|::type_parameters_get(resolved, requirement - 1).count != 0 -> 0,
         position == 0 || position >(tables.expressions.static_count as u64) || position > tables.expressions.static_arguments.length || position > resolved.static_syms.length ->
             0,
         _ -> {
-            let binder: u32 = resolved.static_syms[position - 1];
-            match tables.expressions.static_arguments[position - 1] {
+            let binder: u32 = |rside|::static_syms_get(resolved, position - 1);
+            match |exprs|::expr_static_arguments_get(@tables.expressions, position - 1) {
                 |exprs|::StaticMachineArgument::Name { path, application } ->
                     match path.count == 1 && path.start.generation == generation && path.start.arena_index != 0 && application.member.arena_index == 0
                             && !|exprs|::has_application(application) && |static_args|::caller_binder(resolved, caller, binder) && |ps_body|::conformance_trait(
@@ -506,7 +516,7 @@ public machine prepare_call_expression(
         true -> {
             let callee_slot: u64 = (call_value.callee.arena_index - 1u32) as u64;
             match callee_slot < |rside|::MAX_EXPR_SYMS {
-                true -> resolved.expr_syms[callee_slot],
+                true -> |rside|::expr_syms_get(resolved, callee_slot),
                 false -> |rside|::SYMBOL_NONE
             }
         },
@@ -515,14 +525,14 @@ public machine prepare_call_expression(
     let callee_sym: u32 = match {
         selected != |rside|::SYMBOL_NONE -> selected,
         // Match the group selected by typing before consulting a bare head.
-        resolved.expr_syms[expr_slot] != |rside|::SYMBOL_NONE -> resolved.expr_syms[expr_slot],
+        |rside|::expr_syms_get(resolved, expr_slot) != |rside|::SYMBOL_NONE -> |rside|::expr_syms_get(resolved, expr_slot),
         _ -> raw_callee_sym
     };
 
     let declared_boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
     let callee_slot_idx: u64 = (callee_sym as u64) -| 1u64;
     let callee_kind: u8 = match callee_sym != |rside|::SYMBOL_NONE && callee_slot_idx < (resolved.symbol_count as u64) && callee_slot_idx < |rside|::MAX_SYMBOLS {
-        true -> resolved.symbol_kind[callee_slot_idx],
+        true -> |rside|::symbol_kind_get(resolved, callee_slot_idx),
         false -> 0u8
     };
     transition {
@@ -545,41 +555,45 @@ public machine prepare_call_expression(
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 !location && call_value.arity != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
-                (!location && !|ps_cc|::layout_operand(tables, resolved, typed, caller, call_value)) || typed.expr_types[expr_slot] != result || !|ps_cc|::permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
+                (!location && !|ps_cc|::layout_operand(tables, resolved, typed, caller, call_value)) || |tside|::expr_types_get(typed, expr_slot) != result || !|ps_cc|::permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
                 location -> {
-                    prepared.calls[expr_slot].target = |pside|::CallTarget::StorageLocation { address_query: address_query };
+                    mutable row_w_549: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                    row_w_549.target = |pside|::CallTarget::StorageLocation { address_query: address_query };
+                    |pside|::calls_set(prepared, expr_slot, row_w_549);
                 },
                 _ -> {
-                    prepared.calls[expr_slot].target = |pside|::CallTarget::Layout {
+                    mutable call_row_554: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                    call_row_554.target = |pside|::CallTarget::Layout {
                         type_argument: call_value.machine_arguments.start.arena_index,
                         alignment: alignment
                     };
+                    |pside|::calls_set(prepared, expr_slot, call_row_554);
                 }
             }
         },
         // Integer embeddings in a content projection are proof terms. They
         // cannot be scheduled as ordinary runtime calls.
-        selected != 0 && expr_slot < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+        selected != 0 && expr_slot < typed.expr_types.length && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, expr_slot)) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, selected),
         |pside|::has_sym_flag_bits(prepared, callee_sym, |pside|::SYM_FLAG_BOUNDARY_CONTRACT) -> {
             let member: u64 = callee_sym as u64;
             let owner: u64 = match member > 0 && member <= resolved.symbol_parent.length {
-                true -> resolved.symbol_parent[member - 1] as u64,
+                true -> |rside|::symbol_parent_get(resolved, member - 1) as u64,
                 false -> 0
             };
             let signature: u32 = match member > 0 && member <= typed.sym_types.length {
-                true -> typed.sym_types[member - 1],
+                true -> |tside|::sym_types_get(typed, member - 1),
                 false -> |tside|::TYPE_NONE
             };
             match {
-                member == 0 || member >(resolved.symbol_count as u64) || member > resolved.symbol_kind.length || resolved.symbol_kind[member - 1] != |rside|::KIND_STATE || owner == 0 || owner >(resolved.symbol_count as u64) || owner > resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[owner - 1] || resolved.symbol_kind[owner - 1] != |rside|::KIND_TRAIT || !call_value.target_is_static || declared_boundary != |tside|::TYPE_NONE || |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE ->
+                member == 0 || member >(resolved.symbol_count as u64) || member > resolved.symbol_kind.length || |rside|::symbol_kind_get(resolved, member - 1) != |rside|::KIND_STATE || owner == 0 || owner >(resolved.symbol_count as u64) || owner > resolved.symbol_is_boundary_trait.length || !|rside|::symbol_is_boundary_trait_get(resolved, owner - 1) || |rside|::symbol_kind_get(resolved, owner - 1) != |rside|::KIND_TRAIT || !call_value.target_is_static || declared_boundary != |tside|::TYPE_NONE || |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
-                (call_value.machine_arguments.count > |pside|::get_sym_generic_param_count(prepared, callee_sym) || (call_value.machine_arguments.count < |pside|::get_sym_generic_param_count(prepared, callee_sym) && call_value.arity == 0u32)) || call_value.lifetime_count != 0 || call_value.evidence_count != 0 || typed.inferred_calls[expr_slot] != 0 ->
+                (call_value.machine_arguments.count > |pside|::get_sym_generic_param_count(prepared, callee_sym) || (call_value.machine_arguments.count < |pside|::get_sym_generic_param_count(prepared, callee_sym) && call_value.arity == 0u32)) || call_value.lifetime_count != 0 || call_value.evidence_count != 0 || |tside|::inferred_calls_get(typed, expr_slot) != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 call_value.arity != |pside|::get_sym_param_count(prepared, callee_sym) || call_value.arity != |tside|::type_data_b(@typed.pool, signature) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
-                typed.expr_types[expr_slot] == |tside|::TYPE_NONE || typed.expr_types[expr_slot] != |tside|::type_data_c(@typed.pool, signature) || !|ps_cc|::permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, true) ->
+                |tside|::expr_types_get(typed, expr_slot) == |tside|::TYPE_NONE || |tside|::expr_types_get(typed, expr_slot) != |tside|::type_data_c(@typed.pool, signature) || !|ps_cc|::permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, true) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym),
                 _ ->
                     bind_contract(
@@ -601,12 +615,12 @@ public machine prepare_call_expression(
         declared_boundary != |tside|::TYPE_NONE -> {
             let head: u64 = call_value.receiver.arena_index as u64;
             let receiver: u32 = match head > 0 && head <= typed.expr_types.length {
-                true -> typed.expr_types[head - 1],
+                true -> |tside|::expr_types_get(typed, head - 1),
                 false -> |tside|::TYPE_NONE
             };
             // Prefer the exact inferred tuple, then the declared signature
             // for this receiver. Never take another receiver's first row.
-            let inferred_member: u32 = typed.inferred_calls[expr_slot];
+            let inferred_member: u32 = |tside|::inferred_calls_get(typed, expr_slot);
             let exact: u32 = |tside|::find_boundary_application(typed, callee_sym, receiver, inferred_member);
             let application: u32 = match exact == 0 && inferred_member != |tside|::TYPE_NONE {
                 true -> |tside|::find_boundary_application(typed, callee_sym, receiver, 0),
@@ -615,7 +629,7 @@ public machine prepare_call_expression(
             let boundary: u32 = |tside|::applied_boundary_signature(typed, application);
             let prepared_generics: u32 = |pside|::get_sym_generic_param_count(prepared, callee_sym);
             let resolved_generics: u32 = match callee_sym > 0u32 && (callee_sym as u64) <= resolved.type_parameters.length {
-                true -> resolved.type_parameters[(callee_sym - 1u32) as u64].count,
+                true -> |rside|::type_parameters_get(resolved, (callee_sym - 1u32) as u64).count,
                 false -> 0u32
             };
             let expected_boundary_generics: u32 = match prepared_generics >= resolved_generics {
@@ -642,7 +656,9 @@ public machine prepare_call_expression(
                         true -> {
                             match receiver == |tside|::TYPE_NONE || |tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) {
                                 true -> {
-                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { application: application };
+                                    mutable row_w_643: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                                    row_w_643.target = |pside|::CallTarget::Boundary { application: application };
+                                    |pside|::calls_set(prepared, expr_slot, row_w_643);
                                 },
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym)
                             };
@@ -659,11 +675,11 @@ public machine prepare_call_expression(
         },
         _ -> {
             let parent: u32 = match callee_sym > 0 && (callee_sym as u64) <= resolved.symbol_parent.length {
-                true -> resolved.symbol_parent[(callee_sym - 1) as u64],
+                true -> |rside|::symbol_parent_get(resolved, (callee_sym - 1) as u64),
                 false -> 0
             };
-            let parent_is_trait: bool8 = parent > 0 && (parent as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(parent - 1) as u64] == |rside|::KIND_TRAIT;
-            let inferred: u32 = typed.inferred_calls[expr_slot];
+            let parent_is_trait: bool8 = parent > 0 && (parent as u64) <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, (parent - 1) as u64) == |rside|::KIND_TRAIT;
+            let inferred: u32 = |tside|::inferred_calls_get(typed, expr_slot);
             let target_flags_fast: u8 = |pside|::get_sym_flags(prepared, callee_sym);
             let expected_generic_fast: u32 = |pside|::get_sym_generic_param_count(prepared, callee_sym);
             // Common fast path: direct call to a concrete monomorphic machine.
@@ -682,12 +698,14 @@ public machine prepare_call_expression(
                             let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, callee_sym);
                             match spec_id != |pside|::SPEC_NONE {
                                 true -> {
-                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
+                                    mutable row_w_683: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                                    row_w_683.target = |pside|::CallTarget::Machine { spec: spec_id };
+                                    |pside|::calls_set(prepared, expr_slot, row_w_683);
                                     prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                 },
                                 false -> {
                                     let body_sym_ty: u32 = match (callee_sym as u64) <= typed.sym_types.length {
-                                        true -> typed.sym_types[(callee_sym - 1u32) as u64],
+                                        true -> |tside|::sym_types_get(typed, (callee_sym - 1u32) as u64),
                                         false -> |tside|::TYPE_NONE
                                     };
                                     match |ps_root|::is_synthetic_build_prelude_machine(resolved, typed, callee_sym) {
@@ -733,7 +751,7 @@ public machine prepare_call_expression(
 
                     let receiver: u64 = call_value.receiver.arena_index as u64;
                     let written_receiver: u32 = match receiver > 0 && receiver <= resolved.expr_syms.length {
-                        true -> resolved.expr_syms[receiver - 1],
+                        true -> |rside|::expr_syms_get(resolved, receiver - 1),
                         false -> |rside|::SYMBOL_NONE
                     };
                     let explicit_receiver: u32 = match parent_is_trait && (written_receiver == parent || receiver == 0) && inferred == 0 {
@@ -754,21 +772,21 @@ public machine prepare_call_expression(
                     };
                     // A requirement may be a static state or a named machine head.
                     // Both must select the trait declared by this receiver binder.
-                    let requirement: bool8 = parent_is_trait && parent > 0 && (parent as u64) <= resolved.symbol_is_boundary_trait.length && !resolved.symbol_is_boundary_trait[(parent - 1) as u64]
+                    let requirement: bool8 = parent_is_trait && parent > 0 && (parent as u64) <= resolved.symbol_is_boundary_trait.length && !|rside|::symbol_is_boundary_trait_get(resolved, (parent - 1) as u64)
                         && (call_value.target_is_static || raw_callee_sym == callee_sym) && |static_args|::caller_binder(resolved, caller, receiver_symbol)
                         && |ps_body|::conformance_trait(resolved, receiver_symbol) == parent;
                     // A concrete receiver has already selected its default body.
                     // Its trait arguments precede the member's written arguments.
-                    let application: u32 = typed.default_trait_applications[expr_slot];
+                    let application: u32 = |tside|::default_trait_applications_get(typed, expr_slot);
                     let provider: u32 = match application != |tside|::TYPE_NONE && parent_is_trait && call_value.target_is_static && |tside|::type_data_a(
                             @typed.pool,
                             application
-                        ) == parent && receiver_symbol > 0 && (receiver_symbol as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(receiver_symbol - 1) as u64] == |rside|::KIND_CONFORMANCE {
+                        ) == parent && receiver_symbol > 0 && (receiver_symbol as u64) <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, (receiver_symbol - 1) as u64) == |rside|::KIND_CONFORMANCE {
                         true -> receiver_symbol,
                         false -> |rside|::SYMBOL_NONE
                     };
                     let expected_generic_count: u32 = match requirement && target_sym > 0 && (target_sym as u64) <= resolved.type_parameters.length {
-                        true -> resolved.type_parameters[(target_sym - 1) as u64].count,
+                        true -> |rside|::type_parameters_get(resolved, (target_sym - 1) as u64).count,
                         false -> |pside|::get_sym_generic_param_count(prepared, target_sym)
                     };
                     let target_flags: u8 = |pside|::get_sym_flags(prepared, target_sym);
@@ -859,16 +877,18 @@ public machine prepare_call_expression(
                             let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, body_sym);
                             match spec_id != |pside|::SPEC_NONE {
                                 true -> {
-                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
+                                    mutable row_w_860: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                                    row_w_860.target = |pside|::CallTarget::Machine { spec: spec_id };
+                                    |pside|::calls_set(prepared, expr_slot, row_w_860);
                                     prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                 },
                                 false -> {
                                     let body_kind: u8 = match body_sym > 0u32 && ((body_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS {
-                                        true -> resolved.symbol_kind[(body_sym - 1u32) as u64],
+                                        true -> |rside|::symbol_kind_get(resolved, (body_sym - 1u32) as u64),
                                         false -> 0u8
                                     };
                                     let body_sym_ty: u32 = match body_sym > 0u32 && (body_sym as u64) <= typed.sym_types.length {
-                                        true -> typed.sym_types[(body_sym - 1u32) as u64],
+                                        true -> |tside|::sym_types_get(typed, (body_sym - 1u32) as u64),
                                         false -> |tside|::TYPE_NONE
                                     };
                                     let callable_fn_ty: u32 = match body_kind == |rside|::KIND_PARAMETER || body_kind == |rside|::KIND_LOCAL || body_kind == |rside|::KIND_PATTERN_BINDING {
@@ -940,7 +960,9 @@ machine bind_build_prelude_call(
             let prelude_spec: u32 = |ps_root|::ensure_build_prelude_spec(resolved, typed, callee_sym, prepared);
             match prelude_spec != |pside|::SPEC_NONE {
                 true -> {
-                    prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: prelude_spec };
+                    mutable row_w_941: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                    row_w_941.target = |pside|::CallTarget::Machine { spec: prelude_spec };
+                    |pside|::calls_set(prepared, expr_slot, row_w_941);
                     prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 },
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym)
@@ -1088,7 +1110,7 @@ machine prepare_generic_call_site(
                             );
                             let target_slot: u64 = (target_sym - 1u32) as u64;
                             let target_decl_idx: u32 = match target_slot < (resolved.symbol_count as u64) && target_slot < |rside|::MAX_SYMBOLS {
-                                true -> resolved.symbol_decl_index[target_slot],
+                                true -> |rside|::symbol_decl_index_get(resolved, target_slot),
                                 false -> 0u32
                             };
                             let spec_id: u32 = |pside|::register_specialization(
@@ -1104,7 +1126,9 @@ machine prepare_generic_call_site(
                             );
                             match spec_id != |pside|::SPEC_NONE {
                                 true -> {
-                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
+                                    mutable row_w_1105: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                                    row_w_1105.target = |pside|::CallTarget::Machine { spec: spec_id };
+                                    |pside|::calls_set(prepared, expr_slot, row_w_1105);
                                     prepared.metrics.generic_specs_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.generic_specs_count);
                                     prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                 },
@@ -1146,7 +1170,7 @@ public machine nullary_case(
             transition slot < typed.variant_arity.length && slot < typed.variant_owner.length {
                 false -> false,
                 true -> {
-                    let owner: u32 = typed.variant_owner[slot];
+                    let owner: u32 = |tside|::variant_owner_get(typed, slot);
                     transition owner > 0 {
                         false -> false,
                         true -> {
@@ -1154,7 +1178,7 @@ public machine nullary_case(
                             transition index < resolved.multiplicity.length {
                                 false -> false,
                                 true ->
-                                    resolved.multiplicity[index] == |semantics|::MULTIPLICITY_UNRESTRICTED && typed.variant_arity[slot] == 0 && |tside|::case_matches_subject(
+                                    |rside|::multiplicity_get(resolved, index) == |semantics|::MULTIPLICITY_UNRESTRICTED && |tside|::variant_arity_get(typed, slot) == 0 && |tside|::case_matches_subject(
                                         typed,
                                         symbol,
                                         ty
@@ -1175,19 +1199,19 @@ public machine contract_intrinsic(
 ) -> bool8 {
     transition {
         slot >= typed.expr_types.length || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> false,
-        |rside|::root_builtin_named(resolved, resolved.expr_syms[slot], "old") -> true,
-        typed.call_targets[slot] == 0 || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
-        |tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) -> {
+        |rside|::root_builtin_named(resolved, |rside|::expr_syms_get(resolved, slot), "old") -> true,
+        |tside|::call_targets_get(typed, slot) == 0 || |tside|::call_targets_get(typed, slot) != |rside|::expr_syms_get(resolved, slot) -> false,
+        |tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) -> {
             // Stage 05 evaluates these predicates on the written type argument
             // of each specialization. A non-integer remains a proof obligation.
-            let declaration: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, typed.call_targets[slot]);
+            let declaration: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, |tside|::call_targets_get(typed, slot));
             let query: u8 = declaration.vocab.sub;
             declaration.found && declaration.vocab.tag == |vocabulary|::CV_INTEGER_CARRIER && (query == |vocabulary|::INT_CARRIER_IS_INTEGER || query == |vocabulary|::INT_CARRIER_IS_SIGNED
                 || query == |vocabulary|::INT_CARRIER_IS_UNSIGNED || query == |vocabulary|::INT_CARRIER_IS_FIXED)
         },
-        |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
+        |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, slot)) != |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
         _ -> {
-            let selected: u32 = typed.call_targets[slot];
+            let selected: u32 = |tside|::call_targets_get(typed, slot);
             selected == |rside|::find_direct_child_in_namespace(
                 resolved,
                 |rside|::ROOT_SYMBOL,
@@ -1216,9 +1240,9 @@ public machine constant_children(
         _ -> {
             let index: u64 = end - 2;
             let child: |rel|::PageHandle = match {
-                kind == |ps_root|::SPAN_FIELDS && index < table.fields.length && index < (table.field_count as u64) -> table.fields[index].value,
+                kind == |ps_root|::SPAN_FIELDS && index < table.fields.length && index < (table.field_count as u64) -> |exprs|::expr_fields_get(table, index).value,
                 kind == |ps_root|::SPAN_EXPRESSIONS && index < table.expression_handles.length && index < (table.handle_count as u64) ->
-                    table.expression_handles[index],
+                    |exprs|::expr_expression_handles_get(table, index),
                 _ -> |rel|::PageHandle { .. }
             };
             transition |pside|::get_expr_const_kind(prepared, child.arena_index) == |pside|::CONST_NONE {
@@ -1248,7 +1272,7 @@ public machine aggregate_constant(
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             |pside|::const_none()
         },
-        first > prepared.aggregate_operands.length || count > prepared.aggregate_operands.length - first -> {
+        first > prepared.aggregate_operands.length || count > prepared.aggregate_operands.length - first || first > 18446744073709551615u64 - count -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0);
             |pside|::const_none()
         },
@@ -1274,13 +1298,13 @@ public machine aggregate_constant(
         let source: u64 = base +| (remaining -| 1);
         let child: u32 = match {
             record == 0 && source < expressions.expression_handles.length && source < expressions.handle_count as u64 ->
-                expressions.expression_handles[source].arena_index,
-            record != 0 && source < expressions.fields.length && source < expressions.field_count as u64 -> expressions.fields[source].value.arena_index,
+                |exprs|::expr_expression_handles_get(expressions, source).arena_index,
+            record != 0 && source < expressions.fields.length && source < expressions.field_count as u64 -> |exprs|::expr_fields_get(expressions, source).value.arena_index,
             _ -> 0
         };
         let id: u64 = child as u64;
         let field: u32 = match record != 0 && id > 0 && id <= typed.initializer_fields.length {
-            true -> typed.initializer_fields[id - 1],
+            true -> |tside|::initializer_fields_get(typed, id - 1),
             false -> 0
         };
         let offset: u64 = match record == 0 {
@@ -1291,10 +1315,10 @@ public machine aggregate_constant(
         let value: |pside|::ConstValue = |pside|::get_expr_const(prepared, child);
         transition {
             remaining == 0 -> true,
-            record != 0 && (field == 0 || field as u64 > resolved.symbol_parent.length || resolved.symbol_parent[(field - 1) as u64] != record) -> false,
+            record != 0 && (field == 0 || field as u64 > resolved.symbol_parent.length || |rside|::symbol_parent_get(resolved, (field - 1) as u64) != record) -> false,
             offset >= count || target >= prepared.aggregate_operands.length || value.kind == |pside|::CONST_NONE -> false,
             _ -> {
-                prepared.aggregate_operands[target] = |pside|::AggregateOperand { field: field, value: value };
+                |pside|::aggregate_operands_set(prepared, target, |pside|::AggregateOperand { field: field, value: value });
                 copy_elements(expressions, resolved, typed, record, base, first, count, remaining - 1, prepared)
             }
         }

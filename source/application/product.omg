@@ -14,39 +14,42 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "omega" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" }), @vm_reach[..]);
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" })
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" }),
+        @vm_reach[..]
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
-    );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path {
             location: "../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
-        })
+        }),
+        @vm_reach[..]
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/checked-program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/prepared-source" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/prepared-source" }),
+        @vm_reach[..]
+    );
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source" }));
     let foundation: DependencyRegistration = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/foundation" })
     );
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build" }), @vm_reach[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })
     );
-    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/manifest-planner" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/settings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/publication" }));
@@ -54,7 +57,7 @@ machine build(
     let facade_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, facade_dep, @facade_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade/build_entry" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade/installed_entry" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade/installed_entry" }), @facade_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bounded-process" }));
@@ -81,10 +84,15 @@ machine build(
         Build::service::<|vm|::OsPageMemory>(builder)
     ];
     _ = |dependency|::add(builder, alpha_entry_dep, @alpha_entry_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
-    let source_to_psi: DependencyRegistration = Build::dependency(
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }),
+        @facade_reach[..]
+    );
+    let source_to_psi: DependencyRegistration = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" }),
+        @facade_reach[..]
     );
     _ = Build::dependency(
         builder,
@@ -122,13 +130,13 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/source/anonymous-owner" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/source/anonymous-owner" }), @vm_reach[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition/local/capture-policy-and-identity" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/result" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/result" }), @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/results" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning" }));
     _ = |dependency|::add(

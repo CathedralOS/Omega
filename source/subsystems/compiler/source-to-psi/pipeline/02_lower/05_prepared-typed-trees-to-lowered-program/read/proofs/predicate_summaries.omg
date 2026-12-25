@@ -41,7 +41,7 @@ public machine record_predicate_summary(
                     let expression: |rel|::PageHandle = predicate_expression(@tables.statements, tables.statements.statements[stmt_idx - 1], generation);
                     let slot: u64 = |exprs|::expression_slot(@tables.expressions, expression, generation);
                     transition slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && slot < typed.call_targets.length
-                            && typed.call_targets[slot] == 0 && |tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) {
+                            && |tside|::call_targets_get(typed, slot) == 0 && |tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) {
                         true -> {
                             let summary: |ir|::PredicateSummary = classify_predicate_body(
                                 tables,
@@ -111,9 +111,9 @@ public machine record_predicate_summary(
         let missing: |ir|::PredicateSummary = |ir|::PredicateSummary { kind: |ir|::PRED_KIND_NONE, .. };
         transition {
             slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length -> missing,
-            resolved.expr_syms[slot] != parameter || !|tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) -> missing,
+            |rside|::expr_syms_get(resolved, slot) != parameter || !|tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) -> missing,
             _ ->
-                match tables.expressions.nodes[slot] {
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Name { members, extra } if members.count <= 1 -> {
                         let plain: bool8 = match extra == 0u32 {
                             true -> true,
@@ -149,16 +149,16 @@ public machine record_predicate_summary(
         program: @mutable |ir|::LoweredProgram
     ) -> |ir|::PredicateSummary
         requires expr_slot < tables.expressions.nodes.length && expr_slot < prepared.expr_const.length {
-        transition prepared.expr_const[expr_slot].kind == |pside|::CONST_BOOL {
+        transition |pside|::expr_const_get(prepared, expr_slot).kind == |pside|::CONST_BOOL {
             true -> {
-                let kind: u8 = match prepared.expr_const[expr_slot].bool_val {
+                let kind: u8 = match |pside|::expr_const_get(prepared, expr_slot).bool_val {
                     true -> |ir|::PRED_KIND_ALWAYS_TRUE,
                     false -> |ir|::PRED_KIND_ALWAYS_FALSE
                 };
                 |ir|::PredicateSummary { machine_symbol: machine_sym, kind: kind, .. }
             },
             false ->
-                match tables.expressions.nodes[expr_slot] {
+                match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
                     |exprs|::ExpressionNode::Name { .. } -> boolean_parameter_summary(tables, resolved, typed, machine_sym, param_sym, expr_slot, true),
                     |exprs|::ExpressionNode::Unary { expression } if expression.operator in |exprs|::UnaryOperator::LogicalNot -> {
                         let operand: u64 = |exprs|::expression_slot(@tables.expressions, expression.operand, generation);
@@ -222,26 +222,26 @@ machine match_elem_cmp(
     let upper: bool8 = equal || less != reversed;
     transition {
         !(equal || less || greater) || indexed_slot >= tables.expressions.nodes.length || const_slot >= prepared.expr_const.length -> false,
-        prepared.expr_const[const_slot].kind != |pside|::CONST_UINT -> false,
+        |pside|::expr_const_get(prepared, const_slot).kind != |pside|::CONST_UINT -> false,
         program.predicate_conjunct_count >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
         _ ->
-            match tables.expressions.nodes[indexed_slot] {
+            match |exprs|::expr_nodes_get(@tables.expressions, indexed_slot) {
                 |exprs|::ExpressionNode::Indexed { expression } -> {
                     let col_idx: u64 = expression.collection.arena_index as u64;
                     let idx_idx: u64 = expression.index.arena_index as u64;
                     transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64 && col_idx <= indexed_slot
                             && idx_idx > 0u64 && idx_idx <= indexed_slot && col_idx <= resolved.expr_syms.length && col_idx <= tables.expressions.nodes.length
-                            && idx_idx <= prepared.expr_const.length && resolved.expr_syms[col_idx - 1u64] == param_sym && tables.expressions.nodes[col_idx - 1u64] in |exprs|::ExpressionNode::Name
-                            && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT {
+                            && idx_idx <= prepared.expr_const.length && |rside|::expr_syms_get(resolved, col_idx - 1u64) == param_sym && |exprs|::expr_nodes_get(@tables.expressions, col_idx - 1u64) in |exprs|::ExpressionNode::Name
+                            && |pside|::expr_const_get(prepared, idx_idx - 1u64).kind == |pside|::CONST_UINT {
                         false -> false,
                         true -> {
                             let out_slot: u64 = program.predicate_conjunct_count;
                             program.predicate_conjuncts[out_slot] = |ir|::PredicateElementConjunct {
-                                element_index: prepared.expr_const[idx_idx - 1u64].u64_val,
+                                element_index: |pside|::expr_const_get(prepared, idx_idx - 1u64).u64_val,
                                 lower: lower,
                                 upper: upper,
                                 strict: strict,
-                                endpoint: prepared.expr_const[const_slot].u64_val
+                                endpoint: |pside|::expr_const_get(prepared, const_slot).u64_val
                             };
                             program.predicate_conjunct_count = out_slot + 1u64;
                             true
@@ -273,10 +273,10 @@ machine collect_elem_conjuncts(
         _ -> {
             let slot: u64 = stack[byte_length - 1u64];
             let next_len: u64 = byte_length - 1u64;
-            transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.call_targets.length || typed.call_targets[slot] != 0 {
+            transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.call_targets.length || |tside|::call_targets_get(typed, slot) != 0 {
                 true -> false,
                 false ->
-                    match tables.expressions.nodes[slot] {
+                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let left_idx: u64 = expression.left.arena_index as u64;
                             let right_idx: u64 = expression.right.arena_index as u64;
@@ -399,7 +399,7 @@ machine predicate_callee(
     transition slot < prepared.calls.length {
         false -> 0,
         true -> {
-            let instance: u64 = |pside|::machine_spec(prepared.calls[slot]) as u64;
+            let instance: u64 = |pside|::machine_spec(|pside|::calls_get(prepared, slot)) as u64;
             match instance > 0 && instance <= prepared.specs.count as u64 && instance <= |pside|::MAX_SPECS && prepared.specs.arg_count[instance - 1] == 0 {
                 true -> prepared.specs.template_sym[instance - 1],
                 false -> 0

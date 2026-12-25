@@ -121,11 +121,11 @@ machine parse_signature_clauses(
                         source_id: site.source_id as u32,
                         span: |spans|::SyntaxSpan { start: site.start as u32, end: site.end as u32 }
                     };
-                    signatures.items[index as u64] = item;
+                    |declarations|::mach_items_set(signatures, index as u64, item);
                     signatures.used = index + 1u32;
-                    table.type_references.nodes[slot] = |types|::TypeReferenceNode::Callable {
+                    |types|::tref_nodes_set(@mutable table.type_references, slot, |types|::TypeReferenceNode::Callable {
                         signature: |spans|::PageHandle { arena_index: index + 1u32, generation: generation }
-                    };
+                    });
                     table.type_references.count = slot + 1;
                     Result::Parsed {
                         handle: |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation },

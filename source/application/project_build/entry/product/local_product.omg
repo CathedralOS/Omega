@@ -156,7 +156,7 @@ machine sole_parameter(
     transition {
         |types|::type_kind(pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(pool, signature) != 1 -> |types|::TYPE_NONE,
         offset >= pool.args.length || offset >= (pool.args_count as u64) -> |types|::TYPE_NONE,
-        _ -> pool.args[offset]
+        _ -> |types|::pool_args_get(pool, offset)
     }
 }
 
@@ -309,25 +309,25 @@ machine check_bindings(
                 slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists || |imported|::slot_id(slot.slot) != rows[index].slot_id -> Selection::Refused,
                 symbol == 0 || symbol >(product.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS || symbol > typed.sym_types.length -> Selection::Refused,
                 _ -> {
-                    let actual: u32 = product.machine_overloads[symbol - 1].parameter_count;
-                    let signature: u32 = typed.sym_types[symbol - 1];
-                    let parameter: u64 = product.machine_overloads[symbol - 1].parameters as u64;
+                    let actual: u32 = |symbols|::machine_overloads_get(product, symbol - 1).parameter_count;
+                    let signature: u32 = |types|::sym_types_get(typed, symbol - 1);
+                    let parameter: u64 = |symbols|::machine_overloads_get(product, symbol - 1).parameters as u64;
                     let argument: u32 = sole_parameter(@typed.pool, signature);
-                    let page: u64 = product.machine_name_spans[symbol - 1].source_id as u64;
+                    let page: u64 = |symbols|::machine_name_spans_get(product, symbol - 1).source_id as u64;
                     let mode: ParameterMode = match {
                         actual != 1 -> ParameterMode::Ordinary,
                         page >= parameters.length -> ParameterMode::Invalid,
                         _ -> parameter_mode(@typed.pool, @parameters[page], parameter, argument)
                     };
                     transition {
-                        product.type_parameters[symbol - 1].count != 0 -> Selection::Refused,
+                        |symbols|::type_parameters_get(product, symbol - 1).count != 0 -> Selection::Refused,
                         slot.slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP && slot.slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
                             Selection::Refused,
                         actual != (slot.slot.visible_param_count as u32) ->
                             Selection::WrongArity {
                                 problem: ArityMismatch {
                                     index: index,
-                                    name: product.machine_name_spans[symbol - 1].span,
+                                    name: |symbols|::machine_name_spans_get(product, symbol - 1).span,
                                     expected: slot.slot.visible_param_count,
                                     actual: actual
                                 }
@@ -337,14 +337,14 @@ machine check_bindings(
                         mode in ParameterMode::Invalid -> Selection::Refused,
                         mode in ParameterMode::Incompatible ->
                             Selection::WrongArguments {
-                                name: product.machine_name_spans[symbol - 1].span,
+                                name: |symbols|::machine_name_spans_get(product, symbol - 1).span,
                                 index: index,
                                 actual: argument,
                                 mode: true
                             },
                         slot.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP && process_argument(@typed.pool, signature) == |types|::TYPE_NONE ->
                             Selection::WrongArguments {
-                                name: product.machine_name_spans[symbol - 1].span,
+                                name: |symbols|::machine_name_spans_get(product, symbol - 1).span,
                                 index: index,
                                 actual: argument,
                                 mode: false
@@ -352,7 +352,7 @@ machine check_bindings(
                         |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
                             Selection::UnexpectedResult {
                                 index: index,
-                                name: product.machine_name_spans[symbol - 1].span
+                                name: |symbols|::machine_name_spans_get(product, symbol - 1).span
                             },
                         _ -> check_bindings(roots, product, parameters, typed, rows, primary, planned_index, index + 1)
                     }
@@ -445,9 +445,7 @@ public machine admit(
     policy.target = |catalog|::TARGET_NONE;
     policy.original = |tickets|::Receiver { .. };
     |providers|::clear(@mutable policy.requests);
-    selected.count = 0;
-    selected.names.byte_len = 0;
-    selected.names.count = 0;
+    $selected = |executed|::Executed { .. };
     transition invocation {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
             let ordinary: bool8 = match
@@ -790,10 +788,10 @@ machine operand(
         _ -> {
             // The variant test and payload must refer to the same value,
             // even when another operand uses a different table index.
-            let node: |values|::ExpressionNode = table.nodes[index];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index);
             transition node {
                 |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < table.call_expressions.length -> {
-                    let value: @|values|::TableCallExpression = @table.call_expressions[call_slot as u64];
+                    let value: |values|::TableCallExpression = |values|::expr_call_expressions_get(table, call_slot as u64);
                     let site: |rel|::SyntaxSourceSpan = value.target.source_span;
                     let start: u64 = value.arguments.start.arena_index as u64;
                     transition {
@@ -801,11 +799,11 @@ machine operand(
                         found.arena_index != 0 || value.arguments.count != 3 || value.arguments.start.generation != 1 -> |rel|::PageHandle { .. },
                         start == 0 || start + 1 >= table.expression_handles.length || start + 1 >= (table.handle_count as u64) -> |rel|::PageHandle { .. },
                         _ -> {
-                            let handle: |rel|::PageHandle = table.expression_handles[start + 1];
+                            let handle: |rel|::PageHandle = |values|::expr_expression_handles_get(table, start + 1);
                             let id: u64 = handle.arena_index as u64;
                             transition {
                                 handle.generation != 1 || id == 0 || id > table.count || id > table.nodes.length -> |rel|::PageHandle { .. },
-                                !(table.nodes[id - 1] in |values|::ExpressionNode::Name) -> |rel|::PageHandle { .. },
+                                !(|values|::expr_nodes_get(table, id - 1) in |values|::ExpressionNode::Name) -> |rel|::PageHandle { .. },
                                 _ -> operand(table, row, index + 1, handle)
                             }
                         }

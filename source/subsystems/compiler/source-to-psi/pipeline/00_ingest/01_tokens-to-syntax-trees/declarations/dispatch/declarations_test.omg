@@ -88,7 +88,12 @@ machine check_prefix(
 public machine test_named_implementation_prefix_scanner()
     satisfies Stage01DeclarationsTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let source: @[u8] = "Name/*gap*/satisfies Name<T,F<U>> /* gap */ satisfies Name<[T;(a>b)]> satisfies";
     |tokens|::stream_init(@mutable stream, 79u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
@@ -130,12 +135,20 @@ public machine test_named_implementation_prefix_scanner()
     check_prefix(source, @stream, 3u64, 16u64, false);
     check_prefix(source, @stream, 17u64, 32u64, true);
     check_prefix(source, @stream, 17u64, 31u64, false);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_named_implementation_prefix_rejections()
     satisfies Stage01DeclarationsTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let source: @[u8] = "machine satisfies Name<T>satisfies_more Name<T;U>satisfies Name<T{}>satisfies Name<T)>satisfies Name<T<U>satisfies";
     |tokens|::stream_init(@mutable stream, 114u32);
     push(@mutable stream, |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE, 0u32);
@@ -185,6 +198,9 @@ public machine test_named_implementation_prefix_rejections()
     check_prefix(source, @stream, 17u64, 25u64, false);
     check_prefix(source, @stream, 25u64, 32u64, false);
     check_prefix(source, @stream, 32u64, 40u64, false);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_trait_body_and_refinement_classification()

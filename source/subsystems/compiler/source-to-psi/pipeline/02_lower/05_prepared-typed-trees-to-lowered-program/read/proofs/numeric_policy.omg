@@ -40,16 +40,16 @@ public machine establishes_entry(
     transition {
         domain == 0 || domain > resolved.symbol_count -> false,
         slot >= |rside|::MAX_SYMBOLS -> false,
-        resolved.symbol_kind[slot] != |rside|::KIND_DOMAIN -> false,
+        |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_DOMAIN -> false,
         kind == |tside|::TY_KIND_POLICY_INTEGER -> |tside|::runtime_type(@typed.pool, instance).domain == domain,
         kind != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, instance) == 0 -> false,
         _ -> {
-            let owner: u32 = resolved.symbol_parent[slot];
+            let owner: u32 = |rside|::symbol_parent_get(resolved, slot);
             let parent: u64 = (owner as u64) -| 1;
             transition {
                 owner == 0 || owner > resolved.symbol_count -> false,
                 parent >= |tside|::MAX_TYPED_SYMBOLS -> false,
-                _ -> typed.numeric_policy_modules[parent]
+                _ -> |tside|::numeric_policy_modules_get(typed, parent)
             }
         }
     }
@@ -70,7 +70,7 @@ public machine lower_type(
         domain == 0 -> RuntimeValueType { carrier: runtime.carrier, policy: 0 },
         domain > typed.domain_predicates.length -> RuntimeValueType { .. },
         _ -> {
-            let policy: u8 = typed.domain_predicates[domain - 1].arithmetic_policy;
+            let policy: u8 = |tside|::domain_predicates_get(typed, domain - 1).arithmetic_policy;
             match policy > 0 && policy <= 3 {
                 true -> RuntimeValueType { carrier: runtime.carrier, policy: policy },
                 false -> RuntimeValueType { .. }

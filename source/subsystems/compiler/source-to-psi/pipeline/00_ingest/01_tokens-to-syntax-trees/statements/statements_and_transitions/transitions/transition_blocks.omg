@@ -10,6 +10,7 @@ use {source_parser_expressions}/patterns/match_arms.omg as arms;
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_pattern_rows}/dispatch_subjects.omg as subjects;
 use {stage01_pattern_rows}/pattern_rows.omg as rows;
+use {stage01_pattern_bindings}/pattern_bindings.omg as pat_bindings;
 use {source_parser_expressions}/parse/state.omg as expr_state;
 use {source_parser_expressions}/parse/match_expr.omg as expr_match;
 use {source_parser_expressions}/parse.omg as expressions;
@@ -21,6 +22,8 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Issue [copy] {
     case MissingBlock;
@@ -33,12 +36,56 @@ public data Issue [copy] {
     case Arity(expected: u64, actual: u64);
 }
 
-public data Pending {
+public data Pending [linear] {
     // Outer tuple components stay pending while an inner block parses.
-    subjects: [|spans|::PageHandle; |values|::SUBJECT_CAPTURE_CAPACITY];
+    subjects: |dyn|::DynamicBuffer<|spans|::PageHandle>;
     subject_count: u64;
     // Reusable scratch row for parsing one transition arm without per-arm zero-init.
     arm_row: Row;
+}
+
+public data PendingCreateOutcome {
+    case Ok(pending: Pending);
+    case Failed;
+}
+
+public machine pending_create(
+) -> PendingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|spans|::PageHandle>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as subjects } -> {
+            transition row_create() {
+                RowCreateOutcome::Failed -> {
+                    |dyn|::release::<|spans|::PageHandle>(move subjects);
+                    PendingCreateOutcome::Failed
+                },
+                RowCreateOutcome::Ok { row as arm_row } ->
+                    PendingCreateOutcome::Ok {
+                        pending: Pending { subjects: move subjects, subject_count: 0u64, arm_row: move arm_row }
+                    }
+            }
+        }
+    }
+}
+
+public machine pending_release(
+    pending: Pending
+)
+    reaches |vm|::OsPageMemory {
+    let { subjects, subject_count as _, arm_row } = move pending;
+    row_release(move arm_row);
+    |dyn|::release::<|spans|::PageHandle>(move subjects);
+}
+
+public machine pending_clear(
+    pending: @mutable Pending
+)
+    reaches none {
+    pending.subject_count = 0u64;
+    pending.arm_row.count = 0u64;
+    pending.arm_row.bound = 0u64;
+    pending.arm_row.duplicate = |tokens|::TokenSpan { .. };
 }
 
 public data Dispatch [copy] {
@@ -67,12 +114,76 @@ public data Result [copy] {
     case Incomplete;
 }
 
-public data Row {
+public data Row [linear] {
     duplicate: |tokens|::TokenSpan;
-    fields: [|flow|::DispatchPattern; 128];
-    bindings: [|rows|::BindingSubjectEntry; 128];
+    fields: |dyn|::DynamicBuffer<|flow|::DispatchPattern>;
+    bindings: |dyn|::DynamicBuffer<|rows|::BindingSubjectEntry>;
     bound: u64;
     count: u64;
+}
+
+data RowCreateOutcome {
+    case Ok(row: Row);
+    case Failed;
+}
+
+machine row_create(
+) -> RowCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|flow|::DispatchPattern>(0u64) {
+        |dyn|::CreateOutcome::Failed -> RowCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as fields } -> {
+            transition |dyn|::allocate::<|rows|::BindingSubjectEntry>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|flow|::DispatchPattern>(move fields);
+                    RowCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as bindings } ->
+                    RowCreateOutcome::Ok {
+                        row: Row {
+                            duplicate: |tokens|::TokenSpan { .. },
+                            fields: move fields,
+                            bindings: move bindings,
+                            bound: 0u64,
+                            count: 0u64
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine row_release(
+    row: Row
+)
+    reaches |vm|::OsPageMemory {
+    let { duplicate as _, fields, bindings, bound as _, count as _ } = move row;
+    |dyn|::release::<|rows|::BindingSubjectEntry>(move bindings);
+    |dyn|::release::<|flow|::DispatchPattern>(move fields);
+}
+
+machine ensure_field_slot(
+    row: @mutable Row,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures !result || row.fields.length > slot {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> |dyn|::ensure_len_zeroed_in_place::<|flow|::DispatchPattern>(@mutable row.fields, slot + 1u64)
+    }
+}
+
+machine ensure_binding_slot(
+    row: @mutable Row,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures !result || row.bindings.length > slot {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> |dyn|::ensure_len_zeroed_in_place::<|rows|::BindingSubjectEntry>(@mutable row.bindings, slot + 1u64)
+    }
 }
 
 machine span(
@@ -120,10 +231,10 @@ machine publish(
     transition (slot as u64) < table.dispatches.items.length && slot < 4294967295u32 && (index as u64) < table.statements.length && index < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
-            table.dispatches.items[slot as u64] = dispatch;
+            |flow|::disp_items_set(@mutable table.dispatches, slot as u64, dispatch);
             table.dispatches.used.count = slot + 1u32;
             let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
-            table.statements[index as u64] = |flow|::StatementNode::Dispatch { handle: handle };
+            |flow|::stmt_statements_set(table, index as u64, |flow|::StatementNode::Dispatch { handle: handle });
             table.count = index + 1u32;
             Result::Parsed { rest: rest }
         }
@@ -215,18 +326,20 @@ public machine resume_header(
     transition header {
         Header::Subject { frame } -> {
             let end: u64 = pending.subject_count;
-            transition end >= frame.count && end <= pending.subjects.length && frame.count < 128 {
+            let subjects_view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable pending.subjects);
+            transition end >= frame.count && end <= subjects_view.length && frame.count < 128 {
                 false -> Result::Incomplete,
                 true -> {
                     let base: u64 = end - frame.count;
+                    let subject_count: u32 = tables.expressions.subject_count;
                     let next: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
                         stream,
                         frame,
                         handle,
                         (rest.pos as u64),
-                        @mutable pending.subjects[base..],
-                        @mutable tables.expressions.subjects[..],
-                        tables.expressions.subject_count,
+                        @mutable subjects_view[base..],
+                        |values|::expr_subjects_mut_slice(@mutable tables.expressions),
+                        subject_count,
                         generation
                     );
                     pending.subject_count = base;
@@ -265,7 +378,8 @@ machine subjects_step(
         },
         |subjects|::SubjectStep::Expression { frame,.. } -> {
             let base: u64 = pending.subject_count;
-            transition base <= pending.subjects.length && frame.count <= pending.subjects.length - base {
+            transition frame.count <= 18446744073709551615u64 - base
+                    && |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable pending.subjects, base + frame.count) {
                 false -> Result::Incomplete,
                 true -> {
                     pending.subject_count = base + frame.count;
@@ -286,7 +400,7 @@ machine subjects_step(
             transition {
                 count == 0 -> next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, dispatch),
                 count > 4294967295u64 - (used as u64) || count > 4294967295u64 - (offset as u64) -> Result::Incomplete,
-                !|construction|::copy_subjects(@tables.expressions.subjects[..], used as u64, @mutable tables.statements.dispatches.subjects[..], offset as u64, count) ->
+                !|construction|::copy_subjects(|values|::expr_subjects_slice(@tables.expressions), used as u64, |flow|::disp_subjects_mut_slice(@mutable tables.statements.dispatches), offset as u64, count) ->
                     Result::Incomplete,
                 _ -> {
                     tables.expressions.subject_count = used + captures.count;
@@ -324,9 +438,11 @@ public machine resume_target(
             && slot < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
-            tables.statements.targets[slot as u64] = node;
+            |flow|::stmt_targets_set(@mutable tables.statements, slot as u64, node);
             tables.statements.target_count = slot + 1u32;
-            tables.statements.dispatches.arms[capacity - count].target = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
+            mutable row_w_442: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, capacity - count);
+            row_w_442.target = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
+            |flow|::disp_arms_set(@mutable tables.statements.dispatches, capacity - count, row_w_442);
             transition |input|::cursor_code(stream, rest) {
                 |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, rest, generation, @mutable tables.statements, frame),
                 |input|::PUNCT_COMMA -> next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, pending, parser, frame),
@@ -351,7 +467,7 @@ machine close_dispatch(
         end < frame.first || start == 4294967295u32 -> Result::Incomplete,
         _ -> {
             let count: u32 = end - frame.first;
-            transition count <= 4294967295u32 - start && publish_rows(@mutable table.dispatches.arms[..], start as u64, end as u64, frame.first as u64, 0) {
+            transition count <= 4294967295u32 - start && publish_rows(|flow|::disp_arms_mut_slice(@mutable table.dispatches), start as u64, end as u64, frame.first as u64, 0) {
                 false -> Result::Incomplete,
                 true -> {
                     table.dispatches.used.pending_arms = frame.first;
@@ -407,7 +523,7 @@ machine next_arm(
                         error: |expr_state|::ExpressionError::MissingArrow,
                         site: cursor
                     },
-                cursor.pos > cursor.end || arrow.offset >= cursor.end - cursor.pos || cursor.end > stream.kinds.length -> Result::Incomplete,
+                cursor.pos > cursor.end || arrow.offset >= cursor.end - cursor.pos || cursor.end > |tokens|::stream_kinds_len(stream) -> Result::Incomplete,
                 _ -> {
                     let cur_pos: u64 = cursor.pos as u64;
                     let cur_end: u64 = cursor.end as u64;
@@ -444,9 +560,9 @@ machine next_arm(
                                     // can append their own patterns without moving this row.
                                     finish_arm(
                                         source,
-                                        match cur_pos <= arrow_pos && arrow_pos <= stream.kinds.length {
-                                            true -> @stream.kinds[cur_pos..arrow_pos],
-                                            false -> @stream.kinds[..0]
+                                        match cur_pos <= arrow_pos && arrow_pos <= |tokens|::stream_kinds_len(stream) {
+                                            true -> |tokens|::stream_kinds_range(stream, cur_pos, arrow_pos),
+                                            false -> |tokens|::stream_kinds_range(stream, 0u64, 0)
                                         },
                                         head,
                                         frame,
@@ -465,10 +581,11 @@ machine next_arm(
                         // Preserve that diagnostic even when the guard itself failed.
                         Result::Expression { .. } -> {
                             let bound: u64 = pending.arm_row.bound;
-                            transition pending.arm_row.count == (frame.subjects.count as u64) && bound > 1 && bound <= pending.arm_row.bindings.length {
+                            let bindings_view: @[|rows|::BindingSubjectEntry] = |dyn|::as_slice::<|rows|::BindingSubjectEntry>(@pending.arm_row.bindings);
+                            transition pending.arm_row.count == (frame.subjects.count as u64) && bound > 1 && bound <= bindings_view.length {
                                 false -> patterns,
                                 true -> {
-                                    transition |rows|::validate_tuple_destructure_bindings(source, @pending.arm_row.bindings[..bound]) {
+                                    transition |rows|::validate_tuple_destructure_bindings(source, @bindings_view[..bound]) {
                                         |rows|::BindingCheck::DuplicateAcrossTupleSubjects { name } ->
                                             Result::Invalid { issue: Issue::Duplicate { name: name }, site: head },
                                         _ -> patterns
@@ -517,14 +634,26 @@ machine read_row(
         // A subjectless condition owns the entire head. Reserve a guard-only
         // arm, exactly as for a wildcard, and read the condition in sequence.
         count == 0 && !list && head.pos < head.end && !|keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (head.pos as u64))), "_") -> {
-            row.fields[0] = |rows|::value_pattern(|spans|::PageHandle { .. });
-            row.count = 1;
-            Result::Parsed { rest: head }
+            transition ensure_field_slot(row, 0u64) {
+                false -> Result::Incomplete,
+                true -> {
+                    let fields_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable row.fields);
+                    transition fields_view.length > 0u64 {
+                        false -> Result::Incomplete,
+                        true -> {
+                            fields_view[0] = |rows|::value_pattern(|spans|::PageHandle { .. });
+                            row.count = 1;
+                            Result::Parsed { rest: head }
+                        }
+                    }
+                }
+            }
         },
         _ -> {
             let parts: Result = components(source, stream, first, generation, tables, parser, captures, list, row, 129);
             transition parts {
                 Result::Parsed { rest } -> {
+                    let bindings_view: @[|rows|::BindingSubjectEntry] = |dyn|::as_slice::<|rows|::BindingSubjectEntry>(@row.bindings);
                     transition {
                         count == 0 && rest.pos < rest.end -> Result::Invalid { issue: Issue::Pattern, site: rest },
                         count == 0 && row.count != 1 -> Result::Invalid { issue: Issue::AnonymousTuple, site: head },
@@ -532,8 +661,8 @@ machine read_row(
                                 issue: Issue::Arity { expected: count, actual: row.count },
                                 site: head
                             },
-                        row.bound > row.bindings.length -> Result::Incomplete,
-                        !introduce(@row.bindings[..row.bound], 0, @mutable parser.expressions.matches) -> Result::Incomplete,
+                        row.bound > bindings_view.length -> Result::Incomplete,
+                        !introduce(@bindings_view[..row.bound], 0, @mutable parser.expressions.matches) -> Result::Incomplete,
                         rest.pos < rest.end && |input|::cursor_code(stream, rest) != |tokens|::KEYWORD_BASE + |keywords|::KW_IF ->
                             Result::Expression {
                                 error: |expr_state|::ExpressionError::PatternTail,
@@ -576,7 +705,7 @@ machine resume_guard(
                     transition end >(dispatch.first as u64) && end <= page.arms.length && (page.used.arms as u64) <= page.arms.length - end {
                         false -> Result::Incomplete,
                         true -> {
-                            let patterns: |spans|::PageHandleSpan = page.arms[page.arms.length - end].patterns;
+                            let patterns: |spans|::PageHandleSpan = |flow|::disp_arms_get(page, page.arms.length - end).patterns;
                             let first: u64 = patterns.start.arena_index as u64;
                             let count: u64 = patterns.count as u64;
                             let start: u64 = match first == 0 {
@@ -586,11 +715,15 @@ machine resume_guard(
                             transition (count == 0 || first > 0) && start <= page.patterns.length && count <= page.patterns.length - start {
                                 false -> Result::Incomplete,
                                 true -> {
-                                    page.arms[page.arms.length - end].guard = |construction|::place_guard(
-                                        @mutable page.patterns[start..start + count],
+                                    let pats_mut: @mutable [|flow|::DispatchPattern] = |flow|::disp_patterns_mut_slice(page);
+                                    let arm_guard: |flow|::TransitionGuardNode = |construction|::place_guard(
+                                        @mutable pats_mut[start..start + count],
                                         patterns.count,
                                         handle
                                     );
+                                    mutable arm_row_w: |flow|::DispatchArm = |flow|::disp_arms_get(page, page.arms.length - end);
+                                    arm_row_w.guard = arm_guard;
+                                    |flow|::disp_arms_set(page, page.arms.length - end, arm_row_w);
                                     Result::Target { dispatch: dispatch, site: target }
                                 }
                             }
@@ -638,15 +771,21 @@ machine positional_component(
     let offset: u64 = row.count;
     transition {
         !(parsed in |expr_state|::ExpressionResult::Parsed) -> parsed,
-        offset >= row.fields.length -> |expr_state|::ExpressionResult::Incomplete,
+        !ensure_field_slot(row, offset) -> |expr_state|::ExpressionResult::Incomplete,
         !|named_fields|::bind_component(source, table, scope, @mutable frame, @mutable pattern, capture) -> |expr_state|::ExpressionResult::Incomplete,
         tuple && !defer_bindings(scope, frame.binding_base, row) -> |expr_state|::ExpressionResult::Incomplete,
         _ -> {
-            row.fields[offset] = |flow|::DispatchPattern {
-                capture: capture,
-                pattern: |values|::MatchPattern::Destructure { pattern: pattern }
-            };
-            parsed
+            let fields_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable row.fields);
+            transition offset < fields_view.length {
+                false -> |expr_state|::ExpressionResult::Incomplete,
+                true -> {
+                    fields_view[offset] = |flow|::DispatchPattern {
+                        capture: capture,
+                        pattern: |values|::MatchPattern::Destructure { pattern: pattern }
+                    };
+                    parsed
+                }
+            }
         }
     }
 }
@@ -703,7 +842,7 @@ machine named_or_value(
                         |expr_state|::ExpressionResult::Parsed { .. } -> {
                             let offset: u64 = row.count;
                             transition {
-                                offset >= row.fields.length || decomposition.head.arena_index == 0 -> |expr_state|::ExpressionResult::Incomplete,
+                                !ensure_field_slot(row, offset) || decomposition.head.arena_index == 0 -> |expr_state|::ExpressionResult::Incomplete,
                                 !|named_fields|::publish(source, @mutable tables.expressions, @mutable parser.expressions.matches, @mutable frame, @mutable decomposition, @mutable parser.expressions.match_fields, first) ->
                                     |expr_state|::ExpressionResult::Incomplete,
                                 !|outcome_proof_selectors|::bind(source, @tables.statements.dispatches, @mutable parser.expressions.matches, @mutable frame, @decomposition) ->
@@ -721,12 +860,18 @@ machine named_or_value(
                                 tuple && !defer_bindings(@mutable parser.expressions.matches, frame.binding_base, row) ->
                                     |expr_state|::ExpressionResult::Incomplete,
                                 _ -> {
-                                    row.fields[offset] = |flow|::DispatchPattern {
-                                        capture: capture,
-                                        pattern: |values|::MatchPattern::Destructure { pattern: decomposition }
-                                    };
-                                    row.duplicate = frame.duplicate;
-                                    fields
+                                    let fields_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable row.fields);
+                                    transition offset < fields_view.length {
+                                        false -> |expr_state|::ExpressionResult::Incomplete,
+                                        true -> {
+                                            fields_view[offset] = |flow|::DispatchPattern {
+                                                capture: capture,
+                                                pattern: |values|::MatchPattern::Destructure { pattern: decomposition }
+                                            };
+                                            row.duplicate = frame.duplicate;
+                                            fields
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -811,16 +956,22 @@ machine collect(
     let slot: u64 = row.bound;
     transition {
         index == end -> true,
-        index >= scope.bindings.length || slot >= row.bindings.length -> false,
+        index >= |dyn|::len::<|pat_bindings|::BoundFieldDescriptor>(@scope.bindings) || !ensure_binding_slot(row, slot) -> false,
         _ -> {
-            let binding_index: u64 = scope.bindings.length - index - 1;
-            row.bindings[slot] = |rows|::BindingSubjectEntry {
-                name: scope.bindings[binding_index].binding,
-                subject: scope.bindings[binding_index].subject_expression,
-                member_id: scope.bindings[binding_index].member_id
-            };
-            row.bound = slot + 1;
-            collect(scope, index + 1, end, row)
+            let scope_view: @[|pat_bindings|::BoundFieldDescriptor] = |dyn|::as_slice::<|pat_bindings|::BoundFieldDescriptor>(@scope.bindings);
+            let bindings_view: @mutable [|rows|::BindingSubjectEntry] = |dyn|::as_mut_slice::<|rows|::BindingSubjectEntry>(@mutable row.bindings);
+            transition index < scope_view.length && slot < bindings_view.length {
+                false -> false,
+                true -> {
+                    bindings_view[slot] = |rows|::BindingSubjectEntry {
+                        name: scope_view[index].binding,
+                        subject: scope_view[index].subject_expression,
+                        member_id: scope_view[index].member_id
+                    };
+                    row.bound = slot + 1;
+                    collect(scope, index + 1, end, row)
+                }
+            }
         }
     }
 }
@@ -848,10 +999,10 @@ machine components(
     transition {
         list && code == |input|::PUNCT_RIGHT_PAREN -> Result::Parsed { rest: after },
         list && count > 1 && offset >= count -> Result::Invalid { issue: Issue::Excess { expected: count }, site: cursor },
-        offset >= row.fields.length -> Result::Incomplete,
+        !ensure_field_slot(row, offset) -> Result::Incomplete,
         _ -> {
             let first: u64 = captures.start.arena_index as u64;
-            let capture: |spans|::PageHandle = match ((count == 1 && !list) || (count > 1 && list)) && first > 0 && offset <= 4294967295 - first {
+            let capture: |spans|::PageHandle = match ((count == 1 && !list) || (count > 1 && list)) && first > 0u64 && first <= 4294967295u64 && offset <= 4294967295u64 && offset <= 4294967295u64 - first {
                 false -> |spans|::PageHandle { .. },
                 true -> |spans|::PageHandle { arena_index: (first + offset) as u32, generation: generation }
             };
@@ -863,13 +1014,20 @@ machine components(
                 |rows|::BareDecomposition::Full -> |expr_state|::ExpressionResult::Incomplete,
                 |rows|::BareDecomposition::Bound { dispatch, field,.. } -> {
                     let slot: u64 = row.bound;
-                    match slot < row.bindings.length {
+                    match ensure_binding_slot(row, slot) && ensure_field_slot(row, offset) {
                         false -> |expr_state|::ExpressionResult::Incomplete,
                         true -> {
-                            row.fields[offset] = dispatch;
-                            row.bindings[slot] = field;
-                            row.bound = slot + 1;
-                            |expr_state|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after }
+                            let fields_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable row.fields);
+                            let bindings_view: @mutable [|rows|::BindingSubjectEntry] = |dyn|::as_mut_slice::<|rows|::BindingSubjectEntry>(@mutable row.bindings);
+                            match offset < fields_view.length && slot < bindings_view.length {
+                                false -> |expr_state|::ExpressionResult::Incomplete,
+                                true -> {
+                                    fields_view[offset] = dispatch;
+                                    bindings_view[slot] = field;
+                                    row.bound = slot + 1;
+                                    |expr_state|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after }
+                                }
+                            }
                         }
                     }
                 },
@@ -913,7 +1071,13 @@ machine components(
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     match wildcard || handle.arena_index != 0 {
                         true -> {
-                            row.fields[offset] = |rows|::value_pattern(handle);
+                            let fields_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable row.fields);
+                            match offset < fields_view.length {
+                                true -> {
+                                    fields_view[offset] = |rows|::value_pattern(handle);
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -954,7 +1118,9 @@ machine finish_arm(
     let used: u32 = page.used.patterns;
     let count: u64 = row.count;
     let bound: u64 = row.bound;
-    transition bound <= row.bindings.length && count <= row.fields.length && (index as u64) < capacity && (page.used.arms as u64) < capacity - (index as u64)
+    let fields_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable row.fields);
+    let bindings_view: @[|rows|::BindingSubjectEntry] = |dyn|::as_slice::<|rows|::BindingSubjectEntry>(@row.bindings);
+    transition bound <= bindings_view.length && count <= fields_view.length && (index as u64) < capacity && (page.used.arms as u64) < capacity - (index as u64)
             && index < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
@@ -962,8 +1128,8 @@ machine finish_arm(
                 source,
                 kinds,
                 subjects_count,
-                @mutable row.fields[..count],
-                @row.bindings[..bound],
+                @mutable fields_view[..count],
+                @bindings_view[..bound],
                 |spans|::PageHandle { .. },
                 used,
                 generation,
@@ -995,15 +1161,15 @@ machine finish_arm(
                 |construction|::TransitionArmResult::Ready { arm } -> {
                     let pattern_count: u32 = arm.patterns.count;
                     transition pattern_count <= 4294967295u32 - used && |construction|::copy_patterns(
-                            @row.fields[..count],
-                            @mutable page.patterns[..],
+                            @fields_view[..count],
+                            |flow|::disp_patterns_mut_slice(page),
                             used as u64,
                             pattern_count as u64
                         ) {
                         false -> Result::Incomplete,
                         true -> {
                             page.used.patterns = used + pattern_count;
-                            page.arms[capacity - (index as u64) - 1] = arm;
+                            |flow|::disp_arms_set(page, capacity - (index as u64) - 1, arm);
                             page.used.pending_arms = index + 1u32;
                             transition guarded {
                                 true -> Result::Operand {

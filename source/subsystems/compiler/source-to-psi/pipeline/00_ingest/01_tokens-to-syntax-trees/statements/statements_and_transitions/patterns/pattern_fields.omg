@@ -41,12 +41,12 @@ machine append(
     transition slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
         false -> false,
         true -> {
-            table.match_fields[slot as u64] = |values|::TableMatchField {
+            |values|::expr_match_fields_set(table, slot as u64, |values|::TableMatchField {
                 component: |semantics|::PATTERN_COMPONENT_FIELDS,
                 selector: selector,
                 member: member,
                 action: action
-            };
+            });
             table.match_field_count = slot + 1u32;
             true
         }
@@ -182,7 +182,7 @@ machine field(
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Refused { issue: Issue::FieldTest, site: rest },
                 rename && !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, binding)) -> Result::ExpectedIdentifier { site: binding },
                 first > end || end > table.match_fields.length -> Result::Incomplete,
-                binds && first < end && |pattern|::has_duplicate_binding(source, @table.match_fields[first..end], name) ->
+                binds && first < end && |pattern|::has_duplicate_binding(source, @|values|::expr_match_fields_slice(table)[first..end], name) ->
                     Result::Refused { issue: Issue::Duplicate { name: name }, site: cursor },
                 _ -> {
                     let action: |values|::MatchFieldAction = match {

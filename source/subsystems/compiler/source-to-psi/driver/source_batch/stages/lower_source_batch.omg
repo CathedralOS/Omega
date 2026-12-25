@@ -17,10 +17,12 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use source-syntax/scalar_syntax.omg as syntax;
+use {psi_tokens}/compact.omg as tokens;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
-use driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use driver/source_batch/stages/type_source_batch.omg as typing;
@@ -229,9 +231,9 @@ machine emit(
                             match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
                                 true -> {
                                     let slot: u64 = (symbol - 1) as u64;
-                                    let carrier: u32 = typed.sym_types[slot];
+                                    let carrier: u32 = |tside|::sym_types_get(typed, slot);
                                     let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-                                    let predicate: |tside|::DomainPredicate = typed.domain_predicates[slot];
+                                    let predicate: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, slot);
                                     let inherited: |lpir|::DomainBounds = match carrier_kind == |tside|::TY_KIND_INT && predicate.indices.count == 0 {
                                         true -> |parameter_bounds|::inherited_bounds(resolved, program, symbol, carrier),
                                         false -> |lpir|::DomainBounds { .. }
@@ -297,7 +299,7 @@ machine emit(
                             match declaration.bodyless && declaration.clauses.count > 0u32 && member != |rside|::SYMBOL_NONE && id > 0u64 && id <= typed.sym_types.length
                                     && |tside|::boundary_signature(typed, member) != |tside|::TYPE_NONE {
                                 true -> {
-                                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
+                                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, |tside|::sym_types_get(typed, id - 1u64));
                                     lower_standalone_boundary_clauses(
                                         roots,
                                         resolved,
@@ -327,7 +329,7 @@ machine emit(
                                     && expr_idx > 0 && expr_idx <= roots.tables.expressions.count && expr_idx <= roots.tables.expressions.nodes.length {
                                 false -> {},
                                 true ->
-                                    match roots.tables.expressions.nodes[expr_idx - 1u64] {
+                                    match |exprs|::expr_nodes_get(@roots.tables.expressions, expr_idx - 1u64) {
                                         |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
                                             let b_start: u64 = byte_start as u64;
                                             let b_end: u64 = byte_end as u64;
@@ -416,7 +418,7 @@ machine emit(
                                     let sym_slot: u64 = (symbol as u64) -| 1u64;
                                     match symbol > 0u32 && sym_slot < typed.result_lifetime_deps.length {
                                         true -> {
-                                            let deps: |tside|::ResultLifetimeDeps = typed.result_lifetime_deps[sym_slot];
+                                            let deps: |tside|::ResultLifetimeDeps = |tside|::result_lifetime_deps_get(typed, sym_slot);
                                             |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
                                         },
                                         false -> {}
@@ -458,8 +460,8 @@ machine emit(
                 match member != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     true -> {
                         // An empty clause list still declares a zero crash ceiling.
-                        let mask: u8 = match roots.signatures.items[slot].clauses.count > 0u32 {
-                            true -> collect_clause_crash_mask(roots, roots.signatures.items[slot].clauses, 0u32, 0u8),
+                        let mask: u8 = match |machine_decl|::mach_items_get(@roots.signatures, slot).clauses.count > 0u32 {
+                            true -> collect_clause_crash_mask(roots, |machine_decl|::mach_items_get(@roots.signatures, slot).clauses, 0u32, 0u8),
                             false -> 0u8
                         };
                         |lpir|::record_requirement_crash_ceiling(program, member, mask);
@@ -485,7 +487,7 @@ machine emit(
                     let cslot: u64 = position - 1u64;
                     let next: u8 = match cslot < roots.clauses.items.length {
                         true ->
-                            match roots.clauses.items[cslot].kind {
+                            match |machine_decl|::clause_items_get(@roots.clauses, cslot).kind {
                                 |machine_decl|::ClauseKind::Crashes { cause,.. } ->
                                     match cause {
                                         1u32 -> accumulator | |tside|::BOUNDARY_CRASH_TRAP,
@@ -512,14 +514,14 @@ machine emit(
         transition {
             clause == 0u64 || clause >(roots.clauses.realization_count as u64) || clause > roots.clauses.realizations.length -> |rside|::SYMBOL_NONE,
             _ -> {
-                let edge: |machine_decl|::SatisfiesClause = roots.clauses.realizations[clause - 1u64];
+                let edge: |machine_decl|::SatisfiesClause = |machine_decl|::clause_realizations_get(@roots.clauses, clause - 1u64);
                 let ref_idx: u64 = edge.trait_reference.arena_index as u64;
                 let req_span: |rel|::SyntaxSpan = edge.requirement.source_span.span;
                 transition {
                     ref_idx == 0u64 || ref_idx > resolved.type_syms.length -> |rside|::SYMBOL_NONE,
                     req_span.start >= req_span.end || req_span.end > source.length -> |rside|::SYMBOL_NONE,
                     _ -> {
-                        let trait_sym: u32 = resolved.type_syms[ref_idx - 1u64];
+                        let trait_sym: u32 = |rside|::type_syms_get(resolved, ref_idx - 1u64);
                         let name_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[(req_span.start as u64)..(req_span.end as u64)]);
                         match trait_sym != |rside|::SYMBOL_NONE && name_id != 0u32 {
                             true -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, name_id, |rside|::KIND_STATE),
@@ -552,9 +554,12 @@ machine emit(
                 let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 let id: u64 = member as u64;
                 match member != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length && id > 0u64 && id <= typed.boundary_owner.length
-                        && id <= typed.sym_types.length && typed.boundary_owner[id - 1u64] == owner && roots.signatures.items[slot].clauses.count > 0u32 {
+                        && id <= typed.sym_types.length && |tside|::boundary_owner_get(typed, id - 1u64) == owner && |machine_decl|::mach_items_get(
+                        @roots.signatures,
+                        slot
+                    ).clauses.count > 0u32 {
                     true -> {
-                        let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
+                        let ret_ty: u32 = |tside|::type_data_c(@typed.pool, |tside|::sym_types_get(typed, id - 1u64));
                         lower_boundary_clauses(
                             roots,
                             resolved,
@@ -562,8 +567,8 @@ machine emit(
                             prepared,
                             member,
                             ret_ty,
-                            roots.signatures.items[slot].parameters,
-                            roots.signatures.items[slot].clauses,
+                            |machine_decl|::mach_items_get(@roots.signatures, slot).parameters,
+                            |machine_decl|::mach_items_get(@roots.signatures, slot).clauses,
                             0u32,
                             program
                         );
@@ -573,7 +578,7 @@ machine emit(
                             typed,
                             prepared,
                             @roots.clauses,
-                            roots.signatures.items[slot],
+                            |machine_decl|::mach_items_get(@roots.signatures, slot),
                             member,
                             program
                         );
@@ -607,9 +612,9 @@ machine emit(
                     match (cslot >= roots.clauses.items.length) {
                         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                         false ->
-                            match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Crashes) {
+                            match (|machine_decl|::clause_items_get(@roots.clauses, cslot).kind in |machine_decl|::ClauseKind::Crashes) {
                                 true -> {
-                                    let clause: |machine_decl|::OperationalClause = roots.clauses.items[cslot];
+                                    let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(@roots.clauses, cslot);
                                     let position: u64 = program.boundary_crash_count;
                                     match clause.kind {
                                         |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
@@ -639,7 +644,8 @@ machine emit(
                                     };
                                 },
                                 false ->
-                                    match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32) {
+                                    match (|machine_decl|::clause_items_get(@roots.clauses, cslot).kind in |machine_decl|::ClauseKind::Ensures
+                                            && |machine_decl|::clause_items_get(@roots.clauses, cslot).facts.count > 0u32) {
                                         true ->
                                             |parameter_bounds|::lower(
                                                 @roots.tables,
@@ -647,7 +653,7 @@ machine emit(
                                                 typed,
                                                 prepared,
                                                 @roots.clauses,
-                                                roots.clauses.items[cslot].facts,
+                                                |machine_decl|::clause_items_get(@roots.clauses, cslot).facts,
                                                 |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
                                                 program
                                             ),
@@ -682,7 +688,10 @@ machine emit(
             first == 0u64 || clauses.start.generation != roots.tables.text.sources[0].generation || cslot >= (roots.clauses.used as u64) || cslot >= roots.clauses.items.length ->
                 |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
             _ -> {
-                match roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 {
+                match |machine_decl|::clause_items_get(@roots.clauses, cslot).kind in |machine_decl|::ClauseKind::Ensures && |machine_decl|::clause_items_get(
+                        @roots.clauses,
+                        cslot
+                    ).facts.count > 0u32 {
                     true ->
                         |parameter_bounds|::lower(
                             @roots.tables,
@@ -690,7 +699,7 @@ machine emit(
                             typed,
                             prepared,
                             @roots.clauses,
-                            roots.clauses.items[cslot].facts,
+                            |machine_decl|::clause_items_get(@roots.clauses, cslot).facts,
                             |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
                             program
                         ),
@@ -720,11 +729,11 @@ machine emit(
         let slot: u64 = at -| 1;
         transition {
             offset == signatures.count || !|lpir|::is_ok(program) -> {},
-            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length ->
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length || slot > 4294967295u64 ->
                 |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
                 let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
-                let declaration: |machine_decl|::Machine = roots.signatures.items[slot];
+                let declaration: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                 match {
                     declaration.bodyless || |rside|::body_deferred(resolved, member) || !|pside|::body_prepared(resolved, prepared, member) -> {},
                     member == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
@@ -774,13 +783,13 @@ machine emit(
                 transition slot < roots.conformances.items.length {
                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     true -> {
-                        let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                        let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
                         match item {
                             |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
                                 let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
                                 let ref_idx: u64 = declaration.trait_reference.arena_index as u64;
                                 let trait_sym: u32 = match ref_idx > 0u64 && ref_idx <= resolved.type_syms.length {
-                                    true -> resolved.type_syms[ref_idx - 1u64],
+                                    true -> |rside|::type_syms_get(resolved, ref_idx - 1u64),
                                     false -> |rside|::SYMBOL_NONE
                                 };
                                 match {
@@ -811,7 +820,7 @@ machine emit(
                                                 let req_sym: u32 = |rside|::find_child_by_name_and_kind(
                                                     resolved,
                                                     trait_sym,
-                                                    resolved.symbol_name[mem_slot],
+                                                    |rside|::symbol_name_get(resolved, mem_slot),
                                                     |rside|::KIND_STATE
                                                 );
                                                 |lpir|::record_machine_requirement(program, before, req_sym);
@@ -820,7 +829,7 @@ machine emit(
                                         };
                                         match member_symbol > 0u32 && mem_slot < typed.result_lifetime_deps.length {
                                             true -> {
-                                                let deps: |tside|::ResultLifetimeDeps = typed.result_lifetime_deps[mem_slot];
+                                                let deps: |tside|::ResultLifetimeDeps = |tside|::result_lifetime_deps_get(typed, mem_slot);
                                                 |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
                                             },
                                             false -> {}
@@ -838,9 +847,31 @@ machine emit(
     }
 }
 
-public data PolicyProgram {
+public data PolicyProgram [linear] {
     facts: |pside|::PreparedSyntaxSideTable;
     program: |lpir|::LoweredProgram;
+}
+
+public data PolicyProgramCreateOutcome {
+    case Ok(body: PolicyProgram);
+    case Failed;
+}
+
+public machine policy_program_create(
+) -> PolicyProgramCreateOutcome
+    reaches |vmem|::OsPageMemory {
+    transition |pside|::prepared_syntax_side_table_create() {
+        |pside|::PreparedCreateOutcome::Failed -> PolicyProgramCreateOutcome::Failed,
+        |pside|::PreparedCreateOutcome::Ok { prepared as facts } -> PolicyProgramCreateOutcome::Ok { body: PolicyProgram { facts: move facts,.. } }
+    }
+}
+
+public machine policy_program_release(
+    body: PolicyProgram
+)
+    reaches |vmem|::OsPageMemory {
+    let { facts, program as _ } = move body;
+    |pside|::prepared_syntax_side_table_release(move facts);
 }
 
 public machine clear_policy(
@@ -1010,35 +1041,12 @@ public machine lower_prepared_file(
     let direct: [u32; 0] = [];
     mutable values: |stage05|::ExprValueMap;
     let used: u64 = parsed.tokens.decoded_byte_len;
-    transition parsed.roots.count <= parsed.roots.items.length && used <= parsed.tokens.decoded_bytes.length {
+    let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
+    transition parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            emit(
-                Pass::Records,
-                source,
-                @parsed.tokens.decoded_bytes[..used],
-                @parsed.roots,
-                @direct[..],
-                resolved,
-                typed,
-                prepared,
-                @mutable values,
-                program,
-                0
-            );
-            emit(
-                Pass::Machines,
-                source,
-                @parsed.tokens.decoded_bytes[..used],
-                @parsed.roots,
-                @direct[..],
-                resolved,
-                typed,
-                prepared,
-                @mutable values,
-                program,
-                0
-            );
+            emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
+            emit(Pass::Machines, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
             |stage05|::finish_lowered_program(resolved, typed, program)
         }
     }
@@ -1058,22 +1066,11 @@ public machine lower_file_records(
     let direct: [u32; 0] = [];
     mutable values: |stage05|::ExprValueMap;
     let used: u64 = parsed.tokens.decoded_byte_len;
-    transition parsed.roots.count <= parsed.roots.items.length && used <= parsed.tokens.decoded_bytes.length {
+    let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
+    transition parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            emit(
-                Pass::Records,
-                source,
-                @parsed.tokens.decoded_bytes[..used],
-                @parsed.roots,
-                @direct[..],
-                resolved,
-                typed,
-                prepared,
-                @mutable values,
-                program,
-                0
-            );
+            emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
             match program.record_candidate_count > 0 && |lpir|::is_ok(program) {
                 true -> |record_storage|::close_records(typed, program),
                 false -> {}
@@ -1095,7 +1092,8 @@ public machine lower_single_machine(
     program: @mutable |lpir|::LoweredProgram
 ) {
     let used: u64 = parsed.tokens.decoded_byte_len;
-    transition used <= parsed.tokens.decoded_bytes.length {
+    let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
+    transition used <= decoded.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         true ->
             match !|pside|::body_prepared(resolved, prepared, symbol) {
@@ -1103,7 +1101,7 @@ public machine lower_single_machine(
                 false ->
                     |stage05|::lower_machine_with_core(
                         |stage05|::CoreRankings { implicit: true, qualified: false },
-                        @parsed.tokens.decoded_bytes[..used],
+                        @decoded[..used],
                         @parsed.roots.tables,
                         resolved,
                         typed,
@@ -1157,10 +1155,11 @@ machine visit(
     let generation: u32 = binding.generation;
     let scope: u32 = binding.module_scope;
     let used: u64 = parsed.tokens.decoded_byte_len;
+    let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     let count: u64 = parsed.roots.tables.expressions.count;
     transition {
         count > |pside|::MAX_PREPARED_EXPRS || facts.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
-        used > parsed.tokens.decoded_bytes.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
+        used > decoded.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
         binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
@@ -1170,8 +1169,18 @@ machine visit(
             |typing|::load_binding(binding, resolved);
             |typing|::load_expressions(types, typed, count);
             |prepare|::load_expressions(facts, prepared, count);
-            emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
-            |pside|::clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count);
+            emit(pass, source, @decoded[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
+            let ec_slice: @mutable [|pside|::ConstValue] = |dyn|::as_mut_slice::<|pside|::ConstValue>(@mutable prepared.expr_const);
+            let call_slice: @mutable [|pside|::PreparedCall] = |dyn|::as_mut_slice::<|pside|::PreparedCall>(@mutable prepared.calls);
+            let clear_count_a: u64 = match count <= ec_slice.length {
+                true -> count,
+                false -> ec_slice.length
+            };
+            let clear_count: u64 = match clear_count_a <= call_slice.length {
+                true -> clear_count_a,
+                false -> call_slice.length
+            };
+            |pside|::clear_expressions(ec_slice, call_slice, 0, clear_count);
             |tside|::clear_expression_rows(typed, count);
             |typing|::clear_fixed_rows(typed, types.syntax_extent);
             transition |lpir|::is_ok(program) {
@@ -1187,7 +1196,7 @@ public machine lower_with_entry(
     parsed: @|syntax|::ParsedText,
     entry: @|resolve|::ResolvedPage,
     bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
     pages: @[|typing|::TypedPage],
     facts: @[|prepare|::PreparedPage],
@@ -1195,31 +1204,39 @@ public machine lower_with_entry(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
-) -> ModuleResult {
-    mutable prior: |typing|::TypedPage;
-    mutable prior_facts: |prepare|::PreparedPage;
-    mutable scratch: |syntax|::ParsedText;
-    mutable scratch_types: |typing|::TypedPage;
-    mutable scratch_facts: |prepare|::PreparedPage;
-    lower_with_scratch(
-        source,
-        parsed,
-        entry,
-        bytes,
-        additional,
-        bindings,
-        pages,
-        facts,
-        resolved,
-        typed,
-        prepared,
-        program,
-        @mutable prior,
-        @mutable prior_facts,
-        @mutable scratch,
-        @mutable scratch_types,
-        @mutable scratch_facts
-    )
+) -> ModuleResult
+    reaches |vmem|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            mutable prior: |typing|::TypedPage;
+            mutable prior_facts: |prepare|::PreparedPage;
+            mutable scratch_types: |typing|::TypedPage;
+            mutable scratch_facts: |prepare|::PreparedPage;
+            let result: ModuleResult = lower_with_scratch(
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                program,
+                @mutable prior,
+                @mutable prior_facts,
+                @mutable scratch,
+                @mutable scratch_types,
+                @mutable scratch_facts
+            );
+            |syntax|::parsed_text_release(move scratch);
+            result
+        }
+    }
 }
 
 // The caller can keep the five work pages between batches. Saving replaces all
@@ -1229,7 +1246,7 @@ public machine lower_with_scratch(
     parsed: @|syntax|::ParsedText,
     entry: @|resolve|::ResolvedPage,
     bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
     pages: @[|typing|::TypedPage],
     facts: @[|prepare|::PreparedPage],
@@ -1343,7 +1360,7 @@ machine run_pass(
     parsed: @|syntax|::ParsedText,
     entry: @|resolve|::ResolvedPage,
     bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
     pages: @[|typing|::TypedPage],
     facts: @[|prepare|::PreparedPage],
@@ -1366,7 +1383,7 @@ machine run_pass(
     machine walk(
         pass: Pass,
         bytes: @[u8],
-        additional: @[|batch|::ParsedSource],
+        additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
         pages: @[|typing|::TypedPage],
         facts: @[|prepare|::PreparedPage],
@@ -1493,7 +1510,7 @@ public machine lower_imported_batch(
     entry_file: |custody|::SourceFile,
     parsed: @|syntax|::ParsedText,
     bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View,
     selection: |selected|::SourceRoots,
     imports: @mutable [|selected|::SourceImportBinding],
     entry_binding: @mutable |resolve|::ResolvedPage,
@@ -1504,7 +1521,8 @@ public machine lower_imported_batch(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
-) -> ImportedBatchResult {
+) -> ImportedBatchResult
+    reaches |vmem|::OsPageMemory {
     let bound: |resolve|::ImportBindResult = |resolve|::bind_all_parsed_imports_from_entry(source, entry_file, @parsed.roots, bytes, additional, imports);
     transition bound {
         |resolve|::ImportBindResult::Unmatched { import_ordinal } -> ImportedBatchResult::ImportUnmatched { import_ordinal: import_ordinal },
@@ -1514,91 +1532,140 @@ public machine lower_imported_batch(
             transition count <= imports.length {
                 false -> ImportedBatchResult::ImportCapacity,
                 true -> {
-                    mutable scratch: |syntax|::ParsedText;
-                    let empty_adapters: [|adapter_requests|::Request; 0] = [];
-                    mutable prior: |typing|::TypedPage;
-                    mutable prior_facts: |prepare|::PreparedPage;
-                    mutable scratch_types: |typing|::TypedPage;
-                    mutable scratch_facts: |prepare|::PreparedPage;
-                    let res02: |resolve|::ModuleResult = |resolve|::resolve_imports(
-                        source,
-                        entry_file,
-                        @parsed.roots,
-                        bytes,
-                        additional,
-                        selection,
-                        @imports[..count],
-                        entry_binding,
-                        bindings,
-                        resolved,
-                        false,
-                        "",
-                        @mutable scratch
-                    );
-                    transition res02 in |resolve|::ModuleResult::Complete {
-                        false -> ImportedBatchResult::ResolveFailed { result: res02 },
-                        true -> {
-                            let res03: |typing|::ModuleResult = |typing|::type_imports(
+                    transition |syntax|::parsed_text_create() {
+                        |syntax|::ParsedTextCreateOutcome::Failed -> ImportedBatchResult::ImportCapacity,
+                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+                            mutable scratch: |syntax|::ParsedText = move created_scratch;
+                            let res: ImportedBatchResult = run_imported_with_scratch(
                                 source,
-                                @parsed.roots,
-                                entry_binding,
+                                entry_file,
+                                parsed,
                                 bytes,
                                 additional,
+                                selection,
+                                imports,
+                                count,
+                                entry_binding,
                                 bindings,
+                                pages,
+                                facts,
                                 resolved,
                                 typed,
-                                pages,
-                                false,
-                                @mutable scratch,
-                                @mutable scratch_types
+                                prepared,
+                                program,
+                                @mutable scratch
                             );
-                            transition res03 in |typing|::ModuleResult::Complete {
-                                false -> ImportedBatchResult::TypeFailed { result: res03 },
-                                true -> {
-                                    let res04: |prepare|::ModuleResult = |prepare|::prepare_with_scratch(
-                                        @parsed.roots,
-                                        entry_binding,
-                                        additional,
-                                        bindings,
-                                        pages,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        facts,
-                                        @empty_adapters[..],
-                                        @mutable prior,
-                                        @mutable scratch,
-                                        @mutable scratch_types,
-                                        @mutable scratch_facts
-                                    );
-                                    transition res04 in |prepare|::ModuleResult::Complete {
-                                        false -> ImportedBatchResult::PrepareFailed { result: res04 },
-                                        true -> {
-                                            let res05: ModuleResult = lower_with_scratch(
-                                                source,
-                                                parsed,
-                                                entry_binding,
-                                                bytes,
-                                                additional,
-                                                bindings,
-                                                pages,
-                                                facts,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                program,
-                                                @mutable prior,
-                                                @mutable prior_facts,
-                                                @mutable scratch,
-                                                @mutable scratch_types,
-                                                @mutable scratch_facts
-                                            );
-                                            transition res05 in ModuleResult::Complete {
-                                                false -> ImportedBatchResult::LowerFailed { result: res05 },
-                                                true -> ImportedBatchResult::Complete { import_count: count }
-                                            }
-                                        }
-                                    }
+                            |syntax|::parsed_text_release(move scratch);
+                            res
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_imported_with_scratch(
+        source: @[u8],
+        entry_file: |custody|::SourceFile,
+        parsed: @|syntax|::ParsedText,
+        bytes: @[u8],
+        additional: |packed|::View,
+        selection: |selected|::SourceRoots,
+        imports: @mutable [|selected|::SourceImportBinding],
+        count: u64,
+        entry_binding: @mutable |resolve|::ResolvedPage,
+        bindings: @mutable [|resolve|::ResolvedPage],
+        pages: @mutable [|typing|::TypedPage],
+        facts: @mutable [|prepare|::PreparedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram,
+        scratch: @mutable |syntax|::ParsedText
+    ) -> ImportedBatchResult
+        requires count <= imports.length
+        reaches |vmem|::OsPageMemory {
+        let empty_adapters: [|adapter_requests|::Request; 0] = [];
+        mutable prior: |typing|::TypedPage;
+        mutable prior_facts: |prepare|::PreparedPage;
+        mutable scratch_types: |typing|::TypedPage;
+        mutable scratch_facts: |prepare|::PreparedPage;
+        let res02: |resolve|::ModuleResult = |resolve|::resolve_imports(
+            source,
+            entry_file,
+            @parsed.roots,
+            bytes,
+            additional,
+            selection,
+            @imports[..count],
+            entry_binding,
+            bindings,
+            resolved,
+            false,
+            "",
+            scratch
+        );
+        transition res02 in |resolve|::ModuleResult::Complete {
+            false -> ImportedBatchResult::ResolveFailed { result: res02 },
+            true -> {
+                let res03: |typing|::ModuleResult = |typing|::type_imports(
+                    source,
+                    @parsed.roots,
+                    entry_binding,
+                    bytes,
+                    additional,
+                    bindings,
+                    resolved,
+                    typed,
+                    pages,
+                    false,
+                    scratch,
+                    @mutable scratch_types
+                );
+                transition res03 in |typing|::ModuleResult::Complete {
+                    false -> ImportedBatchResult::TypeFailed { result: res03 },
+                    true -> {
+                        let res04: |prepare|::ModuleResult = |prepare|::prepare_with_scratch(
+                            @parsed.roots,
+                            entry_binding,
+                            additional,
+                            bindings,
+                            pages,
+                            resolved,
+                            typed,
+                            prepared,
+                            facts,
+                            @empty_adapters[..],
+                            @mutable prior,
+                            scratch,
+                            @mutable scratch_types,
+                            @mutable scratch_facts
+                        );
+                        transition res04 in |prepare|::ModuleResult::Complete {
+                            false -> ImportedBatchResult::PrepareFailed { result: res04 },
+                            true -> {
+                                let res05: ModuleResult = lower_with_scratch(
+                                    source,
+                                    parsed,
+                                    entry_binding,
+                                    bytes,
+                                    additional,
+                                    bindings,
+                                    pages,
+                                    facts,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    @mutable prior,
+                                    @mutable prior_facts,
+                                    scratch,
+                                    @mutable scratch_types,
+                                    @mutable scratch_facts
+                                );
+                                transition res05 in ModuleResult::Complete {
+                                    false -> ImportedBatchResult::LowerFailed { result: res05 },
+                                    true -> ImportedBatchResult::Complete { import_count: count }
                                 }
                             }
                         }
@@ -1625,7 +1692,7 @@ machine is_compile_time_access_plan_machine(
     match symbol != |rside|::SYMBOL_NONE && slot < typed.sym_types.length {
         false -> false,
         true -> {
-            let sig: u32 = typed.sym_types[slot];
+            let sig: u32 = |tside|::sym_types_get(typed, slot);
             match |tside|::type_kind(@typed.pool, sig) == |tside|::TY_KIND_MACHINE {
                 false -> false,
                 true -> {
@@ -1633,7 +1700,7 @@ machine is_compile_time_access_plan_machine(
                     let param_start: u64 = |tside|::type_data_a(@typed.pool, sig) as u64;
                     let param_count: u64 = |tside|::type_data_b(@typed.pool, sig) as u64;
                     let first_param: u32 = match param_count > 0u64 && param_start < (typed.pool.args_count as u64) && param_start < typed.pool.args.length {
-                        true -> typed.pool.args[param_start],
+                        true -> |tside|::pool_args_get(@typed.pool, param_start),
                         false -> |tside|::TYPE_NONE
                     };
                     is_access_plan_type(resolved, typed, ret_ty) || is_access_plan_type(resolved, typed, first_param)
@@ -1652,6 +1719,6 @@ machine is_compile_time_access_plan_machine(
         let sym: u32 = |tside|::type_data_a(@typed.pool, base);
         let sslot: u64 = (sym as u64) -| 1u64;
         (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && sym != |rside|::SYMBOL_NONE && sslot < resolved.symbol_name.length
-            && |rside|::name_equals(@resolved.names, resolved.symbol_name[sslot], "AccessPlan")
+            && |rside|::name_equals(@resolved.names, |rside|::symbol_name_get(resolved, sslot), "AccessPlan")
     }
 }

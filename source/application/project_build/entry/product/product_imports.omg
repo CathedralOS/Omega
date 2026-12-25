@@ -7,6 +7,7 @@ use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -73,7 +74,7 @@ public machine select_requirement(
     items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     output: @mutable |authored|::EntryImports
 ) -> Selection {
     |authored|::reset(output);
@@ -107,7 +108,7 @@ public machine text(
 public machine requirement_path(
     source: @[u8],
     operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool
+    names: @|facts|::NamePool
 ) -> |custody|::TextSpan {
     let start: u64 = operand.written.start as u64;
     let end: u64 = operand.written.end as u64;
@@ -115,7 +116,7 @@ public machine requirement_path(
         !operand.applied -> spelling(source, operand, names),
         start >= end || end > source.length -> empty_span(),
         _ -> {
-            let path: @[u8] = |executed|::path(names, operand.name);
+            let path: @[u8] = |facts|::path(names, operand.name);
             let text: @[u8] = @source[start..end];
             transition {
                 path.length == 0 || path.length >= text.length -> empty_span(),
@@ -142,9 +143,9 @@ public machine requirement_path(
 public machine spelling(
     source: @[u8],
     operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool
+    names: @|facts|::NamePool
 ) -> |custody|::TextSpan {
-    verified_spelling(source, operand, |executed|::path(names, operand.name))
+    verified_spelling(source, operand, |facts|::path(names, operand.name))
 }
 
 machine verified_spelling(
@@ -174,15 +175,15 @@ machine owns_call(
     let end: u64 = author.span.end as u64;
     transition {
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection || scope == 0 || scope > resolved.symbol_count -> false,
-        parent >= |symbols|::MAX_SYMBOLS || !resolved.module_in_build_scope[parent] || start >= end || end > source.length -> false,
+        parent >= |symbols|::MAX_SYMBOLS || !|symbols|::module_in_build_scope_get(resolved, parent) || start >= end || end > source.length -> false,
         _ -> {
             let name: u32 = |symbols|::lookup_name_id(@resolved.names, @source[start..end]);
             let id: u32 = |symbols|::find_direct_child_in_namespace(resolved, scope, name, |symbols|::NS_VALUE);
             let slot: u64 = (id as u64) -| 1;
             transition {
-                id == 0 || slot >= |symbols|::MAX_SYMBOLS || resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
+                id == 0 || slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_MACHINE -> false,
                 _ -> {
-                    let declaration: |syntax|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
+                    let declaration: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(resolved, slot);
                     declaration.source_id == author.source_id && declaration.span.start == start && declaration.span.end == end
                 }
             }

@@ -3,8 +3,9 @@
 
 use storage/cold_spans.omg as cs;
 use storage/relocation.omg as rel;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data ColdSpansTestBufs {
+public data ColdSpansTestBufs [linear] {
     table: |cs|::ColdSpanTable;
 }
 
@@ -12,15 +13,24 @@ public trait ColdSpansTests {
     machine run(
         bufs: @mutable ColdSpansTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data ColdSpansTestFn = machine(bufs: @mutable ColdSpansTestBufs) crashes? Trap;
+public data ColdSpansTestFn = machine(bufs: @mutable ColdSpansTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_cold_spans_bufs<const Test: ColdSpansTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: ColdSpansTestBufs;
-    Test(@mutable bufs);
+    match |cs|::cold_span_table_create() {
+        |cs|::ColdSpanTableCreateOutcome::Failed -> { crash Trap; },
+        |cs|::ColdSpanTableCreateOutcome::Ok { table } -> {
+            mutable bufs: ColdSpansTestBufs = ColdSpansTestBufs { table: move table };
+            Test(@mutable bufs);
+            let { table as owned } = move bufs;
+            |cs|::cold_span_table_release(move owned);
+        }
+    }
 }
 
 machine require_true(
@@ -45,6 +55,7 @@ public machine test_cold_span_table_push_get_rewind_and_source_span(
     bufs: @mutable ColdSpansTestBufs
 )
     satisfies ColdSpansTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |cs|::cold_span_table_init(@mutable bufs.table, 7u32);
 
@@ -74,6 +85,7 @@ public machine test_lazy_diagnostic_line_column_tracks_lf_and_crlf(
     bufs: @mutable ColdSpansTestBufs
 )
     satisfies ColdSpansTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Line 1: "alpha\n" (bytes 0..6)
     // Line 2: "beta\r\n" (bytes 6..12)

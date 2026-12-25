@@ -7,8 +7,10 @@ use compact.omg as tokens;
 use delimiters.omg as delim;
 use token_stream.omg as ts;
 use tokens.omg as tep;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data TokensTestBufs {
+public data TokensTestBufs [linear] {
     stream_a: |tokens|::CompactTokenStream;
     stream_b: |tokens|::CompactTokenStream;
 }
@@ -17,15 +19,35 @@ public trait TokensTests {
     machine run(
         bufs: @mutable TokensTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data TokensTestFn = machine(bufs: @mutable TokensTestBufs) crashes? Trap;
+public data TokensTestFn = machine(bufs: @mutable TokensTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_tokens_bufs<const Test: TokensTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: TokensTestBufs;
-    Test(@mutable bufs);
+    transition |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as sa } -> {
+            transition |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |tokens|::compact_token_stream_release(move sa);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as sb } -> {
+                    mutable bufs: TokensTestBufs = TokensTestBufs { stream_a: move sa, stream_b: move sb };
+                    Test(@mutable bufs);
+                    let { stream_a as done_a, stream_b as done_b } = move bufs;
+                    |tokens|::compact_token_stream_release(move done_b);
+                    |tokens|::compact_token_stream_release(move done_a);
+                }
+            }
+        }
+    }
 }
 
 machine require_true(
@@ -110,14 +132,24 @@ public machine test_keywords_and_punctuation_longest_match(
 machine fill(
     stream: @mutable |tokens|::CompactTokenStream
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |tokens|::stream_init(stream, 22u32);
     require_true(|tokens|::stream_push_raw(stream, |tokens|::KIND_IDENTIFIER, 0u32));
     require_true(|tokens|::stream_push_raw(stream, |tokens|::KIND_WHITESPACE, 5u32));
     require_true(|tokens|::stream_push_raw(stream, |tokens|::KIND_IDENTIFIER, 6u32));
     require_true(!|tokens|::stream_push_raw(stream, |tokens|::KIND_STRING_LITERAL, 10u32));
-    stream.decoded_bytes[0] = 0u8;
-    stream.decoded_bytes[1] = 255u8;
+    require_true(|tokens|::stream_reserve_literal_bytes(stream, 2u64));
+    let dec_view: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable stream.decoded_bytes);
+    match dec_view.length >= 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            dec_view[0] = 0u8;
+            dec_view[1] = 255u8;
+        }
+    };
     require_true(|tokens|::stream_finish_string_literal(stream, 10u32, 2u64));
     require_true(|tokens|::stream_finish_string_literal(stream, 20u32, 0u64));
     |tokens|::stream_finish(stream);
@@ -144,21 +176,71 @@ public machine test_token_stream_storage_and_equality(
     let binary: |tokens|::LiteralBytesSlice = |tokens|::stream_literal_bytes(@bufs.stream_a, 3u64);
     let empty: |tokens|::LiteralBytesSlice = |tokens|::stream_literal_bytes(@bufs.stream_a, 4u64);
     require_true(binary.found && binary.byte_start == 0u32 && binary.byte_end == 2u32);
-    require_true(bufs.stream_a.decoded_bytes[0] == 0u8 && bufs.stream_a.decoded_bytes[1] == 255u8);
+    let dec_a: @[u8] = |tokens|::stream_decoded_bytes(@bufs.stream_a);
+    require_true(dec_a.length >= 2u64 && dec_a[0] == 0u8 && dec_a[1] == 255u8);
     require_true(empty.found && empty.byte_start == 2u32 && empty.byte_end == 2u32);
-    bufs.stream_b.decoded_bytes[2] = 45u8;
+    require_true(|tokens|::stream_reserve_literal_bytes(@mutable bufs.stream_b, 3u64));
+    let dec_b_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.stream_b.decoded_bytes);
+    match dec_b_mut.length >= 3u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            dec_b_mut[2] = 45u8;
+        }
+    };
     require_true(|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
     require_true(!|ts|::stream_eq(source, @bufs.stream_a, "Alpha beta\"\\x00\\xFF\"\"\"", @bufs.stream_b));
-    bufs.stream_b.starts[2] = 7u32;
+    let starts_b_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.stream_b.starts);
+    match starts_b_mut.length >= 3u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            starts_b_mut[2] = 7u32;
+        }
+    };
     require_true(!|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
-    bufs.stream_b.starts[2] = 6u32;
+    let starts_b_fix: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.stream_b.starts);
+    match starts_b_fix.length >= 3u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            starts_b_fix[2] = 6u32;
+        }
+    };
     // Same decoded bytes, different partition between the two literals.
-    bufs.stream_b.decoded_entries[0].byte_end = 0u32;
+    let entries_b_mut: @mutable [|tokens|::DecodedLiteralEntry] = |dyn|::as_mut_slice::<|tokens|::DecodedLiteralEntry>(@mutable bufs.stream_b.decoded_entries);
+    match entries_b_mut.length >= 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            entries_b_mut[0].byte_end = 0u32;
+        }
+    };
     require_true(!|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
     let leading_empty: |tokens|::LiteralBytesSlice = |tokens|::stream_literal_bytes(@bufs.stream_b, 3u64);
     require_true(leading_empty.found && leading_empty.byte_start == 0u32 && leading_empty.byte_end == 0u32);
-    bufs.stream_b.decoded_entries[0].byte_end = 2u32;
-    bufs.stream_b.decoded_bytes[1] = 128u8;
+    let entries_b_fix: @mutable [|tokens|::DecodedLiteralEntry] = |dyn|::as_mut_slice::<|tokens|::DecodedLiteralEntry>(@mutable bufs.stream_b.decoded_entries);
+    match entries_b_fix.length >= 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            entries_b_fix[0].byte_end = 2u32;
+        }
+    };
+    let dec_b_fix: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.stream_b.decoded_bytes);
+    match dec_b_fix.length >= 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            dec_b_fix[1] = 128u8;
+        }
+    };
     require_true(!|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
 
     let integer: |tokens|::IntegerLiteralKind = |tokens|::decode_integer_literal_kind(109u8);
@@ -166,7 +248,7 @@ public machine test_token_stream_storage_and_equality(
     let float: |tokens|::FloatLiteralKind = |tokens|::decode_float_literal_kind(117u8);
     require_true(float.has_exponent && !float.empty_exponent && float.has_suffix);
     require_true(|tokens|::compact_is_trivia(|tokens|::KIND_COMMENT_LINE));
-    require_true(!|tokens|::compact_is_trivia(bufs.stream_a.kinds[0]));
+    require_true(!|tokens|::compact_is_trivia(|tokens|::stream_kind(@bufs.stream_a, 0u64)));
 }
 
 public machine test_wired_all_tokens_entrypoints(

@@ -157,7 +157,7 @@ machine matches_base(
     transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
         false -> false,
         true -> {
-            let name: |types|::StaticName = match table.nodes[slot - 1] {
+            let name: |types|::StaticName = match |types|::tref_nodes_get(table, slot - 1) {
                 |types|::TypeReferenceNode::Named { name as simple } -> simple,
                 |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
                 _ -> |types|::StaticName { .. }
@@ -167,7 +167,7 @@ machine matches_base(
                 false -> false,
                 true -> {
                     let left: |spans|::SyntaxSpan = qualifier.source_span.span;
-                    let right: |spans|::SyntaxSpan = table.names[first - 1].source_span.span;
+                    let right: |spans|::SyntaxSpan = |types|::tref_names_get(table, first - 1).source_span.span;
                     left.start < left.end && left.end <= source.length && right.start < right.end && right.end <= source.length && |traits|::matches_refinement_qualifier(
                         @source[(left.start as u64)..(left.end as u64)],
                         @source[(right.start as u64)..(right.end as u64)]

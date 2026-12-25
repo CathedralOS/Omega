@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Written assembly keeps source identifiers and shared expression handles.
 // Register interpretation and target instruction checks belong downstream.
 use names/identifiers.omg as ids;
@@ -60,12 +62,232 @@ public data Checkpoint [copy] {
     registers: u32;
 }
 
-public data Page {
+public data Page [linear]
+    requires self.graphs.length <= 4294967294u64,
+        self.blocks.length <= 4294967294u64,
+        self.instructions.length <= 4294967294u64,
+        self.operands.length <= 4294967294u64,
+        self.facts.length <= 4294967294u64,
+        self.registers.length <= 4294967294u64 {
     used: Checkpoint;
-    graphs: [AuthoredAssembly; 256];
-    blocks: [Block; 512];
-    instructions: [Instruction; 1024];
-    operands: [|rel|::PageHandle; 3072];
-    facts: [Fact; 256];
-    registers: [RegisterBinding; 512];
+    graphs: |dyn|::DynamicBuffer<AuthoredAssembly>;
+    blocks: |dyn|::DynamicBuffer<Block>;
+    instructions: |dyn|::DynamicBuffer<Instruction>;
+    operands: |dyn|::DynamicBuffer<|rel|::PageHandle>;
+    facts: |dyn|::DynamicBuffer<Fact>;
+    registers: |dyn|::DynamicBuffer<RegisterBinding>;
 }
+
+
+// --- DynamicBuffer lifecycle & accessors (generated) ---
+public data PageCreateOutcome { case Ok(value: Page); case Failed; }
+public machine assembly_page_create() -> PageCreateOutcome reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<AuthoredAssembly>(256u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            PageCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as graphs } -> {
+        transition |dyn|::allocate_zeroed::<Block>(512u64) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<AuthoredAssembly>(move graphs);
+                PageCreateOutcome::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as blocks } -> {
+            transition |dyn|::allocate_zeroed::<Instruction>(1024u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<Block>(move blocks);
+                    |dyn|::release::<AuthoredAssembly>(move graphs);
+                    PageCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as instructions } -> {
+                transition |dyn|::allocate_zeroed::<|rel|::PageHandle>(3072u64) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<Instruction>(move instructions);
+                        |dyn|::release::<Block>(move blocks);
+                        |dyn|::release::<AuthoredAssembly>(move graphs);
+                        PageCreateOutcome::Failed
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as operands } -> {
+                    transition |dyn|::allocate_zeroed::<Fact>(256u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|rel|::PageHandle>(move operands);
+                            |dyn|::release::<Instruction>(move instructions);
+                            |dyn|::release::<Block>(move blocks);
+                            |dyn|::release::<AuthoredAssembly>(move graphs);
+                            PageCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as facts } -> {
+                        transition |dyn|::allocate_zeroed::<RegisterBinding>(512u64) {
+                            |dyn|::CreateOutcome::Failed -> {
+                                |dyn|::release::<Fact>(move facts);
+                                |dyn|::release::<|rel|::PageHandle>(move operands);
+                                |dyn|::release::<Instruction>(move instructions);
+                                |dyn|::release::<Block>(move blocks);
+                                |dyn|::release::<AuthoredAssembly>(move graphs);
+                                PageCreateOutcome::Failed
+                            },
+                            |dyn|::CreateOutcome::Ok { buffer as registers } -> {
+                            PageCreateOutcome::Ok { value: Page {
+                                graphs: move graphs,
+                                blocks: move blocks,
+                                instructions: move instructions,
+                                operands: move operands,
+                                facts: move facts,
+                                registers: move registers,
+                                ..
+                            } }
+                            }
+                        }
+                        }
+                    }
+                    }
+                }
+                }
+            }
+            }
+        }
+        }
+    }
+}
+public machine assembly_page_release(value: Page) reaches |vm|::OsPageMemory {
+    let { graphs, blocks, instructions, operands, facts, registers, .. } = move value;
+    |dyn|::release::<RegisterBinding>(move registers);
+    |dyn|::release::<Fact>(move facts);
+    |dyn|::release::<|rel|::PageHandle>(move operands);
+    |dyn|::release::<Instruction>(move instructions);
+    |dyn|::release::<Block>(move blocks);
+    |dyn|::release::<AuthoredAssembly>(move graphs);
+}
+
+public machine asm_graphs_slice(page: @Page) -> @[AuthoredAssembly]
+    ensures result.length == page.graphs.length
+    reaches none {
+    |dyn|::as_slice::<AuthoredAssembly>(@page.graphs)
+}
+public machine asm_graphs_mut_slice(page: @mutable Page) -> @mutable [AuthoredAssembly]
+    ensures result.length == page.graphs.length
+    reaches none {
+    |dyn|::as_mut_slice::<AuthoredAssembly>(@mutable page.graphs)
+}
+public machine asm_graphs_set(page: @mutable Page, slot: u64, value: AuthoredAssembly)
+    ensures page.graphs.length == old(page.graphs.length)
+    reaches none {
+    let rows: @mutable [AuthoredAssembly] = |dyn|::as_mut_slice::<AuthoredAssembly>(@mutable page.graphs);
+    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
+}
+public machine asm_graphs_get(page: @Page, slot: u64) -> AuthoredAssembly
+    reaches none {
+    let rows: @[AuthoredAssembly] = |dyn|::as_slice::<AuthoredAssembly>(@page.graphs);
+    transition slot < rows.length { true -> rows[slot], false -> zero_value::<AuthoredAssembly>() }
+}
+
+public machine asm_blocks_slice(page: @Page) -> @[Block]
+    ensures result.length == page.blocks.length
+    reaches none {
+    |dyn|::as_slice::<Block>(@page.blocks)
+}
+public machine asm_blocks_mut_slice(page: @mutable Page) -> @mutable [Block]
+    ensures result.length == page.blocks.length
+    reaches none {
+    |dyn|::as_mut_slice::<Block>(@mutable page.blocks)
+}
+public machine asm_blocks_set(page: @mutable Page, slot: u64, value: Block)
+    ensures page.blocks.length == old(page.blocks.length)
+    reaches none {
+    let rows: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable page.blocks);
+    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
+}
+public machine asm_blocks_get(page: @Page, slot: u64) -> Block
+    reaches none {
+    let rows: @[Block] = |dyn|::as_slice::<Block>(@page.blocks);
+    transition slot < rows.length { true -> rows[slot], false -> zero_value::<Block>() }
+}
+
+public machine asm_instructions_slice(page: @Page) -> @[Instruction]
+    ensures result.length == page.instructions.length
+    reaches none {
+    |dyn|::as_slice::<Instruction>(@page.instructions)
+}
+public machine asm_instructions_mut_slice(page: @mutable Page) -> @mutable [Instruction]
+    ensures result.length == page.instructions.length
+    reaches none {
+    |dyn|::as_mut_slice::<Instruction>(@mutable page.instructions)
+}
+public machine asm_instructions_set(page: @mutable Page, slot: u64, value: Instruction)
+    ensures page.instructions.length == old(page.instructions.length)
+    reaches none {
+    let rows: @mutable [Instruction] = |dyn|::as_mut_slice::<Instruction>(@mutable page.instructions);
+    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
+}
+public machine asm_instructions_get(page: @Page, slot: u64) -> Instruction
+    reaches none {
+    let rows: @[Instruction] = |dyn|::as_slice::<Instruction>(@page.instructions);
+    transition slot < rows.length { true -> rows[slot], false -> zero_value::<Instruction>() }
+}
+
+public machine asm_operands_slice(page: @Page) -> @[|rel|::PageHandle]
+    ensures result.length == page.operands.length
+    reaches none {
+    |dyn|::as_slice::<|rel|::PageHandle>(@page.operands)
+}
+public machine asm_operands_mut_slice(page: @mutable Page) -> @mutable [|rel|::PageHandle]
+    ensures result.length == page.operands.length
+    reaches none {
+    |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable page.operands)
+}
+public machine asm_operands_set(page: @mutable Page, slot: u64, value: |rel|::PageHandle)
+    ensures page.operands.length == old(page.operands.length)
+    reaches none {
+    let rows: @mutable [|rel|::PageHandle] = |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable page.operands);
+    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
+}
+public machine asm_operands_get(page: @Page, slot: u64) -> |rel|::PageHandle
+    reaches none {
+    let rows: @[|rel|::PageHandle] = |dyn|::as_slice::<|rel|::PageHandle>(@page.operands);
+    transition slot < rows.length { true -> rows[slot], false -> zero_value::<|rel|::PageHandle>() }
+}
+
+public machine asm_facts_slice(page: @Page) -> @[Fact]
+    ensures result.length == page.facts.length
+    reaches none {
+    |dyn|::as_slice::<Fact>(@page.facts)
+}
+public machine asm_facts_mut_slice(page: @mutable Page) -> @mutable [Fact]
+    ensures result.length == page.facts.length
+    reaches none {
+    |dyn|::as_mut_slice::<Fact>(@mutable page.facts)
+}
+public machine asm_facts_set(page: @mutable Page, slot: u64, value: Fact)
+    ensures page.facts.length == old(page.facts.length)
+    reaches none {
+    let rows: @mutable [Fact] = |dyn|::as_mut_slice::<Fact>(@mutable page.facts);
+    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
+}
+public machine asm_facts_get(page: @Page, slot: u64) -> Fact
+    reaches none {
+    let rows: @[Fact] = |dyn|::as_slice::<Fact>(@page.facts);
+    transition slot < rows.length { true -> rows[slot], false -> zero_value::<Fact>() }
+}
+
+public machine asm_registers_slice(page: @Page) -> @[RegisterBinding]
+    ensures result.length == page.registers.length
+    reaches none {
+    |dyn|::as_slice::<RegisterBinding>(@page.registers)
+}
+public machine asm_registers_mut_slice(page: @mutable Page) -> @mutable [RegisterBinding]
+    ensures result.length == page.registers.length
+    reaches none {
+    |dyn|::as_mut_slice::<RegisterBinding>(@mutable page.registers)
+}
+public machine asm_registers_set(page: @mutable Page, slot: u64, value: RegisterBinding)
+    ensures page.registers.length == old(page.registers.length)
+    reaches none {
+    let rows: @mutable [RegisterBinding] = |dyn|::as_mut_slice::<RegisterBinding>(@mutable page.registers);
+    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
+}
+public machine asm_registers_get(page: @Page, slot: u64) -> RegisterBinding
+    reaches none {
+    let rows: @[RegisterBinding] = |dyn|::as_slice::<RegisterBinding>(@page.registers);
+    transition slot < rows.length { true -> rows[slot], false -> zero_value::<RegisterBinding>() }
+}
+

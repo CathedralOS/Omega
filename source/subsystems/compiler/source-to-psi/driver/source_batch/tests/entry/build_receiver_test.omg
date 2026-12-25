@@ -1,3 +1,4 @@
+use driver/source_batch/support/packed_syntax.omg as packed;
 use {lowered_program_names}/publication_facts.omg as publication_names;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as canonical;
@@ -8,7 +9,6 @@ use driver/source_batch/stages/lower_source_batch.omg as lower;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use source-syntax/source_syntax.omg as syntax;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use driver/source_batch/entry/build_receiver.omg as receiver;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -156,15 +156,25 @@ machine exercise(
         _ ->
             "<build-prelude>public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; product: BuildProduct<'storage>; identifier: @'storage[u8]; elf_interpreter: ElfInterpreterSelection<'storage>; } public data BuildProduct<'storage> { case Unselected; case Package(name: @'storage[u8]); case Application(name: @'storage[u8]); } public data ElfInterpreterSelection<'storage> { linux_arm64: @'storage[u8]; linux_x86_64: @'storage[u8]; } public data DependencyOptions [copy] {} public data DependencyRegistration [copy] {} public data ChildFilesystem<'view> {} public boundary trait BuildRequestOperations { machine register_path_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool8, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches none; }"
     };
-    mutable work: |frontend|::Stage06Workspace;
-    mutable pages: [|batch|::ParsedSource; 1];
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |frontend|::Stage06Workspace = move work_init;
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     let entry: |custody|::SourceFile = |custody|::SourceFile {
         source_id: |source_text|::source_id_new(0),
         source: |custody|::TextSpan { start: 0, len: source.length },
         dependency_scope: |provenance|::DEP_SCOPE_BUILD,
         ..
     };
-    pages[0].file = |custody|::SourceFile {
+    let sf0: |custody|::SourceFile = |custody|::SourceFile {
         source_id: |source_text|::source_id_new(1),
         source: |custody|::TextSpan { start: 15, len: bytes.length - 15 },
         path: |custody|::TextSpan { start: 0, len: 15 },
@@ -177,7 +187,8 @@ machine exercise(
         ..
     };
     check(|syntax|::parse_text(source, @mutable work.parsed) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_page(@bytes[15..], 1, 2, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_page(@bytes[15..], 1, 2, @mutable pages_entry) in |syntax|::ParseResult::Complete);
+    check(|packed|::append(@mutable pages, 0, sf0, @pages_entry));
     let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
     let imports: [|sources|::SourceImportBinding; 0] = [];
     mutable first: |resolve|::ResolvedPage;
@@ -187,7 +198,7 @@ machine exercise(
         entry,
         @work.parsed.roots,
         bytes,
-        @pages[..],
+        |packed|::view(@pages),
         selection,
         @imports[..],
         @mutable first,
@@ -200,7 +211,7 @@ machine exercise(
         @work.parsed.roots,
         @first,
         bytes,
-        @pages[..],
+        |packed|::view(@pages),
         @bindings[..],
         @mutable work.resolved,
         @mutable work.typed,
@@ -208,159 +219,218 @@ machine exercise(
     ) in |typing|::ModuleResult::Complete);
     let selected: u32 = first.root_syms[0];
     let result: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, @first, @work.resolved, @work.typed, selected);
-    transition result {
-        |receiver|::Admission::Admitted { build_symbol } -> {
-            check(expected == |admission|::RECEIVER_OK);
-            check(build_symbol != 0 && build_symbol == (bindings[0].root_syms[0] as u64));
-            match !(scenario in Scenario::Signature) {
-                true -> {
-                    mutable facts: [|prepare|::PreparedPage; 2];
-                    check(|prepare|::prepare_with_entry(
-                        @work.parsed.roots,
-                        @first,
-                        @pages[..],
-                        @bindings[..],
-                        @output[..],
-                        @mutable work.resolved,
-                        @mutable work.typed,
-                        @mutable work.prepared,
-                        @mutable facts[..]
-                    ) in |prepare|::ModuleResult::Complete);
-                    check(|lower|::lower_with_entry(
-                        source,
-                        @work.parsed,
-                        @first,
-                        bytes,
-                        @pages[..],
-                        @bindings[..],
-                        @output[..],
-                        @facts[..],
-                        @mutable work.resolved,
-                        @mutable work.typed,
-                        @mutable work.prepared,
-                        @mutable work.lowered
-                    ) in |lower|::ModuleResult::Complete);
-                    let spec: u32 = |prep|::find_monomorphic_spec(@work.prepared.specs, selected);
-                    let id: u32 = |ir|::find_machine_by_spec(@work.lowered, spec);
-                    let plan: u32 = bindings[0].root_syms[0];
-                    mutable publication: |frontend|::ApplicationPublicationWorkspace;
-                    mutable buffer: [u8; 16384];
-                    let outcome: |frontend|::BuildPublication = |frontend|::publish_selected_build(
-                        selected as u64,
-                        @first,
-                        1,
-                        @mutable work,
-                        @mutable publication,
-                        @mutable buffer[..]
-                    );
-                    match outcome {
-                        |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
-                            check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
-                            check(written > 0 && written <= buffer.length);
-                            match scenario in Scenario::Identifier {
-                                true -> {
-                                    // The literal establishes its own place. The store writes the third
-                                    // field directly on the receiver with no intervening path.
-                                    check(publication.publication.input.struct_op_count == 2);
-                                    check(publication.publication.input.struct_ops[1].op_tag == 100u8);
-                                    check(publication.publication.input.struct_ops[1].count_a == 0);
-                                    check(publication.publication.input.structural_param_count == 1);
-                                    let receiver: u64 = publication.publication.input.structural_params[0].structural_type;
-                                    let owner: u64 = receiver -| 1;
-                                    match receiver != 0 && owner < publication.publication.input.structural_types.length {
-                                        false -> {
-                                            crash Trap;
-                                        },
-                                        true -> {
-                                            let first_field: u64 = publication.publication.input.structural_types[owner].first_field;
-                                            let field: u64 = first_field +| 2;
-                                            match field < publication.publication.input.structural_fields.length {
-                                                false -> {
-                                                    crash Trap;
-                                                },
-                                                true ->
-                                                    check(publication.publication.input.struct_ops[1].id_b == publication.publication.input.structural_fields[field].id)
-                                            };
-                                        }
-                                    };
-                                    let target: u64 = publication.publication.input.struct_ops[1].id_a;
-                                    let literal: u64 = publication.publication.input.struct_ops[0].id_a;
-                                    check(target != 0 && literal != 0 && target != literal);
-                                    check(target == publication.publication.input.structural_params[0].place_id);
-                                    check(publication.publication.input.struct_ops[1].id_c == literal);
-                                },
-                                false -> {}
-                            };
-                            match scenario {
-                                Scenario::Binding -> check(publication.publication.input.boundary_machine_count == 2),
-                                _ -> {
-                                    check(publication.publication.input.structural_case_count == 3);
-                                    check(publication.publication.input.structural_field_count == 8);
-                                }
-                            };
-                            let sites: @|requests|::Companions = |frontend|::build_request_sites(@publication);
-                            check(sites.entry_id == id as u64 && !sites.refused);
-                            check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
-                            match scenario {
-                                Scenario::Binding -> verify_binding(sites, id),
-                                Scenario::Requests -> {
-                                    check(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
-                                    check(sites.calls[0].operation_id > 0 && sites.calls[0].operation_id < sites.calls[1].operation_id);
-                                    verify_site(sites.calls[0], @publication, id);
-                                    verify_site(sites.calls[1], @publication, id);
-                                },
-                                _ -> check(sites.count == 0)
-                            };
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    match scenario {
-                        Scenario::Binding -> {
-                            // Keep the borrowed plan and both calls intact. Removing
-                            // just the installed helper from the frozen publication
-                            // facts must invalidate the pair.
-                            let original: u32 = work.lowered.types.publication.selection_receiver;
-                            check(original != 0 && original == work.resolved.selection_receiver);
-                            work.lowered.types.publication.selection_receiver = 0;
-                            match |frontend|::publish_selected_build(selected as u64, @first, 1, @mutable work, @mutable publication, @mutable buffer[..]) {
-                                |frontend|::BuildPublication::Refused { status } -> check(status == |canonical|::CANONICAL_PUB_INVALID_OPERAND),
-                                _ -> {
-                                    crash Trap;
-                                }
-                            };
-                            check(publication.publication.input.struct_op_result_count > 0);
-                            check(publication.publication.input.boundary_machine_count == 0);
-                            let rejected: @|requests|::Companions = |frontend|::build_request_sites(@publication);
-                            check(rejected.entry_id == 0);
-                            work.lowered.types.publication.selection_receiver = original;
-                        },
-                        _ -> {}
-                    };
-                    match |frontend|::publish_selected_build(first.root_syms[1] as u64, @first, 1, @mutable work, @mutable publication, @mutable buffer[..]) {
-                        |frontend|::BuildPublication::Published { .. } -> {
-                            crash Trap;
-                        },
-                        _ -> {}
-                    };
-                    check(|frontend|::build_request_sites(@publication).entry_id == 0);
-                    check(|frontend|::publish_selected_build(0, @first, 1, @mutable work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::MissingBody);
-                    let cleared: @|requests|::Companions = |frontend|::build_request_sites(@publication);
-                    check(cleared.entry_id == 0);
-                },
-                false -> {}
+    check_receiver_result(result, expected, scenario, selected, source, bytes, |packed|::view(@pages), @mutable first, @bindings[..], @output[..], @mutable work);
+            |frontend|::stage06_workspace_release(move work);
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
             };
-            first.root_syms[0] = 0;
-            let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, @first, @work.resolved, @work.typed, selected);
-            transition changed {
-                |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
-                _ -> {
-                    crash Trap;
+            |packed|::block_release(move pages);
+        }
+    };
+        }
+    };
+
+    machine check_receiver_result(
+        result: |receiver|::Admission,
+        expected: u64,
+        scenario: Scenario,
+        selected: u32,
+        source: @[u8],
+        bytes: @[u8],
+        view: |packed|::View,
+        first: @mutable |resolve|::ResolvedPage,
+        bindings: @[|resolve|::ResolvedPage],
+        output: @[|typing|::TypedPage],
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap
+        requires bindings.length >= 1 {
+        transition result {
+            |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected),
+            |receiver|::Admission::Admitted { build_symbol } -> {
+                check(expected == |admission|::RECEIVER_OK);
+                check(build_symbol != 0 && build_symbol == (bindings[0].root_syms[0] as u64));
+                transition !(scenario in Scenario::Signature) {
+                    false -> {
+                        first.root_syms[0] = 0;
+                        let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
+                        transition changed {
+                            |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
+                            _ -> {
+                                crash Trap;
+                            }
+                        }
+                    },
+                    true -> {
+                        mutable facts: [|prepare|::PreparedPage; 2];
+                        check(|prepare|::prepare_with_entry(
+                            @work.parsed.roots,
+                            first,
+                            view,
+                            bindings,
+                            output,
+                            @mutable work.resolved,
+                            @mutable work.typed,
+                            @mutable work.prepared,
+                            @mutable facts[..]
+                        ) in |prepare|::ModuleResult::Complete);
+                        check(|lower|::lower_with_entry(
+                            source,
+                            @work.parsed,
+                            first,
+                            bytes,
+                            view,
+                            bindings,
+                            output,
+                            @facts[..],
+                            @mutable work.resolved,
+                            @mutable work.typed,
+                            @mutable work.prepared,
+                            @mutable work.lowered
+                        ) in |lower|::ModuleResult::Complete);
+                        let spec: u32 = |prep|::find_monomorphic_spec(@work.prepared.specs, selected);
+                        let id: u32 = |ir|::find_machine_by_spec(@work.lowered, spec);
+                        let plan: u32 = bindings[0].root_syms[0];
+                        mutable publication: |frontend|::ApplicationPublicationWorkspace;
+                        mutable buffer: [u8; 16384];
+                        let outcome: |frontend|::BuildPublication = |frontend|::publish_selected_build(
+                            selected as u64,
+                            first,
+                            1,
+                            work,
+                            @mutable publication,
+                            @mutable buffer[..]
+                        );
+                        check_published_outcome(outcome, scenario, id, selected, plan, @mutable publication, @mutable buffer[..]);
+                        maybe_check_binding_invalidation(scenario, selected, first, work, @mutable publication, @mutable buffer[..]);
+                        match |frontend|::publish_selected_build(first.root_syms[1] as u64, first, 1, work, @mutable publication, @mutable buffer[..]) {
+                            |frontend|::BuildPublication::Published { .. } -> {
+                                crash Trap;
+                            },
+                            _ -> {}
+                        };
+                        check(|frontend|::build_request_sites(@publication).entry_id == 0);
+                        check(|frontend|::publish_selected_build(0, first, 1, work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::MissingBody);
+                        let cleared: @|requests|::Companions = |frontend|::build_request_sites(@publication);
+                        check(cleared.entry_id == 0);
+                        first.root_syms[0] = 0;
+                        let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
+                        transition changed {
+                            |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
+                            _ -> {
+                                crash Trap;
+                            }
+                        }
+                    }
                 }
             }
-        },
-        |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected)
+        }
+    }
+
+    machine check_published_outcome(
+        outcome: |frontend|::BuildPublication,
+        scenario: Scenario,
+        id: u32,
+        selected: u32,
+        plan: u32,
+        publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+        buffer: @mutable [u8]
+    )
+        crashes? Trap {
+        transition outcome {
+            |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
+                check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
+                check(written > 0 && written <= buffer.length);
+                match scenario in Scenario::Identifier {
+                    true -> {
+                        check(publication.publication.input.struct_op_count == 2);
+                        check(publication.publication.input.struct_ops[1].op_tag == 100u8);
+                        check(publication.publication.input.struct_ops[1].count_a == 0);
+                        check(publication.publication.input.structural_param_count == 1);
+                        let receiver: u64 = publication.publication.input.structural_params[0].structural_type;
+                        let owner: u64 = receiver -| 1;
+                        match receiver != 0 && owner < publication.publication.input.structural_types.length {
+                            false -> {
+                                crash Trap;
+                            },
+                            true -> {
+                                let first_field: u64 = publication.publication.input.structural_types[owner].first_field;
+                                let field: u64 = first_field +| 2;
+                                match field < publication.publication.input.structural_fields.length {
+                                    false -> {
+                                        crash Trap;
+                                    },
+                                    true ->
+                                        check(publication.publication.input.struct_ops[1].id_b == publication.publication.input.structural_fields[field].id)
+                                };
+                            }
+                        };
+                        let target: u64 = publication.publication.input.struct_ops[1].id_a;
+                        let literal: u64 = publication.publication.input.struct_ops[0].id_a;
+                        check(target != 0 && literal != 0 && target != literal);
+                        check(target == publication.publication.input.structural_params[0].place_id);
+                        check(publication.publication.input.struct_ops[1].id_c == literal);
+                    },
+                    false -> {}
+                };
+                match scenario {
+                    Scenario::Binding -> check(publication.publication.input.boundary_machine_count == 2),
+                    _ -> {
+                        check(publication.publication.input.structural_case_count == 3);
+                        check(publication.publication.input.structural_field_count == 8);
+                    }
+                };
+                let sites: @|requests|::Companions = |frontend|::build_request_sites(publication);
+                check(sites.entry_id == id as u64 && !sites.refused);
+                check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
+                transition scenario {
+                    Scenario::Binding -> verify_binding(sites, id),
+                    Scenario::Requests -> {
+                        check(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
+                        check(sites.calls[0].operation_id > 0 && sites.calls[0].operation_id < sites.calls[1].operation_id);
+                        verify_site(sites.calls[0], publication, id);
+                        verify_site(sites.calls[1], publication, id);
+                    },
+                    _ -> check(sites.count == 0)
+                }
+            },
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine maybe_check_binding_invalidation(
+        scenario: Scenario,
+        selected: u32,
+        first: @|resolve|::ResolvedPage,
+        work: @mutable |frontend|::Stage06Workspace,
+        publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+        buffer: @mutable [u8]
+    )
+        crashes? Trap {
+        transition scenario {
+            Scenario::Binding -> {
+                // Keep the borrowed plan and both calls intact. Removing
+                // just the installed helper from the frozen publication
+                // facts must invalidate the pair.
+                let original: u32 = work.lowered.types.publication.selection_receiver;
+                check(original != 0 && original == work.resolved.selection_receiver);
+                work.lowered.types.publication.selection_receiver = 0;
+                match |frontend|::publish_selected_build(selected as u64, first, 1, work, publication, buffer) {
+                    |frontend|::BuildPublication::Refused { status } -> check(status == |canonical|::CANONICAL_PUB_INVALID_OPERAND),
+                    _ -> {
+                        crash Trap;
+                    }
+                };
+                check(publication.publication.input.struct_op_result_count > 0);
+                check(publication.publication.input.boundary_machine_count == 0);
+                let rejected: @|requests|::Companions = |frontend|::build_request_sites(publication);
+                check(rejected.entry_id == 0);
+                work.lowered.types.publication.selection_receiver = original;
+            },
+            _ -> {}
+        }
     }
 }
 
@@ -370,7 +440,10 @@ public machine test_returned_mutable_receiver_is_borrowed_then_released()
     satisfies BuildReceiverTests::run
     crashes? Trap {
     let source: @[u8] = "data Plan { marker: u64; } machine forward<'a>(b: @'a mutable Plan) -> @'a mutable Plan { b } machine read(b: @Plan) -> u64 { b.marker } machine main(b: @mutable Plan) -> u64 { read(forward(b)) }";
-    mutable workspace: |frontend|::Stage06Workspace;
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |frontend|::Stage06Workspace = move workspace_init;
     mutable publication: |frontend|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
     let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
@@ -382,4 +455,7 @@ public machine test_returned_mutable_receiver_is_borrowed_then_released()
     check(result.ok && result.written > 0 && result.written <= bytes.length);
     check(result.machine_count == 3 && result.entry_machine_id == 3);
     |reference|::check_returned_receiver(@mutable publication, @mutable bytes[..]);
+            |frontend|::stage06_workspace_release(move workspace);
+        }
+    };
 }

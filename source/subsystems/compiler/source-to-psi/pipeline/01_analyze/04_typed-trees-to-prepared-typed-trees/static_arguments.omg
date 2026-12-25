@@ -6,6 +6,7 @@ use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 
 public const MAX_SPEC_TYPE_ARGS: u64 = 16u64;
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -21,13 +22,13 @@ public machine canonical_type_symbol(
     symbol: u32
 ) -> u32 {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.symbol_kind[id - 1] == |rside|::KIND_TYPE_ALIAS {
+    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_TYPE_ALIAS {
         false -> symbol,
         true -> {
-            transition id <= typed.sym_types.length && resolved.type_parameters[id - 1].count == 0 {
+            transition id <= typed.sym_types.length && |rside|::type_parameters_get(resolved, id - 1).count == 0 {
                 false -> |rside|::SYMBOL_NONE,
                 true -> {
-                    let target: u32 = typed.sym_types[id - 1];
+                    let target: u32 = |tside|::sym_types_get(typed, id - 1);
                     match {
                         target == |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
                         |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_DATA -> |tside|::type_data_a(@typed.pool, target),
@@ -49,9 +50,9 @@ public machine concrete_type_symbol(
     transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
         false -> |rside|::SYMBOL_NONE,
         true -> {
-            let kind: u8 = resolved.symbol_kind[id - 1];
+            let kind: u8 = |rside|::symbol_kind_get(resolved, id - 1);
             match (kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_DATA || kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_CONSTANT
-                    || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE) && resolved.type_parameters[id - 1].count == 0 {
+                    || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE) && |rside|::type_parameters_get(resolved, id - 1).count == 0 {
                 true -> symbol,
                 false -> |rside|::SYMBOL_NONE
             }
@@ -77,12 +78,12 @@ public machine enclosing_generic_owner(
         transition remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |rside|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
             true -> |rside|::SYMBOL_NONE,
             false -> {
-                let has_own_generics: bool8 = symbol_id <= resolved.type_parameters.length && resolved.type_parameters[symbol_id - 1u64].count > 0u32;
+                let has_own_generics: bool8 = symbol_id <= resolved.type_parameters.length && |rside|::type_parameters_get(resolved, symbol_id - 1u64).count > 0u32;
                 transition has_own_generics {
                     true -> current_symbol,
                     false ->
-                        match resolved.symbol_kind[symbol_id - 1u64] == |rside|::KIND_STATE {
-                            true -> walk_owner(resolved, resolved.symbol_parent[symbol_id - 1u64], remaining_steps - 1u64),
+                        match |rside|::symbol_kind_get(resolved, symbol_id - 1u64) == |rside|::KIND_STATE {
+                            true -> walk_owner(resolved, |rside|::symbol_parent_get(resolved, symbol_id - 1u64), remaining_steps - 1u64),
                             false -> |rside|::SYMBOL_NONE
                         }
                 }
@@ -100,8 +101,8 @@ public machine caller_binder(
     transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
         true -> {
             let generic_owner: u32 = enclosing_generic_owner(resolved, caller);
-            let binder_parent: u32 = resolved.symbol_parent[id - 1];
-            resolved.symbol_kind[id - 1] == |rside|::KIND_GENERIC_PARAM && (binder_parent == caller || (generic_owner != |rside|::SYMBOL_NONE
+            let binder_parent: u32 = |rside|::symbol_parent_get(resolved, id - 1);
+            |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_GENERIC_PARAM && (binder_parent == caller || (generic_owner != |rside|::SYMBOL_NONE
                 && binder_parent == generic_owner))
         },
         false -> false
@@ -170,7 +171,7 @@ public machine extract_inferred_arguments(
             offset >= count -> true,
             index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) -> false,
             _ -> {
-                let argument: InferredStaticArg = inferred_arg_from_type(resolved, typed, caller, typed.pool.args[index]);
+                let argument: InferredStaticArg = inferred_arg_from_type(resolved, typed, caller, |tside|::pool_args_get(@typed.pool, index));
                 transition argument.found {
                     false -> false,
                     true -> {
@@ -218,7 +219,7 @@ machine find_generic_param_symbol(
             false -> {
                 let slot: u64 = (child - 1u32) as u64;
                 let next: u32 = |rside|::next_sibling_symbol(resolved, child);
-                transition slot < |rside|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) && resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_GENERIC_PARAM {
+                transition slot < |rside|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) && |rside|::symbol_parent_get(resolved, slot) == owner && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_GENERIC_PARAM {
                     true ->
                         match seen == target_offset {
                             true -> child,
@@ -241,7 +242,7 @@ machine find_generic_param_symbol(
         terminates by |rside|::MAX_SYMBOLS - index {
         transition {
             index >= |rside|::MAX_SYMBOLS || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
-            resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |rside|::KIND_GENERIC_PARAM ->
+            |rside|::symbol_parent_get(resolved, index) == owner && |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_GENERIC_PARAM ->
                 match seen == target_offset {
                     true -> (index + 1u64) as u32,
                     false -> walk_all(resolved, owner, index + 1u64, seen +| 1u64, target_offset)
@@ -277,8 +278,8 @@ machine inferred_builtin_symbol(
             true -> |rside|::SYMBOL_NONE,
             false -> {
                 let slot: u64 = (symbol - 1u32) as u64;
-                transition slot < |rside|::MAX_SYMBOLS && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE
-                        && typed.sym_types[slot] == type_id {
+                transition slot < |rside|::MAX_SYMBOLS && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_BUILTIN_TYPE
+                        && |tside|::sym_types_get(typed, slot) == type_id {
                     true -> symbol,
                     false -> walk_root(resolved, typed, type_id, |rside|::next_sibling_symbol(resolved, symbol), remaining - 1u64)
                 }
@@ -296,7 +297,7 @@ machine inferred_builtin_symbol(
         terminates by |rside|::MAX_SYMBOLS - index {
         transition {
             index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
-            resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == type_id -> (index + 1u64) as u32,
+            |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_BUILTIN_TYPE && |tside|::sym_types_get(typed, index) == type_id -> (index + 1u64) as u32,
             _ -> scan_all(resolved, typed, type_id, index + 1u64)
         }
     }
@@ -431,8 +432,8 @@ machine match_generic_param(
                     actual_base > typed.pool.args.length || offset >= typed.pool.args.length - actual_base -> InferenceCursor { .. },
                     _ ->
                         InferenceCursor {
-                            formal_type: typed.pool.args[formal_base + offset],
-                            actual_type: typed.pool.args[actual_base + offset],
+                            formal_type: |tside|::pool_args_get(@typed.pool, formal_base + offset),
+                            actual_type: |tside|::pool_args_get(@typed.pool, actual_base + offset),
                             present: true,
                             ..
                         }
@@ -517,7 +518,7 @@ machine inferred_extent(
             transition {
                 module != resolved.active_module || index == 0 || index > tables.type_references.nodes.length -> InferredStaticArg { .. },
                 _ ->
-                    match tables.type_references.nodes[index - 1] {
+                    match |type_nodes|::tref_nodes_get(@tables.type_references, index - 1) {
                         |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
                             let folded: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.arena_index);
                             match folded.kind == |pside|::CONST_UINT {
@@ -560,7 +561,7 @@ public machine infer_trailing_static_arguments(
     requires start_offset <= expected_count {
     let target_slot: u64 = (target_sym as u64) -| 1u64;
     let signature: u32 = match target_sym > 0u32 && target_slot < typed.sym_types.length {
-        true -> typed.sym_types[target_slot],
+        true -> |tside|::sym_types_get(typed, target_slot),
         false -> |tside|::TYPE_NONE
     };
     let param_base: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
@@ -687,13 +688,13 @@ public machine infer_trailing_static_arguments(
         transition arg_index >= param_count {
             true -> InferredStaticArg { .. },
             false -> {
-                let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[arg_base + arg_index];
+                let arg_handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_base + arg_index);
                 let arg_slot: u64 = (arg_handle.arena_index as u64) -| 1u64;
                 let actual_type: u32 = match arg_handle.arena_index > 0u32 && arg_slot < typed.expr_types.length {
-                    true -> typed.expr_types[arg_slot],
+                    true -> |tside|::expr_types_get(typed, arg_slot),
                     false -> |tside|::TYPE_NONE
                 };
-                let formal_type: u32 = typed.pool.args[param_base + arg_index];
+                let formal_type: u32 = |tside|::pool_args_get(@typed.pool, param_base + arg_index);
                 let candidate: InferredStaticArg = match_generic_param(tables, resolved, typed, prepared, caller, param_symbol, formal_type, actual_type);
                 transition candidate.found {
                     true -> candidate,

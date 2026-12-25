@@ -14,7 +14,8 @@ public trait NamespaceTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -58,7 +59,10 @@ machine parse_package(
 public machine test_package_path_members_and_remaining_input()
     satisfies NamespaceTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     mutable members: [|identifiers|::Identifier; 5];
     let original: |namespaces|::PackageResult = parse_package("package foundation;", @mutable stream, @mutable members[..], 0);
     let used: u32 = match original {
@@ -75,7 +79,7 @@ public machine test_package_path_members_and_remaining_input()
     reject("package graphics::self;", @mutable stream, @mutable members[..], used, 18, 22);
     reject("package graphics.color:: /* gap */ ;", @mutable stream, @mutable members[..], used, 35, 36);
     let source: @[u8] = "package graphics /* gap */ . public :: palette; package layout";
-    transition parse_package(source, @mutable stream, @mutable members[..], used) {
+    match parse_package(source, @mutable stream, @mutable members[..], used) {
         |namespaces|::PackageResult::Parsed { declaration, rest } -> {
             check(declaration.path.start.arena_index == 2u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 3u32);
             check_member(members[0], 8u64, 18u64);
@@ -91,7 +95,10 @@ public machine test_package_path_members_and_remaining_input()
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 machine check_last(
@@ -131,13 +138,19 @@ machine reject(
 public machine test_missing_members_and_page_capacity()
     satisfies NamespaceTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     mutable members: [|identifiers|::Identifier; 1];
     reject("package ;", @mutable stream, @mutable members[..], 0, 8, 9);
-    transition parse_package("package graphics.palette", @mutable stream, @mutable members[..], 0) {
+    match parse_package("package graphics.palette", @mutable stream, @mutable members[..], 0) {
         |namespaces|::PackageResult::Full -> {},
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }

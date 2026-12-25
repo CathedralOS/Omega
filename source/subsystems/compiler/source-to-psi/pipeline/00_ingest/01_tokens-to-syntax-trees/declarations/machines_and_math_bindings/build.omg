@@ -1,21 +1,24 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use machines_and_math_bindings_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage01_machines_and_math_bindings" };
+    let mem_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @mem_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../dispatch" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../data_and_domain_declarations" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }), @mem_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../data_and_domain_declarations" }), @mem_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../contracts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../expressions/operators_and_postfix" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../statements/statements_and_transitions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../parameters" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../expressions/operators_and_postfix" }), @mem_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../statements/statements_and_transitions" }), @mem_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../parameters" }), @mem_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../expressions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../types" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }), @mem_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }), @mem_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../expressions" }), @mem_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../types" }), @mem_services[..]);
     _ = builder.tests.group::<|test|::Stage01MachinesAndMathBindingsTests::run>();
 }

@@ -21,7 +21,7 @@ public machine emit(
 ) -> u32 {
     let index: u64 = domain as u64;
     let predicate: |types|::DomainPredicate = match index > 0 && index <= typed.domain_predicates.length {
-        true -> typed.domain_predicates[index - 1],
+        true -> |types|::domain_predicates_get(typed, index - 1),
         false -> |types|::DomainPredicate { .. }
     };
     let indexed: bool8 = arity > 0 || predicate.indices.count > 0;

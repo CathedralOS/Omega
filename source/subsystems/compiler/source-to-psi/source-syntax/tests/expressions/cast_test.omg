@@ -12,7 +12,8 @@ public trait CastTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -24,7 +25,10 @@ machine check(
 public machine test_cast_reuses_type_and_retains_target_spelling()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("const ByteCount = 1 as u32;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 1 && file.roots.tables.expressions.count == 2);
     match file.roots.items[0] {
@@ -35,16 +39,19 @@ public machine test_cast_reuses_type_and_retains_target_spelling()
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(expression.value.arena_index == 1 && expression.target_type.arena_index == 1);
             check(expression.target_label.start == 23 && expression.target_label.end == 26);
             check(expression.form.tag == |semantics|::CAST_FORM_VALUE);
-            check(file.roots.tables.expressions.spans[1].span.start == 20);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 1).span.start == 20);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |syntax|::parsed_text_release(move file);
         }
     };
 }
@@ -52,10 +59,13 @@ public machine test_cast_reuses_type_and_retains_target_spelling()
 public machine test_cast_after_borrow_before_infix()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine compare_bytes() { @buffer as @mutable Byte in Encoding<u8> == expected }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Borrow);
-    match file.roots.tables.expressions.nodes[2] {
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Borrow);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(expression.value.arena_index == 2 && expression.target_type.arena_index == 1);
@@ -66,46 +76,52 @@ public machine test_cast_after_borrow_before_infix()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Binary);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::Binary);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_cast_preserves_each_entry_and_sign()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("const Distances: Samples = samples as [=Kilometers -Positive +Distance];", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 4);
-    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Unit);
-    match file.roots.tables.expressions.nodes[1] {
+    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Unit);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(expression.form.entry.first && expression.form.entry.slice_element && expression.form.entry.kind == |semantics|::CAST_ENTRY_KEEP);
-            check(file.roots.tables.expressions.spans[1].span.start == 39);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 1).span.start == 39);
         },
         _ -> {
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[2] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(!expression.form.entry.first && expression.form.entry.slice_element && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE);
-            check(expression.value.arena_index == 2 && file.roots.tables.expressions.spans[2].span.start == 51);
+            check(expression.value.arena_index == 2 && |values|::expr_spans_get(@file.roots.tables.expressions, 2).span.start == 51);
         },
         _ -> check(false)
     };
-    match file.roots.tables.expressions.nodes[3] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(!expression.form.entry.first && expression.form.entry.slice_element && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD);
-            check(expression.value.arena_index == 3 && file.roots.tables.expressions.spans[3].span.start == 61);
+            check(expression.value.arena_index == 3 && |values|::expr_spans_get(@file.roots.tables.expressions, 3).span.start == 61);
         },
         _ -> {
             crash Trap;
         }
     };
     check(|syntax|::parse_text("machine remaining_bytes() { (capacity as u32 +Bytes +Aligned) - used }", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.tables.expressions.nodes[3] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(!expression.form.entry.first && expression.form.entry.after_carrier && expression.value.arena_index == 3);
@@ -114,44 +130,56 @@ public machine test_cast_preserves_each_entry_and_sign()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_cast_resumes_expression_inside_type_inside_expression()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine send_frame() { send(header, data_bytes as [u8; (count as usize) * 2], trailer) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.handle_count == 3);
-    check(file.roots.tables.expressions.expression_handles[0].arena_index == 2);
-    check(file.roots.tables.expressions.expression_handles[1].arena_index == 8);
-    check(file.roots.tables.expressions.expression_handles[2].arena_index == 9);
-    check(file.roots.tables.type_references.nodes[3] in |types|::TypeReferenceNode::FixedArray);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 0).arena_index == 2);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 1).arena_index == 8);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 9);
+    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::FixedArray);
     check(|syntax|::parse_text("machine read_header() { (packet as Frame<Buffer<u8>, 4>).header }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.argument_count == 3);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_cast_labels_cover_the_complete_consumed_spelling()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let carrier: @[u8] = "machine convert(samples: u8) { samples as [ /* type */ u8; 4] /* carrier */ +Bytes /* units */ +Aligned }";
     check(|syntax|::parse_text(carrier, @mutable file) in |syntax|::ParseResult::Complete);
     // Each label ends at the next grammar token, including the intervening trivia.
-    match file.roots.tables.expressions.nodes[2] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(expression.target_label.start == 42 && expression.target_label.end == 76)
         },
         _ -> check(false)
     };
-    match file.roots.tables.expressions.nodes[3] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(expression.target_label.start == 76 && expression.target_label.end == 95)
         },
         _ -> check(false)
     };
-    match file.roots.tables.expressions.nodes[4] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 4) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(expression.target_label.start == 95 && expression.target_label.end == 104)
@@ -160,19 +188,25 @@ public machine test_cast_labels_cover_the_complete_consumed_spelling()
     };
     let recast: @[u8] = "machine view_packet(packet: @u64) { packet as @mutable u8 /* width */ in Marker }";
     check(|syntax|::parse_text(recast, @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Cast { slot as cast_slot } -> {
             let expression: |values|::TableCastExpression = |values|::cast_at(@file.roots.tables.expressions, cast_slot);
             check(expression.target_label.start == 55 && expression.target_label.end == 70)
         },
         _ -> check(false)
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_value_casts_require_explicit_domain_entries()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     match |syntax|::parse_text("machine convert(value: u64) { let tagged: u64 in Wrapping = value as u64 in Wrapping; }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> check(error.start == 73 && error.end == 75),
         _ -> check(false)
@@ -188,24 +222,36 @@ public machine test_value_casts_require_explicit_domain_entries()
     check(|syntax|::parse_text("machine convert(value: u64) { let tagged: u64 in Marker = value as +Marker; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine widen(value: u8) { let widened: u64 in Wrapping = value as u64 +Wrapping; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine view_packet(packet: @u64) { let view: @u8 in Marker = packet as @u8 in Marker; }", @mutable file) in |syntax|::ParseResult::Complete);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_cast_refusal_rewinds_both_pages()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("const ByteCount = 1 as u32 in Bytes;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("const ByteCount = 1 as @u32 +Bytes;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("const ByteCount = 1 as u32 -Bytes;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("const ByteCount = 1 as +Aligned<u32> +;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.type_references.count == 0);
     check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.type_references.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_cast_records_file_qualifiers_and_rewinds_on_refusal()
     satisfies CastTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("use filesystem_host.omg as fshost; machine run(path: @[u8]) { let tagged: @[u8] = path as + |fshost|::Path; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.qualifier_count == 1 && file.roots.imports[0].qualifiers.count == 1);
     check(|syntax|::parse_text(
@@ -223,4 +269,7 @@ public machine test_cast_records_file_qualifiers_and_rewinds_on_refusal()
         _ -> check(false)
     };
     check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

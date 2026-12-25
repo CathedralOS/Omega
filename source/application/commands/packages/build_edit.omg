@@ -76,7 +76,6 @@ data TranslatedBuild {
 }
 
 data EditWorkspace {
-    parsed: |syntax|::ParsedText;
     before: TranslatedBuild;
     after: TranslatedBuild;
 }
@@ -515,7 +514,7 @@ machine copy_struct_fields_loop(
     transition field_offset < field_count {
         false -> !target.overflowed,
         true -> {
-            let src_field: |values|::TableStructLiteralField = parsed.roots.tables.expressions.fields[field_base + field_offset];
+            let src_field: |values|::TableStructLiteralField = |values|::expr_fields_get(@parsed.roots.tables.expressions, field_base + field_offset);
             let field_name: |projection|::TextSpan = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, src_field.name);
             target.fields[out_start + field_offset] = |projection|::StructFieldNode {
                 name: field_name,
@@ -544,7 +543,7 @@ machine copy_call_args_loop(
     transition arg_offset < arg_count {
         false -> {},
         true -> {
-            let arg_handle: |rel|::PageHandle = parsed.roots.tables.expressions.expression_handles[handle_base + arg_offset];
+            let arg_handle: |rel|::PageHandle = |values|::expr_expression_handles_get(@parsed.roots.tables.expressions, handle_base + arg_offset);
             target.args[out_start + arg_offset] = handle_to_expr_index(arg_handle, expr_count);
             copy_call_args_loop(parsed, target, handle_base, arg_count, arg_offset + 1u64, expr_count, out_start)
         }
@@ -568,8 +567,8 @@ machine translate_all_exprs_loop(
     transition expr_index < expr_count {
         false -> !target.overflowed,
         true -> {
-            let expr: |values|::ExpressionNode = parsed.roots.tables.expressions.nodes[expr_index];
-            let expr_span: |rel|::SyntaxSpan = parsed.roots.tables.expressions.spans[expr_index].span;
+            let expr: |values|::ExpressionNode = |values|::expr_nodes_get(@parsed.roots.tables.expressions, expr_index);
+            let expr_span: |rel|::SyntaxSpan = |values|::expr_spans_get(@parsed.roots.tables.expressions, expr_index).span;
             let span_length: u64 = match expr_span.end >= expr_span.start {
                 true -> (expr_span.end - expr_span.start) as u64,
                 false -> 0u64
@@ -586,7 +585,7 @@ machine translate_all_exprs_loop(
                     };
                     let first_slot: u64 = members.start.arena_index as u64;
                     let first_ident: |ids|::Identifier = match first_slot > 0u64 && first_slot <= parsed.roots.tables.expressions.path_members.length {
-                        true -> parsed.roots.tables.expressions.path_members[first_slot - 1u64],
+                        true -> |values|::expr_path_members_get(@parsed.roots.tables.expressions, first_slot - 1u64),
                         false -> name
                     };
                     node.kind = |projection|::EXPR_NAME;
@@ -604,7 +603,7 @@ machine translate_all_exprs_loop(
                     node.str_valid_utf8 = valid_range && |utf8|::is_valid_utf8(raw_slice);
                 },
                 |values|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < parsed.roots.tables.expressions.struct_literals.length -> {
-                    let value: @|values|::TableStructLiteral = @parsed.roots.tables.expressions.struct_literals[lit_slot as u64];
+                    let value: |values|::TableStructLiteral = |values|::expr_struct_literals_get(@parsed.roots.tables.expressions, lit_slot as u64);
                     node.kind = |projection|::EXPR_STRUCT;
                     node.ctor_name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, value.constructor_name);
                     let src_first: u64 = value.fields.start.arena_index as u64;
@@ -631,7 +630,7 @@ machine translate_all_exprs_loop(
                     };
                 },
                 |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < parsed.roots.tables.expressions.call_expressions.length -> {
-                    let value: @|values|::TableCallExpression = @parsed.roots.tables.expressions.call_expressions[call_slot as u64];
+                    let value: |values|::TableCallExpression = |values|::expr_call_expressions_get(@parsed.roots.tables.expressions, call_slot as u64);
                     node.kind = |projection|::EXPR_CALL;
                     let has_recv: bool8 = value.receiver.arena_index != 0u32;
                     node.receiver_valid = has_recv;
@@ -703,13 +702,13 @@ machine translate_statements_loop(
     transition stmt_offset < stmt_count {
         false -> !target.overflowed,
         true -> {
-            let stmt_handle: |rel|::PageHandle = parsed.roots.tables.statements.handles[handle_base + stmt_offset];
+            let stmt_handle: |rel|::PageHandle = |flow|::stmt_handles_get(@parsed.roots.tables.statements, handle_base + stmt_offset);
             let stmt_slot: u64 = stmt_handle.arena_index as u64;
             mutable out_stmt: |projection|::StmtNode = |projection|::empty_stmt();
             match stmt_slot > 0u64 && stmt_slot <= (parsed.roots.tables.statements.count as u64) && stmt_slot <= parsed.roots.tables.statements.statements.length {
                 false -> {},
                 true -> {
-                    let node: |flow|::StatementNode = parsed.roots.tables.statements.statements[stmt_slot - 1u64];
+                    let node: |flow|::StatementNode = |flow|::stmt_statements_get(@parsed.roots.tables.statements, stmt_slot - 1u64);
                     let expr_count: u64 = target.expr_count;
                     match node {
                         |flow|::StatementNode::Call { value } -> {
@@ -720,7 +719,7 @@ machine translate_statements_loop(
                             out_stmt.discards_result = value.discards_result == true;
                         },
                         |flow|::StatementNode::LocalData { slot as local_data_slot } if (local_data_slot as u64) < parsed.roots.tables.statements.local_data.length -> {
-                            let value: @|flow|::TableLocalData = @parsed.roots.tables.statements.local_data[local_data_slot as u64];
+                            let value: |flow|::TableLocalData = |flow|::stmt_local_data_get(@parsed.roots.tables.statements, local_data_slot as u64);
                             out_stmt.kind = |projection|::STMT_LOCAL;
                             out_stmt.local_name = append_identifier(target, pool, source, @parsed.roots.tables.statements.generated_names, value.name);
                             out_stmt.local_is_mutable = value.is_mutable == true;
@@ -808,14 +807,14 @@ machine translate_machine_item(
     match param_count >= 1u64 && param_first > 0u64 && param_first <= parsed.roots.parameters.items.length {
         false -> {},
         true -> {
-            let param0: |machine_decls|::StateParameterNode = parsed.roots.parameters.items[param_first - 1u64];
+            let param0: |machine_decls|::StateParameterNode = |machine_decls|::param_items_get(@parsed.roots.parameters, param_first - 1u64);
             item.param_is_const = param0.is_const == true;
             item.param_name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, param0.name);
             let type_slot: u64 = param0.type_reference.arena_index as u64;
             match type_slot > 0u64 && type_slot <= parsed.roots.tables.type_references.count && type_slot <= parsed.roots.tables.type_references.nodes.length {
                 false -> {},
                 true -> {
-                    let type_node: |types|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[type_slot - 1u64];
+                    let type_node: |types|::TypeReferenceNode = |types|::tref_nodes_get(@parsed.roots.tables.type_references, type_slot - 1u64);
                     match type_node {
                         |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                             item.param_is_ref = true;
@@ -826,7 +825,7 @@ machine translate_machine_item(
                             match ref_slot > 0u64 && ref_slot <= parsed.roots.tables.type_references.count && ref_slot <= parsed.roots.tables.type_references.nodes.length {
                                 false -> {},
                                 true -> {
-                                    let ref_node: |types|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[ref_slot - 1u64];
+                                    let ref_node: |types|::TypeReferenceNode = |types|::tref_nodes_get(@parsed.roots.tables.type_references, ref_slot - 1u64);
                                     match ref_node {
                                         |types|::TypeReferenceNode::Named { name } -> {
                                             item.param_referee_name = append_static_name(
@@ -834,7 +833,7 @@ machine translate_machine_item(
                                                 pool,
                                                 source,
                                                 @parsed.roots.tables.type_references.generated_names,
-                                                @parsed.roots.tables.type_references.names[..],
+                                                |types|::tref_names_slice(@parsed.roots.tables.type_references),
                                                 name
                                             );
                                         },
@@ -1173,6 +1172,7 @@ machine plan_install_in_workspace(
     work: @mutable EditWorkspace,
     bufs: @mutable EditBuffers,
     pools: @mutable EditPoolBuffers,
+    parsed: @mutable |syntax|::ParsedText,
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
@@ -1228,6 +1228,7 @@ machine plan_install_in_workspace(
                                 @normalized_req,
                                 work,
                                 pools,
+                                parsed,
                                 |db|::as_mut_slice::<u8>(@mutable bufs.statement_scratch),
                                 |db|::as_mut_slice::<u8>(@mutable bufs.inserted_scratch),
                                 |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf),
@@ -1241,6 +1242,7 @@ machine plan_install_in_workspace(
                                 @normalized_req,
                                 work,
                                 pools,
+                                parsed,
                                 |db|::as_mut_slice::<u8>(@mutable bufs.statement_scratch),
                                 |db|::as_mut_slice::<u8>(@mutable bufs.inserted_scratch),
                                 |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf),
@@ -1259,18 +1261,20 @@ machine finish_plan_install(
     normalized_req: @|edit|::DependencyRequest,
     work: @mutable EditWorkspace,
     pools: @mutable EditPoolBuffers,
+    parsed: @mutable |syntax|::ParsedText,
     statement_scratch: @mutable [u8],
     inserted_scratch: @mutable [u8],
     replacement_mut: @mutable [u8],
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let before_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.before_pool);
     let after_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.after_pool);
     let before_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases);
     let after_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases);
-    let proj_err: u8 = parse_and_project(source, @mutable work.parsed, @mutable work.before, before_aliases, before_pool);
+    let proj_err: u8 = parse_and_project(source, parsed, @mutable work.before, before_aliases, before_pool);
     transition {
         proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
         proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
@@ -1281,7 +1285,7 @@ machine finish_plan_install(
                 false -> BuildEditResult::Unavailable,
                 true -> {
                     let receiver: @[u8] = @before_pool[rstart..rstart + rlen];
-                    let layout: |edit|::LayoutDiscovery = discover_build_layout(source, @work.parsed, receiver);
+                    let layout: |edit|::LayoutDiscovery = discover_build_layout(source, parsed, receiver);
                     let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
                         source,
                         @before_pool[..],
@@ -1322,7 +1326,7 @@ machine finish_plan_install(
                                 true -> {
                                     let after_err: u8 = parse_and_project(
                                         @replacement_mut[0u64..outcome.replacement_length],
-                                        @mutable work.parsed,
+                                        parsed,
                                         @mutable work.after,
                                         after_aliases,
                                         after_pool
@@ -1372,6 +1376,7 @@ machine apply_root_git_edges_loop(
     work: @mutable EditWorkspace,
     bufs: @mutable EditBuffers,
     pools: @mutable EditPoolBuffers,
+    parsed: @mutable |syntax|::ParsedText,
     edge_count: u64,
     edge_index: u64,
     current_source_len: u64,
@@ -1424,7 +1429,7 @@ machine apply_root_git_edges_loop(
                     let after_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.after_pool);
                     let proj_err: u8 = parse_and_project(
                         @working_slice[0u64..current_source_len],
-                        @mutable work.parsed,
+                        parsed,
                         @mutable work.before,
                         |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases),
                         before_pool
@@ -1456,6 +1461,7 @@ machine apply_root_git_edges_loop(
                                         work,
                                         bufs,
                                         pools,
+                                        parsed,
                                         edge_count,
                                         edge_index + 1u64,
                                         current_source_len,
@@ -1478,7 +1484,7 @@ machine apply_root_git_edges_loop(
                                         true -> {
                                             let after_err: u8 = parse_and_project(
                                                 @replacement_slice[0u64..outcome.replacement_length],
-                                                @mutable work.parsed,
+                                                parsed,
                                                 @mutable work.after,
                                                 |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases),
                                                 after_pool
@@ -1507,6 +1513,7 @@ machine apply_root_git_edges_loop(
                                                         work,
                                                         bufs,
                                                         pools,
+                                                        parsed,
                                                         edge_count,
                                                         edge_index + 1u64,
                                                         outcome.replacement_length,
@@ -1540,6 +1547,7 @@ machine plan_update_revision_in_workspace(
     work: @mutable EditWorkspace,
     bufs: @mutable EditBuffers,
     pools: @mutable EditPoolBuffers,
+    parsed: @mutable |syntax|::ParsedText,
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
@@ -1569,6 +1577,7 @@ machine plan_update_revision_in_workspace(
                         work,
                         bufs,
                         pools,
+                        parsed,
                         extracted.edge_count,
                         0u64,
                         source.length,
@@ -1591,7 +1600,8 @@ machine run_install_with_bufs(
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8],
     work: @mutable EditWorkspace,
-    bufs: @mutable EditBuffers
+    bufs: @mutable EditBuffers,
+    parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
@@ -1606,6 +1616,7 @@ machine run_install_with_bufs(
                 work,
                 bufs,
                 @mutable pools,
+                parsed,
                 manual_proposal_out,
                 replacement_out
             );
@@ -1624,7 +1635,8 @@ machine run_update_revision_with_bufs(
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8],
     work: @mutable EditWorkspace,
-    bufs: @mutable EditBuffers
+    bufs: @mutable EditBuffers,
+    parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
@@ -1641,6 +1653,7 @@ machine run_update_revision_with_bufs(
                 work,
                 bufs,
                 @mutable pools,
+                parsed,
                 manual_proposal_out,
                 replacement_out
             );
@@ -1656,7 +1669,8 @@ machine run_install_in_slots(
     request: @|edit|::DependencyRequest,
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8],
-    slots: @mutable [EditWorkspace]
+    slots: @mutable [EditWorkspace],
+    parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
@@ -1674,7 +1688,8 @@ machine run_install_in_slots(
                         manual_proposal_out,
                         replacement_out,
                         @mutable slots[0u64],
-                        @mutable bufs
+                        @mutable bufs,
+                        parsed
                     );
                     release_edit_buffers(move bufs);
                     result
@@ -1692,7 +1707,8 @@ machine run_update_revision_in_slots(
     next_revision: @[u8],
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8],
-    slots: @mutable [EditWorkspace]
+    slots: @mutable [EditWorkspace],
+    parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
@@ -1712,7 +1728,8 @@ machine run_update_revision_in_slots(
                         manual_proposal_out,
                         replacement_out,
                         @mutable slots[0u64],
-                        @mutable bufs
+                        @mutable bufs,
+                        parsed
                     );
                     release_edit_buffers(move bufs);
                     result
@@ -1736,16 +1753,27 @@ public machine plan_install_build_edit(
         |vm_pages|::ZeroedAllocation::Failed -> BuildEditResult::Unavailable,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<EditWorkspace> = move owned;
-            let result: BuildEditResult = run_install_in_slots(
-                source,
-                request_bytes,
-                request,
-                manual_proposal_out,
-                replacement_out,
-                |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage)
-            );
-            |vm_pages|::release_plain::<EditWorkspace>(move storage);
-            result
+            transition |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    BuildEditResult::Unavailable
+                },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
+                    mutable parsed: |syntax|::ParsedText = move owned_parsed;
+                    let ran: BuildEditResult = run_install_in_slots(
+                        source,
+                        request_bytes,
+                        request,
+                        manual_proposal_out,
+                        replacement_out,
+                        |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage),
+                        @mutable parsed
+                    );
+                    |syntax|::parsed_text_release(move parsed);
+                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    ran
+                }
+            }
         }
     }
 }
@@ -1766,18 +1794,29 @@ public machine plan_update_revision_build_edit(
         |vm_pages|::ZeroedAllocation::Failed -> BuildEditResult::Unavailable,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<EditWorkspace> = move owned;
-            let result: BuildEditResult = run_update_revision_in_slots(
-                source,
-                lock_bytes,
-                selection_span,
-                argument_bytes,
-                next_revision,
-                manual_proposal_out,
-                replacement_out,
-                |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage)
-            );
-            |vm_pages|::release_plain::<EditWorkspace>(move storage);
-            result
+            transition |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    BuildEditResult::Unavailable
+                },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
+                    mutable parsed: |syntax|::ParsedText = move owned_parsed;
+                    let ran: BuildEditResult = run_update_revision_in_slots(
+                        source,
+                        lock_bytes,
+                        selection_span,
+                        argument_bytes,
+                        next_revision,
+                        manual_proposal_out,
+                        replacement_out,
+                        |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage),
+                        @mutable parsed
+                    );
+                    |syntax|::parsed_text_release(move parsed);
+                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    ran
+                }
+            }
         }
     }
 }

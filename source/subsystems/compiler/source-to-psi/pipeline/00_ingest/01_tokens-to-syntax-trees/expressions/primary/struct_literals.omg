@@ -35,9 +35,9 @@ public machine begin_field(
     let capacity: u64 = table.fields.length;
     transition {
         frame.field_base > end || end >= capacity || (table.field_count as u64) >= capacity - end -> false,
-        end > frame.field_base && table.fields[capacity - end].value.arena_index == 0 -> false,
+        end > frame.field_base && |values|::expr_fields_get(table, capacity - end).value.arena_index == 0 -> false,
         _ -> {
-            table.fields[capacity - end - 1] = |values|::TableStructLiteralField { qualifier: qualifier, name: name, .. };
+            |values|::expr_fields_set(table, capacity - end - 1, |values|::TableStructLiteralField { qualifier: qualifier, name: name, .. });
             table.pending_fields = end + 1;
             true
         }
@@ -53,9 +53,11 @@ public machine finish_field(
     let capacity: u64 = table.fields.length;
     transition {
         end <= frame.field_base || end > capacity || value.arena_index == 0 -> false,
-        (table.field_count as u64) > capacity - end || table.fields[capacity - end].value.arena_index != 0 -> false,
+        (table.field_count as u64) > capacity - end || |values|::expr_fields_get(table, capacity - end).value.arena_index != 0 -> false,
         _ -> {
-            table.fields[capacity - end].value = value;
+            mutable fld_row: |values|::TableStructLiteralField = |values|::expr_fields_get(table, capacity - end);
+            fld_row.value = value;
+            |values|::expr_fields_set(table, capacity - end, fld_row);
             true
         }
     }
@@ -88,11 +90,11 @@ public machine fields(
     let used: u64 = table.field_count as u64;
     let code: u8 = |tokens|::code_at(kinds, closing);
     transition {
-        end > frame.field_base && table.fields[table.fields.length - end].value.arena_index == 0u32 -> StructLiteralStep::AwaitingValue,
+        end > frame.field_base && |values|::expr_fields_get(table, table.fields.length - end).value.arena_index == 0u32 -> StructLiteralStep::AwaitingValue,
         omitted && code != |delimiters|::RIGHT_BRACE -> StructLiteralStep::InvalidOmission,
         |tokens|::compact_is_identifier_for_parser(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> StructLiteralStep::Field,
         code != |delimiters|::RIGHT_BRACE -> StructLiteralStep::ExpectedField,
-        used <= table.fields.length - end && count <= 4294967295u64 - used && (count == 0 || publish_rows(@mutable table.fields[..], used, end, frame.field_base, 0)) -> {
+        used <= table.fields.length - end && count <= 4294967295u64 - used && (count == 0 || publish_rows(|values|::expr_fields_mut_slice(table), used, end, frame.field_base, 0)) -> {
             let fields: |rel|::PageHandleSpan = |values|::appended_span(table.field_count, generation, count);
             table.field_count = (used + count) as u32;
             table.pending_fields = frame.field_base;
@@ -125,7 +127,7 @@ public machine close_literal(
         false -> |rel|::PageHandle { .. },
         true -> {
             let count: u64 = end - frame.field_base;
-            transition count == 0u64 || publish_rows(@mutable table.fields[..], used, end, frame.field_base, 0u64) {
+            transition count == 0u64 || publish_rows(|values|::expr_fields_mut_slice(table), used, end, frame.field_base, 0u64) {
                 false -> |rel|::PageHandle { .. },
                 true -> {
                     let fields_span: |rel|::PageHandleSpan = |values|::appended_span(table.field_count, generation, count);
@@ -143,8 +145,8 @@ public machine close_literal(
                     transition lit_slot == 4294967295u32 {
                         true -> |rel|::PageHandle { .. },
                         false -> {
-                            table.nodes[expr_slot] = |values|::ExpressionNode::StructLiteral { slot: lit_slot };
-                            table.spans[expr_slot] = location;
+                            |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::StructLiteral { slot: lit_slot });
+                            |values|::expr_spans_set(table, expr_slot, location);
                             table.count = expr_slot + 1u64;
                             |rel|::PageHandle {
                                 arena_index: (expr_slot + 1u64) as u32,

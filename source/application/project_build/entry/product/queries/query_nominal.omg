@@ -2,7 +2,6 @@
 // a package carries its declaring filename and package key in both the
 // callable signature and the descriptive type. The alias is local syntax.
 use {compiler_foundation}/declaration-identity/builtin.omg;
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
@@ -46,19 +45,19 @@ public machine builtin_type(
     transition {
         reference.arena_index == 0 || reference.generation != generation || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
             empty,
-        !(tables.type_references.nodes[slot] in |types|::TypeReferenceNode::Named) -> empty,
-        slot >= typed.type_ref_types.length || slot >= product.type_syms.length || expected == 0 || expected != typed.type_ref_types[slot] -> empty,
+        !(|types|::tref_nodes_get(@tables.type_references, slot) in |types|::TypeReferenceNode::Named) -> empty,
+        slot >= typed.type_ref_types.length || slot >= product.type_syms.length || expected == 0 || expected != |typing|::type_ref_types_get(typed, slot) -> empty,
         _ -> {
-            let symbol: u32 = product.type_syms[slot];
+            let symbol: u32 = |symbols|::type_syms_get(product, slot);
             let at: u64 = (symbol as u64) -| 1;
             let atom: |builtin|::AtomResult = |builtin|::atom_from_ordinal(at -| (|symbols|::ROOT_SYMBOL as u64));
             mutable spelling: [u8; 32];
             let total_count: u64 = |builtin|::atom_symbol_name(atom.atom, @mutable spelling[..]);
             transition {
                 symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || at >= |symbols|::MAX_SYMBOLS || at >= typed.sym_types.length -> empty,
-                product.symbol_kind[at] != |symbols|::KIND_BUILTIN_TYPE || product.symbol_parent[at] != |symbols|::ROOT_SYMBOL -> empty,
-                product.symbol_decl_index[at] != |symbols|::NO_ROOT_DECLARATION || typed.sym_types[at] != expected -> empty,
-                !atom.found || total_count == 0 || total_count > spelling.length || !|symbols|::name_equals(@product.names, product.symbol_name[at], @spelling[..total_count]) ->
+                |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_BUILTIN_TYPE || |symbols|::symbol_parent_get(product, at) != |symbols|::ROOT_SYMBOL -> empty,
+                |symbols|::symbol_decl_index_get(product, at) != |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, at) != expected -> empty,
+                !atom.found || total_count == 0 || total_count > spelling.length || !|symbols|::name_equals(@product.names, |symbols|::symbol_name_get(product, at), @spelling[..total_count]) ->
                     empty,
                 !qualified -> named(output, writer, @spelling[..total_count]),
                 _ -> {
@@ -106,17 +105,17 @@ machine filename(
     let active: u32 = product.active_module;
     let active_slot: u64 = (active as u64) -| 1;
     let active_ok: bool8 = active != 0 && active <= product.symbol_count && active_slot < |symbols|::MAX_SYMBOLS && (active == |symbols|::ROOT_SYMBOL
-        || product.symbol_kind[active_slot] == |symbols|::KIND_MODULE);
+        || |symbols|::symbol_kind_get(product, active_slot) == |symbols|::KIND_MODULE);
     let slot: u64 = (scope as u64) -| 1;
     let count: u64 = product.file_alias_count;
     transition {
         !product.has_file_selection || !active_ok -> 0,
         scope == 0 || scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-        product.module_contract[slot] || product.module_is_foundation[slot] || product.module_in_build_scope[slot] -> 0,
-        scope == active -> product.module_filename[slot],
-        product.symbol_kind[slot] != |symbols|::KIND_MODULE || count > product.file_aliases.length -> 0,
-        !imported(@product.file_aliases[..count], file.source_id.index, scope, 0) -> 0,
-        _ -> product.module_filename[slot]
+        |symbols|::module_contract_get(product, slot) || |symbols|::module_is_foundation_get(product, slot) || |symbols|::module_in_build_scope_get(product, slot) -> 0,
+        scope == active -> |symbols|::module_filename_get(product, slot),
+        |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_MODULE || count > product.file_aliases.length -> 0,
+        !imported(@|symbols|::file_aliases_slice(product)[..count], file.source_id.index, scope, 0) -> 0,
+        _ -> |symbols|::module_filename_get(product, slot)
     }
 }
 
@@ -190,26 +189,26 @@ machine non_array_parameter(
             ParamResult { span: empty, err: 1u8 },
         reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
             ParamResult { span: empty, err: 2u8 },
-        !(tables.type_references.nodes[index] in |types|::TypeReferenceNode::Named) -> ParamResult { span: empty, err: 3u8 },
-        index >= product.type_syms.length || index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected ->
+        !(|types|::tref_nodes_get(@tables.type_references, index) in |types|::TypeReferenceNode::Named) -> ParamResult { span: empty, err: 3u8 },
+        index >= product.type_syms.length || index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected ->
             ParamResult { span: empty, err: 4u8 },
         _ -> {
-            let symbol: u32 = product.type_syms[index];
+            let symbol: u32 = |symbols|::type_syms_get(product, index);
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.data_parameters.length ->
                     ParamResult { span: empty, err: 5u8 },
-                product.symbol_kind[slot] != |symbols|::KIND_DATA || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION ->
+                |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION ->
                     ParamResult { span: empty, err: 6u8 },
-                product.data_lifetime_count[slot] != 0 || product.type_parameters[slot].count != 0 || typed.data_parameters[slot].arguments != 0 || typed.data_parameters[slot].lifetimes != 0 ->
+                |symbols|::data_lifetime_count_get(product, slot) != 0 || |symbols|::type_parameters_get(product, slot).count != 0 || |typing|::data_parameters_get(typed, slot).arguments != 0 || |typing|::data_parameters_get(typed, slot).lifetimes != 0 ->
                     ParamResult { span: empty, err: 7u8 },
-                typed.sym_types[slot] != expected || |typing|::type_data_a(@typed.pool, expected) != symbol -> ParamResult { span: empty, err: 8u8 },
+                |typing|::sym_types_get(typed, slot) != expected || |typing|::type_data_a(@typed.pool, expected) != symbol -> ParamResult { span: empty, err: 8u8 },
                 _ -> {
-                    let id: u32 = filename(file, product, product.symbol_parent[slot]);
+                    let id: u32 = filename(file, product, |symbols|::symbol_parent_get(product, slot));
                     let width: |records|::ByteSpan = write_name(
                         file,
-                        |executed|::path(@product.names, id),
-                        |executed|::path(@product.names, product.symbol_name[slot]),
+                        |symbols|::name_path(@product.names, id),
+                        |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)),
                         output,
                         writer
                     );
@@ -289,9 +288,9 @@ machine fixed_array(
         transition {
             depth == 16 || reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
                 ParamResult { span: empty, err: 2u8 },
-            index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> ParamResult { span: empty, err: 4u8 },
+            index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected -> ParamResult { span: empty, err: 4u8 },
             _ ->
-                match tables.type_references.nodes[index] {
+                match |types|::tref_nodes_get(@tables.type_references, index) {
                     |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
                         let literal_len: u64 = match length {
                             |types|::FixedArrayLength::Literal { value } -> value,

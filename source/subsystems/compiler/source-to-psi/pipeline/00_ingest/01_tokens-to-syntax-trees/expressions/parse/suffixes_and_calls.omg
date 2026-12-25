@@ -20,6 +20,8 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use parse/state.omg as st;
 use parse/match_expr.omg as mexpr;
 use parse/primary_and_struct.omg as prim;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // expressions/primary.rs::try_uninvoked_application. The name belongs to
 // this expression, so retain its path and extend only its expression span.
@@ -40,13 +42,14 @@ machine try_uninvoked_application(
     transition index > 0 && index <= table.count && index <= table.nodes.length && index <= table.spans.length && depth < stack.starts.length {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
-            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
             transition node {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
+                    let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
                     transition {
-                        |values|::has_application(application) || stack.starts[depth] != name.source_span.span.start ->
+                        |values|::has_application(application) || depth >= starts.length || starts[depth] != name.source_span.span.start ->
                             |st|::refuse(|st|::ExpressionError::ExplicitArguments, separator),
                         |prim|::starts_constructor(|input|::cursor_code(stream, after), stack, depth) -> {
                             let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: selected };
@@ -54,11 +57,13 @@ machine try_uninvoked_application(
                         },
                         _ -> {
                             let next_extra: u32 = |values|::store_name_extra(table, name, members, selected);
-                            table.nodes[index - 1] = |values|::ExpressionNode::Name { members: members, extra: next_extra };
-                            table.spans[index - 1].span.end = match end <= 4294967295u64 {
+                            |values|::expr_nodes_set(table, index - 1, |values|::ExpressionNode::Name { members: members, extra: next_extra });
+                            mutable sp_row: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
+                            sp_row.span.end = match end <= 4294967295u64 {
                                 true -> end as u32,
                                 false -> 0u32
                             };
+                            |values|::expr_spans_set(table, index - 1, sp_row);
                             |st|::Step::Value {
                                 result: |st|::ExpressionResult::Parsed { handle: handle, rest: after },
                                 depth: depth
@@ -80,9 +85,10 @@ machine outer_chain(
     depth: u64
 ) -> bool8
     terminates by depth {
+    let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
     transition {
         depth == stack.base -> true,
-        depth > stack.base && depth <= stack.frames.length && ((stack.frames[depth - 1] in |st|::Frame::Binary) || (stack.frames[depth - 1] in |st|::Frame::Prefix) || (stack.frames[depth - 1] in |st|::Frame::SimplePrefix)) ->
+        depth > stack.base && depth <= frames.length && ((frames[depth - 1] in |st|::Frame::Binary) || (frames[depth - 1] in |st|::Frame::Prefix) || (frames[depth - 1] in |st|::Frame::SimplePrefix)) ->
             outer_chain(stack, depth - 1),
         _ -> false
     }
@@ -95,12 +101,13 @@ machine accepts_membership(
     depth: u64
 ) -> bool8 {
     let restricted: bool8 = (stack.goal in |st|::Goal::ProofFact) || (stack.goal in |st|::Goal::NoStructLiteralOrMembership) || (stack.goal in |st|::Goal::ConstInteger);
+    let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
     transition {
         restricted && outer_chain(stack, depth) -> false,
         depth == stack.base -> true,
-        depth <= stack.base || depth > stack.frames.length -> false,
+        depth <= stack.base || depth > frames.length -> false,
         _ -> {
-            transition stack.frames[depth - 1] {
+            transition frames[depth - 1] {
                 |st|::Frame::Prefix { .. } -> false,
                 |st|::Frame::SimplePrefix { .. } -> false,
                 |st|::Frame::Binary { infix,.. } -> !|operators|::is_arithmetic(infix),
@@ -127,7 +134,8 @@ public machine chain_operand(
     depth: u64,
     right: |rel|::PageHandle,
     rest: |input|::ParserCursor
-) -> |st|::Step {
+) -> |st|::Step
+    reaches |vm|::OsPageMemory {
     let found: |operators|::Operator = |operators|::next_operator(stream, rest);
     let stop: bool8 = (stack.goal in |st|::Goal::ConstInteger) && |operators|::ends_static_argument(found.infix) && outer_chain(stack, depth);
     let next: |operators|::Operator = match stop {
@@ -135,13 +143,14 @@ public machine chain_operand(
         false -> found
     };
     let code: u8 = |input|::cursor_code(stream, rest);
+    let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
     transition {
         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))), "in") && accepts_membership(stack, depth) -> {
             stack.pending_membership = |membership|::begin(stream, rest, right, stack.base, depth, |membership|::Form::Expression);
             |st|::Step::Membership
         },
-        depth > stack.base && depth <= stack.frames.length -> {
-            let frame: |st|::Frame = stack.frames[depth - 1];
+        depth > stack.base && depth <= frames.length -> {
+            let frame: |st|::Frame = frames[depth - 1];
             // Prefixes reduce after postfixes and before any infix.
             // Lists, groups and indexes wait for a complete operand.
             transition next.infix.precedence > 0 && !(frame in |st|::Frame::Binary) && !(frame in |st|::Frame::Prefix) && !(frame in |st|::Frame::SimplePrefix) {
@@ -149,15 +158,21 @@ public machine chain_operand(
                 false -> {
                     transition frame {
                         |st|::Frame::Prefix -> {
-                            let saved_prefix: |st|::PrefixFrame = stack.prefix_frames[depth - 1];
-                            transition |unary|::apply_unary_prefix(source, table, saved_prefix.prefix, saved_prefix.location, right) {
-                                |unary|::Applied::Refused { issue, site } -> |st|::refuse(|st|::ExpressionError::Unary { issue: issue }, site),
-                                |unary|::Applied::Incomplete -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                |unary|::Applied::Value { handle } ->
-                                    |st|::Step::Value {
-                                        result: |st|::ExpressionResult::Parsed { handle: handle, rest: rest },
-                                        depth: depth - 1
+                            let pfs: @[|st|::PrefixFrame] = |dyn|::as_slice::<|st|::PrefixFrame>(@stack.prefix_frames);
+                            transition depth <= pfs.length {
+                                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                true -> {
+                                    let saved_prefix: |st|::PrefixFrame = pfs[depth - 1];
+                                    transition |unary|::apply_unary_prefix(source, table, saved_prefix.prefix, saved_prefix.location, right) {
+                                        |unary|::Applied::Refused { issue, site } -> |st|::refuse(|st|::ExpressionError::Unary { issue: issue }, site),
+                                        |unary|::Applied::Incomplete -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        |unary|::Applied::Value { handle } ->
+                                            |st|::Step::Value {
+                                                result: |st|::ExpressionResult::Parsed { handle: handle, rest: rest },
+                                                depth: depth - 1
+                                            }
                                     }
+                                }
                             }
                         },
                         |st|::Frame::SimplePrefix { tag, source_id as pf_sid, span_start, span_end } -> {
@@ -183,22 +198,32 @@ public machine chain_operand(
                             }
                         },
                         |st|::Frame::FieldValue -> {
-                            let state: |arms|::Frame = stack.match_frames[depth - 1];
-                            let field: |named_fields|::TestField = stack.field_value_frames[depth - 1];
-                            transition {
-                                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (field.site.pos as u64))), "case") ->
-                                    |st|::refuse(|st|::ExpressionError::RetiredCaseSelector, field.site),
-                                !|named_fields|::append(@mutable stack.match_fields, field.member, |values|::MatchFieldAction::Equal { value: right }) ->
-                                    |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                _ -> |mexpr|::named_pattern(source, stream, rest, table, stack, depth - 1, state, field.first, true)
+                            transition depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|named_fields|::TestField>(@stack.field_value_frames) {
+                                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                true -> {
+                                    let state: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+                                    let field: |named_fields|::TestField = |dyn|::as_slice::<|named_fields|::TestField>(@stack.field_value_frames)[depth - 1];
+                                    transition {
+                                        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (field.site.pos as u64))), "case") ->
+                                            |st|::refuse(|st|::ExpressionError::RetiredCaseSelector, field.site),
+                                        !|named_fields|::append(@mutable stack.match_fields, field.member, |values|::MatchFieldAction::Equal { value: right }) ->
+                                            |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        _ -> |mexpr|::named_pattern(source, stream, rest, table, stack, depth - 1, state, field.first, true)
+                                    }
+                                }
                             }
                         },
-                        |st|::Frame::Match ->
-                            |mexpr|::match_value(source, stream, generation, table, stack, depth - 1, stack.match_frames[depth - 1], right, rest),
+                        |st|::Frame::Match -> {
+                            let mfs: @[|arms|::Frame] = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                            transition depth <= mfs.length {
+                                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                true -> |mexpr|::match_value(source, stream, generation, table, stack, depth - 1, mfs[depth - 1], right, rest)
+                            }
+                        },
                         |st|::Frame::SimpleCall { callee, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                !|st|::push_value(@mutable stack.lists, @mutable stack.pending[..], right) ->
+                                !|st|::push_value_in_place(stack, right) ->
                                     |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 _ -> {
                                     let after: |input|::ParserCursor = |st|::after_comma(stream, rest);
@@ -221,51 +246,63 @@ public machine chain_operand(
                             }
                         },
                         |st|::Frame::Arguments -> {
-                            let call_frame: |st|::CallFrame = stack.call_frames[depth - 1];
-                            transition {
-                                code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                !|st|::push_value(@mutable stack.lists, @mutable stack.pending[..], right) ->
-                                    |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                _ -> {
-                                    let after: |input|::ParserCursor = |st|::after_comma(stream, rest);
-                                    transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
-                                        true -> |st|::Step::Operand { cursor: after, depth: depth },
-                                        false ->
-                                            finish_arguments(
-                                                source,
-                                                stream,
-                                                table,
-                                                stack,
-                                                depth - 1,
-                                                call_frame.purpose,
-                                                call_frame.items,
-                                                call_frame.value_base,
-                                                after
-                                            )
+                            let cfs: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@stack.call_frames);
+                            transition depth <= cfs.length {
+                                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                true -> {
+                                    let call_frame: |st|::CallFrame = cfs[depth - 1];
+                                    transition {
+                                        code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        !|st|::push_value_in_place(stack, right) ->
+                                            |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        _ -> {
+                                            let after: |input|::ParserCursor = |st|::after_comma(stream, rest);
+                                            transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
+                                                true -> |st|::Step::Operand { cursor: after, depth: depth },
+                                                false ->
+                                                    finish_arguments(
+                                                        source,
+                                                        stream,
+                                                        table,
+                                                        stack,
+                                                        depth - 1,
+                                                        call_frame.purpose,
+                                                        call_frame.items,
+                                                        call_frame.value_base,
+                                                        after
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         },
                         |st|::Frame::StructLiteral -> {
-                            let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[depth - 1];
-                            transition {
-                                code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                !|constructors|::finish_field(literal_frame, table, right) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                _ ->
-                                    |prim|::constructor_fields(
-                                        source,
-                                        stream,
-                                        |st|::after_comma(stream, rest),
-                                        generation,
-                                        table,
-                                        stack,
-                                        depth - 1,
-                                        literal_frame
-                                    )
+                            let sfs: @[|constructors|::StructLiteralFrame] = |dyn|::as_slice::<|constructors|::StructLiteralFrame>(@stack.struct_frames);
+                            transition depth <= sfs.length {
+                                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                true -> {
+                                    let literal_frame: |constructors|::StructLiteralFrame = sfs[depth - 1];
+                                    transition {
+                                        code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        !|constructors|::finish_field(literal_frame, table, right) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        _ ->
+                                            |prim|::constructor_fields(
+                                                source,
+                                                stream,
+                                                |st|::after_comma(stream, rest),
+                                                generation,
+                                                table,
+                                                stack,
+                                                depth - 1,
+                                                literal_frame
+                                            )
+                                    }
+                                }
                             }
                         },
                         |st|::Frame::ArrayLiteral { byte_start, value_base } -> {
-                            transition |st|::push_value(@mutable stack.lists, @mutable stack.pending[..], right) {
+                            transition |st|::push_value_in_place(stack, right) {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
                                     transition code == |input|::PUNCT_COMMA {
@@ -326,7 +363,7 @@ public machine chain_operand(
         },
         _ -> {
             let index: u64 = right.arena_index as u64;
-            let extra_member: bool8 = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
+            let extra_member: bool8 = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (|values|::expr_nodes_get(table, index - 1) in |values|::ExpressionNode::Member);
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool8 = |prim|::before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);
@@ -410,13 +447,19 @@ public machine finish_zero_value(
             |st|::Step::Stop {
                 result: |st|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: closing }
             },
-        depth >= stack.starts.length -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+        depth >= |dyn|::len::<u32>(@stack.starts) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         _ -> {
-            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, stack.starts[depth], closing);
-            let node: |values|::ExpressionNode = |values|::ExpressionNode::ZeroValue { type_reference: type_reference };
-            |st|::Step::Value {
-                result: |st|::insert(table, type_reference.generation, location, node, |input|::cursor_advance(stream, closing)),
-                depth: depth
+            let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
+            transition depth < starts.length {
+                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                true -> {
+                    let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
+                    let node: |values|::ExpressionNode = |values|::ExpressionNode::ZeroValue { type_reference: type_reference };
+                    |st|::Step::Value {
+                        result: |st|::insert(table, type_reference.generation, location, node, |input|::cursor_advance(stream, closing)),
+                        depth: depth
+                    }
+                }
             }
         }
     }
@@ -435,12 +478,13 @@ public machine begin_applied_requirement(
     target: |identifiers|::Identifier,
     rest: |input|::ParserCursor
 ) -> |st|::Step {
-    transition depth < stack.starts.length && closing < |tokens|::COMPACT_MAX_TOKENS {
+    let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
+    transition depth < starts.length && closing < |tokens|::COMPACT_MAX_TOKENS {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             let location: |rel|::SyntaxSourceSpan = |st|::list_span(
                 stream,
-                stack.starts[depth],
+                starts[depth],
                 |input|::ParserCursor { source_id: rest.source_id, pos: (closing) as u32, .. }
             );
             let receiver: |rel|::PageHandle = |values|::insert(
@@ -502,7 +546,7 @@ machine suspend_head(
                     transition slot > 0 && slot == table.count && slot <= table.nodes.length {
                         false -> head,
                         true -> {
-                            transition table.nodes[slot - 1] {
+                            transition |values|::expr_nodes_get(table, slot - 1) {
                                 |values|::ExpressionNode::Name { members, extra } -> {
                                     let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
                                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
@@ -624,10 +668,11 @@ public machine finish_arguments(
             transition |st|::publish_values(owner.generation, table, stack, base) {
                 |st|::Published::Full -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                 |st|::Published::List { handles } -> {
-                    transition depth < stack.starts.length {
+                    let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
+                    transition depth < starts.length {
                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         true -> {
-                            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, stack.starts[depth], closing);
+                            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
                             let handle: |rel|::PageHandle = match purpose {
                                 |st|::ArgumentsPurpose::Call { callee } -> {
                                     let built: |rel|::PageHandle = |calls|::build_call_expression_handle(

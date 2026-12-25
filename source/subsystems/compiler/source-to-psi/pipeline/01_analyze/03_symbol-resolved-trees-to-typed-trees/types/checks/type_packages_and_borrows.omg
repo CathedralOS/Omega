@@ -59,7 +59,7 @@ public machine compute_type_storage_usage(
                     kind != |tside|::TY_KIND_DATA -> |pkg_fields|::STORAGE_INDEPENDENT,
                     inner == 0 || (inner as u64) > typed.sym_storage_usage.length -> |pkg_fields|::STORAGE_INVALID,
                     _ -> {
-                        let leaf: u8 = typed.sym_storage_usage[(inner as u64) - 1];
+                        let leaf: u8 = |tside|::sym_storage_usage_get(typed, (inner as u64) - 1);
                         let element: u8 = match has_slice {
                             true -> |pkg_fields|::slice_storage(leaf),
                             false -> leaf
@@ -96,10 +96,10 @@ public machine validate_and_merge_package_field_storage(
             match owner_symbol > 0u32 && (owner_symbol as u64) <= |tside|::MAX_TYPED_SYMBOLS {
                 true -> {
                     let slot: u64 = (owner_symbol - 1u32) as u64;
-                    let merged: u8 = |pkg_fields|::storage_max(typed.sym_storage_usage[slot], field_storage);
+                    let merged: u8 = |pkg_fields|::storage_max(|tside|::sym_storage_usage_get(typed, slot), field_storage);
                     match merged != 0 {
                         true -> {
-                            typed.sym_storage_usage[slot] = merged;
+                            |tside|::sym_storage_usage_set(typed, slot, merged);
                             |tside|::mark_symbol_dirty(typed, |tside|::COLD_SYM_STORAGE_USAGE, slot);
                         },
                         false -> {}

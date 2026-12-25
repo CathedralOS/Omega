@@ -81,7 +81,7 @@ machine descend(
             && depth < stack.length {
         false -> Step::Stop { result: CopyResult::NotPlace },
         true -> {
-            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
             // A reused frame has no copied collection until the first ascent.
             stack[depth] = Frame {
                 original: current,
@@ -91,7 +91,7 @@ machine descend(
                 |values|::ExpressionNode::Member { slot } ->
                     match (slot as u64) < table.member_expressions.length {
                         true -> Step::Descend {
-                                current: table.member_expressions[slot as u64].receiver,
+                                current: |values|::expr_member_expressions_get(table, slot as u64).receiver,
                                 indexing: false,
                                 depth: depth + 1
                             },
@@ -139,7 +139,7 @@ machine ascend(
             transition index > 0 && index <= table.nodes.length {
                 false -> Step::Stop { result: CopyResult::NotPlace },
                 true -> {
-                    transition table.nodes[index - 1] {
+                    transition |values|::expr_nodes_get(table, index - 1) {
                         |values|::ExpressionNode::Member { slot } -> {
                             mutable member: |values|::TableMemberExpression = |values|::member_at(table, slot);
                             member.receiver = copied;
@@ -183,7 +183,7 @@ machine emit(
     transition index > 0 && index <= table.spans.length {
         false -> Step::Stop { result: CopyResult::NotPlace },
         true -> {
-            let span: |rel|::SyntaxSourceSpan = table.spans[index - 1];
+            let span: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
             let copied: |rel|::PageHandle = |values|::insert(table, original.generation, span, node);
             transition copied.arena_index == 0 {
                 true -> Step::Stop { result: CopyResult::Full },

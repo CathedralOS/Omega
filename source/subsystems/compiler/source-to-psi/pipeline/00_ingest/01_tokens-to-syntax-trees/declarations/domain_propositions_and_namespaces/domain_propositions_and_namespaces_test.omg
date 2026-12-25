@@ -60,10 +60,18 @@ public machine test_wired_all_domain_propositions_and_namespaces_entrypoints()
     assert_true(|d|::allows_trait_header_requires(false, true));
     assert_true(!|d|::allows_trait_header_requires(true, true));
 
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     stream.finished = true;
     mutable members: [|identifiers|::Identifier; 2];
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let outcome: |ns|::PackageResult = |ns|::parse_package_declaration(@stream, cursor, 1u32, @mutable members[..], 0u32, 1u32);
     assert_true(outcome in |ns|::PackageResult::Refused);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }

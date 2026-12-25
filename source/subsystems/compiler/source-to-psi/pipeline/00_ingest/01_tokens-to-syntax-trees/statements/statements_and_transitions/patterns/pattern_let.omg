@@ -51,7 +51,7 @@ machine local(
             transition local_slot == 0u32 {
                 true -> false,
                 false -> {
-                    table.statements[index as u64] = |flow|::StatementNode::LocalData { slot: local_slot - 1u32 };
+                    |flow|::stmt_statements_set(table, index as u64, |flow|::StatementNode::LocalData { slot: local_slot - 1u32 });
                     table.count = index + 1u32;
                     true
                 }
@@ -71,10 +71,10 @@ machine rooted_in_name(
     transition id > 0 && id <= table.nodes.length {
         false -> false,
         true -> {
-            transition table.nodes[id - 1] {
+            transition |values|::expr_nodes_get(table, id - 1) {
                 |values|::ExpressionNode::Name { .. } -> true,
                 |values|::ExpressionNode::Member { slot } if (slot as u64) < table.member_expressions.length -> {
-                    let receiver: |spans|::PageHandle = table.member_expressions[slot as u64].receiver;
+                    let receiver: |spans|::PageHandle = |values|::expr_member_expressions_get(table, slot as u64).receiver;
                     transition receiver.arena_index < handle.arena_index {
                         true -> rooted_in_name(table, receiver),
                         false -> false
@@ -109,7 +109,7 @@ machine capture(
             transition name.kind != |ids|::IDENT_KIND_MISSING && local(@mutable table.statements, binding) {
                 false -> |spans|::PageHandle { .. },
                 true -> {
-                    table.expressions.path_members[slot as u64] = name;
+                    |values|::expr_path_members_set(@mutable table.expressions, slot as u64, name);
                     table.expressions.path_count = slot + 1u32;
                     let members: |spans|::PageHandleSpan = |values|::appended_span(slot, initializer.generation, 1);
                     |values|::insert_name(@mutable table.expressions, initializer.generation, span, name, members, |values|::StaticSymbolApplication { .. })
@@ -131,7 +131,7 @@ machine projections(
         index == end -> true,
         index >= table.expressions.match_fields.length -> false,
         _ -> {
-            let row: |values|::TableMatchField = table.expressions.match_fields[index];
+            let row: |values|::TableMatchField = |values|::expr_match_fields_get(@table.expressions, index);
             let ok: bool8 = match row.action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let member: |values|::TableMemberExpression = |values|::TableMemberExpression {

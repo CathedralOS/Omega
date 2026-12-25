@@ -70,7 +70,12 @@ public machine test_wired_all_parameters_entrypoints()
         |type_and_binding_properties|::TYPE_PROPERTY_COPY
     ) == |type_and_binding_properties|::MULTIPLICITY_COPY);
 
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     stream.finished = true;
     let empty_src: [u8; 0] = [];
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
@@ -83,4 +88,7 @@ public machine test_wired_all_parameters_entrypoints()
 
     let req_res: |reqs|::Result = |entrypoints|::parameters_parse_machine_parameter_contracts(@empty_src[..], @stream, cursor, 1u32);
     assert_true(req_res in |reqs|::Result::Absent);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }

@@ -1,6 +1,7 @@
 // expressions/primary.rs and patterns/bindings.rs::retain_applied_head.
 // Literals and patterns share the owner selection. Only a pattern also
 // needs an ordinary name expression containing the selected identifiers.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -28,8 +29,8 @@ public machine retain_application(
                 source,
                 @mutable table.path_text,
                 root,
-                @table.path_members[..paths],
-                @table.static_arguments[..members]
+                @|dyn|::as_slice::<|ids|::Identifier>(@table.path_members)[..paths],
+                @|dyn|::as_slice::<|values|::StaticMachineArgument>(@table.static_arguments)[..members]
             );
             let selection: |rel|::PageHandle = |values|::insert_static_argument(table, generation, root);
             transition name.kind == |ids|::IDENT_KIND_MISSING || selection.arena_index == 0 {
@@ -58,7 +59,7 @@ public machine is_head(
     transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
         false -> false,
         true -> {
-            transition table.nodes[slot - 1] {
+            transition |values|::expr_nodes_get(table, slot - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> |values|::name_identifier(table, members, extra).source_span.span.start == start,
                 _ -> false
             }
@@ -76,7 +77,7 @@ public machine retain_pattern(
     transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
         false -> |values|::TableDestructurePattern { .. },
         true -> {
-            transition table.nodes[slot - 1] {
+            transition |values|::expr_nodes_get(table, slot - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     transition |values|::has_application(application) {
@@ -92,7 +93,7 @@ public machine retain_pattern(
                                     transition next_extra == 4294967295u32 {
                                         true -> |values|::TableDestructurePattern { .. },
                                         false -> {
-                                            table.nodes[slot - 1] = |values|::ExpressionNode::Name { members: path, extra: next_extra };
+                                            |values|::expr_nodes_set(table, slot - 1, |values|::ExpressionNode::Name { members: path, extra: next_extra });
                                             |values|::TableDestructurePattern { head: head, application_type: applied.application_type, .. }
                                         }
                                     }

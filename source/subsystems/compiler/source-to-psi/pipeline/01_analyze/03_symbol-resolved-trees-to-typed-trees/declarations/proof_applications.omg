@@ -27,7 +27,7 @@ machine erased_application(
     transition {
         row == 0 || row > tables.expressions.count || row > tables.expressions.nodes.length || row > resolved.expr_syms.length -> false,
         _ -> {
-            let symbol: u32 = resolved.expr_syms[row - 1];
+            let symbol: u32 = |rside|::expr_syms_get(resolved, row - 1);
             let parent: u64 = (symbol as u64) -| 1;
             let result: u32 = |type_declarations|::get_sym_type(typed, symbol);
             transition {
@@ -35,10 +35,10 @@ machine erased_application(
                     false,
                 |tside|::type_kind(@typed.pool, result) != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
                 _ ->
-                    match tables.expressions.nodes[row - 1] {
+                    match |exprs|::expr_nodes_get(@tables.expressions, row - 1) {
                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[parent];
+                            let parameters: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, parent);
                             let start: u64 = |queries|::expr_span_start(tables, handle);
                             let end: u64 = |queries|::expr_span_end(tables, handle);
                             match {
@@ -67,8 +67,8 @@ machine erased_application(
                                             && row <= typed.call_targets.length {
                                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, result, applied),
                                         true -> {
-                                            typed.expr_types[row - 1] = applied;
-                                            typed.call_targets[row - 1] = symbol;
+                                            |tside|::expr_types_set(typed, row - 1, applied);
+                                            |tside|::call_targets_set(typed, row - 1, symbol);
                                             inputs(tables, resolved, symbol, instance, value.arguments, start, end, 0, stack, typed);
                                         }
                                     };
@@ -99,7 +99,7 @@ machine erased_application(
         transition {
             remaining == 0 -> true,
             parameters.start.arena_index == 0 || slot > 4294967295u64 || index >= typed.pool.args.length || index >= typed.pool.args_count as u64 -> false,
-            |tside|::type_kind(@typed.pool, typed.pool.args[index]) != |tside|::TY_KIND_CONST_INTEGER -> false,
+            |tside|::type_kind(@typed.pool, |tside|::pool_args_get(@typed.pool, index)) != |tside|::TY_KIND_CONST_INTEGER -> false,
             _ -> {
                 let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, slot as u32, |rside|::KIND_GENERIC_PARAM);
                 transition |tside|::is_int_type(@typed.pool, |type_declarations|::get_sym_type(typed, binder)) {
@@ -133,7 +133,7 @@ machine erased_application(
             arguments.start.arena_index == 0 || at >= tables.expressions.expression_handles.length || at >= tables.expressions.handle_count as u64 ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, symbol, 0),
             _ -> {
-                let argument: |rel|::PageHandle = tables.expressions.expression_handles[at];
+                let argument: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, at);
                 let declared: u32 = |type_declarations|::get_sym_type(typed, parameter);
                 let expected: u32 = |substitution|::instantiate(resolved, instance, declared, typed);
                 |work|::push_expr_work(stack, |work|::WORK_CHECK_ERASED_INPUT, argument, expected, 0, typed);
@@ -160,8 +160,8 @@ machine proof_application(
             false,
         _ -> {
             let slot: u64 = index - 1;
-            let symbol: u32 = resolved.expr_syms[slot];
-            match tables.expressions.nodes[slot] {
+            let symbol: u32 = |rside|::expr_syms_get(resolved, slot);
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                 |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                     let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                     let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
@@ -220,7 +220,7 @@ machine proof_application(
             remaining == 0 || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length ->
                 handle,
             _ -> {
-                transition tables.expressions.nodes[index - 1] {
+                transition |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                     |exprs|::ExpressionNode::Unary { expression } -> {
                         let child: |rel|::PageHandle = expression.operand;
                         transition {
@@ -229,7 +229,7 @@ machine proof_application(
                             _ -> {
                                 match sort != |tside|::TYPE_NONE {
                                     true -> {
-                                        typed.expr_types[index - 1] = sort;
+                                        |tside|::expr_types_set(typed, index - 1, sort);
                                     },
                                     false -> {}
                                 };
@@ -261,8 +261,8 @@ machine proof_application(
         };
         let start: u64 = |queries|::expr_span_start(tables, handle);
         let end: u64 = |queries|::expr_span_end(tables, handle);
-        let arity_ok: bool8 = sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length && resolved.data_lifetime_count[sym_slot] == 0
-            && call.machine_arguments.count == resolved.type_parameters[sym_slot].count;
+        let arity_ok: bool8 = sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length && |rside|::data_lifetime_count_get(resolved, sym_slot) == 0
+            && call.machine_arguments.count == |rside|::type_parameters_get(resolved, sym_slot).count;
         transition {
             !arity_ok || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0),
@@ -275,8 +275,8 @@ machine proof_application(
                     false -> {},
                     true -> {
                         let sort: u32 = |type_declarations|::get_sym_type(typed, symbol);
-                        typed.expr_types[index - 1] = sort;
-                        typed.call_targets[index - 1] = symbol;
+                        |tside|::expr_types_set(typed, index - 1, sort);
+                        |tside|::call_targets_set(typed, index - 1, symbol);
                         |work|::push_expr_handle_span(tables, call.arguments, 0, stack, typed);
                     }
                 };
@@ -302,10 +302,11 @@ machine proof_application(
         };
         transition {
             !|tside|::is_ok(typed) || offset == static_args.count -> {},
-            sym_slot >= resolved.type_parameters.length || resolved.type_parameters[sym_slot].start.arena_index == 0 ->
+            sym_slot >= resolved.type_parameters.length || |rside|::type_parameters_get(resolved, sym_slot).start.arena_index == 0 ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
             _ -> {
-                let param_decl: u32 = (resolved.type_parameters[sym_slot].start.arena_index - 1) +| offset;
+                let tp_span: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, sym_slot);
+                let param_decl: u32 = (tp_span.start.arena_index -| 1) +| offset;
                 let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, param_decl, |rside|::KIND_GENERIC_PARAM);
                 let arg_idx: u64 = (static_args.start.arena_index as u64) + (offset as u64);
                 let arg_slot: u64 = match arg_idx > 0 {
@@ -320,21 +321,21 @@ machine proof_application(
                         let binder_kind: u8 = |tside|::type_kind(@typed.pool, binder_ty);
                         let resolved_ty: u32 = match {
                             binder_kind == |tside|::TY_KIND_GENERIC_PARAM ->
-                                match tables.expressions.static_arguments[arg_slot] {
+                                match |exprs|::expr_static_arguments_get(@tables.expressions, arg_slot) {
                                     |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
                                         |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
-                                    |exprs|::StaticMachineArgument::Name { .. } -> |type_declarations|::get_sym_type(typed, resolved.static_syms[arg_slot]),
+                                    |exprs|::StaticMachineArgument::Name { .. } -> |type_declarations|::get_sym_type(typed, |rside|::static_syms_get(resolved, arg_slot)),
                                     _ -> |tside|::TYPE_NONE
                                 },
                             binder_kind == |tside|::TY_KIND_INT ->
-                                match tables.expressions.static_arguments[arg_slot] {
+                                match |exprs|::expr_static_arguments_get(@tables.expressions, arg_slot) {
                                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
                                         match |destinations|::integer_fits(value, |destinations|::integer_carrier(@typed.pool, binder_ty)) {
                                             true -> binder_ty,
                                             false -> |tside|::TYPE_NONE
                                         },
                                     |exprs|::StaticMachineArgument::Name { .. } -> {
-                                        let actual: u32 = |type_declarations|::get_sym_type(typed, resolved.static_syms[arg_slot]);
+                                        let actual: u32 = |type_declarations|::get_sym_type(typed, |rside|::static_syms_get(resolved, arg_slot));
                                         match actual == binder_ty || actual == |tside|::TYPE_UNTYPED_INT {
                                             true -> binder_ty,
                                             false -> |tside|::TYPE_NONE
@@ -347,7 +348,7 @@ machine proof_application(
                         transition resolved_ty == |tside|::TYPE_NONE {
                             true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, binder_ty, 0),
                             false -> {
-                                typed.static_types[arg_slot] = resolved_ty;
+                                |tside|::static_types_set(typed, arg_slot, resolved_ty);
                                 bind_premise_static_args(tables, resolved, symbol, static_args, start, end, offset + 1, typed)
                             }
                         }
@@ -372,10 +373,11 @@ machine proof_application(
             false -> resolved.type_parameters.length
         };
         transition {
-            |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_PARAM || offset == static_args.count || sym_slot >= resolved.type_parameters.length || resolved.type_parameters[sym_slot].start.arena_index == 0 ->
+            |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_PARAM || offset == static_args.count || sym_slot >= resolved.type_parameters.length || |rside|::type_parameters_get(resolved, sym_slot).start.arena_index == 0 ->
                 expected,
             _ -> {
-                let param_decl: u32 = (resolved.type_parameters[sym_slot].start.arena_index - 1) +| offset;
+                let tp_span: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, sym_slot);
+                let param_decl: u32 = (tp_span.start.arena_index -| 1) +| offset;
                 let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, param_decl, |rside|::KIND_GENERIC_PARAM);
                 let arg_idx: u64 = (static_args.start.arena_index as u64) + (offset as u64);
                 let arg_slot: u64 = match arg_idx > 0 {
@@ -385,7 +387,7 @@ machine proof_application(
                 transition arg_slot < typed.static_types.length {
                     false -> substitute_premise_param(resolved, symbol, static_args, expected, offset + 1, typed),
                     true -> {
-                        let bound_ty: u32 = typed.static_types[arg_slot];
+                        let bound_ty: u32 = |tside|::static_types_get(typed, arg_slot);
                         match binder != 0 && |tside|::type_data_a(@typed.pool, expected) == binder && bound_ty != |tside|::TYPE_NONE {
                             true -> bound_ty,
                             false -> substitute_premise_param(resolved, symbol, static_args, expected, offset + 1, typed)
@@ -427,7 +429,7 @@ machine proof_application(
             _ -> {
                 let raw_expected: u32 = |type_declarations|::get_sym_type(typed, formal);
                 let expected: u32 = substitute_premise_param(resolved, symbol, static_args, raw_expected, 0, typed);
-                let value: |rel|::PageHandle = tables.expressions.expression_handles[slot];
+                let value: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
                 transition expected == |tside|::TYPE_NONE || value.arena_index == 0 || value.generation != args.start.generation {
                     true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
                     false -> {
@@ -458,7 +460,7 @@ machine proof_application(
     ) -> bool8 {
         let index: u64 = symbol as u64;
         transition index > 0 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
-            true -> resolved.data_lifetime_count[index - 1] == 0 && resolved.type_parameters[index - 1].count == 0,
+            true -> |rside|::data_lifetime_count_get(resolved, index - 1) == 0 && |rside|::type_parameters_get(resolved, index - 1).count == 0,
             false -> false
         }
     }
@@ -481,15 +483,15 @@ machine proof_application(
         transition {
             call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0),
-            index == 0 || index > typed.expr_types.length || index > typed.call_targets.length || head == 0 || head > resolved.expr_syms.length || resolved.expr_syms[head - 1] != symbol || argument == 0 || argument >(tables.expressions.static_count as u64) || argument > tables.expressions.static_arguments.length || argument > resolved.static_syms.length || argument > typed.static_types.length || first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length ->
+            index == 0 || index > typed.expr_types.length || index > typed.call_targets.length || head == 0 || head > resolved.expr_syms.length || |rside|::expr_syms_get(resolved, head - 1) != symbol || argument == 0 || argument >(tables.expressions.static_count as u64) || argument > tables.expressions.static_arguments.length || argument > resolved.static_syms.length || argument > typed.static_types.length || first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
             _ -> {
                 // Plain data and builtin carriers live in Type 0. Do not
                 // erase a higher application to its base declaration.
-                let owner: u32 = resolved.static_syms[argument - 1];
+                let owner: u32 = |rside|::static_syms_get(resolved, argument - 1);
                 let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, owner);
                 let plain_data: bool8 = kind == |rside|::KIND_DATA && plain_declaration(resolved, owner);
-                let carrier: u32 = match tables.expressions.static_arguments[argument - 1] {
+                let carrier: u32 = match |exprs|::expr_static_arguments_get(@tables.expressions, argument - 1) {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (plain_data
                                 || kind == |rside|::KIND_BUILTIN_TYPE) {
@@ -507,11 +509,11 @@ machine proof_application(
                         transition sort == |tside|::TYPE_NONE {
                             true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                             false -> {
-                                typed.expr_types[index - 1] = sort;
-                                typed.call_targets[index - 1] = symbol;
-                                typed.static_types[argument - 1] = carrier;
-                                |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, tables.expressions.expression_handles[first], carrier, 0, typed);
-                                |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, tables.expressions.expression_handles[first - 1], carrier, 0, typed);
+                                |tside|::expr_types_set(typed, index - 1, sort);
+                                |tside|::call_targets_set(typed, index - 1, symbol);
+                                |tside|::static_types_set(typed, argument - 1, carrier);
+                                |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, |exprs|::expr_expression_handles_get(@tables.expressions, first), carrier, 0, typed);
+                                |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, |exprs|::expr_expression_handles_get(@tables.expressions, first - 1), carrier, 0, typed);
                                 |work|::push_expr_handle_span(tables, call.arguments, 0, stack, typed);
                             }
                         }

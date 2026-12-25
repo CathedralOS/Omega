@@ -11,6 +11,8 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use primary/paths.omg;
 use operators/operators.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
@@ -181,13 +183,14 @@ public machine try_parse_static_machine_arguments(
     pending: @mutable Pending,
     table: @mutable |values|::ExpressionTable,
     callee: |rel|::PageHandle
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     let index: u64 = callee.arena_index as u64;
     // A rewind shortens the published prefix without clearing its tail.
     // The default handle requests only the argument list of an invoked call.
     transition {
         index > table.count || index > table.nodes.length || (index != 0 && callee.generation != generation) -> Result::Invalid,
-        index > 0 && table.nodes[index - 1] in |values|::ExpressionNode::Name ->
+        index > 0 && |values|::expr_nodes_get(table, index - 1) in |values|::ExpressionNode::Name ->
             parse_application(source, stream, separator, generation, pending, table, SelectionPosition::Expression),
         _ -> parse_static_argument_list(source, stream, separator, generation, pending, table, SelectionPosition::Expression, false)
     }
@@ -211,7 +214,8 @@ public machine parse_application(
     pending: @mutable Pending,
     table: @mutable |values|::ExpressionTable,
     position: SelectionPosition
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     let declaration: bool8 = position in SelectionPosition::Declaration;
     transition declaration && |input|::cursor_code(stream, separator) != LESS {
         true -> Result::Uninvoked {
@@ -239,7 +243,8 @@ machine parse_static_argument_list(
     table: @mutable |values|::ExpressionTable,
     position: SelectionPosition,
     allows_selection: bool8
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     let less: |input|::ParserCursor = match position {
         SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
         _ -> separator
@@ -291,6 +296,7 @@ machine finish_selection(
     position: SelectionPosition,
     remaining: u64
 ) -> Result
+    reaches |vm|::OsPageMemory
     terminates by remaining {
     transition result {
         Result::Invalid -> {
@@ -374,11 +380,11 @@ machine attach_member(
         },
         index > table.static_arguments.length -> false,
         _ -> {
-            transition table.static_arguments[index - 1] {
+            transition |values|::expr_static_arguments_get(table, index - 1) {
                 |values|::StaticMachineArgument::Name { path, application } -> {
                     mutable linked: |values|::StaticSymbolApplication = application;
                     linked.member = member;
-                    table.static_arguments[index - 1] = |values|::StaticMachineArgument::Name { path: path, application: linked };
+                    |values|::expr_static_arguments_set(table, index - 1, |values|::StaticMachineArgument::Name { path: path, application: linked });
                     true
                 },
                 _ -> false
@@ -542,7 +548,8 @@ public machine finish_operand(
     argument: |values|::StaticMachineArgument,
     generation: u32,
     rest: |input|::ParserCursor
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     let value: Taken = Taken::Value { item: argument, rest: rest };
     let step: ArgumentStep = store_argument(stream, generation, table, pending, value, operand.list);
     let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
@@ -597,12 +604,97 @@ public data ArgumentList [copy] {
     owner_count: u64;
 }
 
-public data Pending {
-    items: [|values|::StaticMachineArgument; 128];
-    ends: [u32; 128];
+public data Pending [linear] {
+    items: |dyn|::DynamicBuffer<|values|::StaticMachineArgument>;
+    ends: |dyn|::DynamicBuffer<u32>;
     count: u64;
-    parents: [ArgumentList; 128];
+    parents: |dyn|::DynamicBuffer<ArgumentList>;
     depth: u64;
+}
+
+public data PendingCreateOutcome {
+    case Ok(pending: Pending);
+    case Failed;
+}
+
+public machine pending_create(
+) -> PendingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|values|::StaticMachineArgument>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as items } -> {
+            transition |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|values|::StaticMachineArgument>(move items);
+                    PendingCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as ends } -> {
+                    transition |dyn|::allocate::<ArgumentList>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move ends);
+                            |dyn|::release::<|values|::StaticMachineArgument>(move items);
+                            PendingCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as parents } ->
+                            PendingCreateOutcome::Ok {
+                                pending: Pending {
+                                    items: move items,
+                                    ends: move ends,
+                                    count: 0u64,
+                                    parents: move parents,
+                                    depth: 0u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pending_release(
+    pending: Pending
+)
+    reaches |vm|::OsPageMemory {
+    let { items, ends, count as _, parents, depth as _ } = move pending;
+    |dyn|::release::<ArgumentList>(move parents);
+    |dyn|::release::<u32>(move ends);
+    |dyn|::release::<|values|::StaticMachineArgument>(move items);
+}
+
+public machine pending_clear(
+    pending: @mutable Pending
+)
+    reaches none {
+    pending.count = 0u64;
+    pending.depth = 0u64;
+}
+
+machine ensure_pending_item_slot(
+    pending: @mutable Pending,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            let needed: u64 = slot + 1u64;
+            |dyn|::ensure_len_zeroed_in_place::<|values|::StaticMachineArgument>(@mutable pending.items, needed)
+                && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pending.ends, needed)
+        }
+    }
+}
+
+machine ensure_pending_parent_slot(
+    pending: @mutable Pending,
+    depth: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures !result || pending.parents.length > depth {
+    transition depth == 18446744073709551615u64 {
+        true -> false,
+        false -> |dyn|::ensure_len_zeroed_in_place::<ArgumentList>(@mutable pending.parents, depth + 1u64)
+    }
 }
 
 data ArgumentStep [copy] {
@@ -611,21 +703,31 @@ data ArgumentStep [copy] {
     case Stop(result: Result);
 }
 
-machine copy_arguments(
-    items: @[|values|::StaticMachineArgument],
+machine copy_arguments_from_buffers(
+    items_buffer: @|dyn|::DynamicBuffer<|values|::StaticMachineArgument>,
     destination: @mutable [|values|::StaticMachineArgument],
-    ends: @[u32],
+    ends_buffer: @|dyn|::DynamicBuffer<u32>,
     out_ends: @mutable [u32],
+    first: u64,
+    end: u64,
     index: u64
 )
-    requires index <= items.length, items.length == destination.length, ends.length == items.length, out_ends.length == items.length
-    terminates by items.length - index {
-    transition index == items.length {
-        true -> {},
-        false -> {
-            destination[index] = items[index];
-            out_ends[index] = ends[index];
-            copy_arguments(items, destination, ends, out_ends, index + 1)
+    requires index <= destination.length
+    terminates by destination.length - index {
+    let items_view: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(items_buffer);
+    let ends_view: @[u32] = |dyn|::as_slice::<u32>(ends_buffer);
+    transition first <= end && index < destination.length && index < out_ends.length && end <= items_view.length && end <= ends_view.length && index < end - first {
+        false -> {},
+        true -> {
+            let source_index: u64 = first + index;
+            transition source_index < items_view.length && source_index < ends_view.length {
+                false -> {},
+                true -> {
+                    destination[index] = items_view[source_index];
+                    out_ends[index] = ends_view[source_index];
+                    copy_arguments_from_buffers(items_buffer, destination, ends_buffer, out_ends, first, end, index + 1u64)
+                }
+            }
         }
     }
 }
@@ -656,6 +758,7 @@ machine run_arguments(
     step: ArgumentStep,
     remaining: u64
 ) -> Result
+    reaches |vm|::OsPageMemory
     terminates by remaining {
     transition step {
         ArgumentStep::Stop { result } -> result,
@@ -683,7 +786,8 @@ machine read_argument(
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
     list: ArgumentList
-) -> ArgumentStep {
+) -> ArgumentStep
+    reaches |vm|::OsPageMemory {
     let head: u8 = |input|::cursor_code(stream, cursor);
     // A selected path member must stay a name. Its own argument list
     // starts a new scope and can suspend for a type or value as usual.
@@ -774,7 +878,7 @@ machine read_lifetime(
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest
                     };
-                    table.lifetimes[slot as u64] = member;
+                    |values|::expr_lifetimes_set(table, slot as u64, member);
                     table.lifetime_count = slot + 1u32;
                     mutable current: ArgumentList = list;
                     current.lifetime_end = table.lifetime_count;
@@ -797,7 +901,8 @@ machine store_argument(
     pending: @mutable Pending,
     taken: Taken,
     list: ArgumentList
-) -> ArgumentStep {
+) -> ArgumentStep
+    reaches |vm|::OsPageMemory {
     let slot: u64 = pending.count;
     transition taken {
         Taken::Invalid -> ArgumentStep::Stop { result: Result::Invalid },
@@ -812,14 +917,21 @@ machine store_argument(
             };
             transition {
                 list.owner_count == 0 && |input|::cursor_code(stream, next) == GREATER -> close_arguments(stream, next, generation, table, pending, list, item),
-                slot >= pending.items.length -> ArgumentStep::Stop { result: Result::Incomplete },
+                !ensure_pending_item_slot(pending, slot) -> ArgumentStep::Stop { result: Result::Incomplete },
                 _ -> {
-                    pending.items[slot] = item;
-                    pending.ends[slot] = |tokens|::stream_span(stream, (rest.pos as u64)).start;
-                    pending.count = slot + 1;
-                    match comma {
-                        true -> ArgumentStep::Read { cursor: next, list: list },
-                        false -> ArgumentStep::Suffix { cursor: rest, list: list }
+                    transition slot < |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) && slot < |dyn|::len::<u32>(@pending.ends) {
+                        false -> ArgumentStep::Stop { result: Result::Incomplete },
+                        true -> {
+                            let items_slot: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable pending.items);
+                            items_slot[slot] = item;
+                            let ends_slot: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pending.ends);
+                            ends_slot[slot] = |tokens|::stream_span(stream, (rest.pos as u64)).start;
+                            pending.count = slot + 1;
+                            match comma {
+                                true -> ArgumentStep::Read { cursor: next, list: list },
+                                false -> ArgumentStep::Suffix { cursor: rest, list: list }
+                            }
+                        }
                     }
                 }
             }
@@ -837,16 +949,17 @@ machine link_members(
     count: u64
 ) -> bool8
     terminates by count {
+    let items: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable pending.items);
     transition {
         owner_count == 0 || count == owner_count -> true,
-        count < 2 || count > pending.items.length -> false,
+        count < 2 || count > items.length -> false,
         _ -> {
-            transition pending.items[count - 2] {
+            transition items[count - 2] {
                 |values|::StaticMachineArgument::Name { path, application } -> {
-                    let member: |rel|::PageHandle = |values|::insert_static_argument(table, generation, pending.items[count - 1]);
+                    let member: |rel|::PageHandle = |values|::insert_static_argument(table, generation, items[count - 1]);
                     mutable linked: |values|::StaticSymbolApplication = application;
                     linked.member = member;
-                    pending.items[count - 2] = |values|::StaticMachineArgument::Name { path: path, application: linked };
+                    items[count - 2] = |values|::StaticMachineArgument::Name { path: path, application: linked };
                     pending.count = count - 1;
                     transition member.arena_index == 0 {
                         true -> false,
@@ -867,14 +980,16 @@ machine extend_argument(
     pending: @mutable Pending,
     list: ArgumentList,
     lifetime_base: u32
-) -> ArgumentStep {
+) -> ArgumentStep
+    reaches |vm|::OsPageMemory {
     let count: u64 = pending.count;
     let depth: u64 = pending.depth;
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let current_items: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(@pending.items);
     transition {
-        count <= list.first || count > pending.items.length -> ArgumentStep::Stop { result: Result::Invalid },
+        count <= list.first || count > current_items.length -> ArgumentStep::Stop { result: Result::Invalid },
         _ -> {
-            transition pending.items[count - 1] {
+            transition current_items[count - 1] {
                 |values|::StaticMachineArgument::Name { application,.. } -> {
                     let applied: bool8 = |values|::has_application(application);
                     let head: u8 = |input|::cursor_code(stream, after);
@@ -895,24 +1010,30 @@ machine extend_argument(
                             }
                         },
                         applied -> ArgumentStep::Stop { result: Result::Invalid },
-                        depth >= pending.parents.length -> ArgumentStep::Stop { result: Result::Incomplete },
+                        !ensure_pending_parent_slot(pending, depth) -> ArgumentStep::Stop { result: Result::Incomplete },
                         _ -> {
                             let first: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == LESS {
                                 true -> after,
                                 false -> |input|::cursor_advance(stream, after)
                             };
-                            pending.parents[depth] = list;
-                            pending.depth = depth + 1;
-                            ArgumentStep::Read {
-                                cursor: first,
-                                list: ArgumentList {
-                                    site: list.site,
-                                    root_first: list.root_first,
-                                    root_depth: list.root_depth,
-                                    first: count,
-                                    lifetime_base: lifetime_base,
-                                    lifetime_end: lifetime_base,
-                                    ..
+                            let parents: @mutable [ArgumentList] = |dyn|::as_mut_slice::<ArgumentList>(@mutable pending.parents);
+                            transition depth < parents.length {
+                                false -> ArgumentStep::Stop { result: Result::Incomplete },
+                                true -> {
+                                    parents[depth] = list;
+                                    pending.depth = depth + 1;
+                                    ArgumentStep::Read {
+                                        cursor: first,
+                                        list: ArgumentList {
+                                            site: list.site,
+                                            root_first: list.root_first,
+                                            root_depth: list.root_depth,
+                                            first: count,
+                                            lifetime_base: lifetime_base,
+                                            lifetime_end: lifetime_base,
+                                            ..
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -931,7 +1052,8 @@ machine argument_suffix(
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
     list: ArgumentList
-) -> ArgumentStep {
+) -> ArgumentStep
+    reaches |vm|::OsPageMemory {
     let count: u64 = pending.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
@@ -947,10 +1069,11 @@ machine argument_suffix(
                 |input|::cursor_code(stream, closing) == GREATER -> {
                     // Linking an application leaves its root on the stack.
                     let end: u64 = pending.count;
-                    transition end > list.first && end <= pending.items.length {
+                    let items: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(@pending.items);
+                    transition end > list.first && end <= items.length {
                         false -> ArgumentStep::Stop { result: Result::Incomplete },
                         true -> {
-                            let last: |values|::StaticMachineArgument = pending.items[end - 1];
+                            let last: |values|::StaticMachineArgument = items[end - 1];
                             pending.count = end - 1;
                             close_arguments(stream, closing, generation, table, pending, list, last)
                         }
@@ -958,9 +1081,10 @@ machine argument_suffix(
                 },
                 code == |input|::PUNCT_COMMA -> {
                     let end: u64 = pending.count;
-                    match end > 0 && end <= pending.ends.length {
+                    let ends: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pending.ends);
+                    match end > 0 && end <= ends.length {
                         true -> {
-                            pending.ends[end - 1] = |tokens|::stream_span(stream, (cursor.pos as u64)).start;
+                            ends[end - 1] = |tokens|::stream_span(stream, (cursor.pos as u64)).start;
                         },
                         false -> {}
                     };
@@ -988,30 +1112,46 @@ machine close_arguments(
     let first: u64 = list.first;
     let end: u64 = pending.count;
     let base: u64 = table.static_count as u64;
-    transition first <= end && end <= pending.items.length {
+    transition first <= end && end <= |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) && end <= |dyn|::len::<u32>(@pending.ends) {
         false -> ArgumentStep::Stop { result: Result::Incomplete },
         true -> {
-            let last_slot: u64 = base + (end - first);
-            transition last_slot < table.static_arguments.length && last_slot < 4294967295 {
+            let count: u64 = end - first;
+            transition base < table.static_arguments.length {
                 false -> ArgumentStep::Stop { result: Result::Incomplete },
                 true -> {
-                    match first < end {
-                        true ->
-                            copy_arguments(
-                                @pending.items[first..end],
-                                @mutable table.static_arguments[base..last_slot],
-                                @pending.ends[first..end],
-                                @mutable table.static_argument_ends[base..last_slot],
-                                0
-                            ),
-                        false -> {}
-                    };
-                    table.static_arguments[last_slot] = last;
-                    table.static_argument_ends[last_slot] = |tokens|::stream_span(stream, (closing.pos as u64)).start;
-                    pending.count = first;
-                    table.static_count = (last_slot + 1) as u32;
-                    let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
-                    finish_arguments(stream, closing, generation, pending, list, arguments)
+                    transition count <= 18446744073709551615u64 - base && count < table.static_arguments.length && count < table.static_arguments.length - base {
+                        false -> ArgumentStep::Stop { result: Result::Incomplete },
+                        true -> {
+                            let last_slot: u64 = base + count;
+                            transition base <= last_slot
+                                    && last_slot < table.static_arguments.length
+                                    && last_slot < table.static_argument_ends.length
+                                    && last_slot < 4294967295u64 {
+                                false -> ArgumentStep::Stop { result: Result::Incomplete },
+                                true -> {
+                                    match first < end {
+                                        true ->
+                                            copy_arguments_from_buffers(
+                                                @pending.items,
+                                                @mutable |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable table.static_arguments)[base..last_slot],
+                                                @pending.ends,
+                                                @mutable |dyn|::as_mut_slice::<u32>(@mutable table.static_argument_ends)[base..last_slot],
+                                                first,
+                                                end,
+                                                0
+                                            ),
+                                        false -> {}
+                                    };
+                                    |values|::expr_static_arguments_set(table, last_slot, last);
+                                    |values|::expr_static_argument_ends_set(table, last_slot, |tokens|::stream_span(stream, (closing.pos as u64)).start);
+                                    pending.count = first;
+                                    table.static_count = (last_slot + 1) as u32;
+                                    let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
+                                    finish_arguments(stream, closing, generation, pending, list, arguments)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1036,17 +1176,20 @@ machine finish_arguments(
         depth == list.root_depth -> ArgumentStep::Stop {
                 result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
             },
-        depth > 0 && depth <= pending.parents.length && first > 0 && first <= pending.items.length -> {
-            transition pending.items[first - 1] {
+        depth > 0 && depth <= |dyn|::len::<ArgumentList>(@pending.parents) && first > 0 && first <= |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) -> {
+            let prev_item: |values|::StaticMachineArgument = |dyn|::as_slice::<|values|::StaticMachineArgument>(@pending.items)[first - 1];
+            transition prev_item {
                 |values|::StaticMachineArgument::Name { path,.. } -> {
                     let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
                         arguments: arguments,
                         lifetime_arguments: lifetimes,
                         ..
                     };
-                    pending.items[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
+                    let items_slot: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable pending.items);
+                    items_slot[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
+                    let parent_list: ArgumentList = |dyn|::as_slice::<ArgumentList>(@pending.parents)[depth - 1];
                     pending.depth = depth - 1;
-                    ArgumentStep::Suffix { cursor: after, list: pending.parents[depth - 1] }
+                    ArgumentStep::Suffix { cursor: after, list: parent_list }
                 },
                 _ -> ArgumentStep::Stop { result: Result::Invalid }
             }

@@ -23,7 +23,10 @@ machine check(
     expected: bool8
 )
     crashes? Trap {
-    mutable work: |frontend|::Stage06Workspace;
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |frontend|::Stage06Workspace = move work_init;
     mutable application: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     match |frontend|::parse_through_check_text(source, @mutable work) {
@@ -33,10 +36,13 @@ machine check(
         }
     };
     let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 1, @work, @mutable application, @mutable bytes[..]);
-    transition result.ok == expected && (!expected || (result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length)) {
+    match result.ok == expected && (!expected || (result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length)) {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
+            |frontend|::stage06_workspace_release(move work);
+        }
+    };
 }

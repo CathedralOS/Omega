@@ -116,7 +116,7 @@ machine operand(
     transition at > 0 && at <= table.count && at <= table.nodes.length {
         false -> 3,
         true ->
-            match table.nodes[at - 1] {
+            match |expressions|::expr_nodes_get(table, at - 1) {
                 |expressions|::ExpressionNode::Name { members, extra } ->
                     match {
                         extra > 0u32 && (|expressions|::has_application(|expressions|::name_application(table, extra)) || |expressions|::name_application(table, extra).member.arena_index != 0) ->

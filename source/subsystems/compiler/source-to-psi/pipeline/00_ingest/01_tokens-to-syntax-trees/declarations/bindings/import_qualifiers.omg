@@ -9,10 +9,54 @@ use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {psi_tokens}/keywords.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data Pending {
-    rows: [|uses|::Occurrence; |page|::FILE_QUALIFIER_CAPACITY];
+public data Pending [linear] {
+    rows: |dyn|::DynamicBuffer<|uses|::Occurrence>;
     count: u64;
+}
+
+public data PendingCreateOutcome {
+    case Ok(pending: Pending);
+    case Failed;
+}
+
+public machine pending_create(
+) -> PendingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|uses|::Occurrence>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as rows } ->
+            PendingCreateOutcome::Ok { pending: Pending { rows: move rows, count: 0u64 } }
+    }
+}
+
+public machine pending_release(
+    pending: Pending
+)
+    reaches |vm|::OsPageMemory {
+    let { rows, count as _ } = move pending;
+    |dyn|::release::<|uses|::Occurrence>(move rows);
+}
+
+public machine pending_clear(
+    pending: @mutable Pending
+)
+    reaches none {
+    pending.count = 0u64;
+}
+
+machine ensure_pending_row_slot(
+    pending: @mutable Pending,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures !result || pending.rows.length > slot {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> |dyn|::ensure_len_zeroed_in_place::<|uses|::Occurrence>(@mutable pending.rows, slot + 1u64)
+    }
 }
 
 public data QualifierPage {
@@ -55,15 +99,16 @@ public machine close_declaration(
         first.types > end || end > tables.type_references.nodes.length || used > tables.type_references.constraints.length || owner.start >= owner.end -> false,
         first.expressions > recorded || recorded > tables.expressions.qualifiers.length -> false,
         !record_qualifier(pending, head, owner.start as u64) -> false,
-        first.type_qualifiers != tables.type_references.qualified_count && !collect(pending, @tables.type_references.nodes[first.types..end], @tables.type_references.constraints[0..used], 0) ->
+        first.type_qualifiers != tables.type_references.qualified_count && !collect(pending, @|types|::tref_nodes_slice(@tables.type_references)[first.types..end], @|types|::tref_constraints_slice(@tables.type_references)[0..used], 0) ->
             false,
-        first.expressions != recorded && !record_expressions(pending, @tables.expressions.qualifiers[first.expressions..recorded], 0) -> false,
+        first.expressions != recorded && !record_expressions(pending, @|values|::expr_qualifiers_slice(@tables.expressions)[first.expressions..recorded], 0) -> false,
         _ -> {
             let limit: u64 = pending.count;
-            transition start <= limit && limit <= pending.rows.length {
+            let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+            transition start <= limit && limit <= rows_view.length {
                 false -> false,
                 true -> {
-                    |uses|::close_declaration(@mutable pending.rows[start..limit], region, owner, body);
+                    |uses|::close_declaration(@mutable rows_view[start..limit], region, owner, body);
                     true
                 }
             }
@@ -81,8 +126,14 @@ public machine close_declaration(
             true -> true,
             false -> {
                 let row: |values|::ExpressionQualifier = rows[index];
-                transition row.alias.start < row.alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, row.offset, row.alias) {
-                    true -> record_expressions(pending, rows, index + 1),
+                transition row.alias.start < row.alias.end && ensure_pending_row_slot(pending, pending.count) {
+                    true -> {
+                        let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+                        transition |uses|::record(rows_view, @mutable pending.count, row.offset, row.alias) {
+                            true -> record_expressions(pending, rows, index + 1),
+                            false -> false
+                        }
+                    },
                     false -> false
                 }
             }
@@ -163,7 +214,7 @@ public machine close_declaration(
         let alias: |spans|::SyntaxSpan = qualifier.source_span.span;
         match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
             false -> true,
-            true -> alias.start < alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, offset, alias)
+            true -> alias.start < alias.end && ensure_pending_row_slot(pending, pending.count) && |uses|::record(|dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows), @mutable pending.count, offset, alias)
         }
     }
 }
@@ -205,14 +256,15 @@ public machine attach(
     output: @mutable QualifierPage
 ) -> bool8 {
     let count: u64 = pending.count;
-    transition count <= pending.rows.length {
+    let rows_mut: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+    transition count <= rows_mut.length {
         true ->
-            count == 0 || items.length == 0 || (fill_alias_edges(source, @mutable pending.rows[0..count], 0) && group(
+            count == 0 || items.length == 0 || (fill_alias_edges(source, @mutable rows_mut[0..count], 0) && group(
                 source,
                 generation,
                 items,
                 members,
-                @pending.rows[0..count],
+                @rows_mut[0..count],
                 output,
                 0
             )),

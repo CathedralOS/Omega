@@ -180,8 +180,7 @@ machine trait_header(
                 code != PUNCT_COLON -> TraitHeader::Parsed { binders: binders, after_header: after_header, .. },
                 _ -> {
                     |refs|::initialize(stack);
-                    let limit: u64 = stack.pending_arguments.arguments.length;
-                    parse_trait_parents(source, stream, after_header, generation, tables, binders, stack, limit)
+                    parse_trait_parents(source, stream, after_header, generation, tables, binders, stack, 18446744073709551615u64)
                 }
             }
         }
@@ -207,8 +206,9 @@ machine parse_trait_parents(
         |refs|::TypeResult::Refused { error, site } -> TraitHeader::Refused { error: |expected|::type_error(stream, site, error) },
         |refs|::TypeResult::Parsed { handle, rest } -> {
             let count: u64 = stack.pending_arguments.argument_count;
+            let args_view: @[|spans|::PageHandle] = |args|::arguments_slice(@stack.pending_arguments);
             transition {
-                remaining == 0 || count >= stack.pending_arguments.arguments.length -> TraitHeader::Incomplete,
+                remaining == 0 || count > args_view.length -> TraitHeader::Incomplete,
                 |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS -> {
                     transition |args|::push_argument(@mutable stack.pending_arguments, handle) {
                         false -> TraitHeader::Incomplete,
@@ -217,7 +217,7 @@ machine parse_trait_parents(
                 },
                 _ -> {
                     let parents: |spans|::PageHandleSpan = |args|::publish_arguments(
-                        @stack.pending_arguments.arguments[..count],
+                        @args_view[..count],
                         handle,
                         @mutable tables.type_references,
                         generation
@@ -332,7 +332,7 @@ machine trait_body(
             };
             transition result {
                 |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
-                    signatures.items[index as u64] = declaration;
+                    |declarations|::mach_items_set(signatures, index as u64, declaration);
                     trait_body(
                         source,
                         stream,
@@ -423,8 +423,9 @@ machine capability_body(
     stack: @mutable |refs|::Stack
 ) -> CapabilityResult
     requires slot <= tables.capability_members.length
-    terminates by tables.capability_members.length - slot
+    terminates by |tokens|::COMPACT_MAX_TOKENS -| slot
     crashes? Trap {
+    let cap_limit: u64 = tables.capability_members.length;
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         first > slot -> CapabilityResult::Incomplete,
@@ -451,14 +452,17 @@ machine capability_body(
             tables.capability_member_count = slot;
             CapabilityResult::Parsed { declaration: declaration, rest: next }
         },
-        slot >= tables.capability_members.length -> CapabilityResult::Incomplete,
+        slot >= |tokens|::COMPACT_MAX_TOKENS || slot >= tables.capability_members.length -> CapabilityResult::Incomplete,
         _ -> {
             transition parse_capability_member(source, stream, cursor, generation, parameters, clauses, tables, stack) {
                 MemberResult::Incomplete -> CapabilityResult::Incomplete,
                 MemberResult::Refused { error } -> CapabilityResult::Refused { error: error },
                 MemberResult::Parsed { entry, rest } -> {
-                    tables.capability_members[slot] = entry;
-                    capability_body(source, stream, start, rest, name, generation, first, slot + 1, parameters, clauses, tables, stack)
+                    |trees|::tables_capability_members_set(tables, slot, entry);
+                    match slot + 1 <= tables.capability_members.length {
+                        true -> capability_body(source, stream, start, rest, name, generation, first, slot + 1, parameters, clauses, tables, stack),
+                        false -> CapabilityResult::Incomplete
+                    }
                 }
             }
         }
@@ -599,8 +603,8 @@ machine state_contracts(
     let word: @[u8] = |text|::spelling(source, span);
     let head: |rules|::CapabilityContractHead = |rules|::classify_capability_contract(|input|::cursor_code(stream, cursor), word);
     transition {
-        cursor.pos > cursor.end || cursor.end > stream.kinds.length -> MemberResult::Incomplete,
-        |rules|::stops_capability_state(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], word, braced) -> {
+        cursor.pos > cursor.end || cursor.end > |tokens|::stream_kinds_len(stream) -> MemberResult::Incomplete,
+        |rules|::stops_capability_state(|tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), word, braced) -> {
             let rest: |input|::ParserCursor = match braced {
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
@@ -631,7 +635,7 @@ machine state_contracts(
                         true -> |declarations|::ClauseKind::Requires,
                         false -> |declarations|::ClauseKind::Ensures
                     };
-                    clauses.items[index as u64] = |declarations|::OperationalClause {
+                    |declarations|::clause_items_set(clauses, index as u64, |declarations|::OperationalClause {
                         kind: kind,
                         binding: |ids|::ident_missing(),
                         facts: |facts|::row_span(base, clauses.fact_count, generation),
@@ -639,7 +643,7 @@ machine state_contracts(
                             source_id: cursor.source_id as u32,
                             span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                         }
-                    };
+                    });
                     let next: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest

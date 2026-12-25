@@ -1,3 +1,4 @@
+use driver/source_batch/support/packed_syntax.omg as packed;
 use {syntax_trees_text}/expressions/values.omg as expressions;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -67,7 +68,9 @@ public machine test_typed_page_reuse_across_blocks()
     blocks[1].expr_result_routes[0] = 11;
     check(!|type_batch|::unpack(@blocks[..1], 0, last, 2, @mutable page));
     check(|type_batch|::unpack(@blocks[..], 0, last, 2, @mutable page));
-    check(page.expr_count == 2 && page.expr_types[0] == |types|::TYPE_U32 && page.expr_types[last] == 0);
+    check(page.expr_count == 2);
+    check(page.expr_types[0] == |types|::TYPE_U32);
+    check(page.expr_types[last] == 0);
     check(page.expr_types[1] == 3);
     check(page.member_fields[1] == 4);
     check(page.selection_ids[1] == 5);
@@ -79,7 +82,8 @@ public machine test_typed_page_reuse_across_blocks()
     check(page.expr_result_routes[1] == 11);
     blocks[0].ranges[0].len = 1;
     check(|type_batch|::unpack(@blocks[..], 0, last, 1, @mutable page));
-    check(page.expr_count == 1 && page.expr_types[0] == |types|::TYPE_U32);
+    check(page.expr_count == 1);
+    check(page.expr_types[0] == |types|::TYPE_U32);
     check(page.expr_types[1] == 0);
     check(page.member_fields[1] == 0);
     check(page.selection_ids[1] == 0);
@@ -91,13 +95,17 @@ public machine test_typed_page_reuse_across_blocks()
     check(page.expr_result_routes[1] == 0);
     blocks[0].ranges[0].len = 0;
     check(|type_batch|::unpack(@blocks[..], 0, last, 0, @mutable page));
-    check(page.expr_count == 0 && page.expr_types[0] == 0);
+    check(page.expr_count == 0);
+    check(page.expr_types[0] == 0);
 }
 
 public machine test_typed_table_reuse_clears_declaration_policies()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     // The first call receives a zero table and only marks it for reuse.
     |types|::init_typed_side_table(@mutable typed);
     check(typed.initialized);
@@ -109,19 +117,36 @@ public machine test_typed_table_reuse_clears_declaration_policies()
     check_empty(@typed, 0);
     check_empty(@typed, |types|::MAX_TYPED_SYMBOLS - 1);
 
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
     machine dirty(
         typed: @mutable |types|::TypedSyntaxSideTable,
         slot: u64
     )
         requires slot < |types|::MAX_TYPED_SYMBOLS {
-        typed.policy_operators[slot].owner = 1;
-        typed.policy_operators[slot].right_owner = 2;
-        typed.policy_operators[slot].spelling = 3;
-        typed.policy_operators[slot].left = true;
-        typed.policy_operators[slot].right = true;
-        typed.result_lifetime_deps[slot].has_binder = true;
-        typed.result_lifetime_deps[slot].param_mask = 4;
-        typed.numeric_policy_modules[slot] = true;
+        mutable row_w_117: |types|::PolicyOperator = |types|::policy_operators_get(typed, slot);
+        row_w_117.owner = 1;
+        |types|::policy_operators_set(typed, slot, row_w_117);
+        mutable row_w_118: |types|::PolicyOperator = |types|::policy_operators_get(typed, slot);
+        row_w_118.right_owner = 2;
+        |types|::policy_operators_set(typed, slot, row_w_118);
+        mutable row_w_119: |types|::PolicyOperator = |types|::policy_operators_get(typed, slot);
+        row_w_119.spelling = 3;
+        |types|::policy_operators_set(typed, slot, row_w_119);
+        mutable row_w_120: |types|::PolicyOperator = |types|::policy_operators_get(typed, slot);
+        row_w_120.left = true;
+        |types|::policy_operators_set(typed, slot, row_w_120);
+        mutable row_w_121: |types|::PolicyOperator = |types|::policy_operators_get(typed, slot);
+        row_w_121.right = true;
+        |types|::policy_operators_set(typed, slot, row_w_121);
+        mutable row_w_122: |types|::ResultLifetimeDeps = |types|::result_lifetime_deps_get(typed, slot);
+        row_w_122.has_binder = true;
+        |types|::result_lifetime_deps_set(typed, slot, row_w_122);
+        mutable row_w_123: |types|::ResultLifetimeDeps = |types|::result_lifetime_deps_get(typed, slot);
+        row_w_123.param_mask = 4;
+        |types|::result_lifetime_deps_set(typed, slot, row_w_123);
+        |types|::numeric_policy_modules_set(typed, slot, true);
         |types|::mark_symbol_dirty(typed, |types|::COLD_POLICY_OPERATORS | |types|::COLD_RESULT_LIFETIME_DEPS | |types|::COLD_NUMERIC_POLICY_MODULES, slot);
     }
 
@@ -131,30 +156,40 @@ public machine test_typed_table_reuse_clears_declaration_policies()
     )
         crashes? Trap
         requires slot < |types|::MAX_TYPED_SYMBOLS {
-        check(typed.policy_operators[slot].owner == 0 && typed.policy_operators[slot].right_owner == 0 && typed.policy_operators[slot].spelling == 0);
-        check(!typed.policy_operators[slot].left && !typed.policy_operators[slot].right);
-        check(!typed.result_lifetime_deps[slot].has_binder && typed.result_lifetime_deps[slot].param_mask == 0 && !typed.numeric_policy_modules[slot]);
+        check(|types|::policy_operators_get(typed, slot).owner == 0);
+        check(|types|::policy_operators_get(typed, slot).right_owner == 0);
+        check(|types|::policy_operators_get(typed, slot).spelling == 0);
+        check(!|types|::policy_operators_get(typed, slot).left);
+        check(!|types|::policy_operators_get(typed, slot).right);
+        check(!|types|::result_lifetime_deps_get(typed, slot).has_binder);
+        check(|types|::result_lifetime_deps_get(typed, slot).param_mask == 0);
+        check(!|types|::numeric_policy_modules_get(typed, slot));
     }
 }
 
 public machine test_typed_work_rows_are_empty_between_files()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable page: |type_batch|::TypedPage;
-    typed.expr_types[0] = 2;
-    typed.expr_types[1] = 3;
-    typed.member_fields[1] = 4;
-    typed.selection_ids[1] = 5;
-    typed.call_targets[1] = 6;
-    typed.inferred_calls[1] = 7;
-    typed.default_trait_applications[1] = 8;
-    typed.membership_domains[1] = 9;
-    typed.expr_meaning_kinds[1] = 10;
-    typed.expr_result_routes[1] = 11;
-    typed.static_types[0] = 12;
+    |types|::expr_types_set(@mutable typed, 0, 2);
+    |types|::expr_types_set(@mutable typed, 1, 3);
+    |types|::member_fields_set(@mutable typed, 1, 4);
+    |types|::selection_ids_set(@mutable typed, 1, 5);
+    |types|::call_targets_set(@mutable typed, 1, 6);
+    |types|::inferred_calls_set(@mutable typed, 1, 7);
+    |types|::default_trait_applications_set(@mutable typed, 1, 8);
+    |types|::membership_domains_set(@mutable typed, 1, 9);
+    |types|::expr_meaning_kinds_set(@mutable typed, 1, 10);
+    |types|::expr_result_routes_set(@mutable typed, 1, 11);
+    |types|::static_types_set(@mutable typed, 0, 12);
     |type_batch|::publish_expressions(@mutable typed, @mutable page, 2);
-    check(page.expr_types[0] == 2 && page.expr_types[1] == 3 && page.static_types[0] == 12);
+    check(page.expr_types[0] == 2);
+    check(page.expr_types[1] == 3);
+    check(page.static_types[0] == 12);
     check(page.member_fields[1] == 4);
     check(page.selection_ids[1] == 5);
     check(page.call_targets[1] == 6);
@@ -167,38 +202,60 @@ public machine test_typed_work_rows_are_empty_between_files()
     check_empty(@typed, 1);
     // A one-row file reads its own prefix and nothing after it.
     |type_batch|::load_expressions(@page, @mutable typed, 1);
-    check(typed.expr_types[0] == 2 && typed.static_types[0] == 12);
+    check(|types|::expr_types_get(@typed, 0) == 2);
+    check(|types|::static_types_get(@typed, 0) == 12);
     check_empty(@typed, 1);
     |types|::clear_expression_rows(@mutable typed, 1);
     check_empty(@typed, 0);
     |type_batch|::load_expressions(@page, @mutable typed, 2);
-    check(typed.expr_types[1] == 3 && typed.member_fields[1] == 4 && typed.selection_ids[1] == 5);
-    check(typed.call_targets[1] == 6 && typed.inferred_calls[1] == 7 && typed.default_trait_applications[1] == 8);
-    check(typed.membership_domains[1] == 9 && typed.expr_meaning_kinds[1] == 10 && typed.expr_result_routes[1] == 11);
+    check(|types|::expr_types_get(@typed, 1) == 3);
+    check(|types|::member_fields_get(@typed, 1) == 4);
+    check(|types|::selection_ids_get(@typed, 1) == 5);
+    check(|types|::call_targets_get(@typed, 1) == 6);
+    check(|types|::inferred_calls_get(@typed, 1) == 7);
+    check(|types|::default_trait_applications_get(@typed, 1) == 8);
+    check(|types|::membership_domains_get(@typed, 1) == 9);
+    check(|types|::expr_meaning_kinds_get(@typed, 1) == 10);
+    check(|types|::expr_result_routes_get(@typed, 1) == 11);
 
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
     machine check_empty(
         typed: @|types|::TypedSyntaxSideTable,
         slot: u64
     )
         crashes? Trap
         requires slot < |types|::MAX_EXPR_TYPES {
-        check(typed.expr_types[slot] == 0 && typed.member_fields[slot] == 0 && typed.selection_ids[slot] == 0);
-        check(typed.call_targets[slot] == 0 && typed.inferred_calls[slot] == 0 && typed.default_trait_applications[slot] == 0);
-        check(typed.membership_domains[slot] == 0 && typed.expr_meaning_kinds[slot] == 0 && typed.expr_result_routes[slot] == 0);
+        check(|types|::expr_types_get(typed, slot) == 0);
+        check(|types|::member_fields_get(typed, slot) == 0);
+        check(|types|::selection_ids_get(typed, slot) == 0);
+        check(|types|::call_targets_get(typed, slot) == 0);
+        check(|types|::inferred_calls_get(typed, slot) == 0);
+        check(|types|::default_trait_applications_get(typed, slot) == 0);
+        check(|types|::membership_domains_get(typed, slot) == 0);
+        check(|types|::expr_meaning_kinds_get(typed, slot) == 0);
+        check(|types|::expr_result_routes_get(typed, slot) == 0);
     }
 }
 
 public machine test_typed_pages_copy_only_known_syntax_rows()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable page: |type_batch|::TypedPage;
     page.syntax_extent = |side|::syntax_extent(2, 2, 0, 2);
     bind(@mutable typed, 0, 3);
     bind(@mutable typed, 1, 4);
     |type_batch|::publish_expressions(@mutable typed, @mutable page, 0);
-    check(page.static_types[1] == 4 && page.type_ref_types[1] == 4 && page.fact_targets[1] == 4);
-    check(page.fact_indices[1].count == 4 && page.fact_values[1].arena_index == 4);
+    check(page.static_types[1] == 4);
+    check(page.type_ref_types[1] == 4);
+    check(page.fact_targets[1] == 4);
+    check(page.fact_indices[1].count == 4);
+    check(page.fact_values[1].arena_index == 4);
     check_bound(@typed, 0, 0);
     check_bound(@typed, 1, 0);
     |type_batch|::load_expressions(@page, @mutable typed, 0);
@@ -215,32 +272,42 @@ public machine test_typed_pages_copy_only_known_syntax_rows()
     blocks[0].ranges[0].type_ref_types[0] = 5;
     blocks[0].ranges[0].fact_targets[0] = 5;
     check(|type_batch|::unpack(@blocks[..], 0, 0, 0, @mutable page));
-    check(page.static_types[0] == 5 && page.type_ref_types[0] == 5 && page.fact_targets[0] == 5);
-    check(page.static_types[1] == 0 && page.type_ref_types[1] == 0 && page.fact_targets[1] == 0);
-    check(page.fact_indices[1].count == 0 && page.fact_values[1].arena_index == 0);
+    check(page.static_types[0] == 5);
+    check(page.type_ref_types[0] == 5);
+    check(page.fact_targets[0] == 5);
+    check(page.static_types[1] == 0);
+    check(page.type_ref_types[1] == 0);
+    check(page.fact_targets[1] == 0);
+    check(page.fact_indices[1].count == 0);
+    check(page.fact_values[1].arena_index == 0);
 
     // Without an extent, every row belongs to the range or snapshot.
     blocks[0].ranges[1].fact_targets[7] = 6;
     check(|type_batch|::unpack(@blocks[..], 1, 0, 0, @mutable page));
-    check(page.fact_targets[7] == 6 && page.static_types[0] == 0);
+    check(page.fact_targets[7] == 6);
+    check(page.static_types[0] == 0);
     check(page.syntax_extent in |side|::SyntaxExtent::Unknown);
     |type_batch|::load_expressions(@page, @mutable typed, 0);
-    check(typed.fact_targets[7] == 6);
+    check(|types|::fact_targets_get(@typed, 7) == 6);
     page.syntax_extent = |side|::syntax_extent(1, 1, 0, 1);
     |type_batch|::save_page(@typed, @mutable page);
-    check(page.syntax_extent in |side|::SyntaxExtent::Unknown && page.fact_targets[7] == 6);
+    check(page.syntax_extent in |side|::SyntaxExtent::Unknown);
+    check(page.fact_targets[7] == 6);
 
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
     machine bind(
         typed: @mutable |types|::TypedSyntaxSideTable,
         slot: u64,
         value: u32
     )
         requires slot < 8 {
-        typed.static_types[slot] = value;
-        typed.type_ref_types[slot] = value;
-        typed.fact_targets[slot] = value;
-        typed.fact_indices[slot] = |rel|::PageHandleSpan { count: value, .. };
-        typed.fact_values[slot] = |rel|::PageHandle { arena_index: value, .. };
+        |types|::static_types_set(typed, slot, value);
+        |types|::type_ref_types_set(typed, slot, value);
+        |types|::fact_targets_set(typed, slot, value);
+        |types|::fact_indices_set(typed, slot, |rel|::PageHandleSpan { count: value, .. });
+        |types|::fact_values_set(typed, slot, |rel|::PageHandle { arena_index: value, .. });
     }
 
     machine check_bound(
@@ -250,8 +317,11 @@ public machine test_typed_pages_copy_only_known_syntax_rows()
     )
         crashes? Trap
         requires slot < 8 {
-        check(typed.static_types[slot] == value && typed.type_ref_types[slot] == value && typed.fact_targets[slot] == value);
-        check(typed.fact_indices[slot].count == value && typed.fact_values[slot].arena_index == value);
+        check(|types|::static_types_get(typed, slot) == value);
+        check(|types|::type_ref_types_get(typed, slot) == value);
+        check(|types|::fact_targets_get(typed, slot) == value);
+        check(|types|::fact_indices_get(typed, slot).count == value);
+        check(|types|::fact_values_get(typed, slot).arena_index == value);
     }
 }
 
@@ -261,19 +331,33 @@ public machine test_type_shared_aliases_and_independent_roots()
     let bytes: @[u8] = "data First = u32; machine f() -> Second { mutable value: u64; value = 1u64; value }data Second = u64; machine g() -> First { let value: u32 = 2u32; value }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 83), file(1, 83, 72)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
         @bytes[..83],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
@@ -283,23 +367,52 @@ public machine test_type_shared_aliases_and_independent_roots()
     // annotation, the other after its initializer has been checked.
     let left: u64 = bindings[0].local_syms[0] as u64;
     let right: u64 = bindings[1].local_syms[0] as u64;
-    check(left != right && left > 0 && left <= typed.sym_types.length && right > 0 && right <= typed.sym_types.length);
-    check(typed.sym_types[left - 1] == |types|::TYPE_U64 && typed.sym_types[right - 1] == |types|::TYPE_U32);
-    check(symbols.local_syms[0] == |side|::SYMBOL_NONE);
+    check(left != right);
+    check(left > 0);
+    check(left <= typed.sym_types.length);
+    check(right > 0);
+    check(right <= typed.sym_types.length);
+    check(|types|::sym_types_get(@typed, left - 1) == |types|::TYPE_U64);
+    check(|types|::sym_types_get(@typed, right - 1) == |types|::TYPE_U32);
+    check(|side|::local_syms_get(@symbols, 0) == |side|::SYMBOL_NONE);
     let first: u32 = bindings[0].root_syms[0];
     let second: u32 = bindings[1].root_syms[0];
-    check(first > 0 && (first as u64) <= |types|::MAX_TYPED_SYMBOLS && second > 0 && (second as u64) <= |types|::MAX_TYPED_SYMBOLS);
-    check(typed.sym_types[(first - 1) as u64] == |types|::TYPE_U32);
-    check(typed.sym_types[(second - 1) as u64] == |types|::TYPE_U64);
+    check(first > 0);
+    check((first as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(second > 0);
+    check((second as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(|types|::sym_types_get(@typed, (first - 1) as u64) == |types|::TYPE_U32);
+    check(|types|::sym_types_get(@typed, (second - 1) as u64) == |types|::TYPE_U64);
     let field_value: u32 = bindings[0].root_syms[1];
     let group: u32 = bindings[1].root_syms[1];
-    check(field_value > 0 && (field_value as u64) <= |types|::MAX_TYPED_SYMBOLS && group > 0 && (group as u64) <= |types|::MAX_TYPED_SYMBOLS);
-    check(|types|::type_kind(@typed.pool, typed.sym_types[(field_value - 1) as u64]) == |types|::TY_KIND_MACHINE);
-    check(|types|::type_kind(@typed.pool, typed.sym_types[(group - 1) as u64]) == |types|::TY_KIND_MACHINE);
-    check(symbols.machine_name_spans[(field_value - 1) as u64].source_id == 0 && symbols.machine_name_spans[(group - 1) as u64].source_id == 1);
-    check(output[0].source_id == 0 && output[0].generation == 5 && output[0].expr_types[0] == |types|::TYPE_U64);
-    check(output[1].ranges[0].source_id == 1 && output[1].ranges[0].generation == 6 && output[1].expr_types[0] == |types|::TYPE_U32);
-    check(symbols.type_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
+    check(field_value > 0);
+    check((field_value as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(group > 0);
+    check((group as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(|types|::type_kind(@typed.pool, |types|::sym_types_get(@typed, (field_value - 1) as u64)) == |types|::TY_KIND_MACHINE);
+    check(|types|::type_kind(@typed.pool, |types|::sym_types_get(@typed, (group - 1) as u64)) == |types|::TY_KIND_MACHINE);
+    check(|side|::machine_name_spans_get(@symbols, (field_value - 1) as u64).source_id == 0);
+    check(|side|::machine_name_spans_get(@symbols, (group - 1) as u64).source_id == 1);
+    check(output[0].source_id == 0);
+    check(output[0].generation == 5);
+    check(output[0].expr_types[0] == |types|::TYPE_U64);
+    check(output[1].ranges[0].source_id == 1);
+    check(output[1].ranges[0].generation == 6);
+    check(output[1].expr_types[0] == |types|::TYPE_U32);
+    check(|side|::type_syms_get(@symbols, 0) == |side|::SYMBOL_NONE);
+    check(|types|::expr_types_get(@typed, 0) == |types|::TYPE_NONE);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
@@ -314,34 +427,67 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
         file(1, entry.length, bytes.length - entry.length)
     ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     let owner: u32 = bindings[1].root_syms[0];
-    check(symbols.result_owner[0] == 0 && symbols.scalar_guarantee_owner[0] == 0);
+    check(|side|::result_owner_get(@symbols, 0) == 0);
+    check(|side|::scalar_guarantee_owner_get(@symbols, 0) == 0);
     |resolve_batch|::load_binding(@bindings[1], @mutable symbols);
-    check(owner != |side|::SYMBOL_NONE && symbols.result_owner[0] == owner && bindings[1].scalar_guarantee_owner[0] == owner);
+    check(owner != |side|::SYMBOL_NONE);
+    check(|side|::result_owner_get(@symbols, 0) == owner);
+    check(bindings[1].scalar_guarantee_owner[0] == owner);
     |resolve_batch|::load_binding(@bindings[0], @mutable symbols);
-    check(symbols.result_owner[0] == 0 && bindings[0].scalar_guarantee_owner[0] == 0);
-    check(symbols.result_owner[0] == 0 && symbols.scalar_guarantee_owner[0] == 0);
+    check(|side|::result_owner_get(@symbols, 0) == 0);
+    check(bindings[0].scalar_guarantee_owner[0] == 0);
+    check(|side|::result_owner_get(@symbols, 0) == 0);
+    check(|side|::scalar_guarantee_owner_get(@symbols, 0) == 0);
     |type_batch|::load_binding(@bindings[1], @mutable symbols);
     check(|type_batch|::type_with_entry(
         entry,
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
-    check(output[0].expr_types[0] == |types|::find_boolean(@typed.pool, 8) && output[1].expr_types[0] == |types|::TYPE_U64);
-    check(symbols.result_owner[0] == owner && symbols.scalar_guarantee_owner[0] == owner);
+    check(output[0].expr_types[0] == |types|::find_boolean(@typed.pool, 8));
+    check(output[1].expr_types[0] == |types|::TYPE_U64);
+    check(|side|::result_owner_get(@symbols, 0) == owner);
+    check(|side|::scalar_guarantee_owner_get(@symbols, 0) == owner);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_second_page_type_refusal_and_single_file_compatibility()
@@ -350,38 +496,53 @@ public machine test_second_page_type_refusal_and_single_file_compatibility()
     let bytes: @[u8] = "machine f() -> u64 { 1u64 }machine g() -> u32 { true }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 27), file(1, 27, 27)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     match |type_batch|::type_with_entry(
             @bytes[..27],
-            @pages[0].parsed.roots,
+            @pages_entry.roots,
             @bindings[0],
             bytes,
-            @pages[1..],
+            |packed|::tail(|packed|::view(@pages)),
             @bindings[1..],
             @mutable symbols,
             @mutable typed,
             @mutable output[..]
         ) {
         |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            check(source_id == 1);
+            check(refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(symbols.type_syms[0] == |side|::SYMBOL_NONE);
+    check(|side|::type_syms_get(@symbols, 0) == |side|::SYMBOL_NONE);
     check(|type_batch|::type_with_entry(
         @bytes[..27],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
@@ -390,18 +551,31 @@ public machine test_second_page_type_refusal_and_single_file_compatibility()
     bindings[1].generation = 1u32;
     check(|type_batch|::type_with_entry(
         @bytes[..27],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::InvalidPage);
-    |envelope|::resolve_parsed_file(@bytes[..27], @pages[0].parsed.roots, @mutable symbols);
-    |envelope|::type_resolved_file(@bytes[..27], @pages[0].parsed.roots, @symbols, @mutable typed);
-    check(|types|::is_ok(@typed) && typed.expr_types[0] == |types|::TYPE_U64);
+    |envelope|::resolve_parsed_file(@bytes[..27], @pages_entry.roots, @mutable symbols);
+    |envelope|::type_resolved_file(@bytes[..27], @pages_entry.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    check(|types|::expr_types_get(@typed, 0) == |types|::TYPE_U64);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_type_applied_constructor_slots_per_file()
@@ -410,36 +584,74 @@ public machine test_type_applied_constructor_slots_per_file()
     let bytes: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: 3u32 } }data Next<T> { case Flag(n: T); } machine g() -> Next<u64> { Next::<u64>::Flag { n: 3u64 } }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 92), file(1, 92, 92)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
         @bytes[..92],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
-    check(bindings[0].static_syms[0] != |side|::SYMBOL_NONE && bindings[0].static_syms[0] != bindings[1].static_syms[0]);
-    check(output[0].static_types[0] == |types|::TYPE_U32 && output[1].ranges[0].static_types[0] == |types|::TYPE_U64);
-    check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
+    check(bindings[0].static_syms[0] != |side|::SYMBOL_NONE);
+    check(bindings[0].static_syms[0] != bindings[1].static_syms[0]);
+    check(output[0].static_types[0] == |types|::TYPE_U32);
+    check(output[1].ranges[0].static_types[0] == |types|::TYPE_U64);
+    check(|side|::static_syms_get(@symbols, 0) == |side|::SYMBOL_NONE);
+    check(|types|::static_types_get(@typed, 0) == |types|::TYPE_NONE);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_constant_indices_keep_their_unsigned_carrier()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     let source: @[u8] = "data Span { bytes: [u8; BIG]; } const BYTE: u8 = 14u8; const BIG: u64 = BYTE as u64; const DOWN: u8 = BIG as u8; const SIGNED: i32 = 14i32; const OTHER: u64 = SIGNED as u64;";
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
@@ -447,8 +659,9 @@ public machine test_constant_indices_keep_their_unsigned_carrier()
     check(|types|::is_ok(@typed));
     let span: u32 = |side|::find_child_by_name_and_kind(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "Span"), |side|::KIND_DATA);
     let field: u32 = |side|::find_child_by_name_and_kind(@resolved, span, |side|::lookup_name_id(@resolved.names, "bytes"), |side|::KIND_FIELD);
-    check(field > 0 && (field as u64) <= typed.sym_types.length);
-    match |types|::array_length(@typed.pool, typed.sym_types[(field as u64) -| 1]) {
+    check(field > 0);
+    check((field as u64) <= typed.sym_types.length);
+    match |types|::array_length(@typed.pool, |types|::sym_types_get(@typed, (field as u64) -| 1)) {
         |types|::FixedArrayLength::Literal { value } -> check(value == 14),
         _ -> check(false)
     };
@@ -457,6 +670,15 @@ public machine test_constant_indices_keep_their_unsigned_carrier()
     check(saved(@resolved, @typed, "DOWN") in |types|::IndexValue::Unknown);
     check(saved(@resolved, @typed, "OTHER") in |types|::IndexValue::Unknown);
 
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
     machine saved(
         resolved: @|side|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -469,8 +691,9 @@ public machine test_constant_indices_keep_their_unsigned_carrier()
             |side|::lookup_name_id(@resolved.names, name),
             |side|::KIND_CONSTANT
         );
-        check(symbol != 0 && (symbol as u64) <= typed.index_values.length);
-        typed.index_values[(symbol as u64) -| 1]
+        check(symbol != 0);
+        check((symbol as u64) <= typed.index_values.length);
+        |types|::index_values_get(typed, (symbol as u64) -| 1)
     }
 }
 
@@ -567,19 +790,33 @@ machine check_selection_extent(
     requires f0.length <= bytes.length {
     let files: [|custody|::SourceFile; 2] = [file(0, 0, f0.length), file(1, f0.length, f1.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
         @bytes[..f0.length],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
@@ -593,8 +830,9 @@ machine check_selection_extent(
         |side|::KIND_DATA
     );
     let field: u32 = |side|::find_child_by_name_and_kind(@symbols, selection, |side|::lookup_name_id(@symbols.names, "values"), |side|::KIND_FIELD);
-    check(field > 0 && (field as u64) <= typed.sym_types.length);
-    match |types|::array_length(@typed.pool, typed.sym_types[(field as u64) -| 1]) {
+    check(field > 0);
+    check((field as u64) <= typed.sym_types.length);
+    match |types|::array_length(@typed.pool, |types|::sym_types_get(@typed, (field as u64) -| 1)) {
         |types|::FixedArrayLength::Literal { value } ->
             match expected {
                 |types|::IndexValue::Literal { value as length } -> check(value == length),
@@ -602,6 +840,18 @@ machine check_selection_extent(
             },
         |types|::FixedArrayLength::Expression { .. } -> check(expected in |types|::IndexValue::Unknown),
         _ -> check(false)
+    };
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
     };
 }
 
@@ -615,19 +865,33 @@ public machine test_cross_module_const_array_extent_aliases()
     let bytes: @[u8] = "const COUNT_ALIAS: u64 = COUNT_SRC; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;const COUNT_SRC: u64 = 3u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8, 3u8];";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, f0.length), file(1, f0.length, f1.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
         @bytes[..f0.length],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
@@ -638,36 +902,54 @@ public machine test_cross_module_const_array_extent_aliases()
     let bad_f1: @[u8] = "const COUNT_SRC: u64 = 2u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8];";
     let bad_bytes: @[u8] = "const COUNT_ALIAS: u64 = 3u64; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;const COUNT_SRC: u64 = 2u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8];";
     let bad_files: [|custody|::SourceFile; 2] = [file(0, 0, 78), file(1, 78, bad_f1.length)];
-    check(|batch|::parse_selected(@bad_files[..], bad_bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bad_bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@bad_files[..], bad_bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bad_bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
         @bad_bytes[..78],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bad_bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Refused);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_implicit_records_use_their_declared_destinations()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect(
         "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { Pair { first: a, second: b } }",
         true,
         @mutable workspace
     );
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
-    check(end > 0 && end <= workspace.typed.expr_types.length && end <= workspace.resolved.expr_syms.length);
-    let pair: u32 = workspace.typed.expr_types[end - 1];
+    check(end > 0);
+    check(end <= workspace.typed.expr_types.length);
+    check(end <= workspace.resolved.expr_syms.length);
+    let pair: u32 = |types|::expr_types_get(@workspace.typed, end - 1);
     check(|types|::type_kind(@workspace.typed.pool, pair) == |types|::TY_KIND_GENERIC_INSTANCE);
-    check(|types|::type_data_a(@workspace.typed.pool, pair) == workspace.resolved.expr_syms[end - 1]);
+    check(|types|::type_data_a(@workspace.typed.pool, pair) == |side|::expr_syms_get(@workspace.resolved, end - 1));
     check(|types|::type_data_c(@workspace.typed.pool, pair) == 2);
     expect(
         "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { Pair::<bool8, u64> { first: a, second: b } }",
@@ -725,6 +1007,9 @@ public machine test_implicit_records_use_their_declared_destinations()
         @mutable workspace
     );
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine expect(
         source: @[u8],
         valid: bool8,
@@ -745,16 +1030,23 @@ public machine test_implicit_records_use_their_declared_destinations()
 public machine test_record_additions_keep_each_selected_domain_until_preparation()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage04Workspace;
+    match |envelope|::stage04_workspace_create() {
+        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage04WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
     let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
     check(outcome in |envelope|::ParseThroughPrepareResult::Complete);
-    let owned: u32 = workspace.resolved.domains[0].symbol;
-    let vacant: u32 = workspace.resolved.domains[1].symbol;
-    check(owned != 0 && vacant != 0 && owned != vacant);
+    let owned: u32 = |side|::domain_at(@workspace.resolved, 0).symbol;
+    let vacant: u32 = |side|::domain_at(@workspace.resolved, 1).symbol;
+    check(owned != 0);
+    check(vacant != 0);
+    check(owned != vacant);
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
-    check(end >= 3 && end <= workspace.typed.membership_domains.length);
-    check(workspace.typed.membership_domains[end - 3] == vacant && workspace.typed.membership_domains[end - 2] == owned);
+    check(end >= 3);
+    check(end <= workspace.typed.membership_domains.length);
+    check(|types|::membership_domains_get(@workspace.typed, end - 3) == vacant);
+    check(|types|::membership_domains_get(@workspace.typed, end - 2) == owned);
     // Runtime predicate-bearing data domain additions defer proof to Stage 06 (`#23450`),
     // while `const`-context additions still refuse with PREP_REFUSAL_DOMAIN_APPLICATION.
     let restricted_runtime: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
@@ -764,13 +1056,20 @@ public machine test_record_additions_keep_each_selected_domain_until_preparation
     let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted_const, @mutable workspace);
     check(refused in |envelope|::ParseThroughPrepareResult::PrepareRefused);
     check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
-    check(workspace.prepared.refusal.related_symbol == workspace.resolved.domains[1].symbol && workspace.prepared.refusal.related_symbol != 0);
+    check(workspace.prepared.refusal.related_symbol == |side|::domain_at(@workspace.resolved, 1).symbol);
+    check(workspace.prepared.refusal.related_symbol != 0);
+            |envelope|::stage04_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_record_additions_match_the_receiving_field()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect(
         "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned } }",
         true,
@@ -832,6 +1131,9 @@ public machine test_record_additions_match_the_receiving_field()
         @mutable workspace
     );
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine expect(
         source: @[u8],
         valid: bool8,
@@ -849,16 +1151,23 @@ public machine test_record_additions_match_the_receiving_field()
 public machine test_record_result_casts_retain_their_domains_until_preparation()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage04Workspace;
+    match |envelope|::stage04_workspace_create() {
+        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage04WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
     let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
     check(outcome in |envelope|::ParseThroughPrepareResult::Complete);
-    let owned: u32 = workspace.resolved.domains[0].symbol;
-    let vacant: u32 = workspace.resolved.domains[1].symbol;
-    check(owned != 0 && vacant != 0 && owned != vacant);
+    let owned: u32 = |side|::domain_at(@workspace.resolved, 0).symbol;
+    let vacant: u32 = |side|::domain_at(@workspace.resolved, 1).symbol;
+    check(owned != 0);
+    check(vacant != 0);
+    check(owned != vacant);
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
-    check(end >= 2 && end <= workspace.typed.membership_domains.length);
-    check(workspace.typed.membership_domains[end - 2] == vacant && workspace.typed.membership_domains[end - 1] == owned);
+    check(end >= 2);
+    check(end <= workspace.typed.membership_domains.length);
+    check(|types|::membership_domains_get(@workspace.typed, end - 2) == vacant);
+    check(|types|::membership_domains_get(@workspace.typed, end - 1) == owned);
     // Runtime predicate-bearing data domain additions defer proof to Stage 06 (`#23450`),
     // while `const`-context additions still refuse with PREP_REFUSAL_DOMAIN_APPLICATION.
     let restricted_runtime: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
@@ -868,13 +1177,20 @@ public machine test_record_result_casts_retain_their_domains_until_preparation()
     let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted_const, @mutable workspace);
     check(refused in |envelope|::ParseThroughPrepareResult::PrepareRefused);
     check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
-    check(workspace.prepared.refusal.related_symbol == workspace.resolved.domains[1].symbol && workspace.prepared.refusal.related_symbol != 0);
+    check(workspace.prepared.refusal.related_symbol == |side|::domain_at(@workspace.resolved, 1).symbol);
+    check(workspace.prepared.refusal.related_symbol != 0);
+            |envelope|::stage04_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_record_domain_additions_match_machine_and_transition_results()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect(
         "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Other {} domain Other::Owned; machine produce() -> Block in Owned { Block { size: 1u64 } as +Owned }",
         true,
@@ -931,6 +1247,9 @@ public machine test_record_domain_additions_match_machine_and_transition_results
         @mutable workspace
     );
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine expect(
         source: @[u8],
         valid: bool8,
@@ -948,15 +1267,23 @@ public machine test_record_domain_additions_match_machine_and_transition_results
 public machine test_contract_embeddings_keep_the_selected_builtin_until_preparation()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage04Workspace;
+    match |envelope|::stage04_workspace_create() {
+        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage04WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
     let source: @[u8] = "data Block { base: address; length: u64; } machine merge(left: Block, right: Block) requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0 || right.length == 0 || embed(right.base) == embed(left.base) + embed(left.length) {}";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
     check(outcome in |envelope|::ParseThroughPrepareResult::Complete);
     let name: u32 = |side|::lookup_name_id(@workspace.resolved.names, "embed");
     let target: u32 = |side|::find_direct_child_in_namespace(@workspace.resolved, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
-    check(target != 0 && workspace.prepared.metrics.call_sites_bound_count == 0 && workspace.prepared.open_count == 0);
+    check(target != 0);
+    check(workspace.prepared.metrics.call_sites_bound_count == 0);
+    check(workspace.prepared.open_count == 0);
     check(count_embeddings(@workspace, target, 0, 0) == 5);
 
+            |envelope|::stage04_workspace_release(move workspace);
+        }
+    };
     machine count_embeddings(
         workspace: @|envelope|::Stage04Workspace,
         target: u32,
@@ -968,9 +1295,10 @@ public machine test_contract_embeddings_keep_the_selected_builtin_until_preparat
         terminates by workspace.typed.call_targets.length - slot {
         transition {
             slot >= workspace.parsed.roots.tables.expressions.count || slot == workspace.typed.call_targets.length -> found,
-            workspace.typed.call_targets[slot] != target -> count_embeddings(workspace, target, slot + 1, found),
+            |types|::call_targets_get(@workspace.typed, slot) != target -> count_embeddings(workspace, target, slot + 1, found),
             _ -> {
-                check(slot < workspace.prepared.calls.length && workspace.prepared.calls[slot].target in |prepared|::CallTarget::Missing);
+                check(slot < workspace.prepared.calls.length);
+                check(|prepared|::calls_get(@workspace.prepared, slot).target in |prepared|::CallTarget::Missing);
                 count_embeddings(workspace, target, slot + 1, found +| 1)
             }
         }
@@ -980,7 +1308,10 @@ public machine test_contract_embeddings_keep_the_selected_builtin_until_preparat
 public machine test_embedded_carriers_and_math_operands_are_distinct()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect("machine require_order(x: i64) requires 1 + embed(x) == embed(4u64), embed(x) * 2 - 1 <= 100 {}", true, @mutable workspace);
     expect("machine compare(x: u64) requires (1 + 2) * 3 >= embed(x) - 1 {}", true, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) == 1 +% 2 {}", false, @mutable workspace);
@@ -994,6 +1325,9 @@ public machine test_embedded_carriers_and_math_operands_are_distinct()
     expect("machine wrong(x: u64) -> bool8 { embed(x) == 1 }", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) == 0 { let y: u64 = embed(x); }", false, @mutable workspace);
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine expect(
         source: @[u8],
         valid: bool8,
@@ -1011,15 +1345,25 @@ public machine test_embedded_carriers_and_math_operands_are_distinct()
 public machine test_forward_constant_types_follow_resolved_declarations()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     let source: @[u8] = "machine read() -> u8 { result } const result = subtotal + increment; const subtotal = increment; const increment = 2u8 + 3;";
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
-    check(|types|::is_ok(@typed) && typed.expr_types[0] == |types|::TYPE_U8);
+    check(|types|::is_ok(@typed));
+    check(|types|::expr_types_get(@typed, 0) == |types|::TYPE_U8);
 
     let cycle: @[u8] = "const first = second; const second = first;";
     check(|syntax|::parse_text(cycle, @mutable parsed) in |syntax|::ParseResult::Complete);
@@ -1027,23 +1371,43 @@ public machine test_forward_constant_types_follow_resolved_declarations()
     check(|side|::is_ok(@resolved));
     |envelope|::type_resolved_file(cycle, @parsed.roots, @resolved, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_MISSING_ANNOTATION);
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
 }
 
 public machine test_address_is_a_distinct_unsigned_carrier()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     let source: @[u8] = "machine accept(x: address) -> address { x }";
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_NONE);
-    check(typed.type_ref_types[0] == |types|::TYPE_ADDRESS && typed.type_ref_types[1] == |types|::TYPE_ADDRESS);
+    check(|types|::type_ref_types_get(@typed, 0) == |types|::TYPE_ADDRESS);
+    check(|types|::type_ref_types_get(@typed, 1) == |types|::TYPE_ADDRESS);
     check(|types|::type_kind(@typed.pool, |types|::TYPE_ADDRESS) == |types|::TY_KIND_INT);
-    check(|types|::type_data_a(@typed.pool, |types|::TYPE_ADDRESS) == 0 && |types|::type_data_b(@typed.pool, |types|::TYPE_ADDRESS) == 0);
+    check(|types|::type_data_a(@typed.pool, |types|::TYPE_ADDRESS) == 0);
+    check(|types|::type_data_b(@typed.pool, |types|::TYPE_ADDRESS) == 0);
     let mismatch: @[u8] = "machine accept(x: u64) -> address { x }";
     check(|syntax|::parse_text(mismatch, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(mismatch, @parsed.roots, @mutable resolved);
@@ -1055,6 +1419,15 @@ public machine test_address_is_a_distinct_unsigned_carrier()
     unknown("machine accept(x: u0) -> u0 { x }", @mutable parsed, @mutable resolved);
     unknown("machine accept(x: u013) -> u013 { x }", @mutable parsed, @mutable resolved);
 
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
     machine unknown(
         source: @[u8],
         parsed: @mutable |syntax|::ParsedText,
@@ -1070,15 +1443,20 @@ public machine test_address_is_a_distinct_unsigned_carrier()
 public machine test_exact_address_arithmetic_selects_address_and_count_carriers()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect("machine add(base: address, count: u64) -> address { base + count }", true, @mutable workspace);
     expect("machine reverse(base: address, count: u64) -> address { count + base }", true, @mutable workspace);
     expect("machine offset(base: address, count: u64) -> address { base - count }", true, @mutable workspace);
     expect("machine distance(a: address, b: address) -> u64 { a - b }", true, @mutable workspace);
     expect("machine advance(base: address) -> address { base + 32 }", true, @mutable workspace);
-    check(workspace.typed.expr_types[0] == |types|::TYPE_ADDRESS && workspace.typed.expr_types[1] == |types|::TYPE_U64);
+    check(|types|::expr_types_get(@workspace.typed, 0) == |types|::TYPE_ADDRESS);
+    check(|types|::expr_types_get(@workspace.typed, 1) == |types|::TYPE_U64);
     expect("machine distance(base: address) -> u64 { 2048 - base }", true, @mutable workspace);
-    check(workspace.typed.expr_types[0] == |types|::TYPE_ADDRESS && workspace.typed.expr_types[2] == |types|::TYPE_U64);
+    check(|types|::expr_types_get(@workspace.typed, 0) == |types|::TYPE_ADDRESS);
+    check(|types|::expr_types_get(@workspace.typed, 2) == |types|::TYPE_U64);
     expect(
         "data Block { base: address; length: u64; } machine end(block: Block) -> address { let { base, length } = block; base + length }",
         true,
@@ -1100,6 +1478,9 @@ public machine test_exact_address_arithmetic_selects_address_and_count_carriers(
         @mutable workspace
     );
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine expect(
         source: @[u8],
         valid: bool8,
@@ -1120,7 +1501,10 @@ public machine test_exact_address_arithmetic_selects_address_and_count_carriers(
 public machine test_runtime_callable_uses_keep_the_alias_ceiling()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect(
         "data Open = machine(x: i32) -> i32; data Closed = machine(x: i32) -> i32 reaches none; machine via(op: Closed, x: i32) -> i32 { x }",
         true,
@@ -1130,14 +1514,21 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
     let closed_id: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Closed", |side|::KIND_TYPE_ALIAS) as u64;
     let via: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "via", |side|::KIND_MACHINE);
     let operation: u64 = child(@workspace.resolved, via, "op", |side|::KIND_PARAMETER) as u64;
-    check(open_id > 0 && open_id <= |types|::MAX_TYPED_SYMBOLS && closed_id > 0 && closed_id <= |types|::MAX_TYPED_SYMBOLS);
-    check(operation > 0 && operation <= |types|::MAX_TYPED_SYMBOLS);
-    check(workspace.typed.sym_types[open_id - 1] == workspace.typed.sym_types[closed_id - 1]);
-    let first: |types|::CallableContract = workspace.typed.callable_contracts[open_id - 1];
-    let second: |types|::CallableContract = workspace.typed.callable_contracts[closed_id - 1];
-    check(first.signature != 0 && second.signature != 0 && first.signature != second.signature);
-    check(!first.service_reach_is_explicit && second.service_reach_is_explicit);
-    check(workspace.typed.callable_contracts[operation - 1].signature == second.signature);
+    check(open_id > 0);
+    check(open_id <= |types|::MAX_TYPED_SYMBOLS);
+    check(closed_id > 0);
+    check(closed_id <= |types|::MAX_TYPED_SYMBOLS);
+    check(operation > 0);
+    check(operation <= |types|::MAX_TYPED_SYMBOLS);
+    check(|types|::sym_types_get(@workspace.typed, open_id - 1) == |types|::sym_types_get(@workspace.typed, closed_id - 1));
+    let first: |types|::CallableContract = |types|::callable_contracts_get(@workspace.typed, open_id - 1);
+    let second: |types|::CallableContract = |types|::callable_contracts_get(@workspace.typed, closed_id - 1);
+    check(first.signature != 0);
+    check(second.signature != 0);
+    check(first.signature != second.signature);
+    check(!first.service_reach_is_explicit);
+    check(second.service_reach_is_explicit);
+    check(|types|::callable_contracts_get(@workspace.typed, operation - 1).signature == second.signature);
     expect(
         "data Open = machine(x: i32) -> i32; data Closed = machine(x: i32) -> i32 reaches none; machine via(op: Open, x: i32) -> i32 { x }",
         false,
@@ -1156,6 +1547,9 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
     );
     expect("data Open = machine(x: i32) -> i32; machine via<const op: Open>(x: i32) -> i32 { x }", true, @mutable workspace);
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine child(
         symbols: @|side|::ResolvedSyntaxSideTable,
         owner: u32,
@@ -1188,28 +1582,38 @@ public machine test_duplicate_signatures_reuse_parameter_storage()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     let source: @[u8] = "data Box<T> { value: T; } machine first(x: Box<u16>) -> Box<u16> { x } machine second(y: Box<u16>) -> Box<u16> { y } machine other(z: u32) -> u32 { z }";
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     // One Box argument, one shared signature argument and one u32.
     check(work.typed.pool.args_count == 3);
     let first: u32 = signature(@work, 1);
     let second: u32 = signature(@work, 2);
     let other: u32 = signature(@work, 3);
-    check(first != 0 && first == second && other != 0 && first != other);
+    check(first != 0);
+    check(first == second);
+    check(other != 0);
+    check(first != other);
     let box_type: u32 = |types|::type_data_c(@work.typed.pool, first);
     check(|types|::type_kind(@work.typed.pool, box_type) == |types|::TY_KIND_GENERIC_INSTANCE);
     check(argument(@work.typed.pool, |types|::type_data_b(@work.typed.pool, box_type)) == |types|::TYPE_U16);
     check(argument(@work.typed.pool, |types|::type_data_a(@work.typed.pool, first)) == box_type);
     check(argument(@work.typed.pool, |types|::type_data_a(@work.typed.pool, other)) == |types|::TYPE_U32);
 
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
     machine signature(
         work: @|envelope|::Stage03Workspace,
         root: u32
     ) -> u32
         crashes? Trap {
         let id: u64 = |side|::find_child_by_decl_and_kind(@work.resolved, |side|::ROOT_SYMBOL, root, |side|::KIND_MACHINE) as u64;
-        check(id > 0 && id <= work.typed.sym_types.length);
-        work.typed.sym_types[id - 1]
+        check(id > 0);
+        check(id <= work.typed.sym_types.length);
+        |types|::sym_types_get(@work.typed, id - 1)
     }
 
     machine argument(
@@ -1217,8 +1621,9 @@ public machine test_duplicate_signatures_reuse_parameter_storage()
         start: u32
     ) -> u32
         crashes? Trap {
-        check(start < pool.args_count && (start as u64) < pool.args.length);
-        pool.args[start as u64]
+        check(start < pool.args_count);
+        check((start as u64) < pool.args.length);
+        |types|::pool_args_get(pool, start as u64)
     }
 }
 
@@ -1226,9 +1631,18 @@ public machine test_proposition_as_callable_parameter()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     let source: @[u8] = "machine identity(proposition: u16) -> u16 { proposition }";
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
@@ -1236,17 +1650,30 @@ public machine test_proposition_as_callable_parameter()
     check(|types|::is_ok(@typed));
 
     let identity: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_MACHINE);
-    check(identity > 0 && (identity as u64) <= |types|::MAX_TYPED_SYMBOLS);
-    let signature: u32 = typed.sym_types[(identity - 1) as u64];
+    check(identity > 0);
+    check((identity as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    let signature: u32 = |types|::sym_types_get(@typed, (identity - 1) as u64);
     check(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
-    check(typed.pool.args_count == 1 && typed.pool.args[0] == |types|::TYPE_U16);
-    check(|types|::type_data_a(@typed.pool, signature) == 0 && |types|::type_data_b(@typed.pool, signature) == 1);
+    check(typed.pool.args_count == 1);
+    check(|types|::pool_args_get(@typed.pool, 0) == |types|::TYPE_U16);
+    check(|types|::type_data_a(@typed.pool, signature) == 0);
+    check(|types|::type_data_b(@typed.pool, signature) == 1);
     check(|types|::type_data_c(@typed.pool, signature) == |types|::TYPE_U16);
 
     // A stale parameter range must fail before the machine is typed.
     parsed.roots.parameters.used = 0;
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
-    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == 0);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(typed.pool.args_count == 0);
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
 }
 
 public machine test_float_carriers_follow_the_literal_spelling()
@@ -1263,33 +1690,61 @@ public machine test_float_carriers_follow_the_literal_spelling()
     expect("machine sample() -> f64 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     expect("machine sample() -> f32 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     expect("const A = - 3.5f32;", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("const A = 1.25;", @mutable file) in |syntax|::ParseResult::Parse);
 
+            |syntax|::parsed_text_release(move file);
+        }
+    };
     machine expect(
         source: @[u8],
         expected: u32,
         refusal: u8
     )
         crashes? Trap {
-        mutable parsed: |syntax|::ParsedText;
-        mutable symbols: |side|::ResolvedSyntaxSideTable;
-        mutable typed: |types|::TypedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+                mutable parsed: |syntax|::ParsedText = move parsed_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
         check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable symbols);
         check(|side|::is_ok(@symbols));
         |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
         check(typed.refusal.kind == refusal);
         let count: u64 = parsed.roots.tables.expressions.count;
-        check(count > 0 && count <= typed.expr_types.length);
-        check(typed.expr_types[count - 1] == expected);
+        check(count > 0);
+        check(count <= typed.expr_types.length);
+        check(|types|::expr_types_get(@typed, count - 1) == expected);
+                |syntax|::parsed_text_release(move parsed);
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+                |side|::resolved_syntax_side_table_release(move symbols);
+            }
+        };
+            }
+        };
     }
 }
 
 public machine test_transition_blocks_check_the_tail_at_the_return_type()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let blocks: @[u8] = "machine choose(flag: bool8, a: u32) -> bool24 { transition flag { true -> { true }, false -> { let n: u32 = 7; n == a && n > 0 } } }";
     check(|envelope|::parse_resolve_and_type_text(blocks, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let floating: @[u8] = "machine choose(flag: bool8) -> f32 { transition flag { true -> { 1.0 }, false -> { 2.0 } } }";
@@ -1300,22 +1755,28 @@ public machine test_transition_blocks_check_the_tail_at_the_return_type()
     // nonempty block without a tail is an expression of unit type.
     let unit: @[u8] = "machine choose(flag: bool8) -> bool8 { transition flag { true -> { let n: u32 = 7; }, false -> false } }";
     check(|envelope|::parse_resolve_and_type_text(unit, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_boolean_equality_takes_fresh_operand_width_from_its_peer()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let literal: @[u8] = "machine compare(flag: bool8) -> bool24 { flag == true }";
     check(|envelope|::parse_resolve_and_type_text(literal, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[1]) == 8);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[2]) == 24);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 1)) == 8);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 2)) == 24);
     let reverse: @[u8] = "machine compare(flag: bool8) -> bool24 { false != flag }";
     check(|envelope|::parse_resolve_and_type_text(reverse, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 8);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 0)) == 8);
     let nested: @[u8] = "machine compare(flag: bool8, a: u32, b: u32) -> bool24 { flag != (a < b) }";
     check(|envelope|::parse_resolve_and_type_text(nested, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[3]) == 8);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 3)) == 8);
     let logical: @[u8] = "machine compare(flag: bool8) -> bool24 { !flag == flag }";
     check(|envelope|::parse_resolve_and_type_text(logical, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let generic: @[u8] = "machine compare<const N: u64>(flag: bool<N>) -> bool1 requires N > 0 { true != flag }";
@@ -1328,22 +1789,35 @@ public machine test_boolean_equality_takes_fresh_operand_width_from_its_peer()
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let authored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool16 { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }";
     check(|envelope|::parse_resolve_and_type_text(authored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_builtin_comparison_preserves_operand_types()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let source: @[u8] = "machine compare(a: u32, b: u32) -> bool24 { a < b }";
     check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    check(work.typed.expr_types[0] == |types|::TYPE_U32 && work.typed.expr_types[1] == |types|::TYPE_U32);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[2]) == 24);
+    check(|types|::expr_types_get(@work.typed, 0) == |types|::TYPE_U32);
+    check(|types|::expr_types_get(@work.typed, 1) == |types|::TYPE_U32);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 2)) == 24);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_inferred_constants_need_a_determined_boolean_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let literal: @[u8] = "const flag = true; machine run() {}";
     check(|envelope|::parse_resolve_and_type_text(literal, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let comparison: @[u8] = "const flag = 1u8 < 2u8; machine run() {}";
@@ -1354,12 +1828,18 @@ public machine test_inferred_constants_need_a_determined_boolean_width()
     check(|envelope|::parse_resolve_and_type_text(annotated, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let fixed: @[u8] = "const flag = ready(); machine ready() -> bool<8> { true } machine read() -> bool8 { flag }";
     check(|envelope|::parse_resolve_and_type_text(fixed, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_comparison_destinations_do_not_select_operands()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let local: @[u8] = "machine check(a: u8) -> bool1 { let same: bool1 = a == 0u8; same }";
     check(|envelope|::parse_resolve_and_type_text(local, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let call: @[u8] = "machine take(flag: bool8) -> bool8 { flag } machine go(a: u32) -> bool8 { take(a != 0u32) }";
@@ -1372,61 +1852,98 @@ public machine test_comparison_destinations_do_not_select_operands()
     check(|envelope|::parse_resolve_and_type_text(mixed, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let stored: @[u8] = "machine bad(a: u32) -> bool8 { let flag: bool1 = a == 1u32; flag }";
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_declared_comparison_keeps_its_result_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let exact: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool1 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool1 { left == right }";
     check(|envelope|::parse_resolve_and_type_text(exact, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let end: u64 = work.parsed.roots.tables.expressions.count;
-    check(end > 0 && end <= work.typed.expr_types.length && end <= work.typed.call_targets.length);
+    check(end > 0);
+    check(end <= work.typed.expr_types.length);
+    check(end <= work.typed.call_targets.length);
     let name: u32 = |side|::lookup_name_id(@work.resolved.names, "f64::Marked::same");
     let target: u32 = |side|::find_child_by_name_and_kind(@work.resolved, |side|::ROOT_SYMBOL, name, |side|::KIND_MACHINE);
-    check(target != 0 && work.typed.call_targets[end - 1] == target);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[end - 1]) == 1);
+    check(target != 0);
+    check(|types|::call_targets_get(@work.typed, end - 1) == target);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, end - 1)) == 1);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_declared_comparison_refuses_result_conversion()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let wider: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool1 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
     check(|envelope|::parse_resolve_and_type_text(wider, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.refusal.expected_type) == 8 && |types|::boolean_width(
-        @work.typed.pool,
-        work.typed.refusal.found_type
-    ) == 1);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.refusal.expected_type) == 8);
+    check(|types|::boolean_width( @work.typed.pool, work.typed.refusal.found_type ) == 1);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_declared_comparison_is_not_a_fresh_truth_value()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let stored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool16 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_declared_boolean_comparison_selects_its_own_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let source: @[u8] = "domain bool8::Marked; machine != Marked::diff(left: bool8 in Marked, right: bool8 in Marked) -> bool1 { true } machine compare(left: bool8 in Marked, right: bool8 in Marked) -> bool1 { left != right }";
     check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let end: u64 = work.parsed.roots.tables.expressions.count;
-    check(end > 0 && end <= work.typed.expr_types.length && end <= work.typed.call_targets.length);
-    check(work.typed.call_targets[end - 1] != 0 && |types|::boolean_width(@work.typed.pool, work.typed.expr_types[end - 1]) == 1);
+    check(end > 0);
+    check(end <= work.typed.expr_types.length);
+    check(end <= work.typed.call_targets.length);
+    check(|types|::call_targets_get(@work.typed, end - 1) != 0);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, end - 1)) == 1);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_declared_comparison_requires_the_written_operator()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let wrong: @[u8] = "domain u32::Marked; machine == Marked::same(left: u32 in Marked, right: u32 in Marked) -> bool1 { false } machine compare(left: u32 in Marked, right: u32 in Marked) -> bool1 { left < right }";
     check(|envelope|::parse_resolve_and_type_text(wrong, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 machine check_truth_argument(
@@ -1434,21 +1951,32 @@ machine check_truth_argument(
     width: u64
 )
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let end: u64 = work.parsed.roots.tables.expressions.count;
-    check(end > 0 && end <= work.parsed.roots.tables.expressions.nodes.length && end <= work.typed.call_targets.length);
-    check(work.typed.call_targets[end - 1] != 0);
-    match work.parsed.roots.tables.expressions.nodes[end - 1] {
+    check(end > 0);
+    check(end <= work.parsed.roots.tables.expressions.nodes.length);
+    check(end <= work.typed.call_targets.length);
+    check(|types|::call_targets_get(@work.typed, end - 1) != 0);
+    match |expressions|::expr_nodes_get(@work.parsed.roots.tables.expressions, end - 1) {
         |expressions|::ExpressionNode::Call { slot as call_slot } -> {
             let value: |expressions|::TableCallExpression = |expressions|::call_at(@work.parsed.roots.tables.expressions, call_slot);
             let first: u64 = value.arguments.start.arena_index as u64;
-            check(value.arguments.count > 0 && first > 0 && first <= work.parsed.roots.tables.expressions.expression_handles.length);
-            let argument: u64 = work.parsed.roots.tables.expressions.expression_handles[first - 1].arena_index as u64;
-            check(argument > 0 && argument <= work.typed.expr_types.length);
-            check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[argument - 1]) == width);
+            check(value.arguments.count > 0);
+            check(first > 0);
+            check(first <= work.parsed.roots.tables.expressions.expression_handles.length);
+            let argument: u64 = |expressions|::expr_expression_handles_get(@work.parsed.roots.tables.expressions, first - 1).arena_index as u64;
+            check(argument > 0);
+            check(argument <= work.typed.expr_types.length);
+            check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, argument - 1)) == width);
         },
         _ -> check(false)
+    };
+            |envelope|::stage03_workspace_release(move work);
+        }
     };
 }
 
@@ -1464,10 +1992,16 @@ public machine test_overloaded_truth_uses_the_selected_parameter()
 public machine test_overloaded_truth_refuses_a_width_tie()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let source: @[u8] = "machine pick(x: bool1) -> u8 { 1u8 } machine pick(x: bool8) -> u8 { 2u8 } machine read() -> u8 { pick(true) }";
     check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_overloaded_truth_logical_result()
@@ -1533,31 +2067,41 @@ public machine test_overloaded_truth_structural_argument()
 public machine test_boolean_literals_take_their_destination_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let result: @[u8] = "machine ready() -> bool24 { true }";
     check(|envelope|::parse_resolve_and_type_text(result, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 24);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 0)) == 24);
     let local: @[u8] = "machine ready() -> bool1 { let flag: bool1 = false; flag }";
     check(|envelope|::parse_resolve_and_type_text(local, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 1);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 0)) == 1);
     let call: @[u8] = "machine take(flag: bool8) -> bool8 { flag } machine go() -> bool8 { take(true) }";
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let field: @[u8] = "data Packet { flag: bool257; } machine make() -> Packet { Packet { flag: true } }";
     check(|envelope|::parse_resolve_and_type_text(field, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let wrong: @[u8] = "machine bad() -> u8 { true }";
     check(|envelope|::parse_resolve_and_type_text(wrong, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_logical_results_choose_width_without_converting_operands()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let logic: @[u8] = "machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a }";
     check(|envelope|::parse_resolve_and_type_text(logic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let count: u64 = work.parsed.roots.tables.expressions.count;
-    check(count > 0 && count <= work.typed.expr_types.length);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[count - 1]) == 24);
-    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 1);
+    check(count > 0);
+    check(count <= work.typed.expr_types.length);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, count - 1)) == 24);
+    check(|types|::boolean_width(@work.typed.pool, |types|::expr_types_get(@work.typed, 0)) == 1);
     let guard: @[u8] = "machine choose(flag: bool8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }";
     check(|envelope|::parse_resolve_and_type_text(guard, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let integer: @[u8] = "machine choose(flag: u8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }";
@@ -1566,64 +2110,107 @@ public machine test_logical_results_choose_width_without_converting_operands()
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let call: @[u8] = "machine fetch() -> bool1 { true } machine bad() -> bool8 { fetch() }";
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_domain_arithmetic_keeps_the_selected_operator_result()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage04Workspace;
+    match |envelope|::stage04_workspace_create() {
+        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage04WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
     let wide: @[u8] = "domain u32::Small; machine + Small::wide(left: u32 in Small, right: u32 in Small) -> u64 { ((left as -Small) as u64) + ((right as -Small) as u64) } machine read(left: u32 in Small, right: u32 in Small) -> u64 { left + right }";
     check(|envelope|::parse_through_prepare_text(wide, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
-    check(end > 0 && end <= workspace.typed.expr_types.length && end <= workspace.typed.call_targets.length);
+    check(end > 0);
+    check(end <= workspace.typed.expr_types.length);
+    check(end <= workspace.typed.call_targets.length);
     let name: u32 = |side|::lookup_name_id(@workspace.resolved.names, "Small::wide");
     let target: u32 = |side|::find_child_by_name_and_kind(@workspace.resolved, |side|::ROOT_SYMBOL, name, |side|::KIND_MACHINE);
-    check(target != 0 && workspace.typed.call_targets[end - 1] == target && workspace.typed.expr_types[end - 1] == |types|::TYPE_U64);
+    check(target != 0);
+    check(|types|::call_targets_get(@workspace.typed, end - 1) == target);
+    check(|types|::expr_types_get(@workspace.typed, end - 1) == |types|::TYPE_U64);
     check(end <= workspace.prepared.calls.length);
-    let spec: u64 = |prepared|::machine_spec(workspace.prepared.calls[end - 1]) as u64;
-    check(spec > 0 && spec <= |prepared|::MAX_SPECS && workspace.prepared.specs.template_sym[spec - 1] == target);
+    let spec: u64 = |prepared|::machine_spec(|prepared|::calls_get(@workspace.prepared, end - 1)) as u64;
+    check(spec > 0);
+    check(spec <= |prepared|::MAX_SPECS);
+    check(|prepared|::spec_template_sym_get(@workspace.prepared.specs, spec - 1) == target);
+            |envelope|::stage04_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_domain_arithmetic_refuses_a_narrow_destination()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let narrow: @[u8] = "domain u32::Small; machine + Small::wide(left: u32 in Small, right: u32 in Small) -> u64 { ((left as -Small) as u64) + ((right as -Small) as u64) } machine read(left: u32 in Small, right: u32 in Small) -> u32 { left + right }";
     check(|envelope|::parse_resolve_and_type_text(narrow, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
-    check(workspace.typed.refusal.expected_type == |types|::TYPE_U32 && workspace.typed.refusal.found_type == |types|::TYPE_U64);
+    check(workspace.typed.refusal.expected_type == |types|::TYPE_U32);
+    check(workspace.typed.refusal.found_type == |types|::TYPE_U64);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_domain_arithmetic_preserves_qualified_results_at_writes()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let writes: @[u8] = "domain u64::Small; machine read(n: u64 in Small) { let x: u64 in Small = n + n; mutable y: u64 in Small = n; y = y + x; } machine + Small::add(left: u64 in Small, right: u64 in Small) -> u64 in Small { ((left as -Small) +% (right as -Small)) as +Small }";
     check(|envelope|::parse_resolve_and_type_text(writes, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_domain_arithmetic_checks_both_operands()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let wrong: @[u8] = "domain u32::Small; domain u32::Other; machine + Small::add(left: u32 in Small, right: u32 in Other) -> u32 { left as -Small } machine read(n: u32 in Small) -> u32 { n + n }";
     check(|envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_domain_arithmetic_refuses_duplicate_matches()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let duplicate: @[u8] = "domain u32::Small; machine + Small::first(a: u32 in Small, b: u32 in Small) -> u32 { a as -Small } machine + Small::second(a: u32 in Small, b: u32 in Small) -> u32 { b as -Small } machine read(n: u32 in Small) -> u32 { n + n }";
     check(|envelope|::parse_resolve_and_type_text(duplicate, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_machine_widths_require_static_parameters()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let ordinary: @[u8] = "machine size<N: u64>() -> u64 requires N > 0 { N }";
     check(|envelope|::parse_resolve_and_type_text(ordinary, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let boolean_static: @[u8] = "machine flag<const N: u64>() -> bool<N> requires N > 0 { true }";
@@ -1638,12 +2225,18 @@ public machine test_machine_widths_require_static_parameters()
     check(|envelope|::parse_resolve_and_type_text(signed_static, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let signed: @[u8] = "machine keep<N: u64>(value: i<N>) -> i<N> requires 0 < N { value }";
     check(|envelope|::parse_resolve_and_type_text(signed, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_boolean_width_requires_the_exact_positive_binder()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let example: @[u8] = "machine below<const Width: u64>(value: u32, limit: u32) -> bool<Width> requires Width > 0 { value < limit }";
     check(|envelope|::parse_resolve_and_type_text(example, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let missing: @[u8] = "machine flag<const N: u64>() -> bool<N> { true }";
@@ -1654,36 +2247,54 @@ public machine test_boolean_width_requires_the_exact_positive_binder()
     check(|envelope|::parse_resolve_and_type_text(unrelated, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let runtime: @[u8] = "machine flag(n: u64) -> bool<n> { true }";
     check(|envelope|::parse_resolve_and_type_text(runtime, @mutable work) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_symbolic_boolean_operands_keep_their_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let logic: @[u8] = "machine flip<const N: u64>(flag: bool<N>) -> bool<N> requires 0 < N { !flag || flag }";
     check(|envelope|::parse_resolve_and_type_text(logic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let guard: @[u8] = "machine choose<const N: u64>(flag: bool<N>) -> u8 requires N > 0 { transition { flag -> 1u8, _ -> 0u8 } }";
     check(|envelope|::parse_resolve_and_type_text(guard, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let distinct: @[u8] = "machine change<const N: u64, const M: u64>(flag: bool<N>) -> bool<M> requires N > 0 requires M > 0 { flag }";
     check(|envelope|::parse_resolve_and_type_text(distinct, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_boolean_width_closes_at_an_explicit_call()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable work: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
     let applied: @[u8] = "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 { flag } machine use_flag(flag: bool8) -> bool<8> { keep::<8>(flag) }";
     check(|envelope|::parse_resolve_and_type_text(applied, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let wrong: @[u8] = "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 { flag } machine use_flag(flag: bool1) -> bool8 { keep::<8>(flag) }";
     check(|envelope|::parse_resolve_and_type_text(wrong, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let zero: @[u8] = "machine flag<const N: u64>() -> bool<N> requires N > 0 { true } machine use_flag() -> bool1 { flag::<0>() }";
     check(|envelope|::parse_resolve_and_type_text(zero, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            |envelope|::stage03_workspace_release(move work);
+        }
+    };
 }
 
 public machine test_closed_boolean_types_preserve_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     accept("machine keep(flag: bool<1>) -> bool1 { flag }", 1, @mutable workspace);
     accept("machine keep(flag: bool<4 + 4>) -> bool8 { flag }", 8, @mutable workspace);
     accept("machine keep(flag: bool<8u64>) -> bool8 { flag }", 8, @mutable workspace);
@@ -1702,6 +2313,9 @@ public machine test_closed_boolean_types_preserve_width()
     check(|envelope|::parse_resolve_and_type_text(field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     refuse("data Packet<T> { flag: T; } machine read(packet: Packet<bool<24>>) -> bool8 { packet.flag }", @mutable workspace);
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine accept(
         source: @[u8],
         width: u64,
@@ -1709,8 +2323,9 @@ public machine test_closed_boolean_types_preserve_width()
     )
         crashes? Trap {
         check(|envelope|::parse_resolve_and_type_text(source, work) in |envelope|::ParseResolveAndTypeResult::Complete);
-        let applied: u32 = work.typed.type_ref_types[1];
-        check(applied == work.typed.type_ref_types[2] && applied != |types|::TYPE_BOOL);
+        let applied: u32 = |types|::type_ref_types_get(@work.typed, 1);
+        check(applied == |types|::type_ref_types_get(@work.typed, 2));
+        check(applied != |types|::TYPE_BOOL);
         check(|types|::boolean_width(@work.typed.pool, applied) == width);
     }
 
@@ -1727,9 +2342,18 @@ public machine test_closed_boolean_types_preserve_width()
 public machine test_fixed_integer_spellings_share_literal_types()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
 
     accept("machine f() -> u13 { 17u13 }", 0, 13, @mutable parsed, @mutable resolved, @mutable typed);
     accept("machine f() -> i257 { 17i257 }", 1, 257, @mutable parsed, @mutable resolved, @mutable typed);
@@ -1739,8 +2363,10 @@ public machine test_fixed_integer_spellings_share_literal_types()
 
     run_case("machine f(x: u<13>) -> u13 { x }", @mutable parsed, @mutable resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    check(resolved.type_syms[1] != 0 && resolved.type_syms[1] == resolved.type_syms[2]);
-    check(typed.type_ref_types[1] != 0 && typed.type_ref_types[1] == typed.type_ref_types[2]);
+    check(|side|::type_syms_get(@resolved, 1) != 0);
+    check(|side|::type_syms_get(@resolved, 1) == |side|::type_syms_get(@resolved, 2));
+    check(|types|::type_ref_types_get(@typed, 1) != 0);
+    check(|types|::type_ref_types_get(@typed, 1) == |types|::type_ref_types_get(@typed, 2));
     run_case("machine f(x: i257) -> i<2_57> { x }", @mutable parsed, @mutable resolved, @mutable typed);
     check(|types|::is_ok(@typed));
     run_case("machine f(x: u<0xd>) -> i13 { x }", @mutable parsed, @mutable resolved, @mutable typed);
@@ -1756,6 +2382,15 @@ public machine test_fixed_integer_spellings_share_literal_types()
     run_case("machine f(x: u4294967297) -> u1 { x }", @mutable parsed, @mutable resolved, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_CAPACITY);
 
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
     machine run_case(
         source: @[u8],
         parsed: @mutable |syntax|::ParsedText,
@@ -1780,17 +2415,21 @@ public machine test_fixed_integer_spellings_share_literal_types()
         crashes? Trap {
         run_case(source, parsed, resolved, typed);
         check(|types|::is_ok(typed));
-        let id: u32 = typed.type_ref_types[0];
+        let id: u32 = |types|::type_ref_types_get(typed, 0);
         check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_INT);
-        check(|types|::type_data_a(@typed.pool, id) == sign && |types|::type_data_b(@typed.pool, id) == width);
-        check(typed.expr_types[0] == id);
+        check(|types|::type_data_a(@typed.pool, id) == sign);
+        check(|types|::type_data_b(@typed.pool, id) == width);
+        check(|types|::expr_types_get(typed, 0) == id);
     }
 }
 
 public machine test_builtin_type_spellings_only_exclude_type_binders()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage02Workspace;
+    match |envelope|::stage02_workspace_create() {
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
     let accepted: @[u8] = "data Word<const u13: u64> { i257: u8; } machine f(u7: u7) -> u7 { u7 }";
     check(|envelope|::parse_and_resolve_text(accepted, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     conflict("data u13 { field: u8; }", @mutable workspace);
@@ -1800,6 +2439,9 @@ public machine test_builtin_type_spellings_only_exclude_type_binders()
     conflict("machine f<u13>() {}", @mutable workspace);
     conflict("data Word<some i257> { field: u8; }", @mutable workspace);
 
+            |envelope|::stage02_workspace_release(move workspace);
+        }
+    };
     machine conflict(
         source: @[u8],
         workspace: @mutable |envelope|::Stage02Workspace
@@ -1814,7 +2456,10 @@ public machine test_builtin_type_spellings_only_exclude_type_binders()
 public machine test_match_bindings_use_the_captured_subject_type()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let generic: @[u8] = "data Option<T> { case Some(value: T); case None; } machine f(item: Option<u64>, seed: u64) -> u64 { match item { Option::Some { value } -> value, Option::None -> seed } }";
     check(|envelope|::parse_resolve_and_type_text(generic, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let tuple: @[u8] = "machine choose(packet: u64, flag: bool8) -> u64 { match (packet, flag) { (selected, ready) if ready -> selected, _ -> 1u64 } }";
@@ -1827,12 +2472,18 @@ public machine test_match_bindings_use_the_captured_subject_type()
     let missing: @[u8] = "data A { case Empty; case Item(n: u64); } machine f(x: A) -> u64 { match x { A::Empty { n } -> n, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_patterns_check_fields_even_when_the_binding_is_unused()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let position: @[u8] = "data Pair { z: bool8; a: u32; } machine take(x: Pair) -> u32 { match x { (_, z) -> z, _ -> 0u32 } }";
     check(|envelope|::parse_resolve_and_type_text(position, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let valid: @[u8] = "data Box<T> { case Hit(n: T); } machine take(x: Box<u64>) -> u64 { match x { Box::<u64>::Hit { n } -> n, _ -> 0u64 } }";
@@ -1848,12 +2499,18 @@ public machine test_patterns_check_fields_even_when_the_binding_is_unused()
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     let rest: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool8 { match x { A::Item { .. } -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(rest, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_a_case_pattern_checks_the_discriminant_without_constructing_a_value()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let borrowed: @[u8] = "data Mode { case Plain; case Call(n: u64); } machine f(x: @Mode) -> bool8 { transition x { Mode::Call -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(borrowed, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let tuple: @[u8] = "data A { case Hit(n: u64); case Miss; } machine f(x: A, y: bool8) -> bool8 { match (x, y) { (A::Hit, true) -> true, _ -> false } }";
@@ -1864,12 +2521,18 @@ public machine test_a_case_pattern_checks_the_discriminant_without_constructing_
     let construct: @[u8] = "data A { case Hit(n: u64); } machine f() -> A { A::Hit }";
     check(|envelope|::parse_resolve_and_type_text(construct, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_each_match_value_uses_its_subject_type()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let ok: @[u8] = "machine f(x: u8) -> u64 { match x { 1 -> 1u64, 2u8 -> 2u64, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(ok, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let mismatch: @[u8] = "machine f(x: u8) -> u64 { match x { 1u8 -> 1u64, 2u16 -> 2u64, _ -> 0u64 } }";
@@ -1879,19 +2542,31 @@ public machine test_each_match_value_uses_its_subject_type()
     let second: @[u8] = "machine f(x: u8, ready: bool8) -> u64 { match (x, ready) { (1u8, 2u8) -> 1u64, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(second, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_shared_call_parameters_preserve_the_written_reference()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     let relay: @[u8] = "machine observe(v: @u64) {} machine relay(x: @mutable u64) { observe(x); }";
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     type_call(relay, @mutable parsed, @mutable resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    let formal: u32 = typed.pool.args[0];
-    let argument: u32 = typed.expr_types[1];
+    let formal: u32 = |types|::pool_args_get(@typed.pool, 0);
+    let argument: u32 = |types|::expr_types_get(@typed, 1);
     check(|types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_REFERENCE);
     check(|types|::type_data_b(@typed.pool, argument) == |types|::REF_ACCESS_MUTABLE);
     check(|types|::type_data_b(@typed.pool, formal) == |types|::REF_ACCESS_SHARED);
@@ -1909,18 +2584,45 @@ public machine test_shared_call_parameters_preserve_the_written_reference()
     accept("machine observe(v: u64) {} machine relay(x: @mutable u64) { observe(x); }", false);
     accept("machine observe(v: @u64, flag: bool8) {} machine relay(x: @mutable u64) { observe(x, 0u8); }", false);
 
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
     machine accept(
         source: @[u8],
         expected: bool8
     )
         crashes? Trap {
-        mutable parsed: |syntax|::ParsedText;
-        mutable resolved: |side|::ResolvedSyntaxSideTable;
-        mutable typed: |types|::TypedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+                mutable parsed: |syntax|::ParsedText = move parsed_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
         type_call(source, @mutable parsed, @mutable resolved, @mutable typed);
         match expected {
             true -> check(|types|::is_ok(@typed)),
             false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
+        };
+                |syntax|::parsed_text_release(move parsed);
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+                |side|::resolved_syntax_side_table_release(move resolved);
+            }
+        };
+            }
         };
     }
 
@@ -1942,20 +2644,38 @@ public machine test_quoted_literals_have_the_shared_byte_view_type()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     let source: @[u8] = "machine name() -> @[u8] { \"system\" }";
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
     |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    let view: u32 = typed.expr_types[0];
+    let view: u32 = |types|::expr_types_get(@typed, 0);
     check(|types|::type_kind(@typed.pool, view) == |types|::TY_KIND_REFERENCE);
     check(|types|::type_data_b(@typed.pool, view) == (|semantics|::REF_SHARED as u32));
     let bytes: u32 = |types|::type_data_a(@typed.pool, view);
     check(|types|::type_kind(@typed.pool, bytes) == |types|::TY_KIND_SLICE);
     check(|types|::type_data_a(@typed.pool, bytes) == |types|::TYPE_U8);
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
 }
 
 public machine test_quoted_views_check_field_and_borrow_destinations()
@@ -1975,9 +2695,18 @@ public machine test_quoted_views_check_field_and_borrow_destinations()
         accept: bool8
     )
         crashes? Trap {
-        mutable parsed: |syntax|::ParsedText;
-        mutable resolved: |side|::ResolvedSyntaxSideTable;
-        mutable typed: |types|::TypedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+                mutable parsed: |syntax|::ParsedText = move parsed_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
         check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
         check(|side|::is_ok(@resolved));
@@ -1986,13 +2715,25 @@ public machine test_quoted_views_check_field_and_borrow_destinations()
             true -> check(|types|::is_ok(@typed)),
             false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
         };
+                |syntax|::parsed_text_release(move parsed);
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+                |side|::resolved_syntax_side_table_release(move resolved);
+            }
+        };
+            }
+        };
     }
 }
 
 public machine test_domain_cast_uses_the_destination_of_a_byte_literal()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect(
         "domain [u8]::Utf8; domain [u8; 2]::Utf8; data State { text: [u8; 2] in Utf8; } machine write(state: @mutable State) { state.text = \"25\" as +Utf8; }",
         true,
@@ -2006,6 +2747,9 @@ public machine test_domain_cast_uses_the_destination_of_a_byte_literal()
     expect("domain [u8; 2]::Pair; machine main() { let a: [u8; 2] in Pair = \"abc\" as +Pair; }", false, @mutable workspace);
     expect("domain [u8; 2]::Pair; machine main(view: @[u8]) { let a: [u8; 2] in Pair = view as +Pair; }", false, @mutable workspace);
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine expect(
         source: @[u8],
         valid: bool8,
@@ -2042,8 +2786,14 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> u32
         crashes? Trap {
-        mutable parsed: |syntax|::ParsedText;
-        mutable resolved: |side|::ResolvedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+                mutable parsed: |syntax|::ParsedText = move parsed_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
         check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
         check(|side|::is_ok(@resolved));
@@ -2051,12 +2801,19 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         // The width expression precedes the literal. Successful fixtures
         // all end with the quoted value whose destination we are checking.
         let count: u64 = parsed.roots.tables.expressions.count;
-        transition |types|::is_ok(typed) && count > 0 && count <= parsed.roots.tables.expressions.nodes.length && count <= typed.expr_types.length {
+        let out_type: u32 = match |types|::is_ok(typed) && count > 0 && count <= parsed.roots.tables.expressions.nodes.length && count <= typed.expr_types.length {
             true -> {
-                check(parsed.roots.tables.expressions.nodes[count - 1] in |expressions|::ExpressionNode::String);
-                typed.expr_types[count - 1]
+                check(|expressions|::expr_nodes_get(@parsed.roots.tables.expressions, count - 1) in |expressions|::ExpressionNode::String);
+                |types|::expr_types_get(typed, count - 1)
             },
             false -> |types|::TYPE_NONE
+        };
+        |syntax|::parsed_text_release(move parsed);
+        |side|::resolved_syntax_side_table_release(move resolved);
+        out_type
+            }
+        }
+            }
         }
     }
 
@@ -2065,15 +2822,21 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         width: u64
     )
         crashes? Trap {
-        mutable typed: |types|::TypedSyntaxSideTable;
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
         let array: u32 = type_source(source, @mutable typed);
         check(|types|::is_ok(@typed));
         check(|types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
         check(|types|::type_data_a(@typed.pool, array) == |types|::TYPE_U8);
-        transition |types|::array_length(@typed.pool, array) {
+        match |types|::array_length(@typed.pool, array) {
             |types|::FixedArrayLength::Literal { value } -> check(value == width),
             _ -> check(false)
-        }
+        };
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
     }
 
     machine reject(
@@ -2082,10 +2845,17 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         end: u64
     )
         crashes? Trap {
-        mutable typed: |types|::TypedSyntaxSideTable;
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
         _ = type_source(source, @mutable typed);
         check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
-        check(typed.refusal.span_start == start && typed.refusal.span_end == end);
+        check(typed.refusal.span_start == start);
+        check(typed.refusal.span_end == end);
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
     }
 }
 
@@ -2096,7 +2866,7 @@ machine expect_index(
 )
     crashes? Trap {
     let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
-    transition result {
+    match result {
         |envelope|::ParseResolveAndTypeResult::Complete -> check(refusal == |types|::TYPE_REFUSAL_NONE),
         |envelope|::ParseResolveAndTypeResult::TypeRefused { .. } -> check(refusal != |types|::TYPE_REFUSAL_NONE && workspace.typed.refusal.kind == refusal),
         _ -> {
@@ -2108,7 +2878,10 @@ machine expect_index(
 public machine test_range_indices_select_one_slice_view()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect_index(
         "machine extent(tail: @[u8]) { } machine main() { let bytes: @[u8] = \"abc\"; let start: u64 = 1u64; extent(@bytes[start..]); }\n",
         |types|::TYPE_REFUSAL_NONE,
@@ -2150,12 +2923,18 @@ public machine test_range_indices_select_one_slice_view()
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @@[u8] = @bytes; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @u8 = @bytes[1u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: u8 = bytes[1u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_range_indices_check_endpoints_and_element_type()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u32..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1i64..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[..1u8]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
@@ -2188,6 +2967,9 @@ public machine test_range_indices_check_endpoints_and_element_type()
     );
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1.0f32..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1.5..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_integer_array_literals_check_each_receiving_element()
@@ -2217,29 +2999,42 @@ public machine test_integer_array_literals_check_each_receiving_element()
         signed: bool8
     )
         crashes? Trap {
-        mutable parsed: |syntax|::ParsedText;
-        mutable resolved: |side|::ResolvedSyntaxSideTable;
-        mutable typed: |types|::TypedSyntaxSideTable;
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+                mutable parsed: |syntax|::ParsedText = move parsed_init;
+        match |side|::resolved_syntax_side_table_create() {
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
         check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
         check(|side|::is_ok(@resolved));
         |type_batch|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
-        transition width == 0 {
+        match width == 0 {
             true -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
             false -> {
                 check(|types|::is_ok(@typed));
                 let count: u64 = parsed.roots.tables.expressions.count;
-                check(count > 0 && count <= typed.expr_types.length && count <= parsed.roots.tables.expressions.nodes.length);
-                let array: u32 = typed.expr_types[count - 1];
+                check(count > 0);
+                check(count <= typed.expr_types.length);
+                check(count <= parsed.roots.tables.expressions.nodes.length);
+                let array: u32 = |types|::expr_types_get(@typed, count - 1);
                 check(|types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
                 let element: u32 = |types|::type_data_a(@typed.pool, array);
                 check(|types|::type_kind(@typed.pool, element) == |types|::TY_KIND_INT);
                 check((|types|::type_data_a(@typed.pool, element) == 1) == signed);
                 check(|types|::type_data_b(@typed.pool, element) == width);
-                transition parsed.roots.tables.expressions.nodes[count - 1] {
+                match |expressions|::expr_nodes_get(@parsed.roots.tables.expressions, count - 1) {
                     |expressions|::ExpressionNode::ArrayLiteral { elements } -> {
                         let start: u64 = elements.start.arena_index as u64;
-                        check(start > 0 && elements.count > 0 && elements.count <= 2);
+                        check(start > 0);
+                        check(elements.count > 0);
+                        check(elements.count <= 2);
                         let base: u64 = start - 1;
                         check_element(@parsed.roots.tables.expressions, base, @typed, element);
                         match elements.count == 2 {
@@ -2248,9 +3043,18 @@ public machine test_integer_array_literals_check_each_receiving_element()
                         };
                     },
                     _ -> check(false)
-                }
+                };
             }
-        }
+        };
+                |syntax|::parsed_text_release(move parsed);
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+                |side|::resolved_syntax_side_table_release(move resolved);
+            }
+        };
+            }
+        };
     }
 
     machine check_element(
@@ -2263,8 +3067,10 @@ public machine test_integer_array_literals_check_each_receiving_element()
         transition at < expressions.expression_handles.length {
             false -> check(false),
             true -> {
-                let id: u64 = expressions.expression_handles[at].arena_index as u64;
-                check(id > 0 && id <= typed.expr_types.length && typed.expr_types[id - 1] == element);
+                let id: u64 = |expressions|::expr_expression_handles_get(expressions, at).arena_index as u64;
+                check(id > 0);
+                check(id <= typed.expr_types.length);
+                check(|types|::expr_types_get(typed, id - 1) == element);
             }
         }
     }
@@ -2288,42 +3094,77 @@ public machine test_byte_domain_retains_the_sealed_observation_on_its_page()
         }
     ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable resolved) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable resolved) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
         entry,
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable resolved,
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
     check(resolved.domain_count == 2);
-    let text: u64 = resolved.domains[0].symbol as u64;
-    let other: u64 = resolved.domains[1].symbol as u64;
-    check(text > 0 && text <= typed.domain_predicates.length && other > 0 && other <= typed.domain_predicates.length);
-    check(typed.domain_predicates[text - 1].byte_mask == 1);
-    check(typed.domain_predicates[other - 1].byte_mask == 0);
+    let text: u64 = |side|::domain_at(@resolved, 0).symbol as u64;
+    let other: u64 = |side|::domain_at(@resolved, 1).symbol as u64;
+    check(text > 0);
+    check(text <= typed.domain_predicates.length);
+    check(other > 0);
+    check(other <= typed.domain_predicates.length);
+    check(|types|::domain_predicates_get(@typed, text - 1).byte_mask == 1);
+    check(|types|::domain_predicates_get(@typed, other - 1).byte_mask == 0);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_shared_byte_view_selects_its_own_slice_domain()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let source: @[u8] = "domain [u16]::Visible; domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Visible; }";
     let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, @mutable workspace);
     check(result in |envelope|::ParseResolveAndTypeResult::Complete);
-    check(workspace.resolved.domain_count == 2 && !workspace.resolved.domains[0].byte_slice && workspace.resolved.domains[1].byte_slice);
-    let domain: u32 = workspace.resolved.domains[1].symbol;
-    check(domain != 0 && bound(@workspace.resolved.type_syms[..], domain, workspace.parsed.roots.tables.type_references.count));
+    check(workspace.resolved.domain_count == 2);
+    check(!|side|::domain_at(@workspace.resolved, 0).byte_slice);
+    check(|side|::domain_at(@workspace.resolved, 1).byte_slice);
+    let domain: u32 = |side|::domain_at(@workspace.resolved, 1).symbol;
+    check(domain != 0);
+    check(bound(|side|::type_syms_slice(@workspace.resolved), domain, workspace.parsed.roots.tables.type_references.count));
 
     refused("domain [u16]::Visible; data Message<'a> { text: @'a[u8] in Visible; }", @mutable workspace);
     refused("domain [u8; 2]::Visible; data Message<'a> { text: @'a[u8] in Visible; }", @mutable workspace);
@@ -2335,6 +3176,9 @@ public machine test_shared_byte_view_selects_its_own_slice_domain()
     refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Visible<3>; }", @mutable workspace);
     refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8<u64>] in Visible; }", @mutable workspace);
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine bound(
         symbols: @[u32],
         domain: u32,
@@ -2361,7 +3205,10 @@ public machine test_shared_byte_view_selects_its_own_slice_domain()
 public machine test_ranking_does_not_end_machine_typing()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let ranked: @[u8] = "boundary trait Host { machine read(n: u64) -> u64 reaches none; } machine fetch(n: u64) -> u64 requires n > 0 terminates by n reaches Host { Host::read(n) }";
     check(|envelope|::parse_resolve_and_type_text(ranked, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     check(workspace.typed.boundary_count == 1);
@@ -2374,6 +3221,9 @@ public machine test_ranking_does_not_end_machine_typing()
     let contract: @[u8] = "machine invalid(n: u64) requires n terminates by n {}";
     check(|envelope|::parse_resolve_and_type_text(contract, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public trait StoredApplicationTests {
@@ -2387,9 +3237,18 @@ public machine test_constant_widths_reach_unread_nested_case_fields()
     // No expression reads or constructs either case. The only concrete
     // Locator types are introduced by substituting the outer widths.
     let source: @[u8] = "data Choices { a: Binding<9>; b: Binding<0>; } data Binding<const N: u64> { case Direct; case Named(locator: Locator<N>); } data Locator<const Size: u64> { case Import(symbol: [u8; Size]); }";
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
     check(|side|::is_ok(@resolved));
@@ -2405,6 +3264,15 @@ public machine test_constant_widths_reach_unread_nested_case_fields()
     check_width(@resolved, @typed, choices, 0, payload, symbol, 9);
     check_width(@resolved, @typed, choices, 1, payload, symbol, 0);
 
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
     machine check_width(
         resolved: @|side|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -2416,11 +3284,13 @@ public machine test_constant_widths_reach_unread_nested_case_fields()
     )
         crashes? Trap {
         let field: u32 = |side|::find_child_by_decl_and_kind(resolved, choices, index, |side|::KIND_FIELD);
-        check(field > 0 && (field as u64) <= typed.sym_types.length);
-        let outer: u32 = typed.sym_types[(field - 1) as u64];
+        check(field > 0);
+        check((field as u64) <= typed.sym_types.length);
+        let outer: u32 = |types|::sym_types_get(typed, (field - 1) as u64);
         let inner: u32 = |types|::applied_field_type(typed, outer, payload);
         let array: u32 = |types|::applied_field_type(typed, inner, symbol);
-        check(|types|::accepts_byte_literal(@typed.pool, array, width) && |types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
+        check(|types|::accepts_byte_literal(@typed.pool, array, width));
+        check(|types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
     }
 }
 
@@ -2429,12 +3299,22 @@ public machine test_stored_members_do_not_depend_on_the_child_index()
     crashes? Trap {
     // Unused has the same layout but no application, so it adds no rows.
     let source: @[u8] = "data Uses { pair: [Pair<4>; 2]; choice: [Choice<5>; 2]; } data Pair<const N: u64> { first: [u8; N]; second: [u16; N]; } data Choice<const N: u64> { case Empty; case One(left: [u8; N], right: [u16; N]); case Two(last: [u32; N]); } data Unused<const N: u64> { only: [u8; N]; }";
-    mutable parsed: |syntax|::ParsedText;
-    mutable resolved: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
-    check(|side|::is_ok(@resolved) && |side|::child_list_ready(@resolved));
+    check(|side|::is_ok(@resolved));
+    check(|side|::child_list_ready(@resolved));
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
     let type_count: u32 = typed.pool.count;
@@ -2444,9 +3324,19 @@ public machine test_stored_members_do_not_depend_on_the_child_index()
     resolved.indexed_symbol_count = 0;
     check(!|side|::child_list_ready(@resolved));
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
-    check(|types|::is_ok(@typed) && typed.pool.count == type_count);
+    check(|types|::is_ok(@typed));
+    check(typed.pool.count == type_count);
     check_members(@resolved, @typed);
 
+            |syntax|::parsed_text_release(move parsed);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+        }
+    };
     machine check_members(
         resolved: @|side|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable
@@ -2476,8 +3366,9 @@ public machine test_stored_members_do_not_depend_on_the_child_index()
     ) -> u32
         crashes? Trap {
         let field: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, index, |side|::KIND_FIELD);
-        check(field > 0 && (field as u64) <= typed.sym_types.length);
-        |types|::type_data_a(@typed.pool, typed.sym_types[(field - 1) as u64])
+        check(field > 0);
+        check((field as u64) <= typed.sym_types.length);
+        |types|::type_data_a(@typed.pool, |types|::sym_types_get(typed, (field - 1) as u64))
     }
 
     machine check_element(
@@ -2491,7 +3382,9 @@ public machine test_stored_members_do_not_depend_on_the_child_index()
         crashes? Trap {
         let field: u32 = |side|::find_child_by_name_and_kind(resolved, owner, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_FIELD);
         let applied: u32 = |types|::applied_field_type(typed, receiver, field);
-        check(field != 0 && applied != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, applied) == |types|::TY_KIND_ARRAY);
+        check(field != 0);
+        check(applied != |types|::TYPE_NONE);
+        check(|types|::type_kind(@typed.pool, applied) == |types|::TY_KIND_ARRAY);
         check(|types|::type_data_a(@typed.pool, applied) == expected);
     }
 }
@@ -2504,19 +3397,33 @@ public machine test_unread_payload_types_follow_each_stored_application()
     let bytes: @[u8] = "data Policies { arm: [CpuFeatureSetting<Arm>; 2]; x86: [CpuFeatureSetting<X86>; 3]; }data CpuFeatureSetting<Extension> { case Unset; case Set(feature: Extension, policy: Policy); } data Policy { case Runtime; case Disabled; } data Arm { case First; } data X86 { case Second; }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 85), file(1, 85, 191)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
         @bytes[..85],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
@@ -2532,7 +3439,9 @@ public machine test_unread_payload_types_follow_each_stored_application()
     let selected: u32 = |side|::find_child_by_decl_and_kind(@symbols, setting, 1, |side|::KIND_VARIANT);
     let feature: u32 = |side|::find_child_by_decl_and_kind(@symbols, selected, 0, |side|::KIND_FIELD);
     let policy: u32 = |side|::find_child_by_decl_and_kind(@symbols, selected, 1, |side|::KIND_FIELD);
-    check(arm != x86 && arm != 0 && x86 != 0);
+    check(arm != x86);
+    check(arm != 0);
+    check(x86 != 0);
     check(|types|::applied_field_type(@typed, arm, feature) == declared(@typed, bindings[1].root_syms[2]));
     check(|types|::applied_field_type(@typed, x86, feature) == declared(@typed, bindings[1].root_syms[3]));
     check(|types|::applied_field_type(@typed, arm, policy) == declared(@typed, bindings[1].root_syms[1]));
@@ -2541,13 +3450,26 @@ public machine test_unread_payload_types_follow_each_stored_application()
     typed.field_application_count = 0;
     check(|types|::applied_field_type(@typed, arm, feature) == |types|::TYPE_NONE);
 
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
     machine declared(
         typed: @|types|::TypedSyntaxSideTable,
         symbol: u32
     ) -> u32
         crashes? Trap {
-        check(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
-        let result: u32 = typed.sym_types[(symbol - 1) as u64];
+        check(symbol > 0);
+        check((symbol as u64) <= typed.sym_types.length);
+        let result: u32 = |types|::sym_types_get(typed, (symbol - 1) as u64);
         check(result != |types|::TYPE_NONE);
         result
     }
@@ -2556,7 +3478,10 @@ public machine test_unread_payload_types_follow_each_stored_application()
 public machine test_local_trait_arguments_check_operation_refinements()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     verify_selection(
         "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } First satisfies Logger { machine flush() reaches none {} } Second satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const One: LocalLogger, const Two: LocalLogger> {} ApplicationLog satisfies RequiresLocal<First, Second> {} machine main() {}",
         |types|::TYPE_REFUSAL_NONE,
@@ -2629,6 +3554,9 @@ public machine test_local_trait_arguments_check_operation_refinements()
         @mutable workspace
     );
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine verify_selection(
         source: @[u8],
         kind: u8,
@@ -2657,29 +3585,56 @@ public machine test_trait_argument_cannot_borrow_a_provider_at_the_same_index()
     let bytes: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Neighbor satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}data A = u32; data B = u32; Selected satisfies Logger { machine flush() reaches none blocks? {} }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 288), file(1, 288, 97)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     match |type_batch|::type_with_entry(
             @bytes[..288],
-            @pages[0].parsed.roots,
+            @pages_entry.roots,
             @bindings[0],
             bytes,
-            @pages[1..],
+            |packed|::tail(|packed|::view(@pages)),
             @bindings[1..],
             @mutable symbols,
             @mutable typed,
             @mutable output[..]
         ) {
         |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+            check(source_id == 0);
+            check(refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
         }
     };
 }
@@ -2687,7 +3642,10 @@ public machine test_trait_argument_cannot_borrow_a_provider_at_the_same_index()
 public machine test_integer_width_and_inline_case_contracts()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     expect("machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x } machine main() { let v: u<13> = keep::<13>(17u13); }", true, @mutable workspace);
     expect("machine keep<const N: u64>(x: u<N>) -> u<N> { x } machine main() { let v: u<13> = keep::<13>(17u13); }", false, @mutable workspace);
     expect("machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x } machine main() { let v: u<13> = keep::<13>(17u14); }", false, @mutable workspace);
@@ -2717,6 +3675,9 @@ public machine test_integer_width_and_inline_case_contracts()
         @mutable workspace
     );
 
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
     machine expect(
         source: @[u8],
         valid: bool8,
@@ -2734,21 +3695,31 @@ public machine test_integer_width_and_inline_case_contracts()
 public machine test_trait_defaults_type_the_body_in_the_declaring_scope()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     let source: @[u8] = "trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } }";
     check(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
-    check(end > 0 && end <= workspace.typed.expr_types.length);
-    check(|types|::type_kind(@workspace.typed.pool, workspace.typed.expr_types[end - 1]) == |types|::TY_KIND_GENERIC_PARAM);
+    check(end > 0);
+    check(end <= workspace.typed.expr_types.length);
+    check(|types|::type_kind(@workspace.typed.pool, |types|::expr_types_get(@workspace.typed, end - 1)) == |types|::TY_KIND_GENERIC_PARAM);
     let invalid: @[u8] = "trait Reading { machine read() -> u64; machine floor() -> u64 { true } }";
     check(|envelope|::parse_resolve_and_type_text(invalid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_destructure_omitted_fields_require_rest_marker()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::stage03_workspace_create() {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
     // Positive: record and sum-case destructuring with `..` succeeds.
     let ok_record: @[u8] = "data Pair [copy] { left: u64; right: u64; } machine f(p: Pair) -> u64 { match p { Pair { left, .. } -> left } }";
     check(|envelope|::parse_resolve_and_type_text(ok_record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -2762,6 +3733,9 @@ public machine test_destructure_omitted_fields_require_rest_marker()
     let bad_sum: @[u8] = "data Choice [copy] { case Both(left: u64, right: u64); case None; } machine f(c: Choice) -> u64 { match c { Choice::Both { left } -> left, Choice::None -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(bad_sum, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+            |envelope|::stage03_workspace_release(move workspace);
+        }
+    };
 }
 
 public trait AliasDependencyTests {
@@ -2800,31 +3774,59 @@ machine check_alias_chain(
         file(1, boundary, bytes.length - boundary)
     ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     mutable output: [|type_batch|::TypedPage; 2];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
         @bytes[..boundary],
-        @pages[0].parsed.roots,
+        @pages_entry.roots,
         @bindings[0],
         bytes,
-        @pages[1..],
+        |packed|::tail(|packed|::view(@pages)),
         @bindings[1..],
         @mutable symbols,
         @mutable typed,
         @mutable output[..]
     );
-    transition result {
+    match result {
         |type_batch|::ModuleResult::Complete -> {
             let first: u64 = bindings[0].root_syms[0] as u64;
-            check(!cyclic && first > 0 && first <= typed.sym_types.length);
-            check(typed.sym_types[first - 1] == |types|::TYPE_U64);
+            check(!cyclic);
+            check(first > 0);
+            check(first <= typed.sym_types.length);
+            check(|types|::sym_types_get(@typed, first - 1) == |types|::TYPE_U64);
         },
         |type_batch|::ModuleResult::Refused { refusal,.. } -> check(cyclic && refusal.kind == |types|::TYPE_REFUSAL_ALIAS_CYCLE),
         _ -> check(false)
-    }
+    };
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }

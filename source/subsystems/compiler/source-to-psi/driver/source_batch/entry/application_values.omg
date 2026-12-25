@@ -116,8 +116,8 @@ machine supported_boolean_operation(
         (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
         left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
         _ -> {
-            let lhs: u32 = typed.expr_types[left - 1];
-            let rhs: u32 = typed.expr_types[right - 1];
+            let lhs: u32 = |tside|::expr_types_get(typed, left - 1);
+            let rhs: u32 = |tside|::expr_types_get(typed, right - 1);
             match {
                 // Logical operands contribute truth independently. Equality
                 // requires identical stored carriers, regardless of result width.

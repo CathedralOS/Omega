@@ -1,9 +1,11 @@
 // service_declarations/projection.rs::applied_receivers and collect_service_methods.
 // This owner projects direct, unapplied parents in one selected source page.
 // Imported parents stay explicit. These signatures alone never authorize an entry.
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use driver/source_batch/entry/entry_candidates.omg as candidates;
 use driver/source_batch/entry/entry_calling.omg as calling;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/syntax_trees.omg;
 use {syntax_trees_text}/declarations.omg as decl;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
@@ -32,7 +34,7 @@ public data ImportedParent [copy] {
     reference: |rel|::PageHandle;
 }
 
-public data LocalSurface {
+public data LocalSurface [linear] {
     selection: |candidates|::Selection;
     scopes: [|scopes|::CollectedScopeEntry; |typed|::MAX_TYPED_SYMBOLS];
     scope_count: u64;
@@ -42,6 +44,31 @@ public data LocalSurface {
     requirements: [Requirement; 128];
     requirement_count: u64;
     types: |typed|::TypedSyntaxSideTable;
+}
+
+public data LocalSurfaceCreateOutcome {
+    case Ok(surface: LocalSurface);
+    case Failed;
+}
+
+public machine local_surface_create() -> LocalSurfaceCreateOutcome reaches |vm|::OsPageMemory {
+    transition |typed|::typed_syntax_side_table_create() {
+        |typed|::TypedSyntaxSideTableCreateOutcome::Failed -> LocalSurfaceCreateOutcome::Failed,
+        |typed|::TypedSyntaxSideTableCreateOutcome::Ok { typed as types } ->
+            LocalSurfaceCreateOutcome::Ok {
+                surface: LocalSurface {
+                    selection: |candidates|::Selection::InvalidSource,
+                    policy: |calling|::Policy::Absent,
+                    types: move types,
+                    ..
+                }
+            }
+    }
+}
+
+public machine local_surface_release(surface: LocalSurface) reaches |vm|::OsPageMemory {
+    let { selection as _, scopes as _, scope_count as _, policy as _, imports as _, import_count as _, requirements as _, requirement_count as _, types } = move surface;
+    |typed|::typed_syntax_side_table_release(move types);
 }
 
 public data Result [copy] {
@@ -159,9 +186,9 @@ machine boundary(
     let missing: |declarations|::TraitDefinition = |declarations|::TraitDefinition { .. };
     transition {
         id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length || id > table.symbol_kind.length -> missing,
-        table.symbol_kind[id - 1] != |symbols|::KIND_TRAIT -> missing,
+        |symbols|::symbol_kind_get(table, id - 1) != |symbols|::KIND_TRAIT -> missing,
         _ -> {
-            let index: u64 = table.symbol_decl_index[id - 1] as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(table, id - 1) as u64;
             transition index < roots.count && index < roots.items.length {
                 false -> missing,
                 true -> {
@@ -202,12 +229,12 @@ machine collect(
             transition offset < roots.tables.type_references.arguments.length {
                 false -> false,
                 true -> {
-                    let reference: |rel|::PageHandle = roots.tables.type_references.arguments[offset];
+                    let reference: |rel|::PageHandle = |types|::tref_arguments_get(@roots.tables.type_references, offset);
                     let node: u64 = reference.arena_index as u64;
                     transition reference.generation == generation && node > 0 && node <= roots.tables.type_references.count && node <= roots.tables.type_references.nodes.length {
                         false -> false,
                         true -> {
-                            let syntax: |types|::TypeReferenceNode = roots.tables.type_references.nodes[node - 1];
+                            let syntax: |types|::TypeReferenceNode = |types|::tref_nodes_get(@roots.tables.type_references, node - 1);
                             let imported: bool8 = match syntax {
                                 |types|::TypeReferenceNode::Named { name } -> name.qualifier.kind != |ids|::IDENT_KIND_MISSING,
                                 |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name.qualifier.kind != |ids|::IDENT_KIND_MISSING,
@@ -320,7 +347,7 @@ machine index_requirements(
             transition offset < roots.signatures.items.length {
                 false -> false,
                 true -> {
-                    let signature: |declarations|::Machine = roots.signatures.items[offset];
+                    let signature: |declarations|::Machine = |declarations|::mach_items_get(@roots.signatures, offset);
                     transition signature.bodyless && signature.boundary && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0
                             && signature.native_callback_parameters.count == 0 && signature.path.count == 1 {
                         false -> false,
@@ -382,11 +409,11 @@ machine type_signatures(
                         @roots.tables,
                         table,
                         @roots.parameters,
-                        roots.signatures.items[method.signature_index],
+                        |declarations|::mach_items_get(@roots.signatures, method.signature_index),
                         method.symbol,
                         @mutable surface.types
                     );
-                    let value: u32 = surface.types.sym_types[id - 1];
+                    let value: u32 = |typed|::sym_types_get(@surface.types, id - 1);
                     surface.requirements[index].machine_type = value;
                     transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
                         true -> type_signatures(roots, table, surface, index + 1),
@@ -415,10 +442,10 @@ public machine type_arrival_record(
     let id: u64 = owner as u64;
     transition {
         id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length || id > table.symbol_kind.length -> false,
-        table.symbol_kind[id - 1] != |symbols|::KIND_DATA || id > table.symbol_name.length -> false,
-        !|symbols|::name_equals(@table.names, table.symbol_name[id - 1], expected) -> false,
+        |symbols|::symbol_kind_get(table, id - 1) != |symbols|::KIND_DATA || id > table.symbol_name.length -> false,
+        !|symbols|::name_equals(@table.names, |symbols|::symbol_name_get(table, id - 1), expected) -> false,
         _ -> {
-            let index: u64 = table.symbol_decl_index[id - 1] as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(table, id - 1) as u64;
             transition index < roots.count && index < roots.items.length {
                 false -> false,
                 true -> {
@@ -443,8 +470,8 @@ machine storage_owner(
         |typed|::type_data_b(pool, signature) != 2 || |typed|::type_data_c(pool, signature) != |typed|::TYPE_UNIT -> 0,
         first + 1 >= pool.args_count as u64 || first + 1 >= pool.args.length -> 0,
         _ -> {
-            let extent: u32 = pool.args[first];
-            match extent == pool.args[first + 1] && |typed|::type_kind(pool, extent) == |typed|::TY_KIND_DATA {
+            let extent: u32 = |typed|::pool_args_get(pool, first);
+            match extent == |typed|::pool_args_get(pool, first + 1) && |typed|::type_kind(pool, extent) == |typed|::TY_KIND_DATA {
                 true -> |typed|::type_data_a(pool, extent),
                 false -> 0
             }
@@ -491,11 +518,11 @@ machine arrival_layout(
         definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
         definition.members.count != 2 || first == 0 || first >= roots.tables.data_member_count || first >= roots.tables.data_members.length -> false,
         _ ->
-            field(table, types, owner, roots.tables.data_members[first - 1], first - 1, "base", |typed|::TYPE_ADDRESS) && field(
+            field(table, types, owner, |syntax_trees|::tables_data_members_get(@roots.tables, first - 1), first - 1, "base", |typed|::TYPE_ADDRESS) && field(
                 table,
                 types,
                 owner,
-                roots.tables.data_members[first],
+                |syntax_trees|::tables_data_members_get(@roots.tables, first),
                 first,
                 "length",
                 |typed|::TYPE_U64
@@ -514,7 +541,7 @@ machine arrival_layout(
         let symbol: u64 = |symbols|::find_child_by_name_and_kind(table, owner, |symbols|::lookup_name_id(@table.names, name), |symbols|::KIND_FIELD) as u64;
         transition {
             symbol == 0 || symbol > types.sym_types.length || symbol > table.symbol_decl_index.length -> false,
-            table.symbol_decl_index[symbol - 1] as u64 != index || types.sym_types[symbol - 1] != expected -> false,
+            |symbols|::symbol_decl_index_get(table, symbol - 1) as u64 != index || |typed|::sym_types_get(types, symbol - 1) != expected -> false,
             _ ->
                 match member {
                     |decl|::DataMember::Field { value } -> !value.is_erased,

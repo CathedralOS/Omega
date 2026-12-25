@@ -10,7 +10,8 @@ public trait BracketTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -22,24 +23,30 @@ machine check(
 public machine test_nested_value_pages()
     satisfies BracketTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { [1, [2, 3], utf16\"X\", []] }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 8 && file.roots.tables.expressions.handle_count == 7);
-    match file.roots.tables.expressions.nodes[7] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 7) {
         |values|::ExpressionNode::ArrayLiteral { elements } -> {
             check(elements.start.arena_index == 4 && elements.count == 4 && elements.start.generation == 1);
-            check(file.roots.tables.expressions.expression_handles[0].arena_index == 2);
-            check(file.roots.tables.expressions.expression_handles[1].arena_index == 3);
-            check(file.roots.tables.expressions.expression_handles[2].arena_index == 5);
-            check(file.roots.tables.expressions.expression_handles[3].arena_index == 1);
-            check(file.roots.tables.expressions.expression_handles[4].arena_index == 4);
-            check(file.roots.tables.expressions.expression_handles[5].arena_index == 6);
-            check(file.roots.tables.expressions.expression_handles[6].arena_index == 7);
-            check(file.roots.tables.expressions.spans[7].span.start == 14 && file.roots.tables.expressions.spans[7].span.end == source.length - 2);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 0).arena_index == 2);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 1).arena_index == 3);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 5);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 3).arena_index == 1);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 4).arena_index == 4);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 5).arena_index == 6);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 6).arena_index == 7);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 7).span.start == 14 && |values|::expr_spans_get(@file.roots.tables.expressions, 7).span.end == source.length - 2);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |syntax|::parsed_text_release(move file);
         }
     };
 }
@@ -47,10 +54,13 @@ public machine test_nested_value_pages()
 public machine test_index_and_range_operands()
     satisfies BracketTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { a.b[1 + 2..=n * 3][..] }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 12);
-    match file.roots.tables.expressions.nodes[8] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 8) {
         |values|::ExpressionNode::Range { expression } -> {
             check(expression.start.arena_index == 5 && expression.end.arena_index == 8 && expression.end_inclusive);
         },
@@ -58,16 +68,16 @@ public machine test_index_and_range_operands()
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[9] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 9) {
         |values|::ExpressionNode::Indexed { expression } -> {
             check(expression.collection.arena_index == 2 && expression.index.arena_index == 9);
-            check(file.roots.tables.expressions.spans[9].span.start == 17 && file.roots.tables.expressions.spans[9].span.end == 18);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 9).span.start == 17 && |values|::expr_spans_get(@file.roots.tables.expressions, 9).span.end == 18);
         },
         _ -> {
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[10] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 10) {
         |values|::ExpressionNode::Range { expression } -> {
             check(expression.start.arena_index == 0 && expression.end.arena_index == 0 && !expression.end_inclusive);
         },
@@ -78,12 +88,18 @@ public machine test_index_and_range_operands()
     check(|syntax|::parse_text("machine f() { a[i + 1].x = [4, 5][0]; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { a[f()..=n] }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("data A = [T; [1, 2][0]];", @mutable file) in |syntax|::ParseResult::Complete);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_failed_range_and_array_rewind()
     satisfies BracketTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     match |syntax|::parse_text("machine f() { [1, 2][1..=] }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == 22 && error.end == 25);
@@ -107,7 +123,7 @@ public machine test_failed_range_and_array_rewind()
     check(|syntax|::parse_text("data X = [T; a[1..n +% 1]];", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { [T; N] }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.handle_count == 0);
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::TypeExpression { .. } -> {},
         _ -> {
             crash Trap;
@@ -117,23 +133,32 @@ public machine test_failed_range_and_array_rewind()
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(|syntax|::parse_text("machine f() { [3] }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.handle_count == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_full_utf16_array_has_room_for_its_own_node()
     satisfies BracketTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { utf16\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\" }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 129 && file.roots.tables.expressions.handle_count == 128);
-    check(file.roots.tables.expressions.expression_handles[127].arena_index == 128);
-    match file.roots.tables.expressions.nodes[128] {
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 127).arena_index == 128);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 128) {
         |values|::ExpressionNode::ArrayLiteral { elements } -> {
             check(elements.start.arena_index == 1 && elements.count == 128);
-            check(file.roots.tables.expressions.spans[128].span.start == 14 && file.roots.tables.expressions.spans[128].span.end == source.length - 2);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 128).span.start == 14 && |values|::expr_spans_get(@file.roots.tables.expressions, 128).span.end == source.length - 2);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |syntax|::parsed_text_release(move file);
         }
     };
 }
@@ -141,7 +166,10 @@ public machine test_full_utf16_array_has_room_for_its_own_node()
 public machine test_nested_lookup_tables_share_the_pending_list()
     satisfies BracketTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     // The second table needs 256 pending handles while the enclosing
     // array still holds the first table. Publish the outer pair last.
     mutable source: [u8; 1066];
@@ -155,33 +183,36 @@ public machine test_nested_lookup_tables_share_the_pending_list()
     check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 516 && file.roots.tables.expressions.handle_count == 514);
     check(file.roots.tables.expressions.path_count == 514);
-    match file.roots.tables.expressions.nodes[515] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 515) {
         |values|::ExpressionNode::Name { members, extra } -> {
             check(members.start.arena_index == 513 && members.start.generation == 1 && members.count == 2);
-            check(file.roots.tables.expressions.path_members[513].source_span.span.end == source.length - 2);
+            check(|values|::expr_path_members_get(@file.roots.tables.expressions, 513).source_span.span.end == source.length - 2);
         },
         _ -> check(false)
     };
-    check(file.roots.tables.expressions.expression_handles[255].arena_index == 256);
-    check(file.roots.tables.expressions.expression_handles[256].arena_index == 258);
-    check(file.roots.tables.expressions.expression_handles[511].arena_index == 513);
-    check(file.roots.tables.expressions.expression_handles[512].arena_index == 257);
-    check(file.roots.tables.expressions.expression_handles[513].arena_index == 514);
-    match file.roots.tables.expressions.nodes[513] {
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 255).arena_index == 256);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 256).arena_index == 258);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 511).arena_index == 513);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 512).arena_index == 257);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 513).arena_index == 514);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 513) {
         |values|::ExpressionNode::ArrayLiteral { elements } -> {
             check(elements.count == 256 && elements.start.arena_index == 257);
-            check(end >= 3 && file.roots.tables.expressions.spans[513].span.end == end - 3);
+            check(end >= 3 && |values|::expr_spans_get(@file.roots.tables.expressions, 513).span.end == end - 3);
         },
         _ -> check(false)
     };
 
-    match file.roots.tables.expressions.nodes[514] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 514) {
         |values|::ExpressionNode::ArrayLiteral { elements } -> {
             check(elements.start.arena_index == 513 && elements.count == 2);
         },
         _ -> check(false)
     };
 
+            |syntax|::parsed_text_release(move file);
+        }
+    };
     machine write_entries(
         bytes: @mutable [u8],
         offset: u64,

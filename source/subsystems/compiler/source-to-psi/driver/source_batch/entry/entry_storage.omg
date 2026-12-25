@@ -13,8 +13,9 @@ use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {stage01_data_and_domain_declarations}/imports.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data Page {
+public data Page [linear] {
     bundled_file: u8;
     source_id: u32;
     generation: u32;
@@ -23,6 +24,45 @@ public data Page {
     parsed: |syntax|::ParsedText;
     symbols: |resolve|::ResolvedSyntaxSideTable;
     surface: |projection|::LocalSurface;
+}
+
+public data PageCreateOutcome {
+    case Ok(page: Page);
+    case Failed;
+}
+
+public machine page_create() -> PageCreateOutcome reaches |vm|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> PageCreateOutcome::Failed,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
+            transition |rside|::resolved_syntax_side_table_create() {
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |syntax|::parsed_text_release(move parsed);
+                    PageCreateOutcome::Failed
+                },
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } -> {
+                    transition |projection|::local_surface_create() {
+                        |projection|::LocalSurfaceCreateOutcome::Failed -> {
+                            |rside|::resolved_syntax_side_table_release(move symbols);
+                            |syntax|::parsed_text_release(move parsed);
+                            PageCreateOutcome::Failed
+                        },
+                        |projection|::LocalSurfaceCreateOutcome::Ok { surface } ->
+                            PageCreateOutcome::Ok {
+                                page: Page { parsed: move parsed, symbols: move symbols, surface: move surface, .. }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine page_release(page: Page) reaches |vm|::OsPageMemory {
+    let { bundled_file as _, source_id as _, generation as _, import_index as _, parent as _, parsed, symbols, surface } = move page;
+    |projection|::local_surface_release(move surface);
+    |rside|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move parsed);
 }
 
 public machine clear(
@@ -87,6 +127,7 @@ public machine project_parent(
     import_index: u64,
     page: @mutable Page
 ) -> bool8
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     clear(page);
     transition {
@@ -138,7 +179,7 @@ machine matches_arrival(
     transition {
         surface.requirement_count != 1 || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
         _ -> {
-            let signature: |machines|::Machine = roots.signatures.items[index];
+            let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
             let member: u64 = signature.path.start.arena_index as u64;
             let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
                 true -> roots.members[member - 1],

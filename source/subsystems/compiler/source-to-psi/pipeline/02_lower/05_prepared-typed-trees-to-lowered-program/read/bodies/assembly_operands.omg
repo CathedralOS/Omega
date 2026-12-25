@@ -44,7 +44,7 @@ machine check_blocks(
         index == 0 || index > tables.statements.assembly.used.blocks as u64 || index > tables.statements.assembly.blocks.length -> invalid(program),
         !valid_adjacency(tables, graph_blocks, offset, index) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, offset),
         _ -> {
-            check_instructions(tables, graph_blocks, tables.statements.assembly.blocks[index - 1].instructions, 0, program);
+            check_instructions(tables, graph_blocks, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1).instructions, 0, program);
             check_blocks(tables, graph_blocks, offset + 1u32, program)
         }
     }
@@ -61,7 +61,7 @@ machine valid_adjacency(
     requires offset < graph_blocks.count
     requires index > 0 && index <= tables.statements.assembly.
     blocks.length {
-    let block: |assembly|::Block = tables.statements.assembly.blocks[index - 1];
+    let block: |assembly|::Block = |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1);
     let generation: u32 = graph_blocks.start.generation;
     transition {
         block.adjacent.kind == |ids|::IDENT_KIND_MISSING -> true,
@@ -69,7 +69,7 @@ machine valid_adjacency(
         offset + 1u32 >= graph_blocks.count || index >= tables.statements.assembly.blocks.length || index >= tables.statements.assembly.used.blocks as u64 ->
             false,
         _ -> {
-            let next: |assembly|::Block = tables.statements.assembly.blocks[index];
+            let next: |assembly|::Block = |assembly|::asm_blocks_get(@tables.statements.assembly, index);
             let parent: u64 = next.parent.arena_index as u64;
             let sibling: bool8 = block.parent.generation == generation && block.parent.arena_index == next.parent.arena_index && parent >= graph_blocks.start.arena_index as u64
                 && parent < index;
@@ -114,7 +114,7 @@ machine check_instructions(
         instructions.start.generation != graph_blocks.start.generation || index == 0 || index > tables.statements.assembly.used.instructions as u64 || index > tables.statements.assembly.instructions.length ->
             invalid(program),
         _ -> {
-            match tables.statements.assembly.instructions[index - 1].operands {
+            match |assembly|::asm_instructions_get(@tables.statements.assembly, index - 1).operands {
                 |assembly|::AssemblyOperands::Expressions { handles } -> check_operands(tables, handles, graph_blocks.start.generation, 0, program),
                 |assembly|::AssemblyOperands::Transition { target } -> check_target(tables, graph_blocks, target, program)
             };
@@ -137,12 +137,12 @@ machine check_operands(
         operands.start.generation != generation || index == 0 || index > tables.statements.assembly.used.operands as u64 || index > tables.statements.assembly.operands.length ->
             invalid(program),
         _ -> {
-            let handle: |rel|::PageHandle = tables.statements.assembly.operands[index - 1];
+            let handle: |rel|::PageHandle = |assembly|::asm_operands_get(@tables.statements.assembly, index - 1);
             let expression: u64 = handle.arena_index as u64;
             transition {
                 handle.generation != generation || expression == 0 || expression > tables.expressions.count || expression > tables.expressions.nodes.length ->
                     invalid(program),
-                tables.expressions.nodes[expression - 1] in |expressions|::ExpressionNode::ArrayLiteral ->
+                |expressions|::expr_nodes_get(@tables.expressions, expression - 1) in |expressions|::ExpressionNode::ArrayLiteral ->
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, handle.arena_index),
                 _ -> check_operands(tables, operands, generation, offset + 1u32, program)
             }
@@ -163,12 +163,12 @@ machine check_target(
         target.generation != graph_blocks.start.generation || index == 0 || index > tables.statements.target_count as u64 || index > tables.statements.targets.length ->
             invalid(program),
         _ -> {
-            let handle: |rel|::PageHandle = |flow|::target_expression(tables.statements.targets[index - 1]);
+            let handle: |rel|::PageHandle = |flow|::target_expression(|flow|::stmt_targets_get(@tables.statements, index - 1));
             let expression: u64 = handle.arena_index as u64;
             transition {
                 handle.generation != graph_blocks.start.generation || expression == 0 || expression > tables.expressions.count || expression > tables.expressions.nodes.length ->
                     invalid(program),
-                is_block_label(tables, graph_blocks, tables.expressions.nodes[expression - 1]) -> {},
+                is_block_label(tables, graph_blocks, |expressions|::expr_nodes_get(@tables.expressions, expression - 1)) -> {},
                 _ -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, handle.arena_index)
             }
         }
@@ -189,7 +189,7 @@ machine is_block_label(
                 members.count != 1 || members.start.generation != graph_blocks.start.generation -> false,
                 index == 0 || index > tables.expressions.path_count as u64 || index > tables.expressions.path_members.length -> false,
                 _ -> {
-                    let name: |ids|::Identifier = tables.expressions.path_members[index - 1];
+                    let name: |ids|::Identifier = |expressions|::expr_path_members_get(@tables.expressions, index - 1);
                     let span: |rel|::SyntaxSpan = name.source_span.span;
                     name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_gen == graph_blocks.start.generation && contains_label(
                         tables,
@@ -219,7 +219,7 @@ machine contains_label(
         name.length == 0 || offset == graph_blocks.count || index == 0 || index > tables.statements.assembly.blocks.length || index > tables.statements.assembly.used.blocks as u64 ->
             false,
         _ -> {
-            transition matches_label(tables, graph_blocks.start.generation, name, tables.statements.assembly.blocks[index - 1].label) {
+            transition matches_label(tables, graph_blocks.start.generation, name, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1).label) {
                 true -> true,
                 false -> contains_label(tables, graph_blocks, name, offset + 1u32)
             }
@@ -251,7 +251,7 @@ public machine invalidates_vector_state(
         transition {
             offset >= graph_blocks.count -> false,
             index == 0u64 || index >(tables.statements.assembly.used.blocks as u64) || index > tables.statements.assembly.blocks.length -> false,
-            scan_insts(tables, graph_blocks.start.generation, tables.statements.assembly.blocks[index - 1u64].instructions, 0u32) -> true,
+            scan_insts(tables, graph_blocks.start.generation, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1u64).instructions, 0u32) -> true,
             _ -> scan_blocks(tables, graph_blocks, offset + 1u32)
         }
     }
@@ -268,7 +268,7 @@ public machine invalidates_vector_state(
             offset >= instructions.count || instructions.start.generation != generation -> false,
             index == 0u64 || index >(tables.statements.assembly.used.instructions as u64) || index > tables.statements.assembly.instructions.length -> false,
             _ -> {
-                let mnem: |ids|::Identifier = tables.statements.assembly.instructions[index - 1u64].mnemonic;
+                let mnem: |ids|::Identifier = |assembly|::asm_instructions_get(@tables.statements.assembly, index - 1u64).mnemonic;
                 let span: |rel|::SyntaxSpan = mnem.source_span.span;
                 let hits: bool8 = match mnem.kind == |ids|::IDENT_KIND_SOURCE_BACKED && mnem.source_gen == generation {
                     false -> false,

@@ -148,9 +148,9 @@ public machine resolve_retained_product(
     build_roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
@@ -195,9 +195,9 @@ public machine resolve_unbound_product(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
@@ -272,9 +272,9 @@ machine prepare_providers(
 machine finish_bodies(
     result: |resolver|::ModuleResult,
     inputs: @|build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> ProductPass {
@@ -300,11 +300,11 @@ public data ProductStep [copy] {
 
 public machine lower_resolved(
     inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> ProductStep
@@ -471,11 +471,11 @@ public machine advance(
     chain: @mutable |successor|::ClosedChain,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
@@ -600,11 +600,11 @@ public machine evaluate_child(
     target: u8,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
     dec_scratch: @mutable [u8],
@@ -686,11 +686,11 @@ machine evaluate_retained(
     candidates: @|children|::Workspace,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     dec_scratch: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -747,11 +747,11 @@ machine evaluate_captured(
     candidates: @|children|::Workspace,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     dec_scratch: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -819,11 +819,11 @@ machine evaluate_stage(
     candidates: @|children|::Workspace,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     dec_scratch: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -862,7 +862,7 @@ machine evaluate_stage(
             transition bound in Libraries::Selected {
                 false -> BuildInputResult::LibraryFailure { reason: bound },
                 true -> {
-                    transition analyze_stage(plan, inputs, @additional[..], additional_bindings, typed_pages, scratch, @product_pool[..], frontend_workspace) {
+                    transition analyze_stage(plan, inputs, additional, additional_bindings, typed_pages, scratch, @product_pool[..], frontend_workspace) {
                         Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
                         Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
                         Analysis::Selection { entry } -> {
@@ -870,7 +870,7 @@ machine evaluate_stage(
                                     host,
                                     entry,
                                     inputs,
-                                    @additional[..],
+                                    additional,
                                     @additional_bindings[..],
                                     @typed_pages[..],
                                     prepared_pages,
@@ -919,10 +919,10 @@ public data Analysis [copy] {
 public machine analyze_stage(
     plan: @|planner|::SelectedStage,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> Analysis {
@@ -970,11 +970,11 @@ machine prepare_selected(
     host: u8,
     entry: |execution|::BuildMachineSelectResult,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     typed_pages: @[|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -1002,11 +1002,11 @@ public data BatchStep [copy] {
 // Both must lower the same pages that were parsed, resolved and typed.
 public machine lower_batch(
     inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     typed_pages: @[|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> BatchStep
@@ -1018,18 +1018,18 @@ public machine lower_batch(
 
 public machine lower_with_adapters(
     inputs: @mutable |build_sources|::Workspace,
-    page_additional: @[|batch|::ParsedSource],
+    page_additional: @|packed|::Block,
     page_additional_bindings: @[|resolver|::ResolvedPage],
     page_typed_pages: @[|typing|::TypedPage],
     page_prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     adapters: @[|adapter_requests|::Request]
 ) -> BatchStep
     terminates?
     crashes? Trap {
-    let additional: @[|batch|::ParsedSource] = @page_additional[..];
+    let additional: |packed|::View = |packed|::view(page_additional);
     let additional_bindings: @[|resolver|::ResolvedPage] = @page_additional_bindings[..];
     let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
     let count: u64 = |build_sources|::additional_count(inputs);
@@ -1040,18 +1040,18 @@ public machine lower_with_adapters(
         inputs.prepared.file_count == 0 || length > used || used > product_pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             BatchStep::Failed { reason: BuildInputResult::Capacity },
-        scratch.length == 0 -> BatchStep::Failed { reason: BuildInputResult::Capacity },
         _ ->
             lower_pages(
                 inputs,
                 @product_pool[..],
-                |packed|::prefix(additional, count),
+                page_additional,
+                count,
                 @additional_bindings[..count],
                 typed_pages,
                 prepared_pages,
                 frontend_workspace,
                 adapters,
-                @mutable scratch[0]
+                scratch
             )
     }
 }
@@ -1060,7 +1060,8 @@ public machine lower_with_adapters(
 machine lower_pages(
     inputs: @|build_sources|::Workspace,
     inputs_pool: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
+    count: u64,
     additional_bindings: @[|resolver|::ResolvedPage],
     typed_pages: @[|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
@@ -1075,10 +1076,11 @@ machine lower_pages(
     transition length > used || used > inputs_pool.length {
         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         false -> {
+            let additional_view: |packed|::View = |packed|::prefix(|packed|::view(additional), count);
             let result: |preparation|::ModuleResult = |preparation|::prepare_with_scratch(
                 @frontend_workspace.parsed.roots,
                 @inputs.entry_binding,
-                additional,
+                additional_view,
                 additional_bindings,
                 typed_pages,
                 @mutable frontend_workspace.resolved,
@@ -1098,7 +1100,7 @@ machine lower_pages(
                         @frontend_workspace.parsed,
                         @inputs.entry_binding,
                         @inputs_pool[..used],
-                        additional,
+                        additional_view,
                         additional_bindings,
                         typed_pages,
                         @prepared_pages[..],
@@ -1188,8 +1190,8 @@ public machine selected_compilation_result(
                     false -> BuildLocation::Unknown,
                     true -> {
                         BuildLocation::File {
-                            source_id: workspace.resolved.machine_name_spans[slot].source_id as u64,
-                            start: workspace.resolved.machine_name_spans[slot].span.start as u64
+                            source_id: |symbols|::machine_name_spans_get(@workspace.resolved, slot).source_id as u64,
+                            start: |symbols|::machine_name_spans_get(@workspace.resolved, slot).span.start as u64
                         }
                     }
                 }
@@ -1353,8 +1355,8 @@ public machine bind_catalog(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
-    scratch: @mutable [|slab_views|::Scratch],
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8]
 ) -> Libraries
     crashes? Trap {
@@ -1367,7 +1369,7 @@ public machine bind_catalog(
                 plan,
                 plan_buffers,
                 parsed,
-                @additional[..],
+                additional,
                 scratch,
                 @inputs.requests,
                 catalog in |libraries|::Catalog::Request,
@@ -1400,8 +1402,8 @@ machine check_aliases(
     plan: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     parsed: @|syntax|::ParsedText,
-    additional: @[|batch|::ParsedSource],
-    scratch: @mutable [|slab_views|::Scratch],
+    additional: @|packed|::Block,
+    scratch: @mutable |slab_views|::Scratch,
     requests: @|authored|::EntryImports,
     captured: bool8,
     all_deferred: bool8,
@@ -1418,7 +1420,7 @@ machine check_aliases(
         _ ->
             match |supplied|::select(plan, plan_buffers, requests, index) {
                 |supplied|::Selection::Missing ->
-                    match scratch.length > 0 && |bundles|::is_description_only(parsed, @additional[..], @mutable scratch[0].parsed, requests, index) {
+                    match |bundles|::is_description_only(parsed, additional, @mutable scratch.parsed, requests, index) {
                         true -> check_aliases(plan, plan_buffers, parsed, additional, scratch, requests, captured, all_deferred, index + 1),
                         false -> Libraries::Missing
                     },
@@ -1428,7 +1430,7 @@ machine check_aliases(
                     match {
                         dependency >= plan_deps.length -> Libraries::Invalid,
                         !captured && plan_deps[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
-                            match scratch.length > 0 && |bundles|::is_description_only(parsed, @additional[..], @mutable scratch[0].parsed, requests, index) {
+                            match |bundles|::is_description_only(parsed, additional, @mutable scratch.parsed, requests, index) {
                                 true -> check_aliases(plan, plan_buffers, parsed, additional, scratch, requests, captured, all_deferred, index + 1),
                                 false -> Libraries::NeedsLocal
                             },
@@ -1476,13 +1478,14 @@ public machine product_reach(
     packages: @|packages|::Closure,
     registered: bool8,
     product: @|bound|::Workspace,
+    checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> |reach|::Result {
     |reach|::check(
         packages,
         |reach|::Selection { registered: registered, target: product.slot.owner },
-        @product.checked.lowered,
-        @product.checked.verdict,
+        @checked.lowered,
+        @checked.verdict,
         product.machine_id,
         scratch
     )
@@ -1491,9 +1494,10 @@ public machine product_reach(
 public machine snapshot_reach(
     graph: @|packages|::Closure,
     product: @|bound|::Workspace,
+    checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> bool8 {
-    product_reach(graph, |packages|::readable(graph), product, scratch) in |reach|::Result::Admitted
+    product_reach(graph, |packages|::readable(graph), product, checked, scratch) in |reach|::Result::Admitted
 }
 
 // One Product capture is shared by the targets of this command. The
@@ -1560,7 +1564,8 @@ public machine parse_member(
     used: u64,
     retained_children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace,
-    bound_pool: @[u8]
+    bound_pool: @[u8],
+    checked: @mutable |frontend|::Stage06Workspace
 ) -> MemberParse
     crashes? Trap {
     transition {
@@ -1570,11 +1575,11 @@ public machine parse_member(
         _ -> {
             let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             match {
-                product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
+                checked.verdict.admitted && checked.lowered.boundary_provider_selection_count == 0 && checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
                     MemberParse::Reused,
                 !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) ->
                     MemberParse::Failed { reason: |bound|::Preparation::InvalidEncoding },
-                !(|syntax|::parse_scalar_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
+                !(|syntax|::parse_scalar_page(source, 0, 1, @mutable checked.parsed) in |syntax|::ParseResult::Complete) ->
                     MemberParse::Failed { reason: |bound|::Preparation::ParseFailed },
                 _ -> MemberParse::Parsed
             }
@@ -1592,18 +1597,19 @@ public machine check_snapshot(
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
     target: u8,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace,
     bound_pool: @[u8],
-    plan_buffers: @|planner|::DynamicPlanBuffers
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
     terminates?
     crashes? Trap {
@@ -1624,7 +1630,8 @@ public machine check_snapshot(
         pages,
         children,
         product,
-        bound_pool
+        bound_pool,
+        checked
     );
     transition prepared in |bound|::Preparation::Ready {
         false -> prepared,
@@ -1634,13 +1641,14 @@ public machine check_snapshot(
                 inputs_pool,
                 roots,
                 pages,
-                @additional[..],
+                additional,
                 @additional_bindings[..],
                 scratch,
                 target,
                 product,
                 bound_pool,
-                plan_buffers
+                plan_buffers,
+                checked
             )
     }
 }
@@ -1653,17 +1661,18 @@ machine prepare_snapshot(
     bytes: @[u8],
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
     typed_pages: @mutable [|typing|::TypedPage],
     prepared_pages: @mutable [|preparation|::PreparedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace,
-    bound_pool: @[u8]
+    bound_pool: @[u8],
+    checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
     terminates?
     crashes? Trap {
@@ -1671,28 +1680,28 @@ machine prepare_snapshot(
     let path: |custody|::TextSpan = captured.path;
     let body: |custody|::TextSpan = captured.source;
     let used: u64 = product.files.used;
-    product.checked.verdict.admitted = false;
+    checked.verdict.admitted = false;
     transition {
         used > bound_pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
         path.len == 0 || path.start > body.start || path.len != body.start - path.start -> |bound|::Preparation::InvalidSource,
         product.file_count > product.files.files.length -> |bound|::Preparation::InvalidSource,
         _ -> {
-            transition parse_member(path, body, used, children, product, bound_pool) {
+            transition parse_member(path, body, used, children, product, bound_pool, checked) {
                 MemberParse::Failed { reason } -> reason,
                 MemberParse::Reused -> |bound|::Preparation::InvalidSource,
                 MemberParse::Parsed -> {
                     mutable extras: |build_sources|::ExtraMembers;
                     transition {
-                        !resolve_snapshot(inputs, inputs_pool, roots, bytes, entries, inventory, path, body, used, product, bound_pool, pages, additional, additional_bindings, scratch, product_pool, successor_pool, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
+                        !resolve_snapshot(inputs, inputs_pool, roots, bytes, entries, inventory, path, body, used, product, bound_pool, checked, pages, additional, additional_bindings, scratch, product_pool, successor_pool, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
                             |bound|::Preparation::InvalidSources,
-                        !(lower_resolved(pages, @additional[..], @additional_bindings[..], typed_pages, prepared_pages, scratch, @product_pool[..], @mutable product.checked) in ProductStep::Ready) ->
+                        !(lower_resolved(pages, additional, @additional_bindings[..], typed_pages, prepared_pages, scratch, @product_pool[..], checked) in ProductStep::Ready) ->
                             |bound|::Preparation::InvalidSources,
                         _ -> {
                             let loaded: SourceCheck = load_entry_from_slabs(
                                 @pages.entry_binding,
                                 @typed_pages[..],
                                 @prepared_pages[..],
-                                @mutable product.checked
+                                checked
                             );
                             check_bound_member(
                                 loaded,
@@ -1707,7 +1716,8 @@ machine prepare_snapshot(
                                 body,
                                 used,
                                 product,
-                                bound_pool
+                                bound_pool,
+                                checked
                             )
                         }
                     }
@@ -1729,10 +1739,11 @@ machine resolve_snapshot(
     used: u64,
     product: @mutable |bound|::Workspace,
     bound_pool: @[u8],
+    checked: @mutable |frontend|::Stage06Workspace,
     pages: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    scratch: @mutable [|slab_views|::Scratch],
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
     children: @|child_selections|::Retained,
@@ -1751,6 +1762,7 @@ machine resolve_snapshot(
         used,
         product,
         bound_pool,
+        checked,
         pages,
         additional,
         scratch,
@@ -1760,18 +1772,18 @@ machine resolve_snapshot(
     );
     transition resolve_retained_product(
             captured,
-            @product.checked.parsed.roots,
+            @checked.parsed.roots,
             children,
             inputs,
             inputs_pool,
             roots,
             @product.planning,
             pages,
-            @additional[..],
+            additional,
             additional_bindings,
             scratch,
             @product_pool[..],
-            @mutable product.checked.resolved,
+            @mutable checked.resolved,
             extras
         ) {
         ProductPass::Finished { result } -> {
@@ -1796,6 +1808,7 @@ machine resolve_snapshot(
                         used,
                         product,
                         bound_pool,
+                        checked,
                         pages,
                         additional,
                         additional_bindings,
@@ -1823,9 +1836,10 @@ machine retain_bound_snapshot(
     used: u64,
     product: @|bound|::Workspace,
     bound_pool: @[u8],
+    checked: @|frontend|::Stage06Workspace,
     pages: @mutable |build_sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
-    scratch: @mutable [|slab_views|::Scratch],
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
     extras: @|build_sources|::ExtraMembers
@@ -1852,7 +1866,7 @@ machine retain_bound_snapshot(
             };
             |build_sources|::retain_snapshot(
                 source,
-                @product.checked.parsed,
+                @checked.parsed,
                 name,
                 origin,
                 @product.files.files[..product.file_count],
@@ -1885,7 +1899,8 @@ machine check_bound_member(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
-    bound_pool: @[u8]
+    bound_pool: @[u8],
+    checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation {
     transition used > bound_pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
         true -> |bound|::Preparation::InvalidSource,
@@ -1893,7 +1908,7 @@ machine check_bound_member(
             let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             let count: u64 = pages.packages.ceilings.count;
             let index: u64 = match loaded in SourceCheck::Pending {
-                true -> bind_services(pages, additional_bindings, @product.checked.resolved, 0, count),
+                true -> bind_services(pages, additional_bindings, @checked.resolved, 0, count),
                 false -> count
             };
             match index < count {
@@ -1909,9 +1924,9 @@ machine check_bound_member(
                         additional_bindings,
                         product_pool,
                         @product.planning,
-                        @mutable product.checked
+                        checked
                     );
-                    bound_member_preparation(check_product_verdict(loaded, source, @mutable product.checked))
+                    bound_member_preparation(check_product_verdict(loaded, source, checked))
                 }
             }
         }

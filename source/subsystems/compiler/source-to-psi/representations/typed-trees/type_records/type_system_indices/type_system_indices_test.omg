@@ -186,8 +186,14 @@ public machine test_slice_view_alias_rows_and_arithmetic_indices()
 public machine test_layout_plan_must_belong_to_the_selected_implementation()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |symbols|::init_side_table(@mutable resolved);
     |side|::init_typed_side_table(@mutable typed);
     let storage: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "LayoutStorage");
@@ -201,8 +207,10 @@ public machine test_layout_plan_must_belong_to_the_selected_implementation()
             crash Trap;
         }
     };
-    resolved.layout_types[storage - 1] = |symbols|::LAYOUT_STORAGE;
-    resolved.implementation_heads[provider - 1].selected_trait = requirement;
+    |symbols|::layout_types_set(@mutable resolved, (storage - 1) as u64, |symbols|::LAYOUT_STORAGE);
+    mutable row_w_205: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(@resolved, (provider - 1) as u64);
+    row_w_205.selected_trait = requirement;
+    |symbols|::implementation_heads_set(@mutable resolved, (provider - 1) as u64, row_w_205);
     let subject: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, owner, 0, 0);
     let policy: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, subject);
     let args: u32 = typed.pool.args_count;
@@ -227,9 +235,17 @@ public machine test_layout_plan_must_belong_to_the_selected_implementation()
     mutable wrong: |plans|::Application = app;
     wrong.policy_name = |symbols|::lookup_name_id(@resolved.names, "Other");
     require_true(!|side|::bound_record_layout(@resolved, @typed.pool, wrong, target));
-    resolved.implementation_heads[provider - 1].selected_trait = 0;
+    mutable row_w_230: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(@resolved, (provider - 1) as u64);
+    row_w_230.selected_trait = 0;
+    |symbols|::implementation_heads_set(@mutable resolved, (provider - 1) as u64, row_w_230);
     require_true(!|side|::bound_record_layout(@resolved, @typed.pool, app, target));
 
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
     machine declare(
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
         kind: u8,
@@ -244,31 +260,50 @@ public machine test_layout_plan_must_belong_to_the_selected_implementation()
 public machine test_last_resolved_symbol_has_a_typed_row()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     let slot: u64 = |symbols|::MAX_SYMBOLS - 1;
     resolved.symbol_count = slot as u32;
     resolved.indexed_symbol_count = resolved.symbol_count;
     resolved.symbol_epoch = 1;
+    resolved.symbol_index_wide = true;
     resolved.refusal = |symbols|::ResolveRefusal { .. };
     let last: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_VARIANT, |symbols|::ROOT_SYMBOL, 1, true, 1, 3, 4);
     require_true(last as u64 == |symbols|::MAX_SYMBOLS && |symbols|::is_ok(@resolved));
 
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
+    require_true(|side|::ensure_symbol_len(@mutable typed, last as u64));
     require_true(typed.sym_types.length == last as u64 && typed.variant_owner.length == last as u64);
-    typed.variant_owner[slot] = |symbols|::ROOT_SYMBOL;
+    |side|::variant_owner_set(@mutable typed, slot, |symbols|::ROOT_SYMBOL);
     require_true(|side|::is_variant(@typed, last));
     require_true(!|side|::is_variant(@typed, (|symbols|::MAX_SYMBOLS + 1) as u32));
 
     let extra: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_FIELD, last, 2, false, 2, 5, 6);
     require_true(extra == |symbols|::SYMBOL_NONE && resolved.symbol_count == last);
     require_true(resolved.refusal.kind == |symbols|::REFUSAL_CAPACITY && resolved.refusal.span_start == 5 && resolved.refusal.span_end == 6);
-    require_true(resolved.symbol_kind[slot] == |symbols|::KIND_VARIANT);
+    require_true(|symbols|::symbol_kind_get(@resolved, slot) == |symbols|::KIND_VARIANT);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_shared_type_pool_preserves_declarations_at_capacity()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable pool: |side|::TypePool = |side|::TypePool { .. };
+    match |side|::type_pool_create() {
+        |side|::TypePoolCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypePoolCreateOutcome::Ok { pool as pool_init } -> {
+            mutable pool: |side|::TypePool = move pool_init;
+    require_true(|side|::ensure_type_buckets(@mutable pool));
+    require_true(|side|::ensure_pool_rows(@mutable pool, |side|::MAX_TYPES));
     // Model the distinct declaration rows seeded before signature typing.
     seed(@mutable pool, 0);
     pool.count = (|side|::MAX_TYPES - 1) as u32;
@@ -279,6 +314,9 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
     require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 2, 0, 0) == |side|::TYPE_NONE);
     require_true(pool.count == last && |side|::type_kind(@pool, last) == |side|::TY_KIND_GENERIC_PARAM);
     require_true(|side|::type_data_a(@pool, last) == 1 && |side|::type_data_a(@pool, 1025) == 1025);
+            |side|::type_pool_release(move pool);
+        }
+    };
 
     machine seed(
         pool: @mutable |side|::TypePool,
@@ -288,8 +326,8 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
         terminates by |side|::MAX_TYPES - slot {
         transition slot < |side|::MAX_TYPES - 1 {
             true -> {
-                pool.kind[slot] = |side|::TY_KIND_DATA;
-                pool.data_a[slot] = (slot + 1) as u32;
+                |side|::pool_kind_set(pool, slot, |side|::TY_KIND_DATA);
+                |side|::pool_data_a_set(pool, slot, (slot + 1) as u32);
                 seed(pool, slot + 1)
             },
             false -> {}
@@ -300,7 +338,10 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
 public machine test_shared_type_arguments_preserve_signatures_at_capacity()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
     let start: u64 = |side|::MAX_TYPE_ARGS - 2;
     require_true(start >= 1394);
@@ -311,10 +352,13 @@ public machine test_shared_type_arguments_preserve_signatures_at_capacity()
     require_true(signature != |side|::TYPE_NONE);
     require_true(!|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_UNIT));
     require_true((typed.pool.args_count as u64) == |side|::MAX_TYPE_ARGS);
-    require_true(typed.pool.args[0] == |side|::TYPE_U64 && typed.pool.args[1024] == |side|::TYPE_U64);
+    require_true(|side|::pool_args_get(@typed.pool, 0) == |side|::TYPE_U64 && |side|::pool_args_get(@typed.pool, 1024) == |side|::TYPE_U64);
     require_true(|side|::type_data_a(@typed.pool, signature) == start as u32 && |side|::type_data_b(@typed.pool, signature) == 2);
-    require_true(typed.pool.args[start] == |side|::TYPE_U32 && typed.pool.args[start + 1] == |side|::TYPE_BOOL);
+    require_true(|side|::pool_args_get(@typed.pool, start) == |side|::TYPE_U32 && |side|::pool_args_get(@typed.pool, start + 1) == |side|::TYPE_BOOL);
 
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
     machine fill(
         pool: @mutable |side|::TypePool,
         slot: u64,
@@ -333,67 +377,93 @@ public machine test_shared_type_arguments_preserve_signatures_at_capacity()
 public machine test_symbol_reset_uses_the_previous_extent()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_for_symbols(@mutable typed, 7);
-    typed.sym_types[6] = |side|::TYPE_U64;
-    typed.index_values[6] = |side|::IndexValue::Literal { value: 9 };
-    typed.policy_operators[6].owner = 7;
-    typed.result_lifetime_deps[6].has_binder = true;
-    typed.numeric_policy_modules[6] = true;
-    typed.sym_storage_usage[0] = 1;
+    |side|::sym_types_set(@mutable typed, 6, |side|::TYPE_U64);
+    |side|::index_values_set(@mutable typed, 6, |side|::IndexValue::Literal { value: 9 });
+    mutable row_w_340: |side|::PolicyOperator = |side|::policy_operators_get(@typed, 6);
+    row_w_340.owner = 7;
+    |side|::policy_operators_set(@mutable typed, 6, row_w_340);
+    mutable row_w_341: |side|::ResultLifetimeDeps = |side|::result_lifetime_deps_get(@typed, 6);
+    row_w_341.has_binder = true;
+    |side|::result_lifetime_deps_set(@mutable typed, 6, row_w_341);
+    |side|::numeric_policy_modules_set(@mutable typed, 6, true);
+    |side|::sym_storage_usage_set(@mutable typed, 0, 1);
     |side|::init_for_symbols(@mutable typed, 1);
-    require_true(typed.sym_types[6] == |side|::TYPE_NONE && typed.sym_storage_usage[0] == 0);
-    require_true(typed.index_values[6] in |side|::IndexValue::Unknown);
-    require_true(typed.policy_operators[6].owner == 0 && !typed.result_lifetime_deps[6].has_binder && !typed.numeric_policy_modules[6]);
-    typed.variant_owner[0] = 1;
+    require_true(|side|::sym_types_get(@typed, 6) == |side|::TYPE_NONE && |side|::sym_storage_usage_get(@typed, 0) == 0);
+    require_true(|side|::index_values_get(@typed, 6) in |side|::IndexValue::Unknown);
+    require_true(|side|::policy_operators_get(@typed, 6).owner == 0 && !|side|::result_lifetime_deps_get(@typed, 6).has_binder && !|side|::numeric_policy_modules_get(@typed, 6));
+    |side|::variant_owner_set(@mutable typed, 0, 1);
     |side|::init_for_symbols(@mutable typed, 0);
     |side|::init_for_symbols(@mutable typed, 7);
-    require_true(typed.variant_owner[0] == 0 && typed.symbol_limit == 7);
+    require_true(|side|::variant_owner_get(@typed, 0) == 0 && typed.symbol_limit == 7);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_reused_typed_workspace_clears_selections_and_types()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
     let symbol: u32 = |symbols|::MAX_SYMBOLS as u32;
     let row: u64 = |symbols|::MAX_SYMBOLS - 1;
     let expression: u64 = |side|::MAX_EXPR_TYPES - 1;
     let reference: u64 = |side|::MAX_TYPE_REF_TYPES - 1;
-    let fact: u64 = typed.fact_targets.length - 1;
-    let argument: u64 = typed.static_types.length - 1;
+    require_true(|side|::ensure_symbol_len(@mutable typed, row + 1u64));
+    require_true(|side|::ensure_expr_len(@mutable typed, expression + 1u64));
+    require_true(|side|::ensure_type_ref_len(@mutable typed, reference + 1u64));
+    require_true(|side|::ensure_fact_len(@mutable typed, 8u64));
+    require_true(|side|::ensure_static_len(@mutable typed, 8u64));
+    let fact: u64 = typed.fact_targets.length -| 1;
+    let argument: u64 = typed.static_types.length -| 1;
 
-    typed.sym_types[row] = |side|::TYPE_U64;
-    typed.variant_owner[row] = |symbols|::ROOT_SYMBOL;
-    typed.variant_arity[row] = 1;
-    typed.sym_storage_usage[row] = 1;
-    typed.domain_predicates[row] = |side|::DomainPredicate { subject: symbol, direct_const_indices: true, .. };
-    typed.domain_predicates[row].indices.count = 1;
-    typed.membership_domains[expression] = symbol;
-    typed.fact_targets[fact] = symbol;
-    typed.static_types[argument] = |side|::TYPE_U64;
-    typed.type_ref_types[reference] = |side|::TYPE_U64;
-    typed.expr_types[expression] = |side|::TYPE_U64;
-    typed.call_targets[expression] = symbol;
-    typed.expr_meaning_kinds[expression] = 1;
-    typed.expr_result_routes[expression] = 1;
+    |side|::sym_types_set(@mutable typed, row, |side|::TYPE_U64);
+    |side|::variant_owner_set(@mutable typed, row, |symbols|::ROOT_SYMBOL);
+    |side|::variant_arity_set(@mutable typed, row, 1);
+    |side|::sym_storage_usage_set(@mutable typed, row, 1);
+    |side|::domain_predicates_set(@mutable typed, row, |side|::DomainPredicate { subject: symbol, direct_const_indices: true, .. });
+    mutable row_w_371: |side|::DomainPredicate = |side|::domain_predicates_get(@typed, row);
+    row_w_371.indices.count = 1;
+    |side|::domain_predicates_set(@mutable typed, row, row_w_371);
+    |side|::membership_domains_set(@mutable typed, expression, symbol);
+    |side|::fact_targets_set(@mutable typed, fact, symbol);
+    |side|::static_types_set(@mutable typed, argument, |side|::TYPE_U64);
+    |side|::type_ref_types_set(@mutable typed, reference, |side|::TYPE_U64);
+    |side|::expr_types_set(@mutable typed, expression, |side|::TYPE_U64);
+    |side|::call_targets_set(@mutable typed, expression, symbol);
+    |side|::expr_meaning_kinds_set(@mutable typed, expression, 1);
+    |side|::expr_result_routes_set(@mutable typed, expression, 1);
 
     |side|::init_typed_side_table(@mutable typed);
-    require_true(typed.sym_types[row] == |side|::TYPE_NONE && typed.sym_storage_usage[row] == 0);
-    require_true(!|side|::is_variant(@typed, symbol) && typed.variant_arity[row] == 0);
+    require_true(|side|::sym_types_get(@typed, row) == |side|::TYPE_NONE && |side|::sym_storage_usage_get(@typed, row) == 0);
+    require_true(!|side|::is_variant(@typed, symbol) && |side|::variant_arity_get(@typed, row) == 0);
     require_true(|side|::domain_arity_matches(@typed, symbol, 0));
-    require_true(typed.domain_predicates[row].subject == 0 && !typed.domain_predicates[row].direct_const_indices);
-    require_true(typed.membership_domains[expression] == 0 && typed.fact_targets[fact] == 0);
-    require_true(typed.static_types[argument] == |side|::TYPE_NONE && typed.type_ref_types[reference] == |side|::TYPE_NONE);
-    require_true(typed.expr_types[expression] == |side|::TYPE_NONE && typed.call_targets[expression] == 0);
-    require_true(typed.expr_meaning_kinds[expression] == 0 && typed.expr_result_routes[expression] == 0);
+    require_true(|side|::domain_predicates_get(@typed, row).subject == 0 && !|side|::domain_predicates_get(@typed, row).direct_const_indices);
+    require_true(|side|::membership_domains_get(@typed, expression) == 0 && |side|::fact_targets_get(@typed, fact) == 0);
+    require_true(|side|::static_types_get(@typed, argument) == |side|::TYPE_NONE && |side|::type_ref_types_get(@typed, reference) == |side|::TYPE_NONE);
+    require_true(|side|::expr_types_get(@typed, expression) == |side|::TYPE_NONE && |side|::call_targets_get(@typed, expression) == 0);
+    require_true(|side|::expr_meaning_kinds_get(@typed, expression) == 0 && |side|::expr_result_routes_get(@typed, expression) == 0);
     require_true(|side|::type_kind(@typed.pool, |side|::TYPE_U64) == |side|::TY_KIND_INT);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_type_pool_hash_dedup_slices_and_rebuild_parity()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
 
     // Identical machine parameter slices stored at distinct arg offsets deduplicate.
@@ -430,12 +500,18 @@ public machine test_type_pool_hash_dedup_slices_and_rebuild_parity()
     // Negative twin: out-of-bounds argument slice never falsely deduplicates with a valid row.
     let oob_fn: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 100u32, 2u32, |side|::TYPE_U64);
     require_true(oob_fn != fn_a && oob_fn != |side|::TYPE_NONE);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
 
     // 1. Array-length interning deduplicates Literal, ConstParameter, and Expression extents in O(1).
@@ -457,8 +533,8 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
 
     // 2. Boundary application retention and O(1) lookup across distinct keys.
     let sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 0u32, |side|::TYPE_U64);
-    typed.boundary_owner[0u64] = 10u32;
-    typed.sym_types[0u64] = sig;
+    |side|::boundary_owner_set(@mutable typed, 0u64, 10u32);
+    |side|::sym_types_set(@mutable typed, 0u64, sig);
     let b1: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 0u32, sig, 0u64, 0u64);
     let b2: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 200u32, 0u32, sig, 0u64, 0u64);
     let b3: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 55u32, sig, 0u64, 0u64);
@@ -470,14 +546,14 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
     require_true(|side|::find_boundary_application(@typed, 1u32, 999u32, 0u32) == 0u32);
 
     // 3. Direct boundary mutation triggers transparent linear fallback; rebuild restores O(1).
-    typed.boundary_applications[3u64] = |side|::BoundaryApplication {
+    |side|::boundary_applications_set(@mutable typed, 3u64, |side|::BoundaryApplication {
         description_protocol: 0u8,
         description_declaration: 0u32,
         member_arguments: 77u32,
         symbol: 1u32,
         receiver: 300u32,
         signature: sig
-    };
+    });
     typed.boundary_count = 4u64;
     require_true(typed.boundary_indexed_count != typed.boundary_count);
     require_true(|side|::find_boundary_application(@typed, 1u32, 300u32, 77u32) == 4u32);
@@ -491,16 +567,22 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
     require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 0u32) == 0u32);
     let fresh_arr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
     require_true(fresh_arr != |side|::TYPE_NONE && typed.pool.length_count == 1u32 && typed.pool.length_indexed_count == 1u32);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_field_application_o1_index_epoch_and_fallback()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
 
     // Build two valid generic data receivers for owner symbol 5 with 1 type argument.
-    typed.data_parameters[4u64] = |side|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+    |side|::data_parameters_set(@mutable typed, 4u64, |side|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
     let recv_a: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 5u32, 0u32, 1u32);
@@ -517,7 +599,7 @@ public machine test_field_application_o1_index_epoch_and_fallback()
     require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_NONE);
 
     // Direct mutation triggers transparent linear fallback; rebuild restores O(1).
-    typed.field_applications[3u64] = |side|::FieldApplication { receiver: recv_b, symbol: 11u32, type_id: |side|::TYPE_I64 };
+    |side|::field_applications_set(@mutable typed, 3u64, |side|::FieldApplication { receiver: recv_b, symbol: 11u32, type_id: |side|::TYPE_I64 });
     typed.field_application_count = 4u64;
     require_true(typed.field_application_indexed_count != typed.field_application_count);
     require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_I64);
@@ -528,29 +610,35 @@ public machine test_field_application_o1_index_epoch_and_fallback()
 
     // Re-init bumps epoch in O(1); stale entries read TYPE_NONE.
     |side|::init_typed_side_table(@mutable typed);
-    typed.data_parameters[4u64] = |side|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+    |side|::data_parameters_set(@mutable typed, 4u64, |side|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
     let recv_fresh: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 5u32, 0u32, 1u32);
     require_true(recv_fresh == recv_a);
     require_true(|side|::applied_field_type(@typed, recv_fresh, 10u32) == |side|::TYPE_NONE);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 // A wrapped epoch reuses stamp values, so every old row must be gone.
 public machine test_type_index_epochs_wrap_to_empty_columns()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
-    let last: u64 = typed.pool.buckets.length - 1;
+    let last: u64 = typed.pool.buckets.length -| 1;
     let stale: u32 = 4294967295u32;
-    typed.pool.buckets[0] = stale;
-    typed.pool.buckets[last] = stale;
-    typed.pool.length_buckets[0] = stale;
-    typed.pool.length_buckets[last] = stale;
-    typed.field_application_buckets[0] = stale;
-    typed.field_application_buckets[last] = stale;
-    typed.boundary_buckets[0] = stale;
-    typed.boundary_buckets[last] = stale;
+    |side|::pool_buckets_set(@mutable typed.pool, 0, stale);
+    |side|::pool_buckets_set(@mutable typed.pool, last, stale);
+    |side|::pool_length_buckets_set(@mutable typed.pool, 0, stale);
+    |side|::pool_length_buckets_set(@mutable typed.pool, last, stale);
+    |side|::field_application_buckets_set(@mutable typed, 0, stale);
+    |side|::field_application_buckets_set(@mutable typed, last, stale);
+    |side|::boundary_buckets_set(@mutable typed, 0, stale);
+    |side|::boundary_buckets_set(@mutable typed, last, stale);
     typed.pool.epoch = 65535;
     typed.pool.length_epoch = 65535;
     typed.field_application_epoch = 65535;
@@ -559,19 +647,25 @@ public machine test_type_index_epochs_wrap_to_empty_columns()
     |side|::init_typed_side_table(@mutable typed);
     require_true(typed.pool.epoch == 1 && typed.pool.length_epoch == 1);
     require_true(typed.field_application_epoch == 1 && typed.boundary_epoch == 1);
-    require_true(typed.pool.buckets[0] != stale && typed.pool.buckets[last] != stale);
-    require_true(typed.pool.length_buckets[0] == 0 && typed.pool.length_buckets[last] == 0);
-    require_true(typed.field_application_buckets[0] == 0 && typed.field_application_buckets[last] == 0);
-    require_true(typed.boundary_buckets[0] == 0 && typed.boundary_buckets[last] == 0);
+    require_true(|side|::pool_buckets_get(@typed.pool, 0) != stale && |side|::pool_buckets_get(@typed.pool, last) != stale);
+    require_true(|side|::pool_length_buckets_get(@typed.pool, 0) == 0 && |side|::pool_length_buckets_get(@typed.pool, last) == 0);
+    require_true(|side|::field_application_buckets_get(@typed, 0) == 0 && |side|::field_application_buckets_get(@typed, last) == 0);
+    require_true(|side|::boundary_buckets_get(@typed, 0) == 0 && |side|::boundary_buckets_get(@typed, last) == 0);
     let slice: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U32, 0, 0);
     require_true(slice != |side|::TYPE_NONE);
     require_true(|side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U32, 0, 0) == slice);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable = zero_value::<|side|::TypedSyntaxSideTable>();
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
 
     let ref_u32: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32);
@@ -600,14 +694,14 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
     let raw_slot: u64 = typed.pool.count as u64;
     let raw_arg_start: u32 = typed.pool.args_count;
     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_I64));
-    transition raw_slot < |side|::MAX_TYPES {
+    match raw_slot < |side|::MAX_TYPES {
         false -> require_true(false),
         true -> {
             let expected_raw: u32 = (raw_slot + 1u64) as u32;
-            typed.pool.kind[raw_slot] = |side|::TY_KIND_GENERIC_INSTANCE;
-            typed.pool.data_a[raw_slot] = 77u32;
-            typed.pool.data_b[raw_slot] = raw_arg_start;
-            typed.pool.data_c[raw_slot] = 1u32;
+            |side|::pool_kind_set(@mutable typed.pool, raw_slot, |side|::TY_KIND_GENERIC_INSTANCE);
+            |side|::pool_data_a_set(@mutable typed.pool, raw_slot, 77u32);
+            |side|::pool_data_b_set(@mutable typed.pool, raw_slot, raw_arg_start);
+            |side|::pool_data_c_set(@mutable typed.pool, raw_slot, 1u32);
             typed.pool.count = expected_raw;
             require_true(typed.pool.indexed_count != typed.pool.count);
 
@@ -620,13 +714,19 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
             require_true(typed.pool.indexed_count == typed.pool.count);
             require_true(|side|::find_generic_instance(@typed.pool, 77u32, @query_raw[..]) == expected_raw);
         }
-    }
+    };
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_boolean_geometry_preserves_explicit_widths()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
     require_true(|side|::intern_boolean(@mutable typed.pool, 0) == |side|::TYPE_NONE);
     require_true(|side|::boolean_width(@typed.pool, |side|::TYPE_BOOL) == 0 && |side|::boolean_width(@typed.pool, |side|::TYPE_U8) == 0);
@@ -655,12 +755,18 @@ public machine test_boolean_geometry_preserves_explicit_widths()
     let largest: u32 = |side|::intern_boolean(@mutable typed.pool, 18446744073709551615u64);
     require_true(|side|::boolean_width(@typed.pool, largest) == 18446744073709551615u64);
     require_true(|side|::intern_boolean(@mutable typed.pool, 8) == byte);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_primitive_layout_uses_standalone_integer_geometry()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
     let wide: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INT, 1, 4096, 0);
     let policy: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_POLICY_INTEGER, wide, 1, 0);
@@ -673,6 +779,9 @@ public machine test_primitive_layout_uses_standalone_integer_geometry()
     require_true(!|side|::primitive_layout_query(@typed.pool, oversized, false).known);
     require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_ADDRESS, true).known);
     require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_wired_all_type_system_indices_entrypoints()
@@ -687,19 +796,34 @@ public machine test_wired_all_type_system_indices_entrypoints()
     require_true(!|ep|::type_handles_equal(valid_h, inv));
 
     // typed_syntax_side_table.omg and substitution.omg through facade
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |ep|::init_typed_side_table(@mutable typed);
     require_true(|ep|::is_ok(@typed));
     require_true(|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_UNIT, false).known);
     require_true(!|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     require_true(|ep|::instantiate(@resolved, |side|::TYPE_NONE, |side|::TYPE_UNIT, @mutable typed) == |side|::TYPE_UNIT);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_only_public_parameters_consume_field_arguments()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
     // Tagged<some Storage, Tag> uses only one public argument.
@@ -707,14 +831,17 @@ public machine test_only_public_parameters_consume_field_arguments()
     let tag: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, 0, false, 7, 0, 0);
     match owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && storage > 0 && (storage as u64) <= |symbols|::MAX_SYMBOLS {
         true -> {
-            resolved.type_parameters[(owner - 1) as u64] = |rel|::page_handle_span(6, 8, 1);
-            resolved.parameter_role[(storage - 1) as u64] = |symbols|::PARAMETER_WITNESS;
+            |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |rel|::page_handle_span(6, 8, 1));
+            |symbols|::parameter_role_set(@mutable resolved, (storage - 1) as u64, |symbols|::PARAMETER_WITNESS);
         },
         false -> {
             crash Trap;
         }
     };
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
     let hidden: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, storage, 0, 0);
     let public_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, tag, 0, 0);
@@ -747,21 +874,35 @@ public machine test_only_public_parameters_consume_field_arguments()
     typed.pool.args_count = used;
     let rebuilt: u32 = |ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed);
     require_true(rebuilt != |side|::TYPE_NONE && |side|::type_data_a(@typed.pool, rebuilt) == used);
-    require_true((used as u64) + 1 < typed.pool.args.length && typed.pool.args[used as u64] == hidden && typed.pool.args[(used as u64) + 1] == |side|::TYPE_U32);
+    require_true((used as u64) + 1 < typed.pool.args.length && |side|::pool_args_get(@typed.pool, used as u64) == hidden && |side|::pool_args_get(@typed.pool, (used as u64) + 1) == |side|::TYPE_U32);
     require_true(|ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == rebuilt);
     require_true((typed.pool.args_count as u64) == (used as u64) + 2);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_substitution_outgrows_its_small_table()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
     let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, 0, false, 0, 0, 0);
-    require_true(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && binder > 0);
-    resolved.type_parameters[(owner - 1) as u64] = |rel|::page_handle_span(0, 1, 1);
-    mutable typed: |side|::TypedSyntaxSideTable;
+    require_true(owner > 0);
+    require_true((owner as u64) <= |symbols|::MAX_SYMBOLS);
+    require_true(binder > 0);
+    |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |rel|::page_handle_span(0, 1, 1));
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
     let parameter: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
     let byte: u32 = application(@mutable typed.pool, owner, |side|::TYPE_U8);
@@ -777,20 +918,31 @@ public machine test_substitution_outgrows_its_small_table()
     // A child must precede its parent in a table of either size.
     let invalid: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, 65535, 0, 0);
     let deep: u32 = wrap(@mutable typed.pool, invalid, |rows|::SMALL_TYPE_ROWS);
-    require_true(invalid != 0 && deep != 0);
+    require_true(invalid != 0);
+    require_true(deep != 0);
     require_true(|ep|::instantiate(@resolved, byte, invalid, @mutable typed) == |side|::TYPE_NONE);
     require_true(|ep|::instantiate(@resolved, byte, deep, @mutable typed) == |side|::TYPE_NONE);
 
     // Both arguments share one parameter. A fresh pair is stored once.
     let start: u32 = typed.pool.args_count;
-    require_true(|side|::append_type_arg(@mutable typed.pool, parameter) && |side|::append_type_arg(@mutable typed.pool, parameter));
+    require_true(|side|::append_type_arg(@mutable typed.pool, parameter));
+    require_true(|side|::append_type_arg(@mutable typed.pool, parameter));
     let signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, start, 2, parameter);
     let applied: u32 = |ep|::instantiate(@resolved, word, signature, @mutable typed);
-    require_true(|side|::type_kind(@typed.pool, applied) == |side|::TY_KIND_MACHINE && |side|::type_data_c(@typed.pool, applied) == |side|::TYPE_U32);
+    require_true(|side|::type_kind(@typed.pool, applied) == |side|::TY_KIND_MACHINE);
+    require_true(|side|::type_data_c(@typed.pool, applied) == |side|::TYPE_U32);
     let first: u64 = |side|::type_data_a(@typed.pool, applied) as u64;
-    require_true(first < typed.pool.args.length && first + 1 < typed.pool.args.length);
-    require_true(typed.pool.args[first] == |side|::TYPE_U32 && typed.pool.args[first + 1] == |side|::TYPE_U32);
+    require_true(first < typed.pool.args.length);
+    require_true(first + 1 < typed.pool.args.length);
+    require_true(|side|::pool_args_get(@typed.pool, first) == |side|::TYPE_U32);
+    require_true(|side|::pool_args_get(@typed.pool, first + 1) == |side|::TYPE_U32);
 
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
     machine application(
         pool: @mutable |side|::TypePool,
         owner: u32,
@@ -839,22 +991,32 @@ public machine test_substitution_outgrows_its_small_table()
 public machine test_array_alias_closes_only_under_its_supplier_binder()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
     // Padded<Count> in the provider, before the method introduces its own Count.
     resolved.symbol_count = 5;
-    resolved.symbol_kind[1] = |symbols|::KIND_TYPE_ALIAS;
-    resolved.symbol_parent[3] = 3;
-    resolved.symbol_decl_index[3] = 0;
-    resolved.type_parameters[2].start.arena_index = 1;
-    resolved.type_parameters[2].count = 1;
+    |symbols|::symbol_kind_set(@mutable resolved, 1, |symbols|::KIND_TYPE_ALIAS);
+    |symbols|::symbol_parent_set(@mutable resolved, 3, 3);
+    |symbols|::symbol_decl_index_set(@mutable resolved, 3, 0);
+    mutable row_w_850: |rel|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 2);
+    row_w_850.start.arena_index = 1;
+    |symbols|::type_parameters_set(@mutable resolved, 2, row_w_850);
+    mutable row_w_851: |rel|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 2);
+    row_w_851.count = 1;
+    |symbols|::type_parameters_set(@mutable resolved, 2, row_w_851);
     let length: |side|::FixedArrayLength = |side|::FixedArrayLength::Expression {
         module: 1,
         type_reference: |rel|::PageHandle { arena_index: 1, generation: 2 }
     };
-    typed.sym_types[1] = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, length);
-    typed.index_values[1] = |side|::IndexValue::Literal { value: 1 };
+    |side|::sym_types_set(@mutable typed, 1, |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, length));
+    |side|::index_values_set(@mutable typed, 1, |side|::IndexValue::Literal { value: 1 });
     let parameter: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 4, 0, 0);
     let open: u32 = applied(@mutable typed.pool, 2, parameter);
     let three: u32 = |side|::intern_u64_argument(@mutable typed.pool, 3);
@@ -871,6 +1033,12 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
     require_true(|ep|::instantiate(@resolved, overflow, open, @mutable typed) == |side|::TYPE_NONE);
     require_true(typed.refusal.kind == |side|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT);
 
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
     machine applied(
         pool: @mutable |side|::TypePool,
         owner: u32,
@@ -886,7 +1054,10 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
 public machine test_sealed_resident_boundary_signature_and_applied_signature()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_typed_side_table(@mutable typed);
 
     let resident_sym: u32 = 42u32;
@@ -894,8 +1065,8 @@ public machine test_sealed_resident_boundary_signature_and_applied_signature()
     let declared_sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U64);
     let inst_sig_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U32);
     let inst_sig_bad_arity: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
-    typed.sym_types[41u64] = declared_sig;
-    typed.sym_types[42u64] = declared_sig;
+    |side|::sym_types_set(@mutable typed, 41u64, declared_sig);
+    |side|::sym_types_set(@mutable typed, 42u64, declared_sig);
 
     // Negative twin: non-sealed machine with boundary_owner == 0 is refused.
     require_true(|side|::boundary_signature(@typed, non_resident_sym) == |side|::TYPE_NONE);
@@ -918,17 +1089,29 @@ public machine test_sealed_resident_boundary_signature_and_applied_signature()
     // Negative twins: mismatched arity or member_arguments owner is refused.
     let app_bad_arity: u32 = |side|::retain_boundary_application(@mutable typed, resident_sym, 0u32, member_wrong_owner, inst_sig_bad_arity, 0u64, 0u64);
     require_true(app_bad_arity != 0u32 && |side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
-    typed.boundary_applications[1u64].member_arguments = member_ok;
+    mutable row_w_921: |side|::BoundaryApplication = |side|::boundary_applications_get(@typed, 1u64);
+    row_w_921.member_arguments = member_ok;
+    |side|::boundary_applications_set(@mutable typed, 1u64, row_w_921);
     require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
-    typed.boundary_applications[1u64].signature = inst_sig_ok;
-    typed.boundary_applications[1u64].member_arguments = member_wrong_owner;
+    mutable row_w_923: |side|::BoundaryApplication = |side|::boundary_applications_get(@typed, 1u64);
+    row_w_923.signature = inst_sig_ok;
+    |side|::boundary_applications_set(@mutable typed, 1u64, row_w_923);
+    mutable row_w_924: |side|::BoundaryApplication = |side|::boundary_applications_get(@typed, 1u64);
+    row_w_924.member_arguments = member_wrong_owner;
+    |side|::boundary_applications_set(@mutable typed, 1u64, row_w_924);
     require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls()
     satisfies CorePrimitiveIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_for_symbols(@mutable typed, 128u64);
 
     let resident_op_sym: u32 = 50u32;
@@ -938,10 +1121,10 @@ public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls
 
     let declared_sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U64);
     let inst_sig_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
-    typed.sym_types[49u64] = declared_sig;
-    typed.sym_types[50u64] = declared_sig;
-    typed.sym_types[51u64] = declared_sig;
-    typed.sym_types[52u64] = declared_sig;
+    |side|::sym_types_set(@mutable typed, 49u64, declared_sig);
+    |side|::sym_types_set(@mutable typed, 50u64, declared_sig);
+    |side|::sym_types_set(@mutable typed, 51u64, declared_sig);
+    |side|::sym_types_set(@mutable typed, 52u64, declared_sig);
 
     typed.sealed_primitives.entries[0u64] = |primitives|::SealedPrimitiveEntry {
         symbol: resident_op_sym,
@@ -1008,12 +1191,18 @@ public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls
     |side|::init_for_symbols(@mutable typed, 128u64);
     require_true(!|side|::is_sealed_primitive(@typed, each_op_sym));
     require_true(|side|::lookup_intrinsic_decl(@typed, 60u32) == |side|::INTRINSIC_DECL_NONE);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_domain_index_param_symbols_erased_data_and_generic_carrier_matches()
     satisfies CorePrimitiveIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     |side|::init_for_symbols(@mutable typed, 128u64);
 
     // 1. domain_index_param_symbols record, lookup, and reset twins.
@@ -1097,6 +1286,9 @@ public machine test_domain_index_param_symbols_erased_data_and_generic_carrier_m
 
     |side|::reset_domain_index_param_symbols(@mutable typed);
     require_true(|side|::find_domain_index_param_span(@typed, 70u32).domain_symbol == 0u32);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 // A page's extents bound only the next reset. The planted rows past them show
@@ -1104,7 +1296,10 @@ public machine test_domain_index_param_symbols_erased_data_and_generic_carrier_m
 public machine test_typed_reset_clears_the_active_page()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
     let last: u64 = |side|::MAX_EXPR_TYPES - 1;
     let rows: |symbols|::SyntaxRows = |symbols|::SyntaxRows {
         static_arguments: 2,
@@ -1113,6 +1308,10 @@ public machine test_typed_reset_clears_the_active_page()
         facts: 4
     };
     |side|::init_typed_side_table(@mutable typed);
+    require_true(|side|::ensure_expr_len(@mutable typed, last + 1u64));
+    require_true(|side|::ensure_static_len(@mutable typed, 8u64));
+    require_true(|side|::ensure_type_ref_len(@mutable typed, 8u64));
+    require_true(|side|::ensure_fact_len(@mutable typed, 8u64));
     |side|::begin_page(@mutable typed, 3, |symbols|::SyntaxExtent::Rows { rows: rows });
     plant(@mutable typed, 0);
     plant(@mutable typed, 2);
@@ -1154,21 +1353,24 @@ public machine test_typed_reset_clears_the_active_page()
     |side|::init_typed_side_table(@mutable typed);
     require_true(is_empty(@typed, last) && syntax_is_empty(@typed, 2, 3, 4));
 
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
     machine plant(
         typed: @mutable |side|::TypedSyntaxSideTable,
         slot: u64
     )
         requires slot < |side|::MAX_EXPR_TYPES {
-        typed.expr_types[slot] = 1;
-        typed.member_fields[slot] = 1;
-        typed.initializer_fields[slot] = 1;
-        typed.call_targets[slot] = 1;
-        typed.selection_ids[slot] = 1;
-        typed.inferred_calls[slot] = 1;
-        typed.default_trait_applications[slot] = 1;
-        typed.membership_domains[slot] = 1;
-        typed.expr_meaning_kinds[slot] = 1;
-        typed.expr_result_routes[slot] = 1;
+        |side|::expr_types_set(typed, slot, 1);
+        |side|::member_fields_set(typed, slot, 1);
+        |side|::initializer_fields_set(typed, slot, 1);
+        |side|::call_targets_set(typed, slot, 1);
+        |side|::selection_ids_set(typed, slot, 1);
+        |side|::inferred_calls_set(typed, slot, 1);
+        |side|::default_trait_applications_set(typed, slot, 1);
+        |side|::membership_domains_set(typed, slot, 1);
+        |side|::expr_meaning_kinds_set(typed, slot, 1);
+        |side|::expr_result_routes_set(typed, slot, 1);
     }
 
     // True only when all ten columns are empty, and false only when all ten
@@ -1179,7 +1381,7 @@ public machine test_typed_reset_clears_the_active_page()
     ) -> bool8
         requires slot < |side|::MAX_EXPR_TYPES
         crashes? Trap {
-        let planted: u64 = (typed.expr_types[slot] as u64) +| (typed.member_fields[slot] as u64) +| (typed.initializer_fields[slot] as u64) +| (typed.call_targets[slot] as u64) +| (typed.selection_ids[slot] as u64) +| (typed.inferred_calls[slot] as u64) +| (typed.default_trait_applications[slot] as u64) +| (typed.membership_domains[slot] as u64) +| (typed.expr_meaning_kinds[slot] as u64) +| (typed.expr_result_routes[slot] as u64);
+        let planted: u64 = (|side|::expr_types_get(typed, slot) as u64) +| (|side|::member_fields_get(typed, slot) as u64) +| (|side|::initializer_fields_get(typed, slot) as u64) +| (|side|::call_targets_get(typed, slot) as u64) +| (|side|::selection_ids_get(typed, slot) as u64) +| (|side|::inferred_calls_get(typed, slot) as u64) +| (|side|::default_trait_applications_get(typed, slot) as u64) +| (|side|::membership_domains_get(typed, slot) as u64) +| (|side|::expr_meaning_kinds_get(typed, slot) as u64) +| (|side|::expr_result_routes_get(typed, slot) as u64);
         require_true(planted == 0 || planted == 10);
         planted == 0
     }
@@ -1191,10 +1393,10 @@ public machine test_typed_reset_clears_the_active_page()
         fact: u64
     )
         requires argument < 8 && reference < 8 && fact < 8 {
-        typed.static_types[argument] = 1;
-        typed.static_fields[argument] = 1;
-        typed.type_ref_types[reference] = 1;
-        typed.fact_targets[fact] = 1;
+        |side|::static_types_set(typed, argument, 1);
+        |side|::static_fields_set(typed, argument, 1);
+        |side|::type_ref_types_set(typed, reference, 1);
+        |side|::fact_targets_set(typed, fact, 1);
     }
 
     machine syntax_is_empty(
@@ -1205,7 +1407,7 @@ public machine test_typed_reset_clears_the_active_page()
     ) -> bool8
         requires argument < 8 && reference < 8 && fact < 8
         crashes? Trap {
-        let planted: u64 = (typed.static_types[argument] as u64) +| (typed.static_fields[argument] as u64) +| (typed.type_ref_types[reference] as u64) +| (typed.fact_targets[fact] as u64);
+        let planted: u64 = (|side|::static_types_get(typed, argument) as u64) +| (|side|::static_fields_get(typed, argument) as u64) +| (|side|::type_ref_types_get(typed, reference) as u64) +| (|side|::fact_targets_get(typed, fact) as u64);
         require_true(planted == 0 || planted == 4);
         planted == 0
     }
@@ -1218,25 +1420,31 @@ public machine test_typed_reset_clears_the_active_page()
 public machine test_selection_names_reset_bumps_epoch_across_reuses()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
-    mutable typed: |side|::TypedSyntaxSideTable;
-    |side|::init_for_symbols(@mutable typed, 8u64);
-    require_true(typed.selection_names.epoch == 1u16 && !typed.selection_names.index_wide);
-    require_true(|symbols|::intern_name(@mutable typed.selection_names, "alpha") == 1u32);
-    require_true(|symbols|::intern_name(@mutable typed.selection_names, "beta") == 2u32);
+    match |side|::typed_syntax_side_table_create() {
+        |side|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
+            |side|::init_for_symbols(@mutable typed, 8u64);
+            require_true(typed.selection_names.epoch == 1u16 && !typed.selection_names.index_wide);
+            require_true(|symbols|::intern_name(@mutable typed.selection_names, "alpha") == 1u32);
+            require_true(|symbols|::intern_name(@mutable typed.selection_names, "beta") == 2u32);
 
-    typed.selection_names.index_wide = true;
-    |side|::init_for_symbols(@mutable typed, 8u64);
-    require_true(typed.selection_names.epoch == 2u16 && !typed.selection_names.index_wide);
-    require_true(typed.selection_names.count == 0u32 && typed.selection_names.byte_len == 0u32);
-    require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 1u32);
-    require_true(|symbols|::intern_name(@mutable typed.selection_names, "alpha") == 2u32);
-    require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 1u32);
+            typed.selection_names.index_wide = true;
+            |side|::init_for_symbols(@mutable typed, 8u64);
+            require_true(typed.selection_names.epoch == 2u16 && !typed.selection_names.index_wide);
+            require_true(typed.selection_names.count == 0u32 && typed.selection_names.byte_len == 0u32);
+            require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 1u32);
+            require_true(|symbols|::intern_name(@mutable typed.selection_names, "alpha") == 2u32);
+            require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 1u32);
 
-    typed.selection_names.epoch = 65535u16;
-    |side|::init_for_symbols(@mutable typed, 8u64);
-    require_true(typed.selection_names.epoch == 1u16 && typed.selection_names.count == 0u32);
-    require_true(|symbols|::intern_name(@mutable typed.selection_names, "fresh") == 1u32);
-    require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 2u32);
+            typed.selection_names.epoch = 65535u16;
+            |side|::init_for_symbols(@mutable typed, 8u64);
+            require_true(typed.selection_names.epoch == 1u16 && typed.selection_names.count == 0u32);
+            require_true(|symbols|::intern_name(@mutable typed.selection_names, "fresh") == 1u32);
+            require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 2u32);
+            |side|::typed_syntax_side_table_release(move typed);
+        }
+    };
 }
 
 public machine test_type_refusal_discriminants_and_local_carried_lifetimes()

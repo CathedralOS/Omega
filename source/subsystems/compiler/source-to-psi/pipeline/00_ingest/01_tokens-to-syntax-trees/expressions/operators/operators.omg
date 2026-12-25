@@ -789,7 +789,7 @@ public machine next_operator(
             };
             let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
             transition code == greater && (cursor.pos as u64) < |tokens|::COMPACT_MAX_TOKENS - 1u64 && (cursor.pos as u64) + 1u64 < (cursor.end as u64)
-                    && (cursor.pos as u64) + 1u64 < stream.token_len && stream.kinds[(cursor.pos as u64) + 1u64] == greater {
+                    && (cursor.pos as u64) + 1u64 < stream.token_len && |tokens|::stream_kind(stream, (cursor.pos as u64) + 1u64) == greater {
                 true -> take_right_shift(stream, cursor, span),
                 false -> Operator {
                         infix: candidate,
@@ -812,7 +812,7 @@ machine take_right_shift(
     requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64 {
     let suffix_pos: u64 = (cursor.pos as u64) + 2u64;
     let suffix_code: u8 = match suffix_pos < cursor.end && suffix_pos < stream.token_len && suffix_pos < |tokens|::COMPACT_MAX_TOKENS {
-        true -> stream.kinds[suffix_pos],
+        true -> |tokens|::stream_kind(stream, suffix_pos),
         false -> |tokens|::TAG_INVALID
     };
     let policy: u8 = match suffix_code >= |tokens|::PUNCT_BASE {

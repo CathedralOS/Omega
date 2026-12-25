@@ -38,7 +38,10 @@ public machine test_type_zero_identity_definition_twins()
     satisfies MathIdentityDefTests::run
     crashes? Trap {
     let source: @[u8] = "posneg";
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let core_level: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Level", 0);
     let core_type: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Type", 1);
@@ -65,40 +68,43 @@ public machine test_type_zero_identity_definition_twins()
         && strict_ord.ordinal < 1000);
     check((core_level as u64) + type_ord.ordinal == (core_type as u64) && (core_level as u64) + id_ord.ordinal == (core_identity as u64) && (core_level as u64) + strict_ord.ordinal == (core_strict as u64));
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
     tables.type_references.count = 3;
     tables.type_references.argument_count = 1;
-    tables.type_references.arguments[0] = handle(2);
-    tables.type_references.nodes[0] = |refs|::TypeReferenceNode::Named { .. };
-    tables.type_references.nodes[1] = |refs|::TypeReferenceNode::ConstExpression { expression: handle(1) };
-    tables.type_references.nodes[2] = |refs|::TypeReferenceNode::Generic { arguments: one(1), .. };
-    resolved.type_syms[0] = pair_sym;
-    resolved.type_syms[2] = core_type;
+    |refs|::tref_arguments_set(@mutable tables.type_references, 0, handle(2));
+    |refs|::tref_nodes_set(@mutable tables.type_references, 0, |refs|::TypeReferenceNode::Named { .. });
+    |refs|::tref_nodes_set(@mutable tables.type_references, 1, |refs|::TypeReferenceNode::ConstExpression { expression: handle(1) });
+    |refs|::tref_nodes_set(@mutable tables.type_references, 2, |refs|::TypeReferenceNode::Generic { arguments: one(1), .. });
+    |symbols|::type_syms_set(@mutable resolved, 0, pair_sym);
+    |symbols|::type_syms_set(@mutable resolved, 2, core_type);
 
     tables.mathematics.used.types = 2;
     tables.mathematics.used.parameters = 2;
-    tables.mathematics.types[0] = |math|::TypeNode::Ordinary { reference: handle(3) };
-    tables.mathematics.types[1] = |math|::TypeNode::Ordinary { reference: handle(1) };
-    tables.mathematics.parameters[0] = |math|::Parameter { annotation: handle(2), .. };
-    tables.mathematics.parameters[1] = |math|::Parameter { annotation: handle(2), .. };
+    |math|::math_types_set(@mutable tables.mathematics, 0, |math|::TypeNode::Ordinary { reference: handle(3) });
+    |math|::math_types_set(@mutable tables.mathematics, 1, |math|::TypeNode::Ordinary { reference: handle(1) });
+    |math|::math_parameters_set(@mutable tables.mathematics, 0, |math|::Parameter { annotation: handle(2), .. });
+    |math|::math_parameters_set(@mutable tables.mathematics, 1, |math|::Parameter { annotation: handle(2), .. });
 
     tables.expressions.count = 8;
     tables.expressions.handle_count = 4;
     tables.expressions.static_count = 1;
-    tables.expressions.static_arguments[0] = |expressions|::StaticMachineArgument::Name { path: one(1), .. };
-    resolved.static_syms[0] = nat_sym;
-    tables.expressions.expression_handles[0] = handle(4);
-    tables.expressions.expression_handles[1] = handle(5);
-    tables.expressions.expression_handles[2] = handle(6);
-    tables.expressions.expression_handles[3] = handle(7);
-    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Integer {
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 0, |expressions|::StaticMachineArgument::Name { path: one(1), .. });
+    |symbols|::static_syms_set(@mutable resolved, 0, nat_sym);
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0, handle(4));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1, handle(5));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2, handle(6));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 3, handle(7));
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(0), |rel|::SyntaxSpan { .. }, 0)
-    };
-    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Name { .. };
-    tables.expressions.nodes[2] = |expressions|::ExpressionNode::Name { .. };
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Member {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::Member {
         slot: |expressions|::store_member(
             @mutable tables.expressions,
             |expressions|::TableMemberExpression {
@@ -111,8 +117,8 @@ public machine test_type_zero_identity_definition_twins()
                 ..
             }
         )
-    };
-    tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 4, |expressions|::ExpressionNode::Member {
         slot: |expressions|::store_member(
             @mutable tables.expressions,
             |expressions|::TableMemberExpression {
@@ -125,8 +131,8 @@ public machine test_type_zero_identity_definition_twins()
                 ..
             }
         )
-    };
-    tables.expressions.nodes[5] = |expressions|::ExpressionNode::Call {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::Call {
         slot: |expressions|::store_call(
             @mutable tables.expressions,
             |expressions|::TableCallExpression {
@@ -134,8 +140,8 @@ public machine test_type_zero_identity_definition_twins()
                 ..
             }
         )
-    };
-    tables.expressions.nodes[6] = |expressions|::ExpressionNode::Call {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 6, |expressions|::ExpressionNode::Call {
         slot: |expressions|::store_call(
             @mutable tables.expressions,
             |expressions|::TableCallExpression {
@@ -143,8 +149,8 @@ public machine test_type_zero_identity_definition_twins()
                 ..
             }
         )
-    };
-    tables.expressions.nodes[7] = |expressions|::ExpressionNode::Call {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 7, |expressions|::ExpressionNode::Call {
         slot: |expressions|::store_call(
             @mutable tables.expressions,
             |expressions|::TableCallExpression {
@@ -153,12 +159,12 @@ public machine test_type_zero_identity_definition_twins()
                 ..
             }
         )
-    };
-    resolved.expr_syms[1] = left_param;
-    resolved.expr_syms[2] = right_param;
-    resolved.expr_syms[5] = add_sym;
-    resolved.expr_syms[6] = add_sym;
-    resolved.expr_syms[7] = core_identity;
+    });
+    |symbols|::expr_syms_set(@mutable resolved, 1, left_param);
+    |symbols|::expr_syms_set(@mutable resolved, 2, right_param);
+    |symbols|::expr_syms_set(@mutable resolved, 5, add_sym);
+    |symbols|::expr_syms_set(@mutable resolved, 6, add_sym);
+    |symbols|::expr_syms_set(@mutable resolved, 7, core_identity);
 
     let definition: |math|::Definition = |math|::Definition {
         parameters: |rel|::PageHandleSpan { start: handle(1), count: 2 },
@@ -168,13 +174,16 @@ public machine test_type_zero_identity_definition_twins()
     };
 
     // Positive: Type<0> = Identity::<Nat>(add(left.pos, right.neg), add(right.pos, left.neg)).
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     let nat_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
     let pair_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
     let other_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, other_sym, 0, 0);
-    typed.pool.args[0] = nat_ty;
-    typed.pool.args[1] = nat_ty;
+    |types|::pool_args_set(@mutable typed.pool, 0, nat_ty);
+    |types|::pool_args_set(@mutable typed.pool, 1, nat_ty);
     typed.pool.args_count = 2;
     let add_sig: u32 = |types|::finish_signature(@mutable typed.pool, 0, 2, nat_ty);
     |declarations|::set_sym_type(@mutable typed, nat_sym, nat_ty);
@@ -188,17 +197,17 @@ public machine test_type_zero_identity_definition_twins()
     check(owner > 0 && (owner as u64) <= typed.sym_types.length && |types|::is_ok(@typed) && |predicates|::is_type_sort(
         @resolved,
         @typed,
-        typed.sym_types[owner - 1]
-    ) && typed.call_targets[7] == core_identity && typed.member_fields[3] == pos_field && typed.member_fields[4] == neg_field);
+        |types|::sym_types_get(@typed, (owner - 1) as u64)
+    ) && |types|::call_targets_get(@typed, 7) == core_identity && |types|::member_fields_get(@typed, 3) == pos_field && |types|::member_fields_get(@typed, 4) == neg_field);
 
     // Negative 1: wrong carrier (Other vs Nat return from add).
-    resolved.static_syms[0] = other_sym;
+    |symbols|::static_syms_set(@mutable resolved, 0, other_sym);
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     let nat_ty_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
     let pair_ty_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
     let other_ty_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, other_sym, 0, 0);
-    typed.pool.args[0] = nat_ty_n1;
-    typed.pool.args[1] = nat_ty_n1;
+    |types|::pool_args_set(@mutable typed.pool, 0, nat_ty_n1);
+    |types|::pool_args_set(@mutable typed.pool, 1, nat_ty_n1);
     typed.pool.args_count = 2;
     let add_sig_n1: u32 = |types|::finish_signature(@mutable typed.pool, 0, 2, nat_ty_n1);
     |declarations|::set_sym_type(@mutable typed, nat_sym, nat_ty_n1);
@@ -212,13 +221,13 @@ public machine test_type_zero_identity_definition_twins()
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 
     // Negative 2: Strict<0> result sort must reject Identity body.
-    resolved.static_syms[0] = nat_sym;
-    resolved.type_syms[2] = core_strict;
+    |symbols|::static_syms_set(@mutable resolved, 0, nat_sym);
+    |symbols|::type_syms_set(@mutable resolved, 2, core_strict);
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     let nat_ty_n2: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
     let pair_ty_n2: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
-    typed.pool.args[0] = nat_ty_n2;
-    typed.pool.args[1] = nat_ty_n2;
+    |types|::pool_args_set(@mutable typed.pool, 0, nat_ty_n2);
+    |types|::pool_args_set(@mutable typed.pool, 1, nat_ty_n2);
     typed.pool.args_count = 2;
     let add_sig_n2: u32 = |types|::finish_signature(@mutable typed.pool, 0, 2, nat_ty_n2);
     |declarations|::set_sym_type(@mutable typed, nat_sym, nat_ty_n2);
@@ -231,14 +240,16 @@ public machine test_type_zero_identity_definition_twins()
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 
     // Negative 3: non-plain (generic) data parameter must be refused.
-    resolved.type_syms[2] = core_type;
+    |symbols|::type_syms_set(@mutable resolved, 2, core_type);
     check(pair_sym > 0 && (pair_sym as u64) <= resolved.type_parameters.length);
-    resolved.type_parameters[pair_sym - 1].count = 1;
+    mutable row_w_236: |rel|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, (pair_sym - 1) as u64);
+    row_w_236.count = 1;
+    |symbols|::type_parameters_set(@mutable resolved, (pair_sym - 1) as u64, row_w_236);
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     let nat_ty_n3: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
     let pair_ty_n3: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
-    typed.pool.args[0] = nat_ty_n3;
-    typed.pool.args[1] = nat_ty_n3;
+    |types|::pool_args_set(@mutable typed.pool, 0, nat_ty_n3);
+    |types|::pool_args_set(@mutable typed.pool, 1, nat_ty_n3);
     typed.pool.args_count = 2;
     let add_sig_n3: u32 = |types|::finish_signature(@mutable typed.pool, 0, 2, nat_ty_n3);
     |declarations|::set_sym_type(@mutable typed, nat_sym, nat_ty_n3);
@@ -249,6 +260,15 @@ public machine test_type_zero_identity_definition_twins()
     |fixtures|::prepare(@mutable tables.spellings, source);
     |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 machine check(
@@ -290,7 +310,10 @@ machine declare(
 public machine test_mathematical_identity_preserves_rigid_indices()
     satisfies DeclarationContextTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let family: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Family", 0);
     let index: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, family, "Size", 0);
@@ -300,8 +323,11 @@ public machine test_mathematical_identity_preserves_rigid_indices()
     let value: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, owner, "value", 0);
     check(family > 0 && family as u64 <= resolved.type_parameters.length);
     check(index != 0 && owner != 0 && left != 0 && right != 0 && value != 0);
-    resolved.type_parameters[(family - 1) as u64] = one(1);
-    mutable tables: |trees|::SyntaxTreeTables;
+    |symbols|::type_parameters_set(@mutable resolved, (family - 1) as u64, one(1));
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
     tables.generics.type_count = 3;
@@ -309,31 +335,31 @@ public machine test_mathematical_identity_preserves_rigid_indices()
         kind: |decl|::TypeParameterKind::Value { type_reference: handle(1) },
         ..
     };
-    tables.generics.types[0] = parameter;
-    tables.generics.types[1] = parameter;
-    tables.generics.types[2] = parameter;
+    |decl|::gen_types_set(@mutable tables.generics, 0, parameter);
+    |decl|::gen_types_set(@mutable tables.generics, 1, parameter);
+    |decl|::gen_types_set(@mutable tables.generics, 2, parameter);
     tables.type_references.count = 5;
-    tables.type_references.nodes[0] = |refs|::TypeReferenceNode::Named { .. };
-    resolved.type_syms[0] = |symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, |symbols|::lookup_name_id(@resolved.names, "u64"), |symbols|::NS_TYPE);
-    tables.type_references.nodes[1] = |refs|::TypeReferenceNode::Named { .. };
-    tables.type_references.nodes[2] = |refs|::TypeReferenceNode::Generic { arguments: one(1), .. };
-    tables.type_references.nodes[3] = |refs|::TypeReferenceNode::Named { .. };
-    tables.type_references.nodes[4] = |refs|::TypeReferenceNode::Generic { arguments: one(2), .. };
+    |refs|::tref_nodes_set(@mutable tables.type_references, 0, |refs|::TypeReferenceNode::Named { .. });
+    |symbols|::type_syms_set(@mutable resolved, 0, |symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, |symbols|::lookup_name_id(@resolved.names, "u64"), |symbols|::NS_TYPE));
+    |refs|::tref_nodes_set(@mutable tables.type_references, 1, |refs|::TypeReferenceNode::Named { .. });
+    |refs|::tref_nodes_set(@mutable tables.type_references, 2, |refs|::TypeReferenceNode::Generic { arguments: one(1), .. });
+    |refs|::tref_nodes_set(@mutable tables.type_references, 3, |refs|::TypeReferenceNode::Named { .. });
+    |refs|::tref_nodes_set(@mutable tables.type_references, 4, |refs|::TypeReferenceNode::Generic { arguments: one(2), .. });
     tables.type_references.argument_count = 2;
-    tables.type_references.arguments[0] = handle(2);
-    tables.type_references.arguments[1] = handle(4);
-    resolved.type_syms[1] = left;
-    resolved.type_syms[2] = family;
-    resolved.type_syms[3] = left;
-    resolved.type_syms[4] = family;
+    |refs|::tref_arguments_set(@mutable tables.type_references, 0, handle(2));
+    |refs|::tref_arguments_set(@mutable tables.type_references, 1, handle(4));
+    |symbols|::type_syms_set(@mutable resolved, 1, left);
+    |symbols|::type_syms_set(@mutable resolved, 2, family);
+    |symbols|::type_syms_set(@mutable resolved, 3, left);
+    |symbols|::type_syms_set(@mutable resolved, 4, family);
     tables.mathematics.used.types = 2;
-    tables.mathematics.types[0] = |math|::TypeNode::Ordinary { reference: handle(3) };
-    tables.mathematics.types[1] = |math|::TypeNode::Ordinary { reference: handle(5) };
+    |math|::math_types_set(@mutable tables.mathematics, 0, |math|::TypeNode::Ordinary { reference: handle(3) });
+    |math|::math_types_set(@mutable tables.mathematics, 1, |math|::TypeNode::Ordinary { reference: handle(5) });
     tables.mathematics.used.parameters = 1;
-    tables.mathematics.parameters[0] = |math|::Parameter { annotation: handle(1), .. };
+    |math|::math_parameters_set(@mutable tables.mathematics, 0, |math|::Parameter { annotation: handle(1), .. });
     tables.expressions.count = 1;
-    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Name { .. };
-    resolved.expr_syms[0] = value;
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { .. });
+    |symbols|::expr_syms_set(@mutable resolved, 0, value);
     let definition: |math|::Definition = |math|::Definition {
         type_parameters: |rel|::PageHandleSpan { start: handle(2), count: 2 },
         parameters: one(1),
@@ -341,51 +367,72 @@ public machine test_mathematical_identity_preserves_rigid_indices()
         body: |math|::Body::Definition { term: handle(1) },
         ..
     };
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, index, |types|::TYPE_U64);
     |fixtures|::prepare(@mutable tables.spellings, "");
     |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
-    check(|types|::is_ok(@typed) && |types|::type_kind(@typed.pool, typed.expr_types[0]) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::is_ok(@typed) && |types|::type_kind(@typed.pool, |types|::expr_types_get(@typed, 0)) == |types|::TY_KIND_GENERIC_INSTANCE);
 
     // Both indices have the same carrier. Only the result binder changes.
-    resolved.type_syms[3] = right;
+    |symbols|::type_syms_set(@mutable resolved, 3, right);
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, index, |types|::TYPE_U64);
     |fixtures|::prepare(@mutable tables.spellings, "");
     |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_dependent_payload_keeps_its_subject_and_field()
     satisfies DeclarationContextTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let family: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Tree", 0);
     let variant: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, family, "Fork", 0);
     let left: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, variant, "left_size", 0);
     let right: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, variant, "right_size", 1);
     check(left != 0 && right != 0);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     tables.expressions.count = 5;
     tables.expressions.subject_count = 2;
-    tables.expressions.subjects[0] = |expressions|::MatchSubjectCapture { subject: handle(1), .. };
-    tables.expressions.subjects[1] = |expressions|::MatchSubjectCapture { subject: handle(2), .. };
-    tables.expressions.nodes[2] = |expressions|::ExpressionNode::SavedSubject {
+    |expressions|::expr_subjects_set(@mutable tables.expressions, 0, |expressions|::MatchSubjectCapture { subject: handle(1), .. });
+    |expressions|::expr_subjects_set(@mutable tables.expressions, 1, |expressions|::MatchSubjectCapture { subject: handle(2), .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2, |expressions|::ExpressionNode::SavedSubject {
         value: |expressions|::TableSavedSubject { capture: handle(1), pattern_head: handle(1), .. }
-    };
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::SavedSubject {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::SavedSubject {
         value: |expressions|::TableSavedSubject { capture: handle(2), pattern_head: handle(2), .. }
-    };
-    tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 4, |expressions|::ExpressionNode::Member {
         slot: |expressions|::store_member(@mutable tables.expressions, |expressions|::TableMemberExpression { receiver: handle(3),.. })
-    };
-    mutable typed: |types|::TypedSyntaxSideTable;
+    });
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
-    typed.expr_types[4] = |types|::TYPE_U64;
-    typed.member_fields[4] = left;
+    |types|::expr_types_set(@mutable typed, 4, |types|::TYPE_U64);
+    |types|::member_fields_set(@mutable typed, 4, left);
     let field: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_FIELD, left, |types|::TYPE_U64);
     let start: u32 = typed.pool.args_count;
     check(|types|::append_type_arg(@mutable typed.pool, field));
@@ -408,8 +455,8 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
     let captured: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
     let actual: u32 = |declarations|::index_argument(@mutable typed, captured);
     let first: u64 = |types|::type_data_b(@typed.pool, projected) as u64;
-    check(first < typed.pool.args.length && typed.pool.args[first] == actual);
-    typed.member_fields[4] = right;
+    check(first < typed.pool.args.length && |types|::pool_args_get(@typed.pool, first) == actual);
+    |types|::member_fields_set(@mutable typed, 4, right);
     let sibling: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
     check(|declarations|::index_argument(@mutable typed, sibling) != actual);
 
@@ -417,21 +464,21 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
     // expression handle has the same numeric index as the first match capture.
     let record: |expressions|::TableMemberExpression = |expressions|::TableMemberExpression { receiver: handle(1), record_projection: true, .. };
     let second: |expressions|::TableMemberExpression = |expressions|::TableMemberExpression { receiver: handle(2), record_projection: true, .. };
-    tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member {
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 4, |expressions|::ExpressionNode::Member {
         slot: |expressions|::store_member(@mutable tables.expressions, record)
-    };
-    typed.member_fields[4] = left;
+    });
+    |types|::member_fields_set(@mutable typed, 4, left);
     let size: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
     let local: u32 = |declarations|::index_argument(@mutable typed, size);
     let unpacked: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, record, declared, @mutable typed);
     let distinct: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, second, declared, @mutable typed);
     let slot: u64 = |types|::type_data_b(@typed.pool, unpacked) as u64;
-    check(|types|::is_ok(@typed) && slot < typed.pool.args.length && typed.pool.args[slot] == local);
+    check(|types|::is_ok(@typed) && slot < typed.pool.args.length && |types|::pool_args_get(@typed.pool, slot) == local);
     check(unpacked != distinct && unpacked != projected && distinct != other && unpacked != declared);
 
     // A region's address and length are both indices of the captured record.
-    typed.expr_types[4] = |types|::TYPE_ADDRESS;
-    typed.member_fields[4] = right;
+    |types|::expr_types_set(@mutable typed, 4, |types|::TYPE_ADDRESS);
+    |types|::member_fields_set(@mutable typed, 4, right);
     let address_value: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
     let base: u32 = |declarations|::index_argument(@mutable typed, address_value);
     let address_field: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_FIELD, right, |types|::TYPE_ADDRESS);
@@ -442,7 +489,7 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
     let region: u32 = |input_indices|::bind_projection(@tables.expressions, @resolved, record, indexed, @mutable typed);
     let pair: u64 = |types|::type_data_b(@typed.pool, region) as u64;
     check(|types|::is_ok(@typed) && base != local && pair + 1 < typed.pool.args.length);
-    check(typed.pool.args[pair] == base && typed.pool.args[pair + 1] == local);
+    check(|types|::pool_args_get(@typed.pool, pair) == base && |types|::pool_args_get(@typed.pool, pair + 1) == local);
 
     check(|input_indices|::bind_projection(
         @tables.expressions,
@@ -452,12 +499,24 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
         @mutable typed
     ) == |types|::TYPE_NONE);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_member_inherits_const_array_carrier()
     satisfies DeclarationContextTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let owner: u32 = declare(@mutable resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "Selected", 0);
     let binder: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, "Setting", 0);
@@ -465,24 +524,33 @@ public machine test_member_inherits_const_array_carrier()
     let index: u64 = owner as u64;
     check(binder != 0 && member != 0);
     check(index > 0 && index <= resolved.type_parameters.length);
-    resolved.type_parameters[index - 1] = one(1);
-    mutable tables: |trees|::SyntaxTreeTables;
+    |symbols|::type_parameters_set(@mutable resolved, index - 1, one(1));
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
     tables.generics.type_count = 1;
-    tables.generics.types[0] = |decl|::TypeParameter {
+    |decl|::gen_types_set(@mutable tables.generics, 0, |decl|::TypeParameter {
         kind: |decl|::TypeParameterKind::Const { type_reference: handle(2) },
         ..
-    };
+    });
     tables.type_references.count = 2;
-    tables.type_references.nodes[0] = |refs|::TypeReferenceNode::Named { .. };
-    tables.type_references.nodes[1] = |refs|::TypeReferenceNode::FixedArray {
+    |refs|::tref_nodes_set(@mutable tables.type_references, 0, |refs|::TypeReferenceNode::Named { .. });
+    |refs|::tref_nodes_set(@mutable tables.type_references, 1, |refs|::TypeReferenceNode::FixedArray {
         element_type: handle(1),
         length: |refs|::FixedArrayLength::Literal { value: 2 }
-    };
-    resolved.type_syms[0] = |symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, |symbols|::lookup_name_id(@resolved.names, "u64"), |symbols|::NS_TYPE);
-    mutable parameters: |machines|::ParameterPage;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    });
+    |symbols|::type_syms_set(@mutable resolved, 0, |symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, |symbols|::lookup_name_id(@resolved.names, "u64"), |symbols|::NS_TYPE));
+    match |machines|::parameter_page_create() {
+        |machines|::ParameterPageCreateOutcome::Failed -> { crash Trap; },
+        |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
+            mutable parameters: |machines|::ParameterPage = move parameters_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::type_machine_signature(@tables, @resolved, @parameters, |machines|::Machine { .. }, member, @mutable typed);
     let carrier: u32 = |declarations|::get_sym_type(@typed, binder);
@@ -495,32 +563,50 @@ public machine test_member_inherits_const_array_carrier()
         }
     );
 
-    resolved.type_syms[0] = 0;
+    |symbols|::type_syms_set(@mutable resolved, 0, 0);
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::type_machine_signature(@tables, @resolved, @parameters, |machines|::Machine { .. }, member, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |trees|::syntax_tree_tables_release(move tables);
+            |machines|::parameter_page_release(move parameters);
+        }
+    };
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_data_predicate_embeds_only_integer_values()
     satisfies DeclarationContextTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let builtin: u32 = declare(@mutable resolved, |symbols|::KIND_BUILTIN_FUNCTION, |symbols|::ROOT_SYMBOL, "embed", 0);
     let input: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, |symbols|::ROOT_SYMBOL, "length", 0);
     check(builtin != 0 && input != 0);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
     tables.expressions.count = 4;
     tables.expressions.handle_count = 1;
-    tables.expressions.expression_handles[0] = handle(1);
-    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Name { .. };
-    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Name { .. };
-    tables.expressions.nodes[2] = |expressions|::ExpressionNode::Call {
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0, handle(1));
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2, |expressions|::ExpressionNode::Call {
         slot: |expressions|::store_call(@mutable tables.expressions, |expressions|::TableCallExpression { callee: handle(2), arguments: one(1),.. })
-    };
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Binary {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::Binary {
         expression: |expressions|::TableBinaryExpression {
             left: handle(3),
             right: handle(3),
@@ -528,53 +614,80 @@ public machine test_data_predicate_embeds_only_integer_values()
             policy: |numeric|::ARITH_EXACT,
             ..
         }
-    };
-    resolved.expr_syms[0] = input;
-    resolved.expr_syms[2] = builtin;
-    mutable clauses: |machines|::ClausePage;
+    });
+    |symbols|::expr_syms_set(@mutable resolved, 0, input);
+    |symbols|::expr_syms_set(@mutable resolved, 2, builtin);
+    match |machines|::clause_page_create() {
+        |machines|::ClausePageCreateOutcome::Failed -> { crash Trap; },
+        |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+            mutable clauses: |machines|::ClausePage = move clauses_init;
     clauses.fact_count = 1;
-    clauses.facts[0] = |machines|::ProofFact::Expression { value: handle(4) };
-    mutable typed: |types|::TypedSyntaxSideTable;
+    |machines|::clause_facts_set(@mutable clauses, 0, |machines|::ProofFact::Expression { value: handle(4) });
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, input, |types|::TYPE_U64);
     |fixtures|::prepare(@mutable tables.spellings, "");
     |typer|::type_domain_predicates(@tables, @resolved, @clauses, one(1), @mutable typed);
-    check(|types|::is_ok(@typed) && typed.call_targets[2] == builtin && |types|::type_kind(@typed.pool, typed.expr_types[2]) == |types|::TY_KIND_MATHEMATICAL_INTEGER);
+    check(|types|::is_ok(@typed) && |types|::call_targets_get(@typed, 2) == builtin && |types|::type_kind(@typed.pool, |types|::expr_types_get(@typed, 2)) == |types|::TY_KIND_MATHEMATICAL_INTEGER);
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, input, |types|::TYPE_BOOL);
     |fixtures|::prepare(@mutable tables.spellings, "");
     |typer|::type_domain_predicates(@tables, @resolved, @clauses, one(1), @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |trees|::syntax_tree_tables_release(move tables);
+            |machines|::clause_page_release(move clauses);
+        }
+    };
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_open_values_distinguish_operands_and_operators()
     satisfies DeclarationContextTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
     let owner: u32 = declare(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "construct", 0);
     let base: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, "Base", 0);
     let other: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, "Other", 1);
     check(base != 0 && other != 0 && other != base);
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, base, |types|::TYPE_U64);
     |declarations|::set_sym_type(@mutable typed, other, |types|::TYPE_U64);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
     tables.expressions.count = 6;
-    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Name { .. };
-    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Name { .. };
-    resolved.expr_syms[0] = base;
-    resolved.expr_syms[1] = base;
-    tables.expressions.nodes[2] = |expressions|::ExpressionNode::Integer {
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1, |expressions|::ExpressionNode::Name { .. });
+    |symbols|::expr_syms_set(@mutable resolved, 0, base);
+    |symbols|::expr_syms_set(@mutable resolved, 1, base);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
-    };
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
-    };
-    tables.expressions.nodes[4] = |expressions|::ExpressionNode::Binary {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 4, |expressions|::ExpressionNode::Binary {
         expression: |expressions|::TableBinaryExpression {
             left: handle(1),
             right: handle(3),
@@ -582,7 +695,7 @@ public machine test_open_values_distinguish_operands_and_operators()
             policy: |numeric|::ARITH_EXACT,
             ..
         }
-    };
+    });
     mutable supplied: |expressions|::TableBinaryExpression = |expressions|::TableBinaryExpression {
         left: handle(2),
         right: handle(4),
@@ -590,21 +703,30 @@ public machine test_open_values_distinguish_operands_and_operators()
         policy: |numeric|::ARITH_EXACT,
         ..
     };
-    tables.expressions.nodes[5] = |expressions|::ExpressionNode::Binary { expression: supplied };
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::Binary { expression: supplied });
     check(|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
-    resolved.expr_syms[1] = other;
+    |symbols|::expr_syms_set(@mutable resolved, 1, other);
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
-    resolved.expr_syms[1] = base;
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer {
+    |symbols|::expr_syms_set(@mutable resolved, 1, base);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(3), |rel|::SyntaxSpan { .. }, 0)
-    };
+    });
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer {
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
-    };
+    });
     supplied.operator = |expressions|::BinaryOperator::Subtract;
-    tables.expressions.nodes[5] = |expressions|::ExpressionNode::Binary { expression: supplied };
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5, |expressions|::ExpressionNode::Binary { expression: supplied });
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 // The left operand of the outermost sum waits in the comparison table until
@@ -612,14 +734,32 @@ public machine test_open_values_distinguish_operands_and_operators()
 public machine test_deep_values_compare_every_operand()
     satisfies DeclarationContextTests::run
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
     |symbols|::init_side_table(@mutable resolved);
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     check_depth(70, @resolved, @typed, @mutable tables);
     check_depth(5000, @resolved, @typed, @mutable tables);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 machine check_depth(
@@ -633,22 +773,22 @@ machine check_depth(
     tables.text.sources[0].generation = 1;
     // Every pair costs one step, and shared leaves are compared repeatedly.
     tables.expressions.count = 2 * depth + 5;
-    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Integer {
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
-    };
-    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
-    };
-    tables.expressions.nodes[2] = sum(1, 5);
-    tables.expressions.nodes[3] = sum(2, 5);
-    tables.expressions.nodes[depth + 4] = |expressions|::ExpressionNode::Integer {
+    });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2, sum(1, 5));
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3, sum(2, 5));
+    |expressions|::expr_nodes_set(@mutable tables.expressions, depth + 4, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
-    };
-    nest(@mutable tables.expressions.nodes[..], depth);
+    });
+    nest(|expressions|::expr_nodes_mut_slice(@mutable tables.expressions), depth);
     check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(3), handle(4), |types|::TYPE_U64, typed));
-    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer {
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1, |expressions|::ExpressionNode::Integer {
         slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(3), |rel|::SyntaxSpan { .. }, 0)
-    };
+    });
     check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(3), handle(4), |types|::TYPE_U64, typed));
 
     // Nodes 5 through depth + 4 are sums, and the node after them is a literal.
@@ -687,17 +827,35 @@ public machine test_empty_requirement_and_stored_fields()
     satisfies DeclarationContextTests::run
     crashes? Trap {
     // build_root_operands: empty application with zero member succeeds; non-zero member without application fails closed
-    mutable expr_table: |expressions|::ExpressionTable;
+    match |expressions|::expression_table_create() {
+        |expressions|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |expressions|::ExpressionTableCreateOutcome::Ok { value as expr_table_init } -> {
+            mutable expr_table: |expressions|::ExpressionTable = move expr_table_init;
     mutable app: |expressions|::StaticSymbolApplication;
     check(|operands|::test_requirement(@expr_table, app, 1u32, 0u64));
     app.member.arena_index = 1u32;
     check(!|operands|::test_requirement(@expr_table, app, 1u32, 0u64));
 
     // type_syntax: complete_stored_fields runs cleanly on empty resolved/typed tables
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |typer|::complete_stored_fields(@resolved, @mutable typed);
     check(typed.field_application_count == 0u64);
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+            |expressions|::expression_table_release(move expr_table);
+        }
+    };
 }
 
 machine fill_80_not_predicate_chain(
@@ -725,17 +883,26 @@ machine fill_80_not_predicate_chain(
 public machine test_check_predicate_above_64_depth_and_scratch_twins()
     satisfies DeclarationContextTests::run
     crashes? Trap {
-    mutable tables: |trees|::SyntaxTreeTables;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+    match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
     |types|::init_typed_side_table(@mutable typed);
-    fill_80_not_predicate_chain(@mutable tables.expressions.nodes[..], 0u64);
+    fill_80_not_predicate_chain(|expressions|::expr_nodes_mut_slice(@mutable tables.expressions), 0u64);
     tables.expressions.count = 81u64;
 
     // Widened `check_predicate` handles an 81-node predicate chain above the legacy 64-step cap.
     check(|predicates|::check_predicate(@tables, @resolved, 1u32, handle(1u32), |types|::TYPE_BOOL, @mutable typed));
-    check(typed.expr_types[0u64] == |types|::TYPE_BOOL);
-    check(typed.expr_types[80u64] == |types|::TYPE_BOOL);
+    check(|types|::expr_types_get(@typed, 0u64) == |types|::TYPE_BOOL);
+    check(|types|::expr_types_get(@typed, 80u64) == |types|::TYPE_BOOL);
 
     // Caller-supplied scratch succeeds with sufficient fuel and fails closed on empty scratch or 64-step cap.
     mutable work: [u32; 4];
@@ -752,6 +919,15 @@ public machine test_check_predicate_above_64_depth_and_scratch_twins()
         100u64
     ));
     check(!|predicates|::check_predicate_with_scratch(@tables, @resolved, 1u32, handle(1u32), |types|::TYPE_BOOL, @mutable typed, @mutable work[..], 64u64));
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
 }
 
 public machine test_domain_cast_and_element_policy_rules()

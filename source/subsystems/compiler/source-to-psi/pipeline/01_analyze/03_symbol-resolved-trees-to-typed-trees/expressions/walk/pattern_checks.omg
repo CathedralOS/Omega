@@ -34,7 +34,7 @@ machine check_pattern(
     transition entry.found && at < tables.expressions.count && at < tables.expressions.spans.length {
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         true -> {
-            let span: |rel|::SyntaxSpan = tables.expressions.spans[at].span;
+            let span: |rel|::SyntaxSpan = |exprs|::expr_spans_get(@tables.expressions, at).span;
             let subject: u32 = |destinations|::deref_once_if_ref(@typed.pool, |queries|::get_expr_type(typed, original));
             match entry.pattern {
                 |exprs|::MatchPattern::Value { value } -> {
@@ -83,7 +83,7 @@ machine check_pattern(
                                         actual
                                     ),
                                 slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
-                                    typed.expr_types[slot] = subject;
+                                    |tside|::expr_types_set(typed, slot, subject);
                                 },
                                 _ -> {}
                             };
@@ -96,7 +96,7 @@ machine check_pattern(
                         false -> {
                             let sb_slot: u64 = (pattern.subject_binding.arena_index - 1u32) as u64;
                             match sb_slot < resolved.expr_syms.length {
-                                true -> |type_declarations|::check_callable_binding_collision(resolved, resolved.expr_syms[sb_slot], subject, span, typed),
+                                true -> |type_declarations|::check_callable_binding_collision(resolved, |rside|::expr_syms_get(resolved, sb_slot), subject, span, typed),
                                 false -> {}
                             };
                         }
@@ -120,7 +120,7 @@ machine check_destructure(
     let head: u64 = pattern.head.arena_index as u64;
     let owner: u32 = match {
         head == 0 -> |tside|::type_data_a(@typed.pool, subject),
-        head > 0 && head <= resolved.expr_syms.length -> resolved.expr_syms[head - 1],
+        head > 0 && head <= resolved.expr_syms.length -> |rside|::expr_syms_get(resolved, head - 1),
         _ -> 0
     };
     let expected: u32 = match pattern.application_type.arena_index == 0 {
@@ -154,7 +154,7 @@ machine check_destructure(
         transition {
             offset == fields.count || !|tside|::is_ok(typed) -> {},
             id < table.match_field_count as u64 && id < table.match_fields.length -> {
-                let field: |exprs|::TableMatchField = table.match_fields[id];
+                let field: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(table, id);
                 match field.selector.tag != |semantics|::PATTERN_SELECTOR_REST {
                     true -> {
                         let name: u32 = |queries|::lookup_identifier_name_id(source, @table.path_text, resolved, field.member);
@@ -203,7 +203,7 @@ machine check_destructure(
             transition index == limit {
                 true -> |rside|::SYMBOL_NONE,
                 false ->
-                    match resolved.symbol_kind[index] == |rside|::KIND_PATTERN_BINDING && resolved.symbol_decl_index[index] == decl_slot {
+                    match |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_PATTERN_BINDING && |rside|::symbol_decl_index_get(resolved, index) == decl_slot {
                         true -> (index as u32) + 1u32,
                         false -> scan_binding(resolved, decl_slot, index + 1u64, limit)
                     }
@@ -248,7 +248,7 @@ machine unify_match_arms(
         terminates by limit - cursor {
         transition cursor < limit && cursor < tables.expressions.arms.length - base {
             true -> {
-                _ = |destinations|::case_destination_type(tables, resolved, tables.expressions.arms[base + cursor].value, target, typed);
+                _ = |destinations|::case_destination_type(tables, resolved, |exprs|::expr_arms_get(@tables.expressions, base + cursor).value, target, typed);
                 promote_deferred_truth(tables, resolved, base, cursor + 1u64, limit, target, typed)
             },
             false -> {}
@@ -271,7 +271,7 @@ machine unify_match_arms(
         terminates by count - offset {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
-                let arm_value: |rel|::PageHandle = tables.expressions.arms[base + offset].value;
+                let arm_value: |rel|::PageHandle = |exprs|::expr_arms_get(@tables.expressions, base + offset).value;
                 let candidate: u32 = |destinations|::case_destination_type(tables, resolved, arm_value, expected_type, typed);
                 let arm_fresh: bool8 = candidate == |tside|::TYPE_BOOL && |queries|::fresh_truth(tables, resolved, arm_value, typed);
                 let concrete_bool: bool8 = candidate != |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, candidate);

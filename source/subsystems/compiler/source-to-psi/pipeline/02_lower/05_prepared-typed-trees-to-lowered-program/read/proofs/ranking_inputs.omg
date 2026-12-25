@@ -141,19 +141,19 @@ machine component(
             let index: u64 = match id > 0 && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
                 false -> 0,
                 true ->
-                    match tables.expressions.nodes[id - 1] {
+                    match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                         |exprs|::ExpressionNode::Member { slot as member_slot } ->
-                            match (member_slot as u64) < tables.expressions.member_expressions.length && typed.member_fields[id - 1] == 0 && subject.ty == |tside|::TYPE_U64 {
-                                true -> tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64,
+                            match (member_slot as u64) < tables.expressions.member_expressions.length && |tside|::member_fields_get(typed, id - 1) == 0 && subject.ty == |tside|::TYPE_U64 {
+                                true -> |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver.arena_index as u64,
                                 false -> 0
                             },
                         _ -> id
                     }
             };
-            transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
+            transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Name {
                 false -> affine_difference_progress(tables, resolved, typed, prepared, declaration, program, first_local, id),
                 true -> {
-                    let local: u32 = |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, resolved.expr_syms[index - 1]);
+                    let local: u32 = |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, |rside|::expr_syms_get(resolved, index - 1));
                     |lpir|::RankingComponent { rank_local: local, .. }
                 }
             }
@@ -168,11 +168,11 @@ machine component(
         match id > 0 && id <= tables.expressions.nodes.length {
             false -> 0u64,
             true ->
-                match tables.expressions.nodes[id - 1] {
+                match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                     |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                        match (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.is_large
-                                && !tables.expressions.integer_expressions[int_slot as u64].value.negative {
-                            true -> tables.expressions.integer_expressions[int_slot as u64].value.magnitude,
+                        match (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large
+                                && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative {
+                            true -> |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude,
                             false -> 0u64
                         },
                     _ -> 0u64
@@ -188,7 +188,7 @@ machine component(
         transition root_id == 0u64 || slot >= tables.expressions.nodes.length {
             true -> OffsetSplit { inner_id: root_id, offset_val: 0u64 },
             false ->
-                match tables.expressions.nodes[slot] {
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
                             |exprs|::BinaryOperator::Add ->
@@ -220,7 +220,7 @@ machine component(
         transition root_id == 0u64 || slot >= tables.expressions.nodes.length {
             true -> ScaleSplit { inner_id: root_id, scale_val: 1u64 },
             false ->
-                match tables.expressions.nodes[slot] {
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
                             |exprs|::BinaryOperator::Multiply ->
@@ -256,8 +256,8 @@ machine component(
         transition node_id > 0u64 && slot < resolved.expr_syms.length && slot < tables.expressions.nodes.length {
             false -> 0u32,
             true ->
-                match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Name {
-                    true -> |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, resolved.expr_syms[slot]),
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
+                    true -> |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, |rside|::expr_syms_get(resolved, slot)),
                     false -> 0u32
                 }
         }
@@ -279,7 +279,7 @@ machine component(
         transition scl.inner_id == 0u64 || diff_slot >= tables.expressions.nodes.length {
             true -> |lpir|::RankingComponent { .. },
             false ->
-                match tables.expressions.nodes[diff_slot] {
+                match |exprs|::expr_nodes_get(@tables.expressions, diff_slot) {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
                             |exprs|::BinaryOperator::Subtract -> {
@@ -332,9 +332,9 @@ machine component(
         let right_id: u64 = cursor.arena_index as u64;
         let left_slot: u64 = left_id -| 1u64;
         let member: bool8 = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length && left_slot < typed.expr_types.length
-            && catalog_natural(@typed.pool, typed.expr_types[left_slot]) && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
+            && catalog_natural(@typed.pool, |tside|::expr_types_get(typed, left_slot)) && (|exprs|::expr_nodes_get(@tables.expressions, left_slot) in |exprs|::ExpressionNode::Member);
         let field: u32 = match member {
-            true -> typed.member_fields[left_slot],
+            true -> |tside|::member_fields_get(typed, left_slot),
             false -> 0
         };
         let generation: u32 = tables.text.sources[0].generation;
@@ -358,7 +358,7 @@ machine component(
         let upper_local: u32 = match {
             field != 0 -> endpoint.local,
             member && left_slot < tables.expressions.nodes.length ->
-                match tables.expressions.nodes[left_slot] {
+                match |exprs|::expr_nodes_get(@tables.expressions, left_slot) {
                     |exprs|::ExpressionNode::Member { slot as member_slot } ->
                         match (member_slot as u64) < tables.expressions.member_expressions.length {
                             true ->
@@ -368,7 +368,7 @@ machine component(
                                     declaration,
                                     program,
                                     first_local,
-                                    tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64
+                                    |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver.arena_index as u64
                                 ),
                             false -> 0
                         },
@@ -416,11 +416,11 @@ machine const_natural_u64(
 ) -> u64 {
     let id: u64 = handle.arena_index as u64;
     let expr_val: |pside|::ConstValue = match id > 0u64 && id <= prepared.expr_const.length {
-        true -> prepared.expr_const[id - 1u64],
+        true -> |pside|::expr_const_get(prepared, id - 1u64),
         false -> |pside|::ConstValue { .. }
     };
-    let sym_val: |pside|::ConstValue = match id > 0u64 && id <= resolved.expr_syms.length && resolved.expr_syms[id - 1u64] != 0u32 {
-        true -> |pside|::get_sym_const(prepared, resolved.expr_syms[id - 1u64]),
+    let sym_val: |pside|::ConstValue = match id > 0u64 && id <= resolved.expr_syms.length && |rside|::expr_syms_get(resolved, id - 1u64) != 0u32 {
+        true -> |pside|::get_sym_const(prepared, |rside|::expr_syms_get(resolved, id - 1u64)),
         false -> |pside|::ConstValue { .. }
     };
     let value: |pside|::ConstValue = match expr_val.kind != |pside|::CONST_NONE {
@@ -441,8 +441,8 @@ machine is_const_natural(
     let id: u64 = handle.arena_index as u64;
     transition {
         id == 0u64 || id > prepared.expr_const.length -> false,
-        prepared.expr_const[id - 1u64].kind == |pside|::CONST_UINT -> true,
-        prepared.expr_const[id - 1u64].kind == |pside|::CONST_INT && prepared.expr_const[id - 1u64].i64_val >= 0i64 -> true,
+        |pside|::expr_const_get(prepared, id - 1u64).kind == |pside|::CONST_UINT -> true,
+        |pside|::expr_const_get(prepared, id - 1u64).kind == |pside|::CONST_INT && |pside|::expr_const_get(prepared, id - 1u64).i64_val >= 0i64 -> true,
         _ -> false
     }
 }
@@ -456,9 +456,9 @@ machine clamped_upper(
     let id: u64 = handle.arena_index as u64;
     transition {
         id == 0 || id > tables.expressions.nodes.length -> false,
-        tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Name -> true,
-        tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member ->
-            id <= typed.member_fields.length && id <= typed.expr_types.length && typed.expr_types[id - 1] == |tside|::TYPE_U64,
+        |exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Name -> true,
+        |exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Member ->
+            id <= typed.member_fields.length && id <= typed.expr_types.length && |tside|::expr_types_get(typed, id - 1) == |tside|::TYPE_U64,
         _ -> is_integer_literal(tables, handle) || is_const_natural(prepared, handle)
     }
 }
@@ -471,10 +471,10 @@ machine is_integer_literal(
     match id > 0 && id <= tables.expressions.nodes.length {
         false -> false,
         true ->
-            match tables.expressions.nodes[id - 1] {
+            match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                    (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.is_large
-                        && !tables.expressions.integer_expressions[int_slot as u64].value.negative,
+                    (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large
+                        && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative,
                 _ -> false
             }
     }
@@ -497,15 +497,15 @@ machine standalone_view(
         generation == 0 || path.start.generation != generation || path.count != 2 || first == 0 || first >= tables.expressions.path_members.length || first >= tables.expressions.path_count as u64 ->
             0,
         _ -> {
-            let head: |ids|::Identifier = tables.expressions.path_members[first - 1];
-            let leaf: |ids|::Identifier = tables.expressions.path_members[first];
+            let head: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first - 1);
+            let leaf: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first);
             transition head.source_gen == generation && leaf.source_gen == generation {
                 false -> 0,
                 true -> {
                     mutable scratch: |ids|::IdentifierTextArena;
                     scratch.owned_len = tables.expressions.path_text.owned_len;
                     scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-                    let joined: |ids|::Identifier = |ids|::pooled_path(source, @mutable scratch, @tables.expressions.path_members[first - 1..first + 1]);
+                    let joined: |ids|::Identifier = |ids|::pooled_path(source, @mutable scratch, @|exprs|::expr_path_members_slice(@tables.expressions)[first - 1..first + 1]);
                     let span: |rel|::SyntaxSpan = joined.source_span.span;
                     let start: u64 = joined.owned_start as u64;
                     let length: u64 = joined.owned_len as u64;
@@ -559,15 +559,15 @@ public machine refusal(
     declaration: @|machines|::Machine,
     owner: u64
 ) -> u8 {
-    transition owner > 0 && owner <= typed.ranking_expression_custody.length && owner <= resolved.ranking_views.length {
+    transition owner > 0 && owner <= 4294967295 && owner <= typed.ranking_expression_custody.length && owner <= resolved.ranking_views.length {
         false -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         true -> {
-            let rank: |tside|::RankingExpressionCustody = typed.ranking_expression_custody[owner - 1];
+            let rank: |tside|::RankingExpressionCustody = |tside|::ranking_expression_custody_get(typed, owner - 1);
             let generation: u32 = tables.text.sources[0].generation;
             let bounds: |rel|::PageHandle = rank.rank_range;
             let written: bool8 = declaration.ranking_view.count != 0;
             let selected: |rside|::RankingViewSelection = match implicit && written && (rank.view in |rside|::RankingViewSelection::Unresolved)
-                    && (resolved.ranking_views[owner - 1] in |rside|::RankingViewSelection::Unresolved) {
+                    && (|rside|::ranking_views_get(resolved, owner - 1) in |rside|::RankingViewSelection::Unresolved) {
                 true ->
                     |rside|::RankingViewSelection::Builtin {
                         view_id: standalone_view(source, qualified, tables, resolved, owner as u32, declaration.ranking_view)
@@ -575,7 +575,7 @@ public machine refusal(
                 false -> rank.view
             };
             let view: u32 = match selected {
-                |rside|::RankingViewSelection::Declaration { symbol } -> catalog_view(resolved, typed, prepared, resolved.ranking_views[owner - 1], symbol),
+                |rside|::RankingViewSelection::Declaration { symbol } -> catalog_view(resolved, typed, prepared, |rside|::ranking_views_get(resolved, owner - 1), symbol),
                 |rside|::RankingViewSelection::Builtin { view_id } -> view_id,
                 |rside|::RankingViewSelection::CanonicalDefault { view_id } -> view_id,
                 _ -> |catalog|::RANKING_VIEW_NULL
@@ -669,11 +669,11 @@ machine catalog_view(
     transition selected && target <= resolved.symbol_count && id > 0 && id <= resolved.natural_ranking_view.length && id <= typed.sym_types.length {
         false -> |catalog|::RANKING_VIEW_NULL,
         true -> {
-            let row: |catalog|::RankingViewCatalogRow = |catalog|::ranking_view_catalog_row(resolved.natural_ranking_view[id - 1]);
-            let signature: u32 = typed.sym_types[id - 1];
+            let row: |catalog|::RankingViewCatalogRow = |catalog|::ranking_view_catalog_row(|rside|::natural_ranking_view_get(resolved, id - 1));
+            let signature: u32 = |tside|::sym_types_get(typed, id - 1);
             let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
             transition {
-                !row.valid || resolved.symbol_kind[id - 1] != |rside|::KIND_MACHINE || !|pside|::has_sym_flag_bits(prepared, target, |pside|::SYM_FLAG_BODYLESS) ->
+                !row.valid || |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_MACHINE || !|pside|::has_sym_flag_bits(prepared, target, |pside|::SYM_FLAG_BODYLESS) ->
                     |catalog|::RANKING_VIEW_NULL,
                 |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE || (|tside|::type_data_b(@typed.pool, signature) as u64) != row.subject_count || |tside|::type_data_c(@typed.pool, signature) != |tside|::TYPE_U64 ->
                     |catalog|::RANKING_VIEW_NULL,
@@ -691,7 +691,7 @@ machine catalog_view(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            at < (pool.args_count as u64) && at < pool.args.length && pool.args[at] == |tside|::TYPE_U64 -> plain_parameters(pool, at + 1, remaining - 1),
+            at < (pool.args_count as u64) && at < pool.args.length && |tside|::pool_args_get(pool, at) == |tside|::TYPE_U64 -> plain_parameters(pool, at + 1, remaining - 1),
             _ -> false
         }
     }
@@ -711,23 +711,23 @@ machine operand(
     transition at > 0 && at <= (tables.expressions.handle_count as u64) && at <= tables.expressions.expression_handles.length {
         false -> Operand { .. },
         true -> {
-            let handle: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+            let handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, at - 1);
             let index: u64 = handle.arena_index as u64;
             transition handle.generation == tables.text.sources[0].generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
                     && index <= typed.expr_types.length {
                 false -> Operand { .. },
                 true -> {
-                    let ty: u32 = |tside|::runtime_carrier(typed, |tside|::reference_carrier(@typed.pool, typed.expr_types[index - 1]));
+                    let ty: u32 = |tside|::runtime_carrier(typed, |tside|::reference_carrier(@typed.pool, |tside|::expr_types_get(typed, index - 1)));
                     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
                     transition {
                         kind == 0 || kind == |tside|::TY_KIND_REFERENCE -> Operand { .. },
                         _ ->
-                            match tables.expressions.nodes[index - 1] {
+                            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                                 |exprs|::ExpressionNode::Integer { slot as int_slot } ->
                                     Operand {
                                         handle: handle,
                                         ty: ty,
-                                        anonymous: (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.has_landing
+                                        anonymous: (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.has_landing
                                     },
                                 _ -> Operand { handle: handle, ty: ty, .. }
                             }
@@ -803,7 +803,7 @@ machine range_refusal(
         index == 0 -> |lpir|::LOWER_REFUSAL_NONE,
         index > tables.expressions.count || index > tables.expressions.nodes.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ ->
-            match tables.expressions.nodes[index - 1] {
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Range { expression } -> {
                     let lower: u8 = check_input(tables, typed, prepared, expression.start, result, InputRole::Operand);
                     transition lower == |lpir|::LOWER_REFUSAL_NONE {
@@ -853,7 +853,7 @@ machine inspect(
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length || item.handle.generation != tables.text.sources[0].generation ->
             invalid,
         _ -> {
-            let actual: u32 = |tside|::runtime_carrier(typed, typed.expr_types[index - 1]);
+            let actual: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, index - 1));
             let ty: u32 = match {
                 actual == |tside|::TYPE_UNTYPED_INT -> item.expected,
                 !(role in InputRole::Operand) -> |tside|::reference_carrier(@typed.pool, actual),
@@ -864,11 +864,11 @@ machine inspect(
                 !(role in InputRole::CastSource) && ty != item.expected -> unsupported,
                 role in InputRole::CastSource && |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> unsupported,
                 _ ->
-                    match tables.expressions.nodes[index - 1] {
+                    match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
                             match (int_slot as u64) < tables.expressions.integer_expressions.length && fits(
                                     @typed.pool,
-                                    tables.expressions.integer_expressions[int_slot as u64].value,
+                                    |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value,
                                     ty
                                 ) {
                                 true -> Step { .. },
@@ -940,7 +940,7 @@ machine folded(
     transition index > 0 && index <= prepared.expr_const.length {
         false -> Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. },
         true -> {
-            let value: |pside|::ConstValue = prepared.expr_const[index - 1];
+            let value: |pside|::ConstValue = |pside|::expr_const_get(prepared, index - 1);
             transition {
                 value.kind != |pside|::CONST_INT && value.kind != |pside|::CONST_UINT -> Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. },
                 _ -> {

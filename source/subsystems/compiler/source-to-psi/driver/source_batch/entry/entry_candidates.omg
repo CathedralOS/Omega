@@ -10,13 +10,43 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {psi_tokens}/keywords.omg;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
 use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as contracts;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data Workspace {
+public data Workspace [linear] {
     // Only valid on Selected. Refers to the original source inventory.
     file_index: u64;
     page: |syntax|::ParsedText;
     symbols: |resolve|::ResolvedSyntaxSideTable;
     candidates: [|contracts|::BoundaryTraitCandidate; |resolve|::MAX_SYMBOLS];
+}
+
+public data WorkspaceCreateOutcome {
+    case Ok(workspace: Workspace);
+    case Failed;
+}
+
+public machine workspace_create() -> WorkspaceCreateOutcome reaches |vm|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page } -> {
+            transition |rside|::resolved_syntax_side_table_create() {
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |syntax|::parsed_text_release(move page);
+                    WorkspaceCreateOutcome::Failed
+                },
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } ->
+                    WorkspaceCreateOutcome::Ok {
+                        workspace: Workspace { page: move page, symbols: move symbols, .. }
+                    }
+            }
+        }
+    }
+}
+
+public machine workspace_release(workspace: Workspace) reaches |vm|::OsPageMemory {
+    let { file_index as _, page, symbols, candidates as _ } = move workspace;
+    |rside|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move page);
 }
 
 public data Selection [copy] {
@@ -34,6 +64,7 @@ public machine select_owned_entry(
     generation: u32,
     workspace: @mutable Workspace
 ) -> Selection
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let file_index: u64 = owned_file(profile.entry_contract, files, input, 0, files.length);
     let manifest_start: u64 = profile.entry_contract.manifest_identity.offset;
@@ -156,9 +187,12 @@ machine select_declaration(
     |spelled_integers|::install(source, @workspace.page.roots.tables, @mutable workspace.symbols);
     let count: u64 = index_traits(source, source_id, @workspace.page.roots, @mutable workspace.symbols, @mutable workspace.candidates[..], 0, 0);
     let expected: u64 = |resolve|::lookup_name_id(@workspace.symbols.names, leaf) as u64;
-    transition count == 0 || count > workspace.candidates.length || expected == 0 || !|resolve|::is_ok(@workspace.symbols) {
-        true -> Selection::InvalidDeclaration,
-        false -> {
+    transition {
+        count == 0 -> Selection::InvalidDeclaration,
+        count > workspace.candidates.length -> Selection::InvalidDeclaration,
+        expected == 0 -> Selection::InvalidDeclaration,
+        !|resolve|::is_ok(@workspace.symbols) -> Selection::InvalidDeclaration,
+        _ -> {
             let result: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(
                 profile,
                 true,
@@ -173,7 +207,7 @@ machine select_declaration(
                     Selection::Selected {
                         source_id: source_id as u32,
                         symbol: id as u32,
-                        root_index: workspace.symbols.symbol_decl_index[id - 1] as u64,
+                        root_index: |rside|::symbol_decl_index_get(@workspace.symbols, id - 1) as u64,
                         physical_source_digest: profile.entry_contract.source_digest
                     },
                 false -> Selection::InvalidDeclaration
@@ -216,8 +250,8 @@ machine index_traits(
                                 symbol_id: symbol,
                                 is_boundary: declaration.is_boundary,
                                 source_id: declaration.name.source_span.source_id as u64,
-                                has_top_level_parent: symbols.symbol_parent[symbol - 1] == |resolve|::ROOT_SYMBOL,
-                                declaration_path_id: symbols.symbol_name[symbol - 1] as u64
+                                has_top_level_parent: |rside|::symbol_parent_get(symbols, symbol - 1) == |resolve|::ROOT_SYMBOL,
+                                declaration_path_id: |rside|::symbol_name_get(symbols, symbol - 1) as u64
                             };
                             index_traits(source, source_id, roots, symbols, output, index + 1, count + 1)
                         },

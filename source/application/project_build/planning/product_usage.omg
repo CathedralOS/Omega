@@ -6,6 +6,9 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {omega_source}/source.omg as src;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
@@ -130,14 +133,14 @@ machine collect(
                         declaration.span.source_id != 0 || start < previous || start >= end || end > source.length -> false,
                         _ -> {
                             let slot: u64 = id - 1;
-                            let first: u64 = checked.resolved.machine_name_spans[slot].span.start as u64;
-                            let last: u64 = checked.resolved.machine_name_spans[slot].span.end as u64;
+                            let first: u64 = |symbols|::machine_name_spans_get(@checked.resolved, slot).span.start as u64;
+                            let last: u64 = |symbols|::machine_name_spans_get(@checked.resolved, slot).span.end as u64;
                             transition {
-                                !checked.resolved.machine_overloads[slot].free || checked.resolved.machine_overloads[slot].group != 0 -> false,
-                                checked.resolved.machine_attached_data[slot] != 0 || checked.resolved.symbol_is_public[slot] != declaration.is_public -> false,
-                                checked.resolved.machine_name_spans[slot].source_id != 0 || first < start || first >= last || last > end || last > source.length ->
+                                !|symbols|::machine_overloads_get(@checked.resolved, slot).free || |symbols|::machine_overloads_get(@checked.resolved, slot).group != 0 -> false,
+                                |symbols|::machine_attached_data_get(@checked.resolved, slot) != 0 || |symbols|::symbol_is_public_get(@checked.resolved, slot) != declaration.is_public -> false,
+                                |symbols|::machine_name_spans_get(@checked.resolved, slot).source_id != 0 || first < start || first >= last || last > end || last > source.length ->
                                     false,
-                                !|symbols|::name_equals(@checked.resolved.names, checked.resolved.symbol_name[slot], @source[first..last]) -> false,
+                                !|symbols|::name_equals(@checked.resolved.names, |symbols|::symbol_name_get(@checked.resolved, slot), @source[first..last]) -> false,
                                 _ -> {
                                     rows[index] = Declaration {
                                         symbol: symbol,
@@ -174,9 +177,9 @@ machine reference(
     transition {
         id == 0 -> true,
         id > |symbols|::MAX_SYMBOLS || symbol > resolved.symbol_count -> false,
-        resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> true,
+        |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_MACHINE -> true,
         _ -> {
-            let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(resolved, id - 1) as u64;
             index < rows.length && rows[index].symbol == symbol && mark(rows, queue, state, index)
         }
     }
@@ -200,13 +203,14 @@ machine follow(
         index >= checked.parsed.roots.tables.expressions.spans.length || index >= checked.resolved.expr_syms.length || index >= checked.typed.call_targets.length ->
             false,
         _ -> {
-            let start: u64 = checked.parsed.roots.tables.expressions.spans[index].span.start as u64;
-            let end: u64 = checked.parsed.roots.tables.expressions.spans[index].span.end as u64;
+            let span_row: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(@checked.parsed.roots.tables.expressions, index);
+            let start: u64 = span_row.span.start as u64;
+            let end: u64 = span_row.span.end as u64;
             transition {
-                checked.parsed.roots.tables.expressions.spans[index].source_id != 0 || start > end -> false,
+                span_row.source_id != 0 || start > end -> false,
                 start < owner.start || start >= owner.end -> follow(checked, owner, rows, queue, state, index + 1, limit),
-                end > owner.end || !reference(@checked.resolved, checked.resolved.expr_syms[index], rows, queue, state) -> false,
-                !reference(@checked.resolved, checked.typed.call_targets[index], rows, queue, state) -> false,
+                end > owner.end || !reference(@checked.resolved, |symbols|::expr_syms_get(@checked.resolved, index), rows, queue, state) -> false,
+                !reference(@checked.resolved, |types|::call_targets_get(@checked.typed, index), rows, queue, state) -> false,
                 _ -> follow(checked, owner, rows, queue, state, index + 1, limit)
             }
         }
@@ -277,8 +281,7 @@ machine report(
 
 machine warn_with_buffers(
     prefix: @[u8],
-    product: @|bound|::Workspace,
-    bound_pool: @[u8],
+    checked: @|frontend|::Stage06Workspace,
     member: @[u8],
     source: @[u8],
     selected: u32,
@@ -289,8 +292,8 @@ machine warn_with_buffers(
     reaches |process|::StandardError {
     mutable state: UsageState;
     transition {
-        !collect(@product.checked, source, selected, rows, queue, @mutable state, 0, 0, limit) -> {},
-        !visit(@product.checked, rows, queue, @mutable state, 0, limit) -> {},
+        !collect(checked, source, selected, rows, queue, @mutable state, 0, 0, limit) -> {},
+        !visit(checked, rows, queue, @mutable state, 0, limit) -> {},
         limit > rows.length -> {},
         _ -> report(prefix, member, source, @rows[..limit], 0)
     }
@@ -299,7 +302,8 @@ machine warn_with_buffers(
 public machine warn(
     prefix: @[u8],
     product: @|bound|::Workspace,
-    bound_pool: @[u8]
+    bound_pool: @[u8],
+    checked: @|frontend|::Stage06Workspace
 )
     reaches |process|::StandardError + |vm|::OsPageMemory {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
@@ -307,14 +311,14 @@ public machine warn(
     let length: u64 = captured.path.len;
     let first: u64 = captured.source.start;
     let used: u64 = product.files.used;
-    let limit: u64 = product.checked.parsed.roots.count;
+    let limit: u64 = checked.parsed.roots.count;
     let id: u64 = product.machine_id;
     transition {
         used > bound_pool.length || first >= used || captured.source.len == 0 || captured.source.len > used - first -> {},
         path > first || length == 0 || length > first - path -> {},
-        !product.checked.verdict.admitted || !|ir|::is_ok(@product.checked.lowered) || product.checked.parsed.roots.import_count != 0 -> {},
-        product.checked.verdict.checked_machine_count != product.checked.lowered.machine_count || limit != product.checked.lowered.machine_count as u64 -> {},
-        id == 0 || id > limit || id > product.checked.lowered.machines.length -> {},
+        !checked.verdict.admitted || !|ir|::is_ok(@checked.lowered) || checked.parsed.roots.import_count != 0 -> {},
+        checked.verdict.checked_machine_count != checked.lowered.machine_count || limit != checked.lowered.machine_count as u64 -> {},
+        id == 0 || id > limit || id > checked.lowered.machines.length -> {},
         _ -> {
             transition allocate_usage_buffers(limit) {
                 UsageBuffersOutcome::Failed -> {},
@@ -322,11 +326,10 @@ public machine warn(
                     mutable buffers: UsageBuffers = move owned;
                     warn_with_buffers(
                         prefix,
-                        product,
-                        bound_pool,
+                        checked,
                         @bound_pool[path..path + length],
                         @bound_pool[first..first + captured.source.len],
-                        product.checked.lowered.machines[id - 1].sym_id,
+                        checked.lowered.machines[id - 1].sym_id,
                         limit,
                         |db|::as_mut_slice::<Declaration>(@mutable buffers.rows),
                         |db|::as_mut_slice::<u64>(@mutable buffers.queue)
