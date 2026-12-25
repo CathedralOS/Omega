@@ -23,7 +23,6 @@
 2 source/application/project_build/planning/product_usage.omg
 3 source/application/project_build/queries/bundled_input.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/frame_protocol.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/linked_executable.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_interface.omg
 2 source/subsystems/compiler/psi/artifact/codec/inspection/call_components.omg
 1 source/subsystems/compiler/psi/artifact/codec/inspection/callable_inputs.omg

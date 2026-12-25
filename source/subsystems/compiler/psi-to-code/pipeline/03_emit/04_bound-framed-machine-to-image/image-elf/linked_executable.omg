@@ -22,7 +22,6 @@ public data Call [copy] {
 // the image, never truncated to a smaller list of imported functions.
 public data Workspace {
     plan: |layout|::DynamicLayoutPlan;
-    fragments: [|dt|::FileFragment; |dt|::MAX_FRAGMENTS];
 }
 
 data LinkedElfBuffers [linear] {
@@ -1025,6 +1024,7 @@ machine emit_versioned_calls_with_bufs(
     rela_bytes: @mutable [u8],
     plt: @mutable [u8],
     got_slots: @mutable [u8],
+    fragments: @mutable [|dt|::FileFragment],
     output: @mutable [u8]
 ) -> |exe|::DynamicEmitResult
     ensures result.total_bytes <= output.length {
@@ -1096,7 +1096,7 @@ machine emit_versioned_calls_with_bufs(
                                 "",
                                 @dynamic_bytes[..dynamic_size.value],
                                 output,
-                                @mutable workspace.fragments[..]
+                                fragments
                             )
                     }
                 }
@@ -1124,47 +1124,57 @@ public machine emit_versioned_calls(
     workspace.plan.ok = false;
     match alloc_buffers(requests.length) {
         LinkedElfBuffersOutcome::Failed -> bad,
-        LinkedElfBuffersOutcome::Ok { buffers as bufs } -> {
-            mutable buffer: LinkedElfBuffers = move bufs;
-            let outcome: |exe|::DynamicEmitResult = emit_versioned_calls_with_bufs(
-                arch,
-                entry,
-                text,
-                data,
-                interpreter,
-                strings,
-                requests,
-                calls,
-                text_scratch,
-                workspace,
-                |dyn|::as_mut_slice::<|versions|::VersionPair>(@mutable buffer.pairs),
-                |dyn|::as_mut_slice::<u16>(@mutable buffer.versions),
-                |dyn|::as_mut_slice::<|dt|::ElfVersionNeed>(@mutable buffer.needs),
-                |dyn|::as_mut_slice::<|dt|::ElfVersionNeedAuxiliary>(@mutable buffer.aux),
-                |dyn|::as_mut_slice::<u32>(@mutable buffer.providers),
-                |dyn|::as_mut_slice::<|dt|::NameSpan>(@mutable buffer.names),
-                |dyn|::as_mut_slice::<|dt|::ElfDynamicSymbol>(@mutable buffer.symbols),
-                |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_buckets),
-                |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_chains),
-                |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_tails),
-                |dyn|::as_mut_slice::<u32>(@mutable buffer.gnu_chains),
-                |dyn|::as_mut_slice::<|rel|::ElfRelaEntry>(@mutable buffer.relocs),
-                |dyn|::as_mut_slice::<u64>(@mutable buffer.offsets),
-                |dyn|::as_mut_slice::<u64>(@mutable buffer.references),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.symbol_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.sysv_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.gnu_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.version_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.need_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.dynamic_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.rela_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.plt),
-                |dyn|::as_mut_slice::<u8>(@mutable buffer.got_slots),
-                output
-            );
-            release_buffers(move buffer);
-            outcome
-        }
+        LinkedElfBuffersOutcome::Ok { buffers as bufs } ->
+            match |dyn|::allocate_zeroed::<|dt|::FileFragment>(|dt|::MAX_FRAGMENTS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    release_buffers(move bufs);
+                    bad
+                },
+                |dyn|::CreateOutcome::Ok { buffer as frag_buf } -> {
+                    mutable buffer: LinkedElfBuffers = move bufs;
+                    mutable frags: |dyn|::DynamicBuffer<|dt|::FileFragment> = move frag_buf;
+                    let outcome: |exe|::DynamicEmitResult = emit_versioned_calls_with_bufs(
+                        arch,
+                        entry,
+                        text,
+                        data,
+                        interpreter,
+                        strings,
+                        requests,
+                        calls,
+                        text_scratch,
+                        workspace,
+                        |dyn|::as_mut_slice::<|versions|::VersionPair>(@mutable buffer.pairs),
+                        |dyn|::as_mut_slice::<u16>(@mutable buffer.versions),
+                        |dyn|::as_mut_slice::<|dt|::ElfVersionNeed>(@mutable buffer.needs),
+                        |dyn|::as_mut_slice::<|dt|::ElfVersionNeedAuxiliary>(@mutable buffer.aux),
+                        |dyn|::as_mut_slice::<u32>(@mutable buffer.providers),
+                        |dyn|::as_mut_slice::<|dt|::NameSpan>(@mutable buffer.names),
+                        |dyn|::as_mut_slice::<|dt|::ElfDynamicSymbol>(@mutable buffer.symbols),
+                        |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_buckets),
+                        |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_chains),
+                        |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_tails),
+                        |dyn|::as_mut_slice::<u32>(@mutable buffer.gnu_chains),
+                        |dyn|::as_mut_slice::<|rel|::ElfRelaEntry>(@mutable buffer.relocs),
+                        |dyn|::as_mut_slice::<u64>(@mutable buffer.offsets),
+                        |dyn|::as_mut_slice::<u64>(@mutable buffer.references),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.symbol_bytes),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.sysv_bytes),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.gnu_bytes),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.version_bytes),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.need_bytes),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.dynamic_bytes),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.rela_bytes),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.plt),
+                        |dyn|::as_mut_slice::<u8>(@mutable buffer.got_slots),
+                        |dyn|::as_mut_slice::<|dt|::FileFragment>(@mutable frags),
+                        output
+                    );
+                    |dyn|::release::<|dt|::FileFragment>(move frags);
+                    release_buffers(move buffer);
+                    outcome
+                }
+            }
     }
 }
 
