@@ -812,12 +812,17 @@ machine copy_struct_fields_loop(
         true -> {
             let src_field: |values|::TableStructLiteralField = |values|::expr_fields_get(@parsed.roots.tables.expressions, field_base + field_offset);
             let field_name: |projection|::TextSpan = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, src_field.name);
-            let field_rows: @mutable [|projection|::StructFieldNode] = |db|::as_mut_slice::<|projection|::StructFieldNode>(@mutable target.fields);
-            field_rows[out_start + field_offset] = |projection|::StructFieldNode {
-                name: field_name,
-                value_expr: handle_to_expr_index(src_field.value, expr_count)
-            };
-            copy_struct_fields_loop(source, parsed, target, pool, field_base, field_count, field_offset + 1u64, expr_count, out_start)
+            transition out_start <= target.fields.length && field_count <= target.fields.length - out_start {
+                false -> false,
+                true -> {
+                    let field_rows: @mutable [|projection|::StructFieldNode] = |db|::as_mut_slice::<|projection|::StructFieldNode>(@mutable target.fields);
+                    field_rows[out_start + field_offset] = |projection|::StructFieldNode {
+                        name: field_name,
+                        value_expr: handle_to_expr_index(src_field.value, expr_count)
+                    };
+                    copy_struct_fields_loop(source, parsed, target, pool, field_base, field_count, field_offset + 1u64, expr_count, out_start)
+                }
+            }
         }
     }
 }
@@ -1072,9 +1077,14 @@ machine translate_statements_loop(
             transition target.overflowed {
                 true -> false,
                 false -> {
-                    let stmt_rows: @mutable [|projection|::StmtNode] = |db|::as_mut_slice::<|projection|::StmtNode>(@mutable target.stmts);
-                    stmt_rows[out_start + stmt_offset] = out_stmt;
-                    translate_statements_loop(source, parsed, target, pool, handle_base, stmt_count, stmt_offset + 1u64, out_start)
+                    transition out_start <= target.stmts.length && stmt_count <= target.stmts.length - out_start {
+                        false -> false,
+                        true -> {
+                            let stmt_rows: @mutable [|projection|::StmtNode] = |db|::as_mut_slice::<|projection|::StmtNode>(@mutable target.stmts);
+                            stmt_rows[out_start + stmt_offset] = out_stmt;
+                            translate_statements_loop(source, parsed, target, pool, handle_base, stmt_count, stmt_offset + 1u64, out_start)
+                        }
+                    }
                 }
             }
         }
@@ -1338,7 +1348,7 @@ machine project_with_growing_rows(
 ) -> u8
     reaches |vm|::OsPageMemory
     terminates by attempts {
-    transition attempts == 0u64 {
+    transition attempts == 0u64 || item_count > target.items.length || expr_count > target.exprs.length {
         true -> |projection|::ERR_CAPACITY_EXCEEDED,
         false -> {
             let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(

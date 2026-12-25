@@ -752,8 +752,11 @@ machine evaluate_with_artifact(
         |staged|::ReturnsOutcome::Failed -> Result::Incomplete,
         |staged|::ReturnsOutcome::Ok { returns as owned_returns } -> {
             mutable returns: |staged|::Returns = move owned_returns;
-            let outcome: Result = match |child_selections|::retained_create() {
-                |child_selections|::RetainedOutcome::Failed -> Result::Incomplete,
+            transition |child_selections|::retained_create() {
+                |child_selections|::RetainedOutcome::Failed -> {
+                    |staged|::release_returns(move returns);
+                    Result::Incomplete
+                },
                 |child_selections|::RetainedOutcome::Ok { retained as owned_selections } -> {
                     mutable selections: |child_selections|::Retained = move owned_selections;
                     let selected: Selection = owners(
@@ -787,11 +790,10 @@ machine evaluate_with_artifact(
                         bound_checked
                     );
                     |child_selections|::retained_release(move selections);
+                    |staged|::release_returns(move returns);
                     finish_selected(selected, @pages.packages, application, @bound_pool[..], bound_checked, publication, output)
                 }
-            };
-            |staged|::release_returns(move returns);
-            outcome
+            }
         }
     }
 }

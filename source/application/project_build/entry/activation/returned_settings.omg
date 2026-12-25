@@ -273,12 +273,13 @@ public machine select(
         true -> Selection { valid: false, .. },
         false -> {
             let row: |catalog|::StructuralRow = records[pos];
+            let payload_end: u64 = row.payload_end;
             let decl: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
-            transition decl.fields_start == 0u64 || row.payload_end > semantic.length || decl.fields_start > row.payload_end {
+            transition decl.fields_start == 0u64 || payload_end > semantic.length || decl.fields_start > payload_end {
                 true -> Selection { valid: false, .. },
                 false -> {
                     mutable out: Selection = Selection { valid: true, .. };
-                    match walk_fields(semantic, identities, records, @semantic[..row.payload_end], decl.fields_start, decl.field_count, @mutable out) {
+                    match walk_fields(semantic, identities, records, @semantic[..payload_end], decl.fields_start, decl.field_count, @mutable out) {
                         true -> out,
                         false -> Selection { valid: false, .. }
                     }
@@ -421,10 +422,11 @@ public machine select(
             true -> false,
             false -> {
                 let row: |catalog|::StructuralRow = records[pos];
+                let payload_end: u64 = row.payload_end;
                 let decl: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
-                transition decl.fields_start == 0u64 || row.payload_end > semantic.length || decl.fields_start > row.payload_end {
+                transition decl.fields_start == 0u64 || payload_end > semantic.length || decl.fields_start > payload_end {
                     true -> false,
-                    false -> walk_elf(semantic, identities, records, @semantic[..row.payload_end], decl.fields_start, decl.field_count, out)
+                    false -> walk_elf(semantic, identities, records, @semantic[..payload_end], decl.fields_start, decl.field_count, out)
                 }
             }
         }
@@ -980,8 +982,9 @@ machine read_cpu_features(
                 true -> READ_INVALID,
                 false -> {
                     let row: |catalog|::StructuralRow = records[pos];
+                    let payload_end: u64 = row.payload_end;
                     let decl: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
-                    transition decl.fields_start == 0u64 || row.payload_end > semantic.length || decl.fields_start > row.payload_end {
+                    transition decl.fields_start == 0u64 || payload_end > semantic.length || decl.fields_start > payload_end {
                         true -> READ_INVALID,
                         false -> {
                             let parent: |storage|::PathKey = |record|::member(|storage|::empty_path(), selection.cpu_identity);
@@ -997,7 +1000,7 @@ machine read_cpu_features(
                                 root,
                                 parent,
                                 preset,
-                                @semantic[..row.payload_end],
+                                @semantic[..payload_end],
                                 decl.fields_start,
                                 decl.field_count,
                                 output
@@ -1318,36 +1321,41 @@ machine decode_cpu_set_case(
 ) -> u8 {
     mutable feature_field: |fields|::FieldDeclaration;
     mutable policy_field: |fields|::FieldDeclaration;
-    let slice_end: @[u8] = @semantic[..fields_end];
-    transition |fields|::decode_field(slice_end, fields_start, @mutable feature_field) != |codec|::CODEC_OK || |fields|::decode_field(
-            slice_end,
-            feature_field.end,
-            @mutable policy_field
-        ) != |codec|::CODEC_OK {
+    transition fields_end > semantic.length {
         true -> READ_INVALID,
         false -> {
-            let case_path: |storage|::PathKey = |storage|::path_append(elem_path, |storage|::SEG_KIND_CASE, case_id);
-            let feature_name: |views|::FieldSpan = read_unit_case_field(vm, semantic, identities, records, root, case_path, @feature_field);
-            let policy_name: |views|::FieldSpan = read_unit_case_field(vm, semantic, identities, records, root, case_path, @policy_field);
-            transition feature_name.length == 0u64 || policy_name.length == 0u64 || feature_name.offset > semantic.length || feature_name.length > semantic.length - feature_name.offset
-                    || policy_name.offset > semantic.length || policy_name.length > semantic.length - policy_name.offset {
+            let slice_end: @[u8] = @semantic[..fields_end];
+            transition |fields|::decode_field(slice_end, fields_start, @mutable feature_field) != |codec|::CODEC_OK || |fields|::decode_field(
+                    slice_end,
+                    feature_field.end,
+                    @mutable policy_field
+                ) != |codec|::CODEC_OK {
                 true -> READ_INVALID,
                 false -> {
-                    let decoded: |cpu_cfg|::DecodedCpuFeatureSetting = |cpu_cfg|::decode_cpu_feature_setting(
-                        architecture,
-                        tag,
-                        2u64,
-                        @semantic[feature_name.offset..feature_name.offset + feature_name.length],
-                        false,
-                        @semantic[policy_name.offset..policy_name.offset + policy_name.length],
-                        false
-                    );
-                    transition decoded.status != |cpu_cfg|::CPU_EXTRACT_OK || !decoded.is_set || $override_count >= overrides.length {
+                    let case_path: |storage|::PathKey = |storage|::path_append(elem_path, |storage|::SEG_KIND_CASE, case_id);
+                    let feature_name: |views|::FieldSpan = read_unit_case_field(vm, semantic, identities, records, root, case_path, @feature_field);
+                    let policy_name: |views|::FieldSpan = read_unit_case_field(vm, semantic, identities, records, root, case_path, @policy_field);
+                    transition feature_name.length == 0u64 || policy_name.length == 0u64 || feature_name.offset > semantic.length || feature_name.length > semantic.length - feature_name.offset
+                            || policy_name.offset > semantic.length || policy_name.length > semantic.length - policy_name.offset {
                         true -> READ_INVALID,
                         false -> {
-                            overrides[$override_count] = decoded.override_entry;
-                            $override_count = $override_count + 1u64;
-                            READ_OK
+                            let decoded: |cpu_cfg|::DecodedCpuFeatureSetting = |cpu_cfg|::decode_cpu_feature_setting(
+                                architecture,
+                                tag,
+                                2u64,
+                                @semantic[feature_name.offset..feature_name.offset + feature_name.length],
+                                false,
+                                @semantic[policy_name.offset..policy_name.offset + policy_name.length],
+                                false
+                            );
+                            transition decoded.status != |cpu_cfg|::CPU_EXTRACT_OK || !decoded.is_set || $override_count >= overrides.length {
+                                true -> READ_INVALID,
+                                false -> {
+                                    overrides[$override_count] = decoded.override_entry;
+                                    $override_count = $override_count + 1u64;
+                                    READ_OK
+                                }
+                            }
                         }
                     }
                 }

@@ -97,31 +97,45 @@ machine retain_settings(
     };
     let id_ok: bool8 = match !sub_ok || !read_settings.has_identifier {
         true -> sub_ok,
-        false -> copy_span(read_settings.identifier, text, manifest, manifest_buffers, @mutable manifest.has_identifier, @mutable manifest.identifier)
+        false -> {
+            let stored: |planner|::TextAppendResult = copy_span(read_settings.identifier, text, manifest, manifest_buffers);
+            match stored.ok {
+                true -> {
+                    manifest.has_identifier = true;
+                    manifest.identifier = stored.span;
+                    true
+                },
+                false -> false
+            }
+        }
     };
     let arm_ok: bool8 = match !id_ok || !read_settings.has_elf_interpreter_arm64 {
         true -> id_ok,
-        false ->
-            copy_span(
-                read_settings.elf_interpreter_arm64,
-                text,
-                manifest,
-                manifest_buffers,
-                @mutable manifest.has_elf_interpreter_arm64,
-                @mutable manifest.elf_interpreter_arm64
-            )
+        false -> {
+            let stored: |planner|::TextAppendResult = copy_span(read_settings.elf_interpreter_arm64, text, manifest, manifest_buffers);
+            match stored.ok {
+                true -> {
+                    manifest.has_elf_interpreter_arm64 = true;
+                    manifest.elf_interpreter_arm64 = stored.span;
+                    true
+                },
+                false -> false
+            }
+        }
     };
     let x64_ok: bool8 = match !arm_ok || !read_settings.has_elf_interpreter_x64 {
         true -> arm_ok,
-        false ->
-            copy_span(
-                read_settings.elf_interpreter_x64,
-                text,
-                manifest,
-                manifest_buffers,
-                @mutable manifest.has_elf_interpreter_x64,
-                @mutable manifest.elf_interpreter_x64
-            )
+        false -> {
+            let stored: |planner|::TextAppendResult = copy_span(read_settings.elf_interpreter_x64, text, manifest, manifest_buffers);
+            match stored.ok {
+                true -> {
+                    manifest.has_elf_interpreter_x64 = true;
+                    manifest.elf_interpreter_x64 = stored.span;
+                    true
+                },
+                false -> false
+            }
+        }
     };
     transition x64_ok {
         false -> false,
@@ -135,28 +149,12 @@ machine retain_settings(
         span: |settings_read|::TextSpan,
         source_text: @[u8],
         manifest: @mutable |planner|::ParsedBuildManifest,
-        manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
-        out_present: @mutable bool8,
-        out_span: @mutable |planner|::ManifestTextSpan
-    ) -> bool8
+        manifest_buffers: @mutable |planner|::DynamicManifestBuffers
+    ) -> |planner|::TextAppendResult
         reaches |os_vm|::OsPageMemory {
         transition span.length == 0u64 || span.offset > source_text.length || span.length > source_text.length - span.offset {
-            true -> false,
-            false -> {
-                let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(
-                    manifest,
-                    manifest_buffers,
-                    @source_text[span.offset..span.offset + span.length]
-                );
-                match stored.ok {
-                    true -> {
-                        $out_present = true;
-                        $out_span = stored.span;
-                        true
-                    },
-                    false -> false
-                }
-            }
+            true -> |planner|::TextAppendResult { .. },
+            false -> |planner|::manifest_append_text(manifest, manifest_buffers, @source_text[span.offset..span.offset + span.length])
         }
     }
 }

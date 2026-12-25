@@ -8470,7 +8470,7 @@ machine vector_control_write_between(
                 true -> count,
                 false -> {
                     let pred: u64 = |flow|::pred_sources_at(workspace, edge);
-                    transition pred < limit && visited[pred] == 0u8 && count < work.length {
+                    transition pred < limit && pred <= 4294967295u64 && visited[pred] == 0u8 && count < work.length {
                         true -> {
                             visited[pred] = 1u8;
                             work[count] = pred as u32;

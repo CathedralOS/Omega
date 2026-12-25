@@ -6035,7 +6035,7 @@ machine run_analysis_on_module(
     let id_count: u64 = summary.identity_count;
     let identities_slice: @[|prefix|::IdentitySlot] = |db|::as_slice::<|prefix|::IdentitySlot>(@buffers.identities);
     transition sem_start > artifact_bytes.length || sem_len > artifact_bytes.length - sem_start || type_count > MAX_TYPES || machine_count > 512u64
-            || id_count > 16384u64 || id_count > identities_slice.length {
+            || id_count > 16384u64 || id_count > identities_slice.length || views.external_roots.length < MAX_TYPES {
         true -> {
             |err|::ErrorConsole::write_line("cannot analyze program: artifact exceeds hosted analysis capacity");
             1i32
