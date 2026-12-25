@@ -5092,7 +5092,8 @@ machine proves_ensures_field_bounds(
                     let header_ok: bool8 = crow.owner == callee_slot && crow.param_local == 0u32 && crow.guard_variant == 0u32 && crow.guard_field == bound.guard_field
                         && crow.has_index == bound.has_index && (!bound.has_index || crow.index_const == bound.index_const) && crow.prefix_depth == bound.prefix_depth
                         && crow.prefix_depth <= 8u64 && crow.suffix_depth == 0u64 && bound.suffix_depth == 0u64 && crow.result_peer == bound.result_peer
-                        && crow.lower == bound.lower && crow.upper == bound.upper && (!bound.strict || crow.strict) && crow.value_param_is_length == bound.value_param_is_length;
+                        && crow.lower == bound.lower && crow.upper == bound.upper && (!bound.strict || crow.strict) && crow.value_param_is_length == bound.value_param_is_length
+                        && !crow.value_param_same_path;
                     let limit_ok: bool8 = header_ok && same_prefix_offsets(@crow.prefix_offsets, @bound.prefix_offsets, 0u64, bound.prefix_depth)
                         && match bound.value_param == 0u32 {
                         true ->
@@ -5413,7 +5414,7 @@ machine proves_ensures_field_bounds(
                 false -> {
                     let crow: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
                     let ok: bool8 = crow.owner == callee_slot && crow.guard_field == |lpir|::GUARD_RESULT_BOOL && crow.guard_variant == 0u32 && crow.result_peer == 0u32
-                        && !crow.has_index && crow.suffix_depth == 0u64 && !crow.value_param_is_length && crow.prefix_depth == bound.prefix_depth
+                        && !crow.has_index && crow.suffix_depth == 0u64 && !crow.value_param_is_length && !crow.value_param_same_path && crow.prefix_depth == bound.prefix_depth
                         && offsets_match(@crow.prefix_offsets, @bound.prefix_offsets, bound.prefix_depth) && bool_bound_implies(crow, bound) && arg_is_param_ref(
                         program,
                         callee,
@@ -6145,6 +6146,7 @@ machine proves_ensures_field_bounds(
                 let bound: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
                 let proved: bool8 = match {
                     bound.owner != owner -> true,
+                    bound.value_param_same_path -> proves_same_path_param_store(program, blk, bound),
                     bound.guard_variant != 0u32 ->
                         proves_variant_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
                     bound.guard_field == |lpir|::GUARD_RESULT_BOOL ->
@@ -6155,16 +6157,8 @@ machine proves_ensures_field_bounds(
                     bound.value_param != 0 && bound.lower && !bound.upper ->
                         !bound.value_param_is_length && |result_field_limit|::proves_lower(program, facts, workspace, verdict, bound, block_idx, blk.term_val_a),
                     _ ->
-                        !bound.value_param_is_length && (proves_one(program, owner, block_idx, blk, bound, verdict) || |result_field_limit|::proves(
-                            program,
-                            facts,
-                            workspace,
-                            verdict,
-                            bound,
-                            block_idx,
-                            block_local_slot,
-                            blk.term_val_a
-                        ))
+                        !bound.value_param_is_length && !bound.value_param_same_path && (proves_one(program, owner, block_idx, blk, bound, verdict)
+                            || |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a))
                 };
                 transition proved {
                     false -> false,
@@ -6350,6 +6344,60 @@ machine proves_ensures_field_bounds(
                     inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP ->
                         false,
                     _ -> proves_param_field_write(program, owner, block_idx, start, cursor - 1u64, bound, verdict, fuel - 1u64)
+                }
+            }
+        }
+    }
+
+    machine proves_same_path_param_store(
+        program: @|lpir|::LoweredProgram,
+        blk: |lpir|::LoweredBlock,
+        bound: |lpir|::EnsuresFieldBound
+    ) -> bool8 {
+        let pslot: u64 = (bound.param_local as u64) -| 1u64;
+        let vslot: u64 = (bound.value_param as u64) -| 1u64;
+        let shape_ok: bool8 = bound.value_param_same_path && bound.param_local != 0u32 && bound.value_param != 0u32 && bound.param_local != bound.value_param
+            && !bound.lower && !bound.upper && !bound.strict && !bound.has_index && bound.suffix_depth == 0u64 && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 8u64
+            && !bound.value_param_is_length && bound.guard_field == 0u32 && bound.guard_variant == 0u32 && bound.result_peer == 0u32 && pslot < program.locals.length
+            && pslot < (program.local_count as u64) && |lpir|::locals_at(program, pslot).is_param && vslot < program.locals.length && vslot < (program.local_count as u64)
+            && |lpir|::locals_at(program, vslot).is_param && !|lpir|::locals_at(program, vslot).is_mutable;
+        let start: u64 = blk.inst_start as u64;
+        let end: u64 = start +| (blk.inst_count as u64);
+        transition !shape_ok || end < start || end > program.insts.length {
+            true -> false,
+            false -> scan_whole_store(program, start, end, bound.param_local, bound.value_param, 64u64)
+        }
+
+        machine scan_whole_store(
+            program: @|lpir|::LoweredProgram,
+            start: u64,
+            cursor: u64,
+            target_param: u32,
+            source_param: u32,
+            fuel: u64
+        ) -> bool8
+            terminates by fuel {
+            transition fuel == 0u64 || cursor <= start || cursor > program.insts.length {
+                true -> false,
+                false -> {
+                    let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor - 1u64);
+                    match {
+                        inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == target_param -> {
+                            let unw: u32 = |branch_bounds|::unique_immutable_init(program, inst.arg_b);
+                            let eff: u32 = match unw != 0u32 {
+                                true -> unw,
+                                false -> inst.arg_b
+                            };
+                            let rslot: u64 = (eff as u64) -| 1u64;
+                            eff > 0u32 && rslot < program.insts.length && (|lpir|::insts_at(program, rslot).op == |lpir|::OP_PARAM || |lpir|::insts_at(
+                                program,
+                                rslot
+                            ).op == |lpir|::OP_LOAD_LOCAL) && |lpir|::insts_at(program, rslot).arg_a == source_param
+                        },
+                        inst.op == |lpir|::OP_FIELD_WRITE || inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP ->
+                            false,
+                        _ -> scan_whole_store(program, start, cursor - 1u64, target_param, source_param, fuel - 1u64)
+                    }
                 }
             }
         }
@@ -6943,7 +6991,7 @@ machine proves_variant_guarded(
                 let same_shape: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.guard_variant == goal.guard_variant && row.guard_field == 0u32
                     && row.result_peer == goal.result_peer && row.prefix_depth == goal.prefix_depth && row.prefix_depth <= 8u64 && !row.has_index
                     && !goal.has_index && row.suffix_depth == 0u64 && goal.suffix_depth == 0u64 && row.lower == goal.lower && row.upper == goal.upper
-                    && row.value_param_is_length == goal.value_param_is_length && (!goal.strict || row.strict) && same_prefix_offsets(
+                    && row.value_param_is_length == goal.value_param_is_length && !row.value_param_same_path && (!goal.strict || row.strict) && same_prefix_offsets(
                     @row.prefix_offsets,
                     @goal.prefix_offsets,
                     goal.prefix_depth,
