@@ -108,6 +108,7 @@ machine refuse(
 machine prepare(
     selected: @|authored|::EntryImports,
     subject: @|subject|::Subject,
+    subject_bytes: @[u8],
     inventory: @|capture|::Inventory,
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
@@ -123,12 +124,12 @@ machine prepare(
     let span: |custody|::TextSpan = subject.source.files[0].source;
     let used: u64 = subject.source.used;
     transition {
-        prefix >= end || end > subject.path.length || used > subject.bytes.length -> false,
+        prefix >= end || end > subject.path.length || used > subject_bytes.length -> false,
         span.len == 0 || span.start > used || span.len > used - span.start -> false,
         selected.local_count != 1 || selected.used > selected.paths.length -> false,
-        !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], subject.source.files[0].path, @subject.bytes[..used]) -> false,
+        !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], subject.source.files[0].path, @subject_bytes[..used]) -> false,
         _ -> {
-            let body: @[u8] = @subject.bytes[span.start..span.start + span.len];
+            let body: @[u8] = @subject_bytes[span.start..span.start + span.len];
             let path: @[u8] = @subject.path[prefix..end];
             transition {
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
@@ -315,6 +316,7 @@ machine drive_step(
     build: @|sources|::Workspace,
     build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
@@ -360,6 +362,7 @@ machine drive_step(
                 build,
                 @build_slabs.additional[..],
                 subject,
+                subject_bytes,
                 scratch,
                 scratch_slabs,
                 work,
@@ -388,6 +391,7 @@ machine drive_step_with_additional(
     build: @|sources|::Workspace,
     build_additional: @[|batch|::ParsedSource],
     subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
@@ -410,11 +414,11 @@ machine drive_step_with_additional(
                 scratch_slabs.scratch.length == 0 || file >= build.files.length || build.prepared.byte_count > build.pool.length -> refuse(execution, vm),
                 _ -> {
                     match subject.path_len == 0 {
-                        true -> blocks? |subject|::retain(inventory, prefix, subject),
+                        true -> blocks? |subject|::retain(inventory, prefix, subject, subject_bytes),
                         false -> {}
                     };
                     transition {
-                        work.source.activation == 0 && !blocks? prepare(@work.imports, subject, inventory, scratch, scratch_slabs, product) ->
+                        work.source.activation == 0 && !blocks? prepare(@work.imports, subject, @subject_bytes[..], inventory, scratch, scratch_slabs, product) ->
                             refuse(execution, vm),
                         _ -> {
                             let joined: |pages|::Pages = |pages|::join(
@@ -493,6 +497,7 @@ machine drive_loop(
     build: @|sources|::Workspace,
     build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
@@ -521,6 +526,7 @@ machine drive_loop(
                 build,
                 build_slabs,
                 subject,
+                subject_bytes,
                 scratch,
                 scratch_slabs,
                 work,
@@ -539,6 +545,7 @@ machine drive_loop(
                 build,
                 build_slabs,
                 subject,
+                subject_bytes,
                 scratch,
                 scratch_slabs,
                 work,
@@ -562,6 +569,7 @@ machine drive_with_product(
     build: @|sources|::Workspace,
     build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
@@ -588,6 +596,7 @@ machine drive_with_product(
                 build,
                 build_slabs,
                 subject,
+                subject_bytes,
                 scratch,
                 scratch_slabs,
                 work,
@@ -609,6 +618,7 @@ public machine drive(
     build: @|sources|::Workspace,
     build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
@@ -638,6 +648,7 @@ public machine drive(
                         build,
                         build_slabs,
                         subject,
+                        subject_bytes,
                         scratch,
                         scratch_slabs,
                         work,

@@ -119,7 +119,7 @@ impl ProductSchemaCustody {
         if !requests.is_empty() {
             for (_, row) in questions.declarations.iter() {
                 if row.purpose == SelectionPurpose::Product
-                    && let Some(index) = lookup_request_index(&requests, row.identity.as_str())
+                    && let Some(index) = lookup_request_index(&requests, row.identity.as_ref())
                 {
                     let schema = &mut requests[index].1;
                     if let Some(previous) = schema.owner {
@@ -654,7 +654,7 @@ fn cleanup_author(
     if !matches!(
         question.occurrence.node,
         SelectionNode::AuthoredSelection { .. }
-    ) || module.identities.text(carrier.declaration_identity) != Some(owner.identity.as_str())
+    ) || module.identities.text(carrier.declaration_identity) != Some(owner.identity.as_ref())
         || selected.cleanup_machine != Some(cleanup.cleanup_machine)
         || selected.declaration.identity() != carrier.identity
     {
@@ -830,7 +830,7 @@ pub fn validate_selection_questions(
                     .and_then(|row| row.declaration.as_ref())
                     .ok_or("source selection boundary has no checked declaration")?;
                 if module.identities.text(row.source.semantic_declaration)
-                    != Some(source.identity.as_str())
+                    != Some(source.identity.as_ref())
                 {
                     return Err(
                         "source selection boundary differs from its checked semantic declaration"
@@ -850,7 +850,7 @@ pub fn validate_selection_questions(
                     *structural_type,
                 )
                 .ok_or("source selection structure has no emitted carrier")?;
-                if module.identities.text(row.identity) != Some(storage_identity.as_str()) {
+                if module.identities.text(row.identity) != Some(storage_identity.as_ref()) {
                     return Err(
                         "source selection structure differs from its applied storage identity"
                             .into(),
@@ -966,7 +966,7 @@ pub fn validate_selection_questions(
                 && head == machine.entry
                 && packet.declarations.get(decl_id).is_some_and(|row| {
                     module.identities.text(checked.semantic_declaration)
-                        == Some(row.identity.as_str())
+                        == Some(row.identity.as_ref())
                 })
             {
                 matched_declaration = true;
@@ -1059,7 +1059,7 @@ pub fn validate_selection_questions(
                             .callables
                             .contract(*contract)
                             .is_some_and(|contract| {
-                                module.identities.text(contract.identity) == Some(identity.as_str())
+                                module.identities.text(contract.identity) == Some(identity.as_ref())
                             }),
                         SelectionCallTarget::Declared(_) => false,
                     };

@@ -18,7 +18,6 @@
 1 source-rust/subsystems/compiler/build/inputs/source/assembly/assembly.rs
 2 source-rust/subsystems/compiler/build/inputs/source/source_snapshot/source_snapshot.rs
 22 source-rust/subsystems/compiler/build/model/accounting/invocation.rs
-2 source-rust/subsystems/compiler/build/planning/source/pending_check.rs
 7 source-rust/subsystems/compiler/foundation/measurements/src/compile_timings/counters.rs
 13 source-rust/subsystems/compiler/foundation/worker-budget/parallel.rs
 33 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
@@ -47,7 +46,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/module_summaries.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/locations.rs
 5 source-rust/subsystems/compiler/psi/semantics/src/publication_profile.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/borrowed_storage/write_frames.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/supply/module_analyses/module_analyses.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/storage.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parse_source_batch.rs
@@ -65,9 +63,9 @@
 3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/control_flow/joins/joins.rs
 13 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/discharge.rs
 3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/goals.rs
-3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/knowledge_index.rs
+1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/knowledge_index.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/obligations/machine_batch.rs
-3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/publication/advisories.rs
+2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/publication/advisories.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/reports/branch_warnings.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/reports/profile.rs
 6 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/reports/slow_check.rs

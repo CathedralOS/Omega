@@ -19,6 +19,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MAX_MEMBERS: u64 = 4096u64;
 public const MAX_RETAINED_MEMBERS: u64 = 32u64;
+public const LIBRARY_BYTES_CAPACITY: u64 = 8388608u64;
 
 public data RetainedMember [copy] {
     name_offset: u64;
@@ -51,7 +52,6 @@ public data Workspace {
     retained_names: [u8; 1024];
     library: |snapshot|::Snapshot;
     audit: |packages|::PackageAuditScratch;
-    bytes: [u8; 8388608];
     catalog: [|catalog|::Entry; MAX_MEMBERS];
     batch: Batch;
 }
@@ -182,11 +182,12 @@ machine remember_retained_member(
 }
 
 public machine view<'library>(
-    workspace: @'library Workspace
+    workspace: @'library Workspace,
+    library_bytes: @'library [u8]
 ) -> |bundled_view|::View<'library> {
     |bundled_view|::View {
         snapshot: workspace.library,
-        bytes: @workspace.bytes[..],
+        bytes: library_bytes,
         records: @workspace.audit.records[..]
     }
 }
@@ -197,12 +198,13 @@ public machine collect(
     host: @|requests|::Host,
     profile: u8,
     expected: @[u8],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    library_bytes: @mutable [u8]
 ) -> Result
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? collect_range(host, 0, host.registrations.count, profile, expected, workspace)
+    blocks? collect_range(host, 0, host.registrations.count, profile, expected, workspace, library_bytes)
 }
 
 // A mixed Build also issues local Path requests. Its evaluator can select
@@ -214,12 +216,13 @@ public machine collect_one(
     slot: u64,
     profile: u8,
     expected: @[u8],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    library_bytes: @mutable [u8]
 ) -> Result
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace)
+    blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace, library_bytes)
 }
 
 machine collect_range(
@@ -228,7 +231,8 @@ machine collect_range(
     end: u64,
     profile: u8,
     expected: @[u8],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    library_bytes: @mutable [u8]
 ) -> Result
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
@@ -246,12 +250,7 @@ machine collect_range(
         _ -> {
             match workspace.opened {
                 false -> {
-                    let opened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host(
-                        profile,
-                        expected,
-                        @mutable workspace.bytes[..],
-                        @mutable workspace.audit
-                    );
+                    let opened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host(profile, expected, library_bytes, @mutable workspace.audit);
                     workspace.library = opened;
                     workspace.release = expected.length != 0;
                     workspace.opened = true;
@@ -267,13 +266,13 @@ machine collect_range(
                         workspace.release != (expected.length != 0) -> Result::InvalidDigest,
                         workspace.release && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
                             Result::InvalidDigest,
-                        entries > workspace.audit.records.length || used > workspace.bytes.length -> Result::LibraryUnavailable,
+                        entries > workspace.audit.records.length || used > library_bytes.length -> Result::LibraryUnavailable,
                         _ -> {
                             match workspace.verified_ready {
                                 false -> {
                                     workspace.verified = |member|::verify_library(
                                         @identity,
-                                        @workspace.bytes[..used],
+                                        @library_bytes[..used],
                                         @workspace.audit.records[..entries],
                                         @mutable workspace.catalog[..]
                                     );
@@ -298,7 +297,7 @@ machine collect_range(
                                 @verified,
                                 @workspace.retained_members[..retained_count],
                                 @workspace.retained_names[..retained_used],
-                                @workspace.bytes[..used],
+                                @library_bytes[..used],
                                 @workspace.audit.records[..entries],
                                 @workspace.catalog[..],
                                 @mutable workspace.batch,

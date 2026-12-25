@@ -3,9 +3,8 @@
 The Omega implementation has a hosted application, shared foundations and
 compiler subsystems corresponding to the [Rust implementation](../source-rust).
 The [compiler map](subsystems/compiler/README.md) shows the numbered source
-and native stages. Both implementations use these stage names. Their
-[design](../wiki/drafts/designs/compiler_pipeline_architecture.md) calls
-for differential testing against Rust. A matching path alone says nothing
+and native stages. Both implementations use these stage names, and the
+pipeline architecture calls for differential testing against Rust. A matching path alone says nothing
 about which inputs the hosted compiler accepts.
 This tree also ships the [libraries](library/README.md) that programs import.
 

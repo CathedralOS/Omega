@@ -37,7 +37,7 @@ public data SavedPsiDriverTestBuffers {
     workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     identities: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
-    image_output: [u8; 65536];
+    image_output: [u8; 131072];
 }
 
 public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) crashes? Trap;

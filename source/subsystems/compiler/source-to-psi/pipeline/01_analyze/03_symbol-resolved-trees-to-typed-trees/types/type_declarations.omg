@@ -223,7 +223,7 @@ machine builtin_type_id_for_name(
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32), typed),
                         // Length 4..5: `bool`, `bool8`, `char`, `Unit`, `UInt`, `Never`.
                         slen == 4u64 && first == 98u8 && bytes_eq_lit(spelling, "bool") -> |tside|::TYPE_BOOL,
-                        slen == 5u64 && first == 98u8 && bytes_eq_lit(spelling, "bool8") -> |tside|::TYPE_BOOL,
+                        slen == 5u64 && first == 98u8 && bytes_eq_lit(spelling, "bool8") -> fixed_boolean_type(8u64, typed),
                         slen == 4u64 && first == 99u8 && bytes_eq_lit(spelling, "char") -> |tside|::TYPE_U32,
                         slen == 4u64 && first == 85u8 && bytes_eq_lit(spelling, "Unit") -> |tside|::TYPE_UNIT,
                         slen == 4u64 && first == 85u8 && bytes_eq_lit(spelling, "UInt") ->

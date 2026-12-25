@@ -4,7 +4,7 @@ Canonical instructions for every coding agent in this repository. Agent-specific
 
 ## Authorized scope and environment
 
-This is a first-party, owner-authorized systems compiler, runtime, and language repository (`CathedralOS/Omega`). Local and cloud agent sessions (including Codex Cloud) are explicitly authorized to edit repository sources, run `mbx` builds and tests, inspect locally compiled binaries and object files (`objdump`, `llvm-objdump`, `otool`, `nm`, `readelf`), profile local test executables, and run owner-configured LAN VM jobs (`./target/release/xtask vm`). All work stays within the repository worktree and its designated build/cache directories; do not access unrelated host files, modify system security controls, or touch external services/credentials outside the documented workflow.
+This is a first-party, owner-authorized systems compiler, runtime, and language repository (`CathedralOS/Omega`). Local and cloud agent sessions (including Codex Cloud) are explicitly authorized to edit repository sources, run Cargo builds and tests, inspect locally compiled binaries and object files (`objdump`, `llvm-objdump`, `otool`, `nm`, `readelf`), profile local test executables, and run owner-configured LAN VM jobs (`./target/release/xtask vm`). All work stays within the repository worktree and its designated build/cache directories; do not access unrelated host files, modify system security controls, or touch external services/credentials outside the documented workflow.
 
 **Invoke skills manually only.** Use a repository skill only when the user explicitly asks for it in chat (including in workers and links between skills).
 
@@ -37,17 +37,17 @@ Omega is a proof-checked systems language whose programs are data-oriented state
 
 **Public naming:** Follow [public names](wiki/README.md#public-names). The portable IR, artifact, interpreter, and CLI subsystem are **Psi**; **Terminal Psi** is an internal stage name only and never appears in help, reports, or guides. `omega run app.omg` is the program interpreter: it lowers to Psi and interprets the entry directly with streaming stdout/stderr and no extra exit banner (`--tests` runs registered Psi tests; `--target` selects the environment). Native/Psi comparison belongs to `omega build --compare-tests`, and native execution is verified by building and running the published executable on its target host ([CLI contract](wiki/spec/build/embedding.md#standalone-interpretation)).
 
-**Goal and authority:** Ship a complete compiler across all six release gates (`repository`, `source semantics`, `build and packages`, `native matrix`, `diagnostics`, `representative programs`) and six hosted targets (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `macos_x86_64`, `windows_x86_64`, `windows_arm64`); see [Rust compiler completion](wiki/drafts/reference/rust_compiler_completion.md).
-- [wiki/spec/](wiki/spec/) is the sole language specification. Zac and Jarod decide spec changes; when an owner closes a question, apply the ruling to the governing docs/spec, update references, and remove the entry from [OWNER_QUESTIONS.md](OWNER_QUESTIONS.md) in the same PR. Escalate unresolved spec changes with existing text, proposed text, and rationale.
-- Psi wire encoding lives beside its codec in [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md); update it with codec changes (`mbx test -p terminal-wire --lib spec_tag_tables`).
+**Goal and authority:** Ship a complete compiler across all six release gates (`repository`, `source semantics`, `build and packages`, `native matrix`, `diagnostics`, `representative programs`) and six hosted targets (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `macos_x86_64`, `windows_x86_64`, `windows_arm64`).
+- [wiki/spec/](wiki/spec/) is the sole language specification. Zac and Jarod decide spec changes; when an owner makes a ruling, apply it to the governing docs/spec and update references in the same PR. Surface rare unresolved spec or design questions directly to the user in chat or open a GitHub issue with existing text, proposed text, and rationale.
+- Psi wire encoding lives beside its codec in [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md); update it with codec changes (`cargo test --release -p terminal-wire --lib spec_tag_tables`).
 
 ## Bootstrap mandate
 
-For bootstrap work, [bootstrap/MINIMIZATION.md](bootstrap/MINIMIZATION.md) governs and authorizes competing peer variants, topology/IR changes, lifting arbitrary private capacity limits, and accelerators (ordinary Omega safety and proof semantics remain required in Stage 1+ `omega0`, `omega`, and the Rust comparator). **Stage 0 (`bootstrap/omega`) is check-light and its feature surface is frozen:** adding new Omega language features, static proof/bounds/termination/borrow checkers, or `SUBSET.md` widenings to `bootstrap/omega/compiler/` is design-blocked and requires an explicit owner ruling in [OWNER_QUESTIONS_BOOTSTRAP.md](OWNER_QUESTIONS_BOOTSTRAP.md). Simplify `source/` to stay within the subset rather than widening Epsilon.
+For bootstrap work, [bootstrap/MINIMIZATION.md](bootstrap/MINIMIZATION.md) governs and authorizes competing peer variants, topology/IR changes, lifting arbitrary private capacity limits, and accelerators (ordinary Omega safety and proof semantics remain required in Stage 1+ `omega0`, `omega`, and the Rust comparator). **Stage 0 (`bootstrap/omega`) is check-light and its feature surface is frozen:** adding new Omega language features, static proof/bounds/termination/borrow checkers, or `SUBSET.md` widenings to `bootstrap/omega/compiler/` is design-blocked and requires an explicit owner ruling (surface directly to the user or open a GitHub issue). Simplify `source/` to stay within the subset rather than widening Epsilon.
 
 **Keep both source trees navigable.** Give each area a recognizable entrance that shows who calls it and where the next decision happens. Group mixed responsibilities by the work they do. Keep uniform catalogs such as independent commands together. When either implementation has the clearer route, use it in both trees where the responsibilities match. Preserve real package and target boundaries. Update the caller, build plans, bootstrap inputs, tests and navigation links together. See the [paired source map](source/README.md).
 
-For the Omega-written product compiler in `source/subsystems/compiler/`, follow [compiler_pipeline_architecture.md](wiki/drafts/designs/compiler_pipeline_architecture.md): numbered phase buckets (`00_ingest`..`03_check`, `00_admit`..`03_emit`) with `NN_x-to-y` / `NN_x-to-x` stage packages, disjoint additive zero-copy side-tables over frozen `Ast` and `TerminalPsi`, `source-rust/` kept as the 1:1 differential oracle, and measured silicon-native wins transferred directly across `source/` and `source-rust/` (including structural slab/arena/Fact-DAG rewrites that preserve stage boundaries, soundness verdicts, and sample gates). **Both compilers use additive zero-copy side-tables over frozen syntax trees — never reintroduce cloned ASTs.** In `source-rust/`, the legacy crate directories `representations/{symbol-resolved-trees,typed-trees,prepared-source}` already hold pure additive side-tables keyed by dense `u32` syntax handles; in `source/`, augment `resolved_syntax_side_table`, `typed_syntax_side_table`, and `prepared_syntax_side_table` over frozen `Ast` (`./target/release/xtask check-boundary` locks `source/`'s `representations/{symbol-resolved-trees,typed-trees}`). The legacy Mark3 monolith compiler has been retired to `__recycling/mark3/` — do not import from `__recycling/` or add new features/fixes there.
+For the Omega-written product compiler in `source/subsystems/compiler/`, follow the canonical 1:1 pipeline architecture: numbered phase buckets (`00_ingest`..`03_check`, `00_admit`..`03_emit`) with `NN_x-to-y` / `NN_x-to-x` stage packages, disjoint additive zero-copy side-tables over frozen `Ast` and `TerminalPsi`, `source-rust/` kept as the 1:1 differential oracle, and measured silicon-native wins transferred directly across `source/` and `source-rust/` (including structural slab/arena/Fact-DAG rewrites that preserve stage boundaries, soundness verdicts, and sample gates). **Both compilers use additive zero-copy side-tables over frozen syntax trees — never reintroduce cloned ASTs.** In `source-rust/`, the legacy crate directories `representations/{symbol-resolved-trees,typed-trees,prepared-source}` already hold pure additive side-tables keyed by dense `u32` syntax handles; in `source/`, augment `resolved_syntax_side_table`, `typed_syntax_side_table`, and `prepared_syntax_side_table` over frozen `Ast` (`source/`'s `representations/{symbol-resolved-trees,typed-trees}` are locked by `./target/release/xtask check-boundary`).
 
 ## Explain the change
 
@@ -60,7 +60,7 @@ Agent: <name> | Model: <model> | Effort: <effort> | Tokens: <in> in (<cached> ca
 where `<name>` is `Claude Code`, `Codex`, `ChatGPT`, `Cursor`, `Devin`, `Antigravity`, `Dot`, or `Human`. Add it automatically (replacing any harness trailer like `Co-Authored-By`).
 
 Compiler-lane PRs (`psi`, `omega`, `backend`, `compiler`, `build`, `packages`, `library`) also include:
-- `Gate: <release-gate> | <what the change makes work>` ([release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix))
+- `Gate: <release-gate> | <what the change makes work>` (`repository`, `source semantics`, `build and packages`, `native matrix`, `diagnostics`, or `representative programs`)
 - `Spec: <wiki/spec/...md[#anchor]>[, ...]` (or `Spec: none | <reason>`, noting any intentional departure)
 - `Proof: <tests on the change and surrounding area> | <clean, or failure diagnosis>`
 
@@ -78,9 +78,9 @@ When you take a failing program or open PR, own every fix it needs across stages
 2. **Fail closed when unsure:** Refuse anything the compiler cannot prove. Never return `true` on `None`, drop an unhandled form, or weaken proof/ownership obligations. Never write silent `_ => {}`, `_ => continue`, `None => true`, or non-boolean `_ -> true` / `_ -> OK` wildcards over compiler, verifier, resolver, or admission enums and tag constantsâ€”match every valid variant exhaustively or fail closed on unknown tags. Require explicit Build admission for [native borrow operations](wiki/spec/resources/native_borrows.md), and treat any `Unsafe` in a library as malicious.
 3. **Track fields independently:** Record facts, borrows ("loans"), and restoration obligations at the exact field path (`root.field` or variant payload) so writing `a.x` invalidates `a.x` and `a`, not `a.y`.
 4. **Test the behavior promised:** Check Terminal Psi and native execution independently against expected output, then compare termination, stdout, stderr, and declared outputs (`omega build --compare-tests build.omg` for registered tests; `./target/release/xtask sample-gate --filter <sample-path>` for samples; [comparison contract](wiki/spec/build/testing.md#comparing-native-and-psi-tests)).
-5. **Close board items cleanly:** Delete completed bullets from `TASKS.md` outright.
+5. **Close tracking items cleanly:** Close or update the corresponding GitHub issue when verified work lands.
 6. **Generalize instead of special-casing:** If a fix needs a duplicate structure or location-specific branch, widen the underlying mechanism in the same PR.
-7. **Fix broken stage contracts at the owner:** When the same check or refusal repeats across a stage, move the missing fact to its producing owner ([stage trust](wiki/drafts/designs/stage_trust.md), [check on the lowered form](wiki/drafts/designs/check_on_lowered_form.md)), delete copies, and update both stage READMEs.
+7. **Fix broken stage contracts at the owner:** When the same check or refusal repeats across a stage, move the missing fact to its producing owner, delete copies, and update both stage READMEs.
 
 ## The sample loop
 
@@ -88,7 +88,7 @@ Because facts belong to values in the lowered-form checker, language features wo
 
 Keep test inputs under the crate's `tests/fixtures/<feature>/<tier>/<case>/` (shared inputs under `tests/fixtures/`). Never weaken a test program to make it pass. Tests follow the spec, not current internals: when a structural refactor breaks tests that pin internal tables or helpers, rewrite, merge, or delete those tests in the same PR while re-proving the spec-required behavior through the public surface, and note those test edits in `Proof:`.
 
-**Priority order:** (1) explicit user scope, (2) unclaimed active `main` regressions, (3) `TASKS.md` `## Priority (human-set only)`, (4) remaining `TASKS.md` items and failing `samples/`, (5) `OWNER_CODE_CONCERNS.md` defects or failures from `./target/release/xtask sample-gate --source-only` / host sweeps.
+**Priority order:** (1) explicit user scope, (2) unclaimed active `main` regressions, (3) open GitHub issues and failing `samples/`, (4) structural defects or failures from `./target/release/xtask sample-gate --source-only` / host sweeps.
 
 ### Requirements and evidence
 
@@ -99,29 +99,29 @@ Keep test inputs under the crate's `tests/fixtures/<feature>/<tier>/<case>/` (sh
 
 ## Commands
 
-`mbx` (version pinned in `tools/mbx-version`) is mandatory for all Rust builds, Clippy checks, and tests; never fall back to direct `cargo build/test/clippy/run`. For first-time setup or Linux cloud baselines, see [wiki/development/testing.md](wiki/development/testing.md) (`bash tools/agent_setup.sh && mbx reserve --cpus <N> -- ./target/release/xtask doctor` on POSIX; `tools/xtask/mbx/bootstrap-mbx.sh` on Windows; `bash tools/cloud_baseline.sh <cmd>` in Linux cloud).
+Use standard `cargo` (`cargo build`, `cargo test`, `cargo clippy`) for all Rust builds, Clippy checks, and tests. For platform setup, test selection, and optional caching helpers, see [wiki/development/testing.md](wiki/development/testing.md).
 - Never run `lldb` or `gdb` in headless shells on macOS (`debugserver` hangs silently waiting for TTY/authorization); inspect crashes with `otool -tV` / `objdump -d` and exit-code probes instead.
 - Always redirect `< /dev/null` and set a bounded timeout on test and benchmark commands so no background job can hang silently.
-- **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg` / `.\target\release\xtask.exe <subcommand>`), `omega` (`mbx build --release -p omega`), and tests (`mbx test --release ...`).
-- Build the pure-Omega `xtask` CLI with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`, then invoke `./target/release/xtask <subcommand>` (`.\target\release\xtask.exe <subcommand>` on Windows; wrap with `mbx reserve --cpus <N> -- ./target/release/xtask ...` when enforcing a host CPU ceiling).
+- **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg` / `.\target\release\xtask.exe <subcommand>`), `omega` (`cargo build --release -p omega`), and tests (`cargo test --release ...`).
+- Build the pure-Omega `xtask` CLI with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`, then invoke `./target/release/xtask <subcommand>` (`.\target\release\xtask.exe <subcommand>` on Windows).
 - **Batch edits before compiling or testing:** Apply all planned related edits across files before running a build or test pass rather than rebuilding after every small edit.
 - **Batch verification runs:** Group independent tests and pre-push checks instead of running single-edit build loops.
-- **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `mbx build --release -p omega` Rust builds.
+- **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `cargo build --release -p omega` Rust builds.
 
 ```bash
 # Default to --release for all iteration (xtask, omega, and tests); never use debug builds:
 omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg < /dev/null
-mbx build --release -p omega < /dev/null  # for .omg-only work, reuse an existing release binary with OMEGA_LIBRARY_ROOT=<worktree>/source/library
+cargo build --release -p omega < /dev/null  # for .omg-only work, reuse an existing release binary with OMEGA_LIBRARY_ROOT=<worktree>/source/library
 
 # Focused tests (always --release) and sample native/Psi comparison:
-mbx test --release -p <crate> --test <test> < /dev/null
+cargo test --release -p <crate> --test <test> < /dev/null
 ./target/release/xtask sample-gate --filter <sample_path> < /dev/null
 
 # Pre-push rules, formatting, lint, boundary, canary, perf gate, and review packet:
 omega source format <edited_source_omg>...
 ./target/release/xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>
 ./target/release/xtask fmt --check --base origin/main
-mbx clippy -p <crate> --all-targets -- -D warnings
+cargo clippy -p <crate> --all-targets -- -D warnings
 ./target/release/xtask check-boundary
 ./target/release/xtask sample-gate --canary < /dev/null
 ./target/release/xtask bench gate --baseline wiki/benchmarks/data/<host>.json --only <workload>
@@ -130,8 +130,10 @@ mbx clippy -p <crate> --all-targets -- -D warnings
 
 Format any `source/**/*.omg` files you edit or add with `omega source format <path>...` before committing (`./target/release/xtask fmt --check --base origin/main` checks both changed Rust hunks and touched `source/**/*.omg` files; do not bulk-reformat untouched `.omg` files).
 
+> **Optional `mbx` alternative:** Agents or hosts that already have [`mbx`](wiki/development/testing.md#optional-mbx-alternative) installed (version pinned in `tools/mbx-version`, workspace config in `.mbx.toml`) may substitute `mbx build/test/clippy` for cross-worktree build caching and `mbx reserve --cpus <N> -- ...` for host CPU ceilings (`bash tools/agent_setup.sh --mbx-only`).
+
 <a id="heavy-checks-run-on-the-lan-vms"></a>
-**Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests, Clippy, complexity comparisons, status-page sweeps, benchmarks, and compiler/Wasm qualification via `./target/release/xtask vm` (`start`, `fetch`, `complexity`, `status-refresh`, `bench-refresh`, `qualify`) under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. Only light [admission](.github/workflows/admission.yml), [Pages publication](.github/workflows/pages.yml), and branch cleanup run on GitHub Actions — no GitHub self-hosted runners. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. Run Rust builds and tests through `mbx` and reserve host CPU capacity with `mbx reserve --cpus <N> -- ...` (`mbx reserve --cpus <N> -- ./target/release/xtask doctor`) so the host CPU ceiling prevents machine saturation.
+**Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests, Clippy, complexity comparisons, status-page sweeps, benchmarks, and compiler/Wasm qualification via `./target/release/xtask vm` (`start`, `fetch`, `complexity`, `status-refresh`, `bench-refresh`, `qualify`) under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. Only light [admission](.github/workflows/admission.yml), [Pages publication](.github/workflows/pages.yml), and branch cleanup run on GitHub Actions — no GitHub self-hosted runners. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. On shared workstations, keep host CPU usage bounded (`CARGO_BUILD_JOBS` / `-j`, or `mbx reserve --cpus <N> -- ...` when `mbx` is configured; see [build_slot.md](wiki/development/build_slot.md)).
 - **LAN VM disk hygiene:** Before starting heavy builds on any LAN VM (`omega-linux`, `omega-mac`, `omega-mac-intel`, etc.), check free disk space (`df -h ~`). After runs finish, clean up temporary build artifacts (`target/`, `~/.cache/mbx`, `~/Library/Caches/mbx`, `~/Library/Caches/CathedralOS`, `~/Library/Caches/omega-*`, finished `~/omega-agent/jobs/*`, and stale worktree `target/` directories — running `chmod -R u+w` first on read-only snapshot directories) so VMs never run out of disk space.
 
 ## The Psi/Omega firewall
@@ -160,10 +162,9 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
 
 ## Scope and escalation
 
-- Keep `TASKS.md` strictly as a draining queue of concrete, closable work (delete finished items in the landing commit; host qualification runs belong in [Rust compiler completion](wiki/drafts/reference/rust_compiler_completion.md#pending-host-qualification-runs)).
-- When a ruling changes how the compiler works or is verified, update or delete stale instructions in `AGENTS.md`, `.agents/skills/`, `TASKS.md`, and READMEs in the same PR.
-- Before escalating to `OWNER_QUESTIONS.md`, run `git fetch origin` and check `OWNER_QUESTIONS.md`, `OWNER_QUESTIONS_BOOTSTRAP.md`, and recent `origin/main` PRs so you do not re-ask answered questions.
-- Fix obvious code-quality defects directly; record cross-crate structural defects outside your current task in [OWNER_CODE_CONCERNS.md](OWNER_CODE_CONCERNS.md) in the PR you are already landing.
+- Track remaining work and cross-crate structural defects in GitHub issues (or fix obvious defects directly when in scope).
+- When a ruling changes how the compiler works or is verified, update or delete stale instructions in `AGENTS.md`, `.agents/skills/`, and READMEs in the same PR.
+- Before escalating a rare unresolved design or spec question, run `git fetch origin` and check `wiki/spec/`, recent `origin/main` PRs, and open GitHub issues so you do not re-ask settled questions; then surface the question directly to the user in chat or open a GitHub issue with existing text, proposed text, and rationale.
 
 ## Sessions and subagents
 

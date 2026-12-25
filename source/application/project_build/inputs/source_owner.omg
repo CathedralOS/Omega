@@ -153,6 +153,7 @@ machine run_default_build_allocated(
 
 machine begin(
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     workspace: @mutable Workspace
 ) -> bool8
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
@@ -160,23 +161,18 @@ machine begin(
     terminates? {
     workspace.snapshot.count = 0;
     workspace.revisions.count = 0;
-    let opened: |toolchain_snapshot|::Snapshot = blocks? |toolchain|::capture_host(
-        |hosted|::HostTarget::profile(),
-        "",
-        @mutable library.bytes[..],
-        @mutable library.audit
-    );
+    let opened: |toolchain_snapshot|::Snapshot = blocks? |toolchain|::capture_host(|hosted|::HostTarget::profile(), "", library_bytes, @mutable library.audit);
     transition opened {
         |toolchain_snapshot|::Snapshot::Verified { count, used,.. } -> {
             transition {
-                used > library.bytes.length || count > library.audit.records.length -> false,
-                !core_entries(@library.bytes[..used], @library.audit.records[..count], @mutable workspace.snapshot, 0) -> false,
+                used > library_bytes.length || count > library.audit.records.length -> false,
+                !core_entries(@library_bytes[..used], @library.audit.records[..count], @mutable workspace.snapshot, 0) -> false,
                 workspace.snapshot.count > workspace.snapshot.rows.length -> false,
                 _ -> {
                     let rows: @[|tree|::TreeEntryRef] = @workspace.snapshot.rows[..workspace.snapshot.count];
-                    let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(@mutable workspace.encoder, @library.bytes[..used], rows);
+                    let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(@mutable workspace.encoder, @library_bytes[..used], rows);
                     let saved: bool8 = run_default_build_with_scratch(
-                        @library.bytes[..used],
+                        @library_bytes[..used],
                         rows,
                         core,
                         @mutable workspace.revisions,
@@ -267,15 +263,67 @@ public machine direct(
     blocks?
     terminates? {
     let used: u64 = inputs.prepared.byte_count;
-    let captured: Capture = match {
-        used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count -> Capture::Refused,
-        !blocks? begin(library, workspace) -> Capture::Refused,
-        !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> Capture::Refused,
-        _ -> seal(@inputs.pool[..used], workspace)
+    let captured: Capture = match used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count {
+        true -> Capture::Refused,
+        false -> blocks? direct_with_library_bytes(executable, inputs, library, workspace, used)
     };
     match captured {
         Capture::Refused -> |diagnostics|::report_error("cannot derive the anonymous source owner from the selected files and core library", verbose),
         _ -> {}
     };
     captured
+}
+
+machine direct_with_library_bytes(
+    executable: bool8,
+    inputs: @|sources|::Workspace,
+    library: @mutable |bundled|::Workspace,
+    workspace: @mutable Workspace,
+    used: u64
+) -> Capture
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    transition |db|::allocate::<u8>(|bundled|::LIBRARY_BYTES_CAPACITY) {
+        |db|::CreateOutcome::Failed -> Capture::Refused,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, |bundled|::LIBRARY_BYTES_CAPACITY) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    Capture::Refused
+                },
+                |db|::GrowOutcome::Ok { buffer as sized } -> {
+                    mutable library_bytes: |db|::DynamicBuffer<u8> = move sized;
+                    let captured: Capture = blocks? direct_with_slice(
+                        executable,
+                        inputs,
+                        library,
+                        |db|::as_mut_slice::<u8>(@mutable library_bytes),
+                        workspace,
+                        used
+                    );
+                    |db|::release::<u8>(move library_bytes);
+                    captured
+                }
+            }
+    }
+}
+
+machine direct_with_slice(
+    executable: bool8,
+    inputs: @|sources|::Workspace,
+    library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
+    workspace: @mutable Workspace,
+    used: u64
+) -> Capture
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    match {
+        used > inputs.pool.length -> Capture::Refused,
+        !blocks? begin(library, library_bytes, workspace) -> Capture::Refused,
+        !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> Capture::Refused,
+        _ -> seal(@inputs.pool[..used], workspace)
+    }
 }

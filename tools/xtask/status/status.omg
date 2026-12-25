@@ -966,10 +966,15 @@ public machine run_status_pack_from(
                 let tasks_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_view(@tasks_path_arena));
                 |page_arena|::arena_close(move tasks_path_arena);
                 match move tasks_outcome {
-                    |host_io|::FileReadOutcome::Failed { kind as _unused_tasks_read } -> {
-                        |stderr|::ErrorConsole::write_line("status-pack: cannot read TASKS.md");
-                        1u8
-                    },
+                    |host_io|::FileReadOutcome::Failed { kind as _unused_tasks_read } ->
+                        blocks? validate_features_and_discover(
+                            repo_root,
+                            options,
+                            head_sha,
+                            clean_revision,
+                            features_json_slice,
+                            ""
+                        ),
                     |host_io|::FileReadOutcome::Ready { arena as tasks_arena } -> {
                         let code: u8 = blocks? validate_features_and_discover(
                             repo_root,

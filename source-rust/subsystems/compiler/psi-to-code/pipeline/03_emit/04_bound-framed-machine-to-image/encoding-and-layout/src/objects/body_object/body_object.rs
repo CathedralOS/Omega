@@ -574,7 +574,7 @@ mod function_unwind_tests {
             .enumerate()
             .map(|(slot_index, &machine_number)| {
                 let symbol = object.layout.symbols.insert(SymbolPlan {
-                    name: format!("omega_terminal_machine_{machine_number}"),
+                    name: format!("omega_terminal_machine_{machine_number}").into(),
                     section: SymbolSection::Section(SectionKind::Text),
                     offset: slot_index * 64,
                     size: 32,

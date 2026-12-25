@@ -46,7 +46,7 @@
 9 source-rust/subsystems/compiler/build/inputs/source/source_imports/frontier.rs
 1 source-rust/subsystems/compiler/build/inputs/source/source_imports/generated.rs
 1 source-rust/subsystems/compiler/build/inputs/source/source_imports/import_queue.rs
-14 source-rust/subsystems/compiler/build/inputs/source/source_imports/logical.rs
+13 source-rust/subsystems/compiler/build/inputs/source/source_imports/logical.rs
 3 source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/package_selection.rs
 1 source-rust/subsystems/compiler/build/inputs/source/source_imports/product_queries/declaration.rs
 1 source-rust/subsystems/compiler/build/inputs/source/source_imports/product_queries/product_queries.rs
@@ -73,9 +73,7 @@
 3 source-rust/subsystems/compiler/build/publication/output.rs
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/build/settings/optimizations/rollback/request.rs
-2 source-rust/subsystems/compiler/foundation/semantic-records/src/declaration_contracts/synchronous_invocation.rs
 9 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs
-8 source-rust/subsystems/compiler/foundation/semantic-records/src/source/source_selections/source_selections.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 5 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/boundary_application.rs
 6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/callback_catalog.rs
@@ -109,7 +107,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/same-stack/src/admit_same_stack_contribution.rs
 2 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/authority/terminal_authority_permission_policy.rs
 2 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/authority/terminal_authority_review/reviewer.rs
-3 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/bindings/source_evaluated_bindings.rs
+1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/bindings/source_evaluated_bindings.rs
 1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/entries/task_activations/stack.rs
 1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/entries/task_activations/task_activations.rs
 1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/installation/provider_installation/provider_installation.rs

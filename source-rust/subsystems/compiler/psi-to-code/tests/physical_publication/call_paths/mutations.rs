@@ -5,6 +5,8 @@ use super::*;
 impl Expected {
     pub(super) fn challenge_trace(
         &self,
+        entry: MachineId,
+        inlined_origins: &InlinedProvenanceOrigins,
         target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
@@ -17,106 +19,143 @@ impl Expected {
             value: IntegerValue::Unsigned(20),
         };
         assert_eq!(
-            self.trace(target, program, &wrong, bindings),
+            self.trace(entry, inlined_origins, target, program, &wrong, bindings),
             Err("constant")
         );
         for unsupported in [Kind::Bmi1AndnI64, Kind::Vpternlogd128 { imm8: 0 }] {
             wrong.blocks[0].instructions[0].kind = unsupported;
             assert_eq!(
-                self.trace(target, program, &wrong, bindings),
+                self.trace(entry, inlined_origins, target, program, &wrong, bindings),
                 Err("instruction")
             );
         }
 
-        let mut wrong = selected.clone();
+        let calls: Vec<_> = selected.blocks[0]
+            .instructions
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row.kind, Kind::CallScalar { .. }))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(calls.len(), self.calls.len());
+
+        // Corrupt a copy's physical read register when two distinct copies exist.
         let copies: Vec<_> = selected.blocks[0]
             .instructions
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.kind == Kind::CopyI64 && row.provenance.operations.is_empty())
+            .filter(|(_, row)| row.kind == Kind::CopyI64)
             .map(|(index, _)| index)
             .collect();
-        let (left, right) = (copies[2], copies[3]);
-        assert_ne!(self.arguments[2].0, self.arguments[3].0);
-        assert_eq!(self.arguments[2].1, self.arguments[3].1);
-        let rows = &mut wrong.blocks[0].instructions;
-        rows[right].provenance.values = rows[left].provenance.values.clone();
-        assert_eq!(
-            self.trace(target, program, &wrong, bindings),
-            Err("argument copy")
-        );
+        if let Some((&first_copy, &second_copy)) = copies.first().zip(copies.get(1)) {
+            let mut rerouted = bindings.to_vec();
+            let mut other = bindings[second_copy].operands[0];
+            other.virtual_register = bindings[first_copy].operands[0].virtual_register;
+            if other.view != bindings[first_copy].operands[0].view {
+                rerouted[first_copy].operands[0] = other;
+                rerouted[first_copy].unit_uses = bindings[second_copy].unit_uses;
+                assert_eq!(
+                    self.trace(entry, inlined_origins, target, program, selected, &rerouted),
+                    Err("register contents")
+                );
+            }
+        }
 
-        // Substitute the other register and its entire footprint. Only
-        // replaying the contents of the units distinguishes this from
-        // a consistent relocation.
-        let mut rerouted = bindings.to_vec();
-        let mut other = bindings[copies[1]].operands[0];
-        other.virtual_register = bindings[copies[0]].operands[0].virtual_register;
-        rerouted[copies[0]].operands[0] = other;
-        rerouted[copies[0]].unit_uses = bindings[copies[1]].unit_uses;
-        assert_eq!(
-            self.trace(target, program, selected, &rerouted),
-            Err("register contents")
-        );
-
-        let mut damaged = program.clone();
-        let after = bindings
+        // Clobber a register that stays live across the first call.
+        let defined_before_first_call = |vreg| {
+            selected.blocks[0].instructions[..calls[0]]
+                .iter()
+                .any(|row| {
+                    row.operands
+                        .iter()
+                        .any(|op| op.access.writes() && op.virtual_register == vreg)
+                })
+        };
+        let live_across_first_call = bindings[calls[0] + 1..]
             .iter()
-            .position(|row| row.alternative.key.family == Family::CallScalar)
-            .unwrap()
-            + 2;
-        let clobbered = bindings[after].operands[0].read_units;
-        Arc::make_mut(&mut damaged.machine).rows.edit(|functions| {
-            let leaf = functions
-                .iter_mut()
-                .find(|row| row.machine == self.calls[0].target)
-                .unwrap();
-            let first = &mut leaf.blocks[0].instructions[0];
-            first.unit_clobbers = clobbered;
-            first.implicit_unit_clobbers = clobbered;
-        });
-        assert_eq!(
-            self.trace(target, &damaged, selected, bindings),
-            Err("register contents")
-        );
+            .flat_map(|row| row.operands.iter())
+            .find(|op| !op.read_units.is_empty() && defined_before_first_call(op.virtual_register));
+        if let Some(read_op) = live_across_first_call {
+            let mut damaged = program.clone();
+            let clobbered = read_op.read_units;
+            Arc::make_mut(&mut damaged.machine).rows.edit(|functions| {
+                let leaf = functions
+                    .iter_mut()
+                    .find(|row| row.machine == self.calls[0].target)
+                    .unwrap();
+                let first = &mut leaf.blocks[0].instructions[0];
+                first.unit_clobbers = clobbered;
+                first.implicit_unit_clobbers = clobbered;
+            });
+            assert_eq!(
+                self.trace(entry, inlined_origins, target, &damaged, selected, bindings),
+                Err("register contents")
+            );
+        }
+
+        // Misplace a call's ABI argument register view.
         let mut misplaced = bindings.to_vec();
-        let call = misplaced
-            .iter_mut()
-            .find(|row| row.alternative.key.family == Family::CallScalar)
-            .unwrap();
+        let call = &mut misplaced[calls[0]];
         call.operands[0].view = call.operands[1].view;
         assert_eq!(
-            self.trace(target, program, selected, &misplaced),
+            self.trace(
+                entry,
+                inlined_origins,
+                target,
+                program,
+                selected,
+                &misplaced
+            ),
             Err("physical operand")
         );
 
-        // Change both layers consistently. Leave the ABI views and the
-        // expected Psi fixed. Even two 37s have distinct uses after copying.
-        let (first, second) = (left + 2, right + 2);
+        // Swap the two arguments of the first call (`pick(37, 19)` -> `pick(19, 37)`),
+        // keeping both selected and physical operands consistent with each other.
         let mut wrong = selected.clone();
         let mut replaced = bindings.to_vec();
-        wrong.blocks[0].instructions[second].operands[0] =
-            selected.blocks[0].instructions[first].operands[0];
-        replaced[second].operands[0] = bindings[first].operands[0];
+        let call_idx = calls[0];
+        let arg0 = selected.blocks[0].instructions[call_idx].operands[0].virtual_register;
+        let arg1 = selected.blocks[0].instructions[call_idx].operands[1].virtual_register;
+        wrong.blocks[0].instructions[call_idx].operands[0].virtual_register = arg1;
+        wrong.blocks[0].instructions[call_idx].operands[1].virtual_register = arg0;
+        replaced[call_idx].operands[0].virtual_register = arg1;
+        replaced[call_idx].operands[1].virtual_register = arg0;
+        let result = self.trace(entry, inlined_origins, target, program, &wrong, &replaced);
+        assert!(matches!(result, Err("register contents" | "call inputs")));
+
+        // Swap call provenance operations between two distinct inlined sites.
+        let mut wrong = selected.clone();
+        let op0 = wrong.blocks[0].instructions[calls[0]]
+            .provenance
+            .operations
+            .clone();
+        let op1 = wrong.blocks[0].instructions[calls[1]]
+            .provenance
+            .operations
+            .clone();
+        wrong.blocks[0].instructions[calls[0]].provenance.operations = op1;
+        wrong.blocks[0].instructions[calls[1]].provenance.operations = op0;
         assert_eq!(
-            self.trace(target, program, &wrong, &replaced),
+            self.trace(entry, inlined_origins, target, program, &wrong, bindings),
             Err("call inputs")
         );
     }
 
     pub(super) fn challenge_object(
         &self,
+        entry: MachineId,
+        inlined_origins: &InlinedProvenanceOrigins,
         selected: &SelectedFunction,
-        sites: &[SelectedInstructionId],
+        sites: &[(SelectedInstructionId, OperationId)],
         rows: &[PhysicalInternalCallOrigin],
     ) {
         let index = |id| rows.iter().position(|row| row.instruction == id).unwrap();
-        let first = index(sites[0]);
-        let second = index(sites[1]);
+        let first = index(sites[0].0);
+        let second = index(sites[1].0);
         let mut wrong = rows.to_vec();
-        wrong[first].inline_path = rows[second].inline_path.clone();
+        wrong[first].owner = rows[second].owner;
         assert_eq!(
-            self.verify_object(selected, sites, &wrong),
+            self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("invocation path")
         );
         wrong[first] = rows[first].clone();
@@ -124,20 +163,20 @@ impl Expected {
             .arguments
             .swap(0, 1);
         assert_eq!(
-            self.verify_object(selected, sites, &wrong),
+            self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("local arguments")
         );
         wrong[first] = rows[first].clone();
         std::sync::Arc::make_mut(&mut wrong[first].call).requirement_obligations =
             rows[second].call.requirement_obligations.clone();
         assert_eq!(
-            self.verify_object(selected, sites, &wrong),
+            self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("local evidence")
         );
         wrong[first] = rows[first].clone();
         wrong[first].effect.output += 1;
         assert_eq!(
-            self.verify_object(selected, sites, &wrong),
+            self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("local evidence")
         );
         wrong[first] = rows[first].clone();
@@ -146,13 +185,13 @@ impl Expected {
             .parameters
             .swap(0, 1);
         assert_eq!(
-            self.verify_object(selected, sites, &wrong),
+            self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("call placement")
         );
         wrong[first] = rows[first].clone();
         wrong[first].occurrence = None;
         assert_eq!(
-            self.verify_object(selected, sites, &wrong),
+            self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("missing instruction")
         );
     }

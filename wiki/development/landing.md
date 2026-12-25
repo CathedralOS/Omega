@@ -117,13 +117,13 @@ caches.
 ## Multi-host draft PR slots
 
 Local `xtask claims` only coordinates one machine. Across multiple hosts, use
-GitHub draft PRs as shared slots: `TASKS.md` lists remaining work, and each open
+GitHub draft PRs as shared slots: GitHub issues track remaining work, and each open
 draft PR tracks one active slice with real progress.
 
 Keep roughly one draft PR per track instead of creating empty stubs that rot as
 `main` moves. Four low-overlap tracks minimize file conflicts:
 
-| Label | Codebase area | Primary `TASKS.md` focus |
+| Label | Codebase area | Primary focus |
 | --- | --- | --- |
 | `track:1` | `source-to-psi` stages `05`–`06`, `psi/ir` | Lowered-form checker, ownership/loans, range contracts, termination, negative twins |
 | `track:2` | `source-to-psi` stages `01`–`03`, `source/library/`, `.omg` sweeps | Surface declarations, generics, static machines, operator/policy migrations |
@@ -138,7 +138,7 @@ Tag PRs with `slot:idle`, `slot:claimed`, or `slot:blocked` plus
 trailers:
 
 ```text
-Slot: claimed (<host> @ <UTC-time>) | Task: <TASKS.md-ITEM>
+Slot: claimed (<host> @ <UTC-time>) | Task: <issue-or-topic>
 Acceptance: <exact test, program, or deletion>
 Current state: <what passes and what still fails>
 Next step: <exact next action for the next agent>
@@ -146,7 +146,7 @@ Next step: <exact next action for the next agent>
 
 Workflow from any host:
 
-1. **Pick up:** Run `gh pr list --draft --label "slot:idle" --label "track:N"` and take an unblocked draft PR in your track. If none exists, pick the next unblocked `TASKS.md` item, open a draft PR, and push WIP checkpoints once real edits exist.
+1. **Pick up:** Run `gh pr list --draft --label "slot:idle" --label "track:N"` and take an unblocked draft PR in your track. If none exists, pick an unblocked GitHub issue, open a draft PR, and push WIP checkpoints once real edits exist.
 2. **Claim:** Swap `slot:idle` to `slot:claimed`, update `Slot:` with host and UTC time, and check out `origin/<branch>` in a `worker-N` worktree. Another host may reclaim a `slot:claimed` PR idle for 2+ hours.
 3. **Yield early:** Before stopping, push WIP commits, update `Current state:` and `Next step:`, and swap `slot:claimed` back to `slot:idle`.
 4. **Land:** Once acceptance passes, remove the `Slot:` block and `slot:*` labels, run `gh pr ready NUMBER`, and squash-merge after `admission` passes.

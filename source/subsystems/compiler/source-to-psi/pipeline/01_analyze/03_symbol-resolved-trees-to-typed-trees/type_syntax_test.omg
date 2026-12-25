@@ -3553,12 +3553,26 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     |typer|::type_machine_body(@tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(1, 1),.. }, main_sym, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
 
-    // Negative twin 3: `SIGNED_SUM as i32` inside a runtime machine body (non-const) still refuses INVALID_CAST.
+    // Under LANG-09, `SIGNED_SUM: i` is an unbounded computational integer, so `SIGNED_SUM as i32`
+    // is permitted in a runtime body, whereas casting a mathematical `Int` value in a runtime body
+    // still refuses INVALID_CAST.
+    let main_i32_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_I32);
+    |type_declarations|::set_sym_type(@mutable typed, main_sym, main_i32_fn_ty);
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(4) };
     typed.refusal = |tside|::TypeRefusal { .. };
     |fixtures|::prepare(@mutable tables.spellings, source);
     |typer|::type_machine_body(@tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(0, 1),.. }, main_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[4] == |tside|::TYPE_I32);
+
+    // Negative twin 3: mathematical `Int` (`TY_KIND_MATHEMATICAL_INTEGER`) cast `as i32` inside a runtime body refuses INVALID_CAST.
+    let math_int_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, c_sum_sym, math_int_ty);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |typer|::type_machine_body(@tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(0, 1),.. }, main_sym, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_CAST);
+    |type_declarations|::set_sym_type(@mutable typed, c_sum_sym, i_ty);
+    |type_declarations|::set_sym_type(@mutable typed, main_sym, main_fn_ty);
 
     // Negative twin 4: mismatched unbounded `i + u` refuses TYPE_MISMATCH.
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
@@ -4049,7 +4063,11 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
         slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(1, 1),.. })
     };
-    tables.expressions.count = 9u64;
+    // Expr 9: fresh `Envelope { .. }` struct literal for LANG-13 `LayoutStorage<Envelope, MyLayout>` carrier landing.
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::StructLiteral {
+        slot: |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: make_span(0, 0), zero_omitted_fields: true,.. })
+    };
+    tables.expressions.count = 10u64;
 
     resolved.expr_syms[0] = env_param_sym;
     resolved.expr_syms[1] = storage_local_sym;
@@ -4059,14 +4077,15 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
     resolved.expr_syms[6] = read_shared_sym;
     resolved.expr_syms[7] = read_shared_sym;
     resolved.expr_syms[8] = write_mut_sym;
+    resolved.expr_syms[9] = envelope_sym;
     resolved.local_syms[0] = storage_local_sym;
 
-    // Stmt 0: mutable storage: LayoutStorage<Envelope, MyLayout> = env_val;
+    // Stmt 0: mutable storage: LayoutStorage<Envelope, MyLayout> = Envelope {};
     tables.statements.local_data[0] = |flow|::TableLocalData {
         is_mutable: true,
         name: env_ident,
         type_reference: make_handle(0),
-        initial_value: make_handle(0),
+        initial_value: make_handle(9),
         ..
     };
     tables.statements.local_data_count = 1u32;
@@ -4116,10 +4135,23 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
     |typer|::type_machine_body(@tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 
-    // Negative twin 3: initializing `LayoutStorage<Envelope, MyLayout>` from `u64` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
+    // Negative twin 3 (LANG-13): initializing `LayoutStorage<Envelope, MyLayout>` from a non-literal `Envelope` parameter must refuse TYPE_MISMATCH.
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
         slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(1, 1),.. })
     };
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        is_mutable: true,
+        name: env_ident,
+        type_reference: make_handle(0),
+        initial_value: make_handle(0),
+        ..
+    };
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |typer|::type_machine_body(@tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twin 4: initializing `LayoutStorage<Envelope, MyLayout>` from `u64` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
     |type_declarations|::set_sym_type(@mutable typed, env_param_sym, |tside|::TYPE_U64);
     typed.refusal = |tside|::TypeRefusal { .. };
     |fixtures|::prepare(@mutable tables.spellings, source);
@@ -5630,7 +5662,10 @@ public machine test_policy_operator_and_argument_boundaries()
     require_ok(|policy_operators|::select(add, wrapping, saturating, 1, @mutable typed) == 0);
     require_ok(|tside|::accepts_call_argument(@typed.pool, wrapping, wrapping));
     require_ok(!|tside|::accepts_call_argument(@typed.pool, wrapping, |tside|::TYPE_U32));
-    require_ok(|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_U32));
+    // Under LANG-04, policy-integer parameters require exact policy match or `Never` (no implicit carrier wrap).
+    require_ok(|tside|::accepts_runtime_argument(@typed.pool, wrapping, wrapping));
+    require_ok(|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_NEVER));
+    require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_U32));
     require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_I32));
     require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_U64));
     require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, saturating));
@@ -8449,5 +8484,100 @@ public machine test_policy_integer_literal_pattern_arms_twins()
         ..
     };
     |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_typed, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public machine test_bool8_builtin_preserves_closed_8bit_carrier()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let bool_name: u32 = |rside|::intern_name(@mutable resolved.names, "bool");
+    let bool8_name: u32 = |rside|::intern_name(@mutable resolved.names, "bool8");
+    let bool_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        bool_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let bool8_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        bool8_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let bool_ty: u32 = |type_declarations|::get_sym_type(@typed, bool_sym);
+    let bool8_ty: u32 = |type_declarations|::get_sym_type(@typed, bool8_sym);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(bool_ty == |tside|::TYPE_BOOL && |tside|::boolean_width(@typed.pool, bool_ty) == 0u64);
+    require_ok(bool8_ty != |tside|::TYPE_BOOL && bool8_ty == |tside|::find_boolean(@typed.pool, 8u64));
+    require_ok(|tside|::boolean_width(@typed.pool, bool8_ty) == 8u64);
+}
+
+public machine test_transition_unsuffixed_literal_pattern_lands_at_subject()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::IntegerLiteral { magnitude: 4u64, has_landing: false, .. },
+            |rel|::SyntaxSpan { .. },
+            0
+        )
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = 3u64;
+    tables.statements.dispatches.patterns[0] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(1u64) },
+        ..
+    };
+    tables.statements.dispatches.patterns[1] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(2u64) },
+        ..
+    };
+    tables.statements.dispatches.used.patterns = 2u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable parameters: |machines|::ParameterPage;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+
+    // Positive twin: `transition` on `u64` with unsuffixed `4` lands pattern at `TYPE_U64`.
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    let t_int: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 0u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_int, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[1] == |tside|::TYPE_U64);
+
+    // Negative twin: `transition` on `u64` with `true` (`TYPE_BOOL`) refuses TYPE_MISMATCH.
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    let t_bad: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 1u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_bad, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }

@@ -112,7 +112,7 @@ public machine test_emit_subpackages()
 public data Stage04EmitPipelineBufs {
     bound: |bound_ir|::BoundFramedMachineProgram;
     workspace: |emit_pipe|::EmitPipelineWorkspace;
-    image_output: [u8; 65536];
+    image_output: [u8; 131072];
     enc: |de|::DomainDigestEncoder;
 }
 

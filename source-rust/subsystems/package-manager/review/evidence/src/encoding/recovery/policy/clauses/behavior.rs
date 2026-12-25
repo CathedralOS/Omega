@@ -11,9 +11,9 @@ pub(in crate::encoding::recovery) fn projected_parameter<S>(
     let parameter = reader.u32()?;
     let path = reader.sequence(1, |reader| {
         Ok(super::tag!(reader => {
-            0 => Step::Field(reader.string()?),
+            0 => Step::Field(reader.string()?.into()),
             1 => Step::FixedIndex(reader.u64()?),
-            2 => Step::Case(reader.string()?),
+            2 => Step::Case(reader.string()?.into()),
             3 => Step::Referent,
             4 => Step::Element,
         }))

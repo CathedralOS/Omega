@@ -1,30 +1,12 @@
-/*
-1:1 structurally total Omega port of
-`source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/bindings/settlements/source_imports.rs`.
+// Join the reached calls to their exact selected plans and installed calling
+// contracts. Each admitted row retains the selected row index, so settlement
+// sees the original requirement, commitment and binding without reconstructing them.
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
 
-Covers:
-- `require_exact_native_declaration_abi` (signature & declared method identity check)
-- `join_import_coverage_rows` (guarded boundary identity sort & duplicate refusal,
-  guarded callback-site sort & dedup, ascending fast-path demanded insertion,
-  single-partition-point range joining across selected plans and external binding
-  rows with plan-fingerprint filtering, native-binding join, and native callback
-  registrar authentication for both selected-provider and native-binding paths)
-- `derive_source_evaluated_mechanisms_into` (ABI lookup, exact declaration check,
-  unique selected-row enforcement, syscall and normalized import mechanism
-  derivation with unanimous registrar-plan & context check across callbacks,
-  optional Darwin clock cohort row dedup, and guarded output ordering)
-
-All loops are structurally total (`terminates by`, zero `terminates?`).
-*/
 // Plan operation kinds.
 public const OP_OTHER: u64 = 0;
 public const OP_BOUNDARY_CALL: u64 = 1;
 public const OP_EXTERNAL_COMPLETION: u64 = 2;
-
-// Provider binding kinds.
-public const BIND_OTHER: u64 = 0;
-public const BIND_IMPORT: u64 = 1;
-public const BIND_SYSCALL: u64 = 2;
 
 // Status codes.
 public const SI_OK: u64 = 0;
@@ -75,13 +57,11 @@ public data RequirementTarget [copy] {
 
 public data SelectedPlanRow [copy] {
     plan_fingerprint: u64;
-    requirement_id: u64;
+    selected: |seb|::PlanRow;
     declared_requirement_id: u64;
     has_calling_signature: bool8;
     calling_signature: u64;
-    binding_kind: u64;
     syscall_ok: bool8;
-    locator_hash: u64;
     // Schema method match count for this row's declared_requirement_id (0, 1, or >1)
     schema_method_matches: u64;
     schema_calling_present: bool8;
@@ -95,10 +75,6 @@ public data SelectedPlanRow [copy] {
 public data ExternalRow [copy] {
     requirement_id: u64;
     boundary_entry_plan_id: u64;
-}
-
-public data NativeBindingRow [copy] {
-    boundary_id: u64;
 }
 
 public data InstalledCallingRow [copy] {
@@ -127,9 +103,15 @@ public data CallbackProposal [copy] {
     geometry_matches: bool8;
 }
 
+public data Mechanism [copy] {
+    case SystemCall;
+    case Foreign(boundary_entry_plan_id: u64);
+}
+
 public data AdmittedMechanismRow [copy] {
     boundary_id: u64;
-    mechanism_hash: u64;
+    selected_row_idx: u64;
+    mechanism: Mechanism;
 }
 
 public data SourceImportsHeader [copy] {
@@ -979,7 +961,7 @@ machine validate_plan_ops_kinds(
     }
 }
 
-machine validate_plan_rows_kinds(
+machine validate_plan_rows(
     rows: @[SelectedPlanRow],
     i: u64,
     plan_n: u64
@@ -988,9 +970,9 @@ machine validate_plan_rows_kinds(
     terminates by plan_n - i {
     transition i < plan_n {
         true ->
-            match rows[i].binding_kind > BIND_SYSCALL {
+            match rows[i].selected.requirement == 0u32 {
                 true -> false,
-                false -> validate_plan_rows_kinds(rows, i + 1, plan_n)
+                false -> validate_plan_rows(rows, i + 1, plan_n)
             },
         false -> true
     }
@@ -1211,7 +1193,12 @@ machine apply_plan_row_range(
                         },
                         false -> {}
                     };
-                    match plan_row.binding_kind == BIND_IMPORT || plan_row.binding_kind == BIND_SYSCALL {
+                    let external: bool8 = match plan_row.selected.binding {
+                        |seb|::Binding::Other -> false,
+                        |seb|::Binding::Import { locator_digest, stack_bytes } -> true,
+                        |seb|::Binding::SystemCall { number } -> true
+                    };
+                    match external {
                         true -> {
                             demanded[d_idx].has_selected_external = true;
                             demanded[d_idx].selected_row_idx = plan_row_idx;
@@ -1243,10 +1230,10 @@ machine join_plan_rows_loop(
     transition i < plan_n {
         true -> {
             let row: SelectedPlanRow = plan_rows[i];
-            let start: u64 = partition_point_exp_lt(exp, 0, exp_n, row.requirement_id);
-            let step_st: u64 = match start < exp_n && start < exp.length && exp[start].expected_req == row.requirement_id {
+            let start: u64 = partition_point_exp_lt(exp, 0, exp_n, (row.selected.requirement as u64));
+            let step_st: u64 = match start < exp_n && start < exp.length && exp[start].expected_req == (row.selected.requirement as u64) {
                 true -> {
-                    let end: u64 = partition_point_exp_eq(exp, start, exp_n, row.requirement_id);
+                    let end: u64 = partition_point_exp_eq(exp, start, exp_n, (row.selected.requirement as u64));
                     match start <= end && end <= exp_n && end <= exp.length {
                         true -> apply_plan_row_range(exp, start, end, i, row, demanded, has_ext),
                         false -> SI_OK
@@ -1330,7 +1317,7 @@ machine join_externals_loop(
 }
 
 machine join_native_bindings_loop(
-    nbs: @[NativeBindingRow],
+    nbs: @[u32],
     i: u64,
     nb_n: u64,
     demanded: @mutable [DemandedRow],
@@ -1340,8 +1327,8 @@ machine join_native_bindings_loop(
     terminates by nb_n - i {
     transition i < nb_n {
         true -> {
-            let pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, nbs[i].boundary_id);
-            match pos < demanded_n && pos < demanded.length && demanded[pos].boundary_id == nbs[i].boundary_id {
+            let pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, (nbs[i] as u64));
+            match pos < demanded_n && pos < demanded.length && demanded[pos].boundary_id == (nbs[i] as u64) {
                 true -> {
                     let prev_nb: u64 = demanded[pos].native_binding_count;
                     match prev_nb < 1073741824u64 {
@@ -1418,7 +1405,7 @@ machine authenticate_callback(
                                 true -> SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS,
                                 false -> {
                                     let t_idx: u64 = find_target_for_req(targets, 0, targets_n, bound.requirement_id);
-                                    let req_matches: bool8 = t_idx < targets_n && targets[t_idx].expected_requirement_id == prow.requirement_id
+                                    let req_matches: bool8 = t_idx < targets_n && targets[t_idx].expected_requirement_id == (prow.selected.requirement as u64)
                                         && (!targets[t_idx].has_expected_fingerprint || targets[t_idx].expected_fingerprint == prow.plan_fingerprint);
                                     let calling_matches: bool8 = prow.schema_calling_present && prow.schema_calling_abi_id == cb.app_abi_id && prow.schema_calling_report_fp == cb.app_report_fingerprint;
                                     match cb.app_abi_requirement_id != prow.declared_requirement_id || cb.app_requirement_id != prow.declared_requirement_id
@@ -1634,6 +1621,82 @@ machine record_darwin_clock_row(
     }
 }
 
+machine admit_mechanism(
+    row: @SelectedPlanRow,
+    demand: DemandedRow,
+    externals: @[ExternalRow],
+    out: @mutable AdmittedMechanismRow
+) -> u64 {
+    out.boundary_id = demand.boundary_id;
+    out.selected_row_idx = demand.selected_row_idx;
+    match row.selected.binding {
+        |seb|::Binding::Other -> SI_ERR_INVALID_INPUT,
+        |seb|::Binding::SystemCall { number } ->
+            match row.syscall_ok {
+                false -> SI_ERR_SYSCALL_CONTRACT_INVALID,
+                true -> {
+                    out.mechanism = Mechanism::SystemCall;
+                    SI_OK
+                }
+            },
+        |seb|::Binding::Import { locator_digest, stack_bytes } ->
+            match !demand.has_external || demand.external_count != 1 || demand.external_idx >= externals.length {
+                true -> SI_ERR_EXTERNAL_COUNT_NOT_ONE,
+                false -> {
+                    let plan: u64 = externals[demand.external_idx].boundary_entry_plan_id;
+                    match demand.cb_count > 0 && (!demand.cb_unanimous || demand.cb_plan_id != plan) {
+                        true -> SI_ERR_IMPORT_CALLBACK_MISMATCH,
+                        false -> {
+                            out.mechanism = Mechanism::Foreign { boundary_entry_plan_id: plan };
+                            SI_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine derive_one(
+    demand: DemandedRow,
+    plans: @[SelectedPlanRow],
+    externals: @[ExternalRow],
+    bounds: @[BoundaryInfo],
+    mechanisms: @mutable [AdmittedMechanismRow],
+    count: @mutable u64,
+    clocks: @mutable [u64],
+    clock_count: @mutable u64
+) -> u64 {
+    let index: u64 = bsearch_bound(bounds, 0, bounds.length, demand.boundary_id);
+    let n: u64 = $count;
+    transition {
+        !demand.has_selected_external -> SI_OK,
+        demand.selected_row_idx >= plans.length -> SI_ERR_INVALID_INPUT,
+        index >= bounds.length || !bounds[index].has_abi -> SI_ERR_ABI_MISSING,
+        _ -> {
+            let row: SelectedPlanRow = plans[demand.selected_row_idx];
+            let abi: u64 = require_exact_native_declaration_abi(@row, bounds[index].abi_id, bounds[index].abi_requirement_id);
+            match {
+                abi != SI_OK -> abi,
+                demand.selected_count > 1 -> SI_ERR_MULTIPLE_SELECTED_ROWS,
+                n >= mechanisms.length -> SI_ERR_CAPACITY,
+                _ -> {
+                    let status: u64 = admit_mechanism(@row, demand, externals, @mutable mechanisms[n]);
+                    match status == SI_OK {
+                        false -> status,
+                        true -> {
+                            $count = n + 1;
+                            match row.darwin_clock_row_id != 0 && row.schema_method_matches == 1 {
+                                true -> record_darwin_clock_row(clocks, clock_count, row.darwin_clock_row_id),
+                                false -> SI_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine derive_demanded_loop(
     plan_rows: @[SelectedPlanRow],
     plan_n: u64,
@@ -1652,9 +1715,20 @@ machine derive_demanded_loop(
     requires i <= demanded_n && demanded_n <= demanded.length && bounds_n <= bounds.length && plan_n <= plan_rows.length && ext_n <= externals.length
     terminates by demanded_n - i {
     transition i < demanded_n {
+        false -> SI_OK,
         true -> {
-            let drow: DemandedRow = demanded[i];
-            match !drow.has_selected_external || drow.selected_row_idx >= plan_n {
+            let status: u64 = derive_one(
+                demanded[i],
+                @plan_rows[..plan_n],
+                @externals[..ext_n],
+                @bounds[..bounds_n],
+                out_mechanisms,
+                out_mechanism_count,
+                out_darwin_clock_rows,
+                out_darwin_clock_count
+            );
+            match status == SI_OK {
+                false -> status,
                 true ->
                     derive_demanded_loop(
                         plan_rows,
@@ -1670,147 +1744,9 @@ machine derive_demanded_loop(
                         out_mechanism_count,
                         out_darwin_clock_rows,
                         out_darwin_clock_count
-                    ),
-                false -> {
-                    let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, drow.boundary_id);
-                    match b_idx >= bounds_n || b_idx >= bounds.length || !bounds[b_idx].has_abi {
-                        true -> SI_ERR_ABI_MISSING,
-                        false -> {
-                            let binfo: BoundaryInfo = bounds[b_idx];
-                            let prow: SelectedPlanRow = plan_rows[drow.selected_row_idx];
-                            let abi_st: u64 = require_exact_native_declaration_abi(@prow, binfo.abi_id, binfo.abi_requirement_id);
-                            match abi_st != SI_OK {
-                                true -> abi_st,
-                                false ->
-                                    match drow.selected_count > 1 {
-                                        true -> SI_ERR_MULTIPLE_SELECTED_ROWS,
-                                        false ->
-                                            match prow.binding_kind == BIND_SYSCALL {
-                                                true ->
-                                                    match !prow.syscall_ok {
-                                                        true -> SI_ERR_SYSCALL_CONTRACT_INVALID,
-                                                        false -> {
-                                                            let m_n: u64 = $out_mechanism_count;
-                                                            match m_n < out_mechanisms.length {
-                                                                false -> SI_ERR_CAPACITY,
-                                                                true -> {
-                                                                    out_mechanisms[m_n] = AdmittedMechanismRow {
-                                                                        boundary_id: drow.boundary_id,
-                                                                        mechanism_hash: prow.locator_hash
-                                                                    };
-                                                                    $out_mechanism_count = m_n + 1;
-                                                                    let dc_st: u64 = match prow.darwin_clock_row_id != 0 && prow.schema_method_matches == 1 {
-                                                                        true ->
-                                                                            record_darwin_clock_row(
-                                                                                out_darwin_clock_rows,
-                                                                                out_darwin_clock_count,
-                                                                                prow.darwin_clock_row_id
-                                                                            ),
-                                                                        false -> SI_OK
-                                                                    };
-                                                                    match dc_st != SI_OK {
-                                                                        true -> dc_st,
-                                                                        false ->
-                                                                            derive_demanded_loop(
-                                                                                plan_rows,
-                                                                                plan_n,
-                                                                                externals,
-                                                                                ext_n,
-                                                                                demanded,
-                                                                                i + 1,
-                                                                                demanded_n,
-                                                                                bounds,
-                                                                                bounds_n,
-                                                                                out_mechanisms,
-                                                                                out_mechanism_count,
-                                                                                out_darwin_clock_rows,
-                                                                                out_darwin_clock_count
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                false ->
-                                                    match prow.binding_kind == BIND_IMPORT {
-                                                        true ->
-                                                            match !drow.has_external || drow.external_count != 1 || drow.external_idx >= ext_n {
-                                                                true -> SI_ERR_EXTERNAL_COUNT_NOT_ONE,
-                                                                false -> {
-                                                                    let ext_plan: u64 = externals[drow.external_idx].boundary_entry_plan_id;
-                                                                    let cbs_ok: bool8 = drow.cb_count == 0 || (drow.cb_unanimous && drow.cb_plan_id == ext_plan);
-                                                                    match !cbs_ok {
-                                                                        true -> SI_ERR_IMPORT_CALLBACK_MISMATCH,
-                                                                        false -> {
-                                                                            let m_n: u64 = $out_mechanism_count;
-                                                                            match m_n < out_mechanisms.length {
-                                                                                false -> SI_ERR_CAPACITY,
-                                                                                true -> {
-                                                                                    out_mechanisms[m_n] = AdmittedMechanismRow {
-                                                                                        boundary_id: drow.boundary_id,
-                                                                                        mechanism_hash: prow.locator_hash ^ ext_plan
-                                                                                    };
-                                                                                    $out_mechanism_count = m_n + 1;
-                                                                                    let dc_st: u64 = match prow.darwin_clock_row_id != 0 && prow.schema_method_matches == 1 {
-                                                                                        true ->
-                                                                                            record_darwin_clock_row(
-                                                                                                out_darwin_clock_rows,
-                                                                                                out_darwin_clock_count,
-                                                                                                prow.darwin_clock_row_id
-                                                                                            ),
-                                                                                        false -> SI_OK
-                                                                                    };
-                                                                                    match dc_st != SI_OK {
-                                                                                        true -> dc_st,
-                                                                                        false ->
-                                                                                            derive_demanded_loop(
-                                                                                                plan_rows,
-                                                                                                plan_n,
-                                                                                                externals,
-                                                                                                ext_n,
-                                                                                                demanded,
-                                                                                                i + 1,
-                                                                                                demanded_n,
-                                                                                                bounds,
-                                                                                                bounds_n,
-                                                                                                out_mechanisms,
-                                                                                                out_mechanism_count,
-                                                                                                out_darwin_clock_rows,
-                                                                                                out_darwin_clock_count
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                        false ->
-                                                            derive_demanded_loop(
-                                                                plan_rows,
-                                                                plan_n,
-                                                                externals,
-                                                                ext_n,
-                                                                demanded,
-                                                                i + 1,
-                                                                demanded_n,
-                                                                bounds,
-                                                                bounds_n,
-                                                                out_mechanisms,
-                                                                out_mechanism_count,
-                                                                out_darwin_clock_rows,
-                                                                out_darwin_clock_count
-                                                            )
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-                }
+                    )
             }
-        },
-        false -> SI_OK
+        }
     }
 }
 
@@ -1825,7 +1761,7 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
     plan_n: u64,
     externals: @[ExternalRow],
     ext_n: u64,
-    native_bindings: @[NativeBindingRow],
+    native_bindings: @[u32],
     nb_n: u64,
     installed_calling: @[InstalledCallingRow],
     ic_n: u64,
@@ -2008,7 +1944,7 @@ public machine derive_source_evaluated_mechanisms_into(
     plan_row_count: u64,
     externals: @[ExternalRow],
     external_count: u64,
-    native_bindings: @[NativeBindingRow],
+    native_bindings: @[u32],
     native_binding_count: u64,
     installed_calling: @[InstalledCallingRow],
     installed_calling_count: u64,
@@ -2038,7 +1974,7 @@ public machine derive_source_evaluated_mechanisms_into(
             let nb_n: u64 = native_binding_count;
             let ic_n: u64 = installed_calling_count;
             let cb_n: u64 = callback_count;
-            match !validate_plan_ops_kinds(ops, 0, ops_n) || !validate_plan_rows_kinds(plan_rows, 0, plan_n) {
+            match !validate_plan_ops_kinds(ops, 0, ops_n) || !validate_plan_rows(plan_rows, 0, plan_n) {
                 true -> {
                     header.status = SI_ERR_INVALID_INPUT;
                     header

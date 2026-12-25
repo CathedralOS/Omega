@@ -532,10 +532,11 @@ public data Evidence [copy] {
     case Committed(identity: |records|::ByteSpan, digest: [u8; 32]);
 }
 
+public const CONTRACT_BYTES_CAPACITY: u64 = 524288u64;
+
 public data Storage {
     schema: |service|::Schema;
     encoder: |dde|::DomainDigestEncoder;
-    bytes: [u8; 524288];
     used: u64;
 }
 
@@ -554,7 +555,8 @@ public machine capture(
     owner: u32,
     selected: u32,
     output: @mutable [u8],
-    work: @mutable Storage
+    work: @mutable Storage,
+    contract_bytes: @mutable [u8]
 ) -> Evidence {
     let size: u64 = file.source.len;
     let declaration: |checked|::Requirement = match file.source.start == 0 && size <= source_pool.length {
@@ -573,10 +575,10 @@ public machine capture(
             let base: u64 = work.used;
             transition {
                 !result.ok || length == 0 || start > output.length || length > output.length - start -> Evidence::Invalid,
-                base > work.bytes.length || length > work.bytes.length - base -> Evidence::Unsupported,
+                base > contract_bytes.length || length > contract_bytes.length - base -> Evidence::Unsupported,
                 _ -> {
                     mutable writer: |encoding|::Writer = |encoding|::Writer { ok: true, length: base };
-                    |encoding|::append(@mutable work.bytes[..], @mutable writer, @output[start..start + length]);
+                    |encoding|::append(contract_bytes, @mutable writer, @output[start..start + length]);
                     transition {
                         !writer.ok || writer.length != base + length -> Evidence::Invalid,
                         _ -> {

@@ -1796,9 +1796,9 @@ pub(in super::super) fn compile_product_for_extent_target(
         .iter()
         .map(
             |entry| semantic_vocabulary::source_selections::SelectionDeclaration {
-                identity: entry.schema_identity(),
+                identity: entry.schema_identity().into(),
                 callable_identity: None,
-                name: entry.boundary_schema.to_owned(),
+                name: Arc::from(entry.boundary_schema),
                 custody: entry.custody,
                 purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
             },
@@ -1812,13 +1812,14 @@ pub(in super::super) fn compile_product_for_extent_target(
         let owner = service.service.name();
         if !selection_declarations
             .iter()
-            .any(|row| row.identity == owner)
+            .any(|row| row.identity.as_ref() == owner)
         {
+            let owner: Arc<str> = Arc::from(owner);
             selection_declarations.push(
                 semantic_vocabulary::source_selections::SelectionDeclaration {
-                    identity: owner.to_owned(),
+                    identity: Arc::clone(&owner),
                     callable_identity: None,
-                    name: owner.to_owned(),
+                    name: owner,
                     custody: service.custody,
                     purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
                 },
@@ -1832,13 +1833,13 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .is_some()
             && !selection_declarations
                 .iter()
-                .any(|row| row.identity == sel.schema_name.as_ref())
+                .any(|row| row.identity.as_ref() == sel.schema_name.as_ref())
         {
             selection_declarations.push(
                 semantic_vocabulary::source_selections::SelectionDeclaration {
-                    identity: sel.schema_name.as_ref().to_owned(),
+                    identity: Arc::clone(&sel.schema_name),
                     callable_identity: None,
-                    name: sel.schema_name.as_ref().to_owned(),
+                    name: Arc::clone(&sel.schema_name),
                     custody: sel.custody,
                     purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
                 },

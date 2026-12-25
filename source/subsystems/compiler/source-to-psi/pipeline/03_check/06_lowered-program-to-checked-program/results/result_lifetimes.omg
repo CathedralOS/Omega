@@ -4,6 +4,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {lowered_program_names}/lowered_types.omg as types;
 use engine/check_workspace.omg;
+use borrows/value_storage.omg;
 use proofs/bounds/ordering/value_origins.omg;
 
 const WORKLIST_CAP: u64 = 256u64;
@@ -56,6 +57,31 @@ machine push_source(
 
 // Substitute actuals for every formal that can contribute to the result.
 // The indices are source parameter positions, including scalar arguments.
+machine all_args_reference_free(
+    program: @|lpir|::LoweredProgram,
+    args: @[u32],
+    index: u64
+) -> bool8
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index == args.length {
+        true -> true,
+        false -> {
+            let arg: u32 = args[index];
+            let slot: u64 = (arg as u64) -| 1u64;
+            let free: bool8 = arg > 0u32 && slot < (program.inst_count as u64) && slot < program.insts.length && |value_storage|::reference_free(
+                program,
+                @program.types,
+                program.insts[slot].type_id as u32
+            );
+            transition free {
+                true -> all_args_reference_free(program, args, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 machine call_dependencies(
     program: @|lpir|::LoweredProgram,
     work: @mutable BinderWorklist,
@@ -64,12 +90,16 @@ machine call_dependencies(
     let id: u64 = |lpir|::find_machine_by_spec(program, call.arg_a) as u64;
     let start: u64 = call.arg_b as u64;
     let end: u64 = start +| call.imm_u64;
+    let is_shared_ref: bool8 = |types|::type_kind(@program.types.pool, call.type_id as u32) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+        @program.types.pool,
+        call.type_id as u32
+    ) == |types|::REF_ACCESS_SHARED;
     transition {
         id == 0u64 || id > program.machines.length || id > program.machine_result_lifetime_binder.length || id > program.machine_result_lifetime_params.length ->
             false,
-        !program.machine_result_lifetime_binder[id - 1u64] || program.machines[id - 1u64].return_type != call.type_id || program.machines[id - 1u64].block_count == 0u32 ->
-            false,
+        program.machines[id - 1u64].return_type != call.type_id || program.machines[id - 1u64].block_count == 0u32 -> false,
         start > end || end > program.args.length || end > program.arg_count as u64 || call.imm_u64 != program.machines[id - 1u64].param_count as u64 -> false,
+        !program.machine_result_lifetime_binder[id - 1u64] -> is_shared_ref && all_args_reference_free(program, @program.args[start..end], 0u64),
         _ -> select_call_args(program, @program.args[start..end], work, program.machine_result_lifetime_params[id - 1u64], 0u64)
     }
 }

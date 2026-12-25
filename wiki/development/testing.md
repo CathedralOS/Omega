@@ -39,8 +39,7 @@ affected failures; releases run the full matrix. An unrelated broken base need
 not block a checkpoint, though it blocks a release. Add tests only for behavior
 no existing test distinguishes, not combinations or counts.
 
-Between compiler tasks, an agent may take a
-[development-health outcome](../../TASKS.md#development-health-outcomes) to fix
+Between compiler tasks, an agent may take a development-health task to fix
 a slow build or test gap: name the bottleneck and target bar, fix it, measure
 the result, and stop. Do not let feature work drift into profiling or broad
 reruns.
@@ -157,13 +156,14 @@ replacing review and [landing](landing.md).
 
 ### Optimized validation compilers
 
-Gates build their executables with `mbx` from the current checkout and tie each
-binary hash to Cargo's optimized profile, fingerprint, and active Rust flags,
-rejecting opt-level 0, hidden response-file flags, missing fingerprints, or
-mid-build source/binary changes. Receipts store toolchain, host, jobs, flags,
-and profile—never credentials or full environments.
+Gates build their executables with Cargo (or `mbx` when configured) from the
+current checkout and tie each binary hash to Cargo's optimized profile,
+fingerprint, and active Rust flags, rejecting opt-level 0, hidden response-file
+flags, missing fingerprints, or mid-build source/binary changes. Receipts store
+toolchain, host, jobs, flags, and profile—never credentials or full
+environments.
 
-Compiler builds have no timeout (waiting on shared mbx slots is not a failure)
+Compiler builds have no timeout (waiting on shared build slots is not a failure)
 and log a null `timeout_ms`; other commands, native runs, and Psi budgets keep
 their limits.
 
@@ -193,9 +193,7 @@ package update for locked projects and resumes any pending row decisions. To rep
 by the producer. After it exits, run `omega run --trusted-artifact <manifest-id>
 <program.psi>` from a separate directory with the original stdin. Compare
 the guest's stdout, stderr and exit with the frozen expectations. Source-mode
-`omega run <build.omg>` executes a staged Build with its own grants. Follow
-the [saved-Psi release procedure](../drafts/reference/rust_compiler_completion.md#integration-and-trust-checks)
-when the consumer needs providers from a reviewed host lock.
+`omega run <build.omg>` executes a staged Build with its own grants.
 
 A fresh replay project contains only sources, resources, and expectation files
 (no build dirs, caches, binaries, or review state; include a lock only when it
@@ -275,7 +273,9 @@ routine `main` movement.
 Run a single crate's tests by package and filter:
 
 ```bash
-mbx nextest run -p isa-x86_64 encode
+cargo test --release -p isa-x86_64 encode
+# or with cargo-nextest if installed:
+cargo nextest run --release -p isa-x86_64 encode
 ```
 
 Test compiler behavior with a Rust test on the changed code. If it needs an
@@ -290,9 +290,9 @@ using role-aware [project discovery](../../samples/README.md#project-roles-and-d
 (including nested roots and non-`main.omg` entries; libraries qualify via
 consumers; external submodules use their own gates).
 
-It builds the opt-level 1 CLI from the current checkout via `mbx` (validating
-Cargo artifacts, fingerprints, and Rust flags; `--cli` is rejected) in the
-checkout's Cargo target dir (`target/` or `CARGO_TARGET_DIR`). By default it
+It builds the opt-level 1 CLI from the current checkout via Cargo (or `mbx` when
+configured, validating Cargo artifacts, fingerprints, and Rust flags; `--cli` is
+rejected) in the checkout's Cargo target dir (`target/` or `CARGO_TARGET_DIR`). By default it
 updates each project's lock with `omega packages update`, then builds and runs
 the sample; projects setting `"package_workflow": "staged"` in `sample.json` use
 authored Build stages instead. Default inputs include files, assets, and module
@@ -300,7 +300,7 @@ subdirs (stopping at nested `build.omg`/`sample.json` projects), overridable via
 `source_inputs`, passed consistently to preparation, checking, and execution.
 Samples needing more interpreter steps can set `psi_work_budget` in
 `sample.json`, passed to `omega run --psi-work-budget`. Using opt-level 1
-(matching the dev profile and `mbx build -p omega`) cuts std-sample review time
+(matching the dev profile and `cargo build -p omega`) cuts std-sample review time
 dramatically (66 s vs. 436 s across 31 projects). Both `sample-gate` and
 `qualify` set `OMEGA_LIBRARY_ROOT` to the checkout's `source/library` so cached
 binaries do not read another worktree's library, and verify source stability and
@@ -330,7 +330,7 @@ Useful selectors: `./target/release/xtask sample-gate --programs-only` (skip pro
 fragments, comma-separated or repeated), and `--exact` (exact repo-relative
 paths such as `--exact --filter samples/cli/facts/core/float_comparison_route`,
 checking missing paths before building). Default concurrency runs one worker per
-CPU up to mbx's budget (`--jobs <count>` overrides), dividing the CPU budget across
+CPU up to the configured CPU budget (`--jobs <count>` overrides), dividing the CPU budget across
 each compiler's Rayon pool (respecting smaller `RAYON_NUM_THREADS`).
 `--out <file.json>` writes a structured report.
 
@@ -376,9 +376,9 @@ Only the user triggers a full checkout baseline; agents run scoped checks under
 ```bash
 ./target/release/xtask check-boundary
 ./target/release/xtask fmt --check
-mbx clippy --workspace --all-targets -- -D warnings
-mbx check --workspace --all-targets
-mbx nextest run --workspace --lib --no-fail-fast
+cargo clippy --workspace --all-targets -- -D warnings
+cargo check --workspace --all-targets
+cargo test --workspace --lib --no-fail-fast
 ```
 
 `./target/release/xtask check-boundary` audits Cargo production path edges (including
@@ -455,10 +455,11 @@ execution keeps its own limits.
 omega build --compare-tests --target linux_x86_64 --psi-work-budget 400000000 source/application/project_build/source_to_native/build.omg
 ```
 
-`mbx nextest run --workspace --lib --no-fail-fast` runs all portable library
-tests without retries (`--no-fail-fast` is mandatory); platform integration tests
-run separately and explicitly skip when unsupported. Report scoped runs as
-scoped, never as a full baseline.
+`cargo test --workspace --lib --no-fail-fast` (or
+`cargo nextest run --workspace --lib --no-fail-fast` when `cargo-nextest` is
+installed) runs all portable library tests without retries (`--no-fail-fast` is
+recommended); platform integration tests run separately and explicitly skip when
+unsupported. Report scoped runs as scoped, never as a full baseline.
 
 ## Library cross-target check
 
@@ -471,7 +472,7 @@ through target raw providers (including file-mapped machines) and flags
 target-only refusals, guard limits, constants, and clamps.
 
 Expected OS differences sit in `tools/ratchets/portable_services.txt` tagged
-`noise`, `allowed`, or `known` (plus the `OWNER_CODE_CONCERNS.md` heading). The
+`noise`, `allowed`, or `known`. The
 check fails on unlisted or stale rows (reviews may group members like
 `Filesystem.{read,write}` while comparing individually). Inspect both adapters
 on new rows, then fix or record them. `--list` prints all rows; `--observe`
@@ -479,32 +480,30 @@ reports without failing (admission does not run this check).
 
 ## Requirements and commands
 
-`mbx reserve --cpus <N> -- ./target/release/xtask doctor` verifies the environment in one pass: compiles/links/runs a
-probe binary (catching stale Xcode linkers), checks the pinned Rust toolchain,
-mbx and cargo-nextest versions, the claims ref, and `pull.rebase`. Exit 1 flags
-failures; warnings print remedies. On Linux, `bash tools/agent_setup.sh`
-installs tools for this checkout; use the
-[cloud baseline command](#run-a-linux-cloud-baseline-on-current-main) when a
-measurement needs current `main`.
+Builds require Git and the pinned Rust toolchain (`rust-toolchain.toml`).
+`./target/release/xtask doctor` verifies the environment in one pass:
+compiles/links/runs a probe binary (catching stale Xcode linkers), checks the
+pinned Rust toolchain, optional tool versions, the claims ref, and
+`pull.rebase`. Exit 1 flags failures; warnings print remedies.
 
-Builds require Git, the pinned Rust toolchain, `mbx` matching
-`tools/mbx-version`, and `cargo-nextest` 0.9.140+ (`mbx` is mandatory; direct
-Cargo fallback is forbidden). `mbx` is
-[Mr Boxington](https://mr-boxington.jdx.dev/)
-([source](https://github.com/jdx/mr-boxington); install at
-<https://mr-boxington.jdx.dev/installation>). Check `mbx nextest --version` or
-`cargo nextest --version` (install at
-<https://nexte.st/docs/installation/pre-built-binaries/>).
-
-For scoped reverse-dependency library runs preserving workspace features:
+`cargo-nextest` (0.9.140+, install at
+<https://nexte.st/docs/installation/pre-built-binaries/>) is optional and
+useful for faster parallel test runs and reverse-dependency queries preserving
+workspace features:
 
 ```sh
-mbx nextest run --workspace --lib --no-fail-fast -E 'rdeps(=x86_64-encoding)'
+cargo nextest run --workspace --lib --no-fail-fast -E 'rdeps(=x86_64-encoding)'
 ```
 
 [Nextest configuration](../../.config/nextest.toml) disables retries, isolates
 process-limit tests, and schedules slow package tests early without a global
 thread cap (doctests stay separate).
+
+Windows MSVC builds select bundled `rust-lld` via `.cargo/config.toml` (naming
+it explicitly because the flavor alone looks for `lld` on `PATH`) because
+Microsoft `link.exe` failed with LNK1104 on a 266-character managed dependency
+path that LLD linked cleanly, keeping the MSVC ABI and SDK/runtime libraries
+without affecting Omega native codegen.
 
 ## Slow builds
 
@@ -512,14 +511,23 @@ Separate compile, test, and landing costs, and avoid running unrelated tests.
 For standardized compiler throughput and runtime benchmarks, see
 [wiki/benchmarks](../benchmarks/README.md).
 
-By default mbx keeps edited crates and dependents in the editing worktree's
-private cache. When multiple worktrees need the same revision, run
-`MBX_LEARNED_INCREMENTAL=0 mbx build --locked -p omega` in the first one so mbx
-shares newly compiled crates across matching checkouts for that command.
-
 If tiny crates stall for seconds before parsing, check `target/debug/deps`:
 hundreds of thousands of stale hashed artifacts slow rustc scans, and
 `cargo clean` fixes it.
+
+## Optional `mbx` alternative
+
+Standard `cargo` works everywhere without extra tooling. For multi-worktree
+agents or hosts that already have [Mr Boxington (`mbx`)](https://mr-boxington.jdx.dev/)
+([source](https://github.com/jdx/mr-boxington)) set up, `mbx` remains supported
+as an optional drop-in Cargo wrapper for shared cross-worktree artifact caching
+and host CPU ceilings (version pinned in `tools/mbx-version`, workspace config
+in `.mbx.toml`).
+
+By default `mbx` keeps edited crates and dependents in the editing worktree's
+private cache. When multiple worktrees need the same revision, run
+`MBX_LEARNED_INCREMENTAL=0 mbx build --locked -p omega` in the first one so `mbx`
+shares newly compiled crates across matching checkouts for that command.
 
 ### Run a Linux cloud baseline on current main
 
@@ -636,12 +644,6 @@ It primes an isolated store, deletes probe outputs to force a cache hit,
 checks that an unchanged build stays fresh, then changes an included constant from 1 to 2 while restoring exact file size and nanosecond
 mtime, and requires rustc to rebuild via checksum freshness and print 2. Never
 disable content fingerprints or strip checksum flags for cache hits.
-
-Windows MSVC builds select bundled `rust-lld` via `.cargo/config.toml` (naming
-it explicitly because the flavor alone looks for `lld` on `PATH`) because
-Microsoft `link.exe` failed with LNK1104 on a 266-character managed dependency
-path that LLD linked cleanly, keeping the MSVC ABI and SDK/runtime libraries
-without affecting Omega native codegen.
 
 When disk usage hits budget, mbx collects idle worker targets before assigned
 ones using the worktree `topic` file configured in `.mbx.toml` (written on

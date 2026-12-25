@@ -372,6 +372,244 @@ machine branch_stop_at_most_length(
     }
 }
 
+// Find one dominating branch conjunct proving `target_val <= upper` (returning
+// the `upper` SSA id, or 0 if none) for bounded multi-hop transitive chaining
+// such as `path.start + path.len <= source.start <= used <= pool.length`.
+machine branch_find_upper_val(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    target_val: u32,
+    skip_a: u32,
+    skip_b: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> u32
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) && target_val != 0u32 {
+        false -> 0u32,
+        true -> {
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let b: |bounds|::Branch = branches[slot];
+            let hit: u32 = match yes != no {
+                false -> 0u32,
+                true ->
+                    match (yes && b.op == |ir|::OP_LOG_AND) || (!yes && b.op == |ir|::OP_LOG_OR) {
+                        true -> {
+                            mutable ids: [u32; 16];
+                            mutable dirs: [bool8; 16];
+                            ids[0] = b.left_value;
+                            dirs[0] = yes;
+                            ids[1] = b.right_value;
+                            dirs[1] = yes;
+                            find_upper_worklist(program, facts, history, target_val, skip_a, skip_b, @mutable ids[..], @mutable dirs[..], 2u64, 32u64)
+                        },
+                        false -> {
+                            let fwd: u32 = side_upper_candidate(
+                                program,
+                                facts,
+                                history,
+                                target_val,
+                                skip_a,
+                                skip_b,
+                                b.left_value,
+                                b.right_value,
+                                |bounds|::order(b.op, yes, true)
+                            );
+                            match fwd != 0u32 {
+                                true -> fwd,
+                                false ->
+                                    side_upper_candidate(
+                                        program,
+                                        facts,
+                                        history,
+                                        target_val,
+                                        skip_a,
+                                        skip_b,
+                                        b.right_value,
+                                        b.left_value,
+                                        |bounds|::order(b.op, yes, false)
+                                    )
+                            }
+                        }
+                    }
+            };
+            transition hit != 0u32 {
+                true -> hit,
+                false -> branch_find_upper_val(program, facts, history, target_val, skip_a, skip_b, branches, positive, negative, slot + 1u64)
+            }
+        }
+    }
+
+    machine side_upper_candidate(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        target_val: u32,
+        skip_a: u32,
+        skip_b: u32,
+        lhs_val: u32,
+        rhs_val: u32,
+        ord: |bounds|::Order
+    ) -> u32 {
+        let rhs_u64: u64 = rhs_val as u64;
+        let rhs_ok: bool8 = !ord.greater && (ord.less || ord.equal) && rhs_val != 0u32 && rhs_u64 <= program.insts.length && program.insts[rhs_u64 - 1u64].type_id == |types|::TYPE_U64
+            && same_window_expr(program, facts, history, lhs_val, target_val) && !same_window_expr(program, facts, history, rhs_val, target_val)
+            && (skip_a == 0u32 || !same_window_expr(program, facts, history, rhs_val, skip_a)) && (skip_b == 0u32 || !same_window_expr(
+            program,
+            facts,
+            history,
+            rhs_val,
+            skip_b
+        ));
+        match rhs_ok {
+            true -> rhs_val,
+            false -> 0u32
+        }
+    }
+
+    machine find_upper_worklist(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        target_val: u32,
+        skip_a: u32,
+        skip_b: u32,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        count: u64,
+        fuel: u64
+    ) -> u32
+        requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> 0u32,
+            false -> {
+                let top: u64 = count - 1u64;
+                let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+                let want_true: bool8 = dirs[top];
+                let idx: u64 = init as u64;
+                transition idx == 0u64 || idx > program.insts.length {
+                    true -> find_upper_worklist(program, facts, history, target_val, skip_a, skip_b, ids, dirs, top, fuel - 1u64),
+                    false -> {
+                        let row: |ir|::LoweredInst = program.insts[idx - 1u64];
+                        transition {
+                            row.op == |ir|::OP_LOG_NOT -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = !want_true;
+                                find_upper_worklist(program, facts, history, target_val, skip_a, skip_b, ids, dirs, count, fuel - 1u64)
+                            },
+                            ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = want_true;
+                                ids[top + 1u64] = row.arg_b;
+                                dirs[top + 1u64] = want_true;
+                                find_upper_worklist(program, facts, history, target_val, skip_a, skip_b, ids, dirs, top + 2u64, fuel - 1u64)
+                            },
+                            _ -> {
+                                let fwd: u32 = side_upper_candidate(
+                                    program,
+                                    facts,
+                                    history,
+                                    target_val,
+                                    skip_a,
+                                    skip_b,
+                                    row.arg_a,
+                                    row.arg_b,
+                                    |bounds|::order(row.op, want_true, true)
+                                );
+                                let hit: u32 = match fwd != 0u32 {
+                                    true -> fwd,
+                                    false ->
+                                        side_upper_candidate(
+                                            program,
+                                            facts,
+                                            history,
+                                            target_val,
+                                            skip_a,
+                                            skip_b,
+                                            row.arg_b,
+                                            row.arg_a,
+                                            |bounds|::order(row.op, want_true, false)
+                                        )
+                                };
+                                transition hit != 0u32 {
+                                    true -> hit,
+                                    false -> find_upper_worklist(program, facts, history, target_val, skip_a, skip_b, ids, dirs, top, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine branch_stop_at_most_length_transitive(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    stop_val: u32,
+    prev_a: u32,
+    prev_b: u32,
+    collection_val: u32,
+    collection_local: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    transition depth == 0u64 || stop_val == 0u32 {
+        true -> false,
+        false -> {
+            transition branch_stop_at_most_length(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    stop_val,
+                    collection_val,
+                    collection_local,
+                    branches,
+                    positive,
+                    negative,
+                    0u64
+                ) {
+                true -> true,
+                false -> {
+                    let mid: u32 = branch_find_upper_val(program, facts, history, stop_val, prev_a, prev_b, branches, positive, negative, 0u64);
+                    transition mid == 0u32 {
+                        true -> false,
+                        false ->
+                            branch_stop_at_most_length_transitive(
+                                program,
+                                facts,
+                                history,
+                                verdict,
+                                mid,
+                                stop_val,
+                                prev_a,
+                                collection_val,
+                                collection_local,
+                                branches,
+                                positive,
+                                negative,
+                                depth - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine stop_le_len_worklist(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -649,18 +887,20 @@ public machine window(
         branches,
         positive,
         negative
-    ) || branch_stop_at_most_length(
+    ) || branch_stop_at_most_length_transitive(
         program,
         facts,
         history,
         verdict,
         branch_diff_any.upper_val,
+        0u32,
+        0u32,
         instruction.arg_a,
         length.local,
         branches,
         positive,
         negative,
-        0u64
+        4u64
     ) || |projection_order|::at_most(program, history, branch_diff_any.upper_val, instruction.arg_a, true, branches, positive, negative) || guard_bounds_stop_length(
         program,
         facts,
