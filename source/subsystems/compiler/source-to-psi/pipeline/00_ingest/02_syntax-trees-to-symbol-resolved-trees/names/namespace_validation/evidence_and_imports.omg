@@ -1,6 +1,7 @@
 // Stage 02 machine entry selection, file-import filtering, and evidence
 // requirement-namespace alignment.
 // Mirrors file_imports.rs and requirement_namespaces.rs in 02_syntax-trees-to-symbol-resolved-trees.
+use {compiler_foundation}/dense/dense_bitset.omg as bitset;
 
 public const EVIDENCE_ABSENT: u32 = 4294967295u32;
 
@@ -147,7 +148,12 @@ public machine collect_evidence_requirements(
                             }
                         },
                         false -> {
-                            clear_bitmap(visited_traits, 0u64);
+                            let active_words: u64 = |bitset|::bitset_word_count(traits.length);
+                            let clear_limit: u64 = match active_words <= visited_traits.length {
+                                true -> active_words,
+                                false -> visited_traits.length
+                            };
+                            clear_bitmap_prefix(visited_traits, 0u64, clear_limit);
                             match work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
                                 true -> EvidenceCollectionResult { count: 0u32, overflow: true },
                                 false -> {
@@ -175,17 +181,18 @@ public machine collect_evidence_requirements(
             }
     }
 
-    machine clear_bitmap(
+    machine clear_bitmap_prefix(
         bitmap: @mutable [u64],
-        word_index: u64
+        word_index: u64,
+        limit: u64
     )
-        requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index {
-        transition word_index == bitmap.length {
+        requires word_index <= limit && limit <= bitmap.length
+        terminates by limit - word_index {
+        transition word_index == limit {
             true -> {},
             false -> {
                 bitmap[word_index] = 0u64;
-                clear_bitmap(bitmap, word_index + 1u64)
+                clear_bitmap_prefix(bitmap, word_index + 1u64, limit)
             }
         }
     }

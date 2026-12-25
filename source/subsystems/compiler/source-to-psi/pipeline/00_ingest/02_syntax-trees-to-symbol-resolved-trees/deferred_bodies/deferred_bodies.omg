@@ -227,6 +227,8 @@ machine propagate_callable_loop(
     }
 }
 
+use {compiler_foundation}/dense/epoch_table.omg as epoch;
+
 // Lowering stores lexical parents before their nested declarations; propagate
 // callable-type demand in a single linear pass using O(1) dense symbol slots.
 public machine propagate_callable_type_demand(
@@ -235,8 +237,79 @@ public machine propagate_callable_type_demand(
     out_demanded: @mutable [u8]
 ) -> u32 {
     _ = clear_u8_slice(by_symbol_demanded, 0u64);
-    _ = clear_u8_slice(out_demanded, 0u64);
+    match machines.length < out_demanded.length {
+        true -> {
+            _ = clear_u8_slice(out_demanded, machines.length);
+        },
+        false -> {}
+    };
     propagate_callable_loop(machines, by_symbol_demanded, out_demanded, 0u64, 0u32)
+}
+
+// Epoch-backed O(1)-reset callable-type demand propagation (eliminates O(N_symbols)
+// full clear of `by_symbol_demanded` across repeated propagation passes).
+public machine propagate_callable_type_demand_with_epoch(
+    machines: @[MachineCallableNode],
+    demand_table: @mutable |epoch|::EpochTable,
+    demand_slots: @mutable [|epoch|::EpochSlot],
+    out_demanded: @mutable [u8]
+) -> u32 {
+    |epoch|::epoch_table_reset(demand_table, demand_slots);
+    match machines.length < out_demanded.length {
+        true -> {
+            _ = clear_u8_slice(out_demanded, machines.length);
+        },
+        false -> {}
+    };
+    propagate_epoch_loop(machines, demand_table, demand_slots, out_demanded, 0u64, 0u32)
+
+    machine propagate_epoch_loop(
+        machines: @[MachineCallableNode],
+        demand_table: @|epoch|::EpochTable,
+        demand_slots: @mutable [|epoch|::EpochSlot],
+        out_demanded: @mutable [u8],
+        index: u64,
+        count: u32
+    ) -> u32
+        requires index <= machines.length
+        terminates by machines.length - index {
+        match index < machines.length {
+            false -> count,
+            true -> {
+                let node: MachineCallableNode = machines[index];
+                let parent_slot: u64 = node.parent_symbol_id as u64;
+                let inherited: bool8 = match node.has_parent && parent_slot < demand_slots.length {
+                    true -> {
+                        let parent_lookup: |epoch|::EpochLookup = |epoch|::epoch_table_get(demand_table, @demand_slots[..], node.parent_symbol_id);
+                        parent_lookup.found && parent_lookup.value != 0u32
+                    },
+                    false -> false
+                };
+                let demand: bool8 = inherited || node.has_pending_param;
+                let flag: u8 = match demand {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                write_u8_at(out_demanded, index, flag);
+                let sym_slot: u64 = node.symbol_id as u64;
+                match sym_slot < demand_slots.length {
+                    true -> {
+                        let slot_val: u32 = match demand {
+                            true -> 1u32,
+                            false -> 0u32
+                        };
+                        _ = |epoch|::epoch_table_set(demand_table, demand_slots, node.symbol_id, slot_val);
+                    },
+                    false -> {}
+                };
+                let next_count: u32 = match demand {
+                    true -> sat_inc_u32(count),
+                    false -> count
+                };
+                propagate_epoch_loop(machines, demand_table, demand_slots, out_demanded, index + 1u64, next_count)
+            }
+        }
+    }
 }
 
 public machine machine_matches_deferred_scope(

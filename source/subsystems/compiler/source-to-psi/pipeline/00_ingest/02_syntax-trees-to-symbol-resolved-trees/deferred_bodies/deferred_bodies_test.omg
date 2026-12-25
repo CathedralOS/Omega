@@ -1,5 +1,6 @@
 use deferred_bodies.omg as db;
 use demand_closure_and_partition.omg as dcp;
+use {compiler_foundation}/dense/epoch_table.omg as epoch;
 
 public trait Stage02DeferredBodiesTests {
     machine run()
@@ -378,4 +379,42 @@ public machine test_wired_all_deferred_bodies_entrypoints()
     let run: |dcp|::PendingKeyRun = |dcp|::inspect_pending_key_order(@keys[..]);
     assert_equal_bool(run.is_sorted, true);
     assert_equal_bool(run.has_duplicates, false);
+
+    // Epoch-backed callable-type demand propagation matches dense pass across repeated resets.
+    mutable nodes: [|db|::MachineCallableNode; 3];
+    nodes[0u64] = |db|::MachineCallableNode {
+        symbol_id: 1u32,
+        parent_symbol_id: 0u32,
+        has_parent: false,
+        has_pending_param: true
+    };
+    nodes[1u64] = |db|::MachineCallableNode {
+        symbol_id: 2u32,
+        parent_symbol_id: 1u32,
+        has_parent: true,
+        has_pending_param: false
+    };
+    nodes[2u64] = |db|::MachineCallableNode {
+        symbol_id: 3u32,
+        parent_symbol_id: 0u32,
+        has_parent: false,
+        has_pending_param: false
+    };
+    mutable ep_table: |epoch|::EpochTable = |epoch|::EpochTable { .. };
+    mutable ep_slots: [|epoch|::EpochSlot; 8];
+    mutable ep_out: [u8; 4];
+    ep_out[3u64] = 9u8;
+    let first_count: u32 = |db|::propagate_callable_type_demand_with_epoch(@nodes[..], @mutable ep_table, @mutable ep_slots[..], @mutable ep_out[..]);
+    assert_equal_u32(first_count, 2u32);
+    assert_equal_bool(ep_out[0u64] == 1u8 && ep_out[1u64] == 1u8 && ep_out[2u64] == 0u8 && ep_out[3u64] == 0u8, true);
+    // Second run with no pending params must see zero stale demand via O(1) epoch reset.
+    nodes[0u64] = |db|::MachineCallableNode {
+        symbol_id: 1u32,
+        parent_symbol_id: 0u32,
+        has_parent: false,
+        has_pending_param: false
+    };
+    let second_count: u32 = |db|::propagate_callable_type_demand_with_epoch(@nodes[..], @mutable ep_table, @mutable ep_slots[..], @mutable ep_out[..]);
+    assert_equal_u32(second_count, 0u32);
+    assert_equal_bool(ep_out[0u64] == 0u8 && ep_out[1u64] == 0u8 && ep_out[2u64] == 0u8, true);
 }

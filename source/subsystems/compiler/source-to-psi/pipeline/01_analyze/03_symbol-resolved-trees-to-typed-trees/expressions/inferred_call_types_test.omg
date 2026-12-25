@@ -40,6 +40,8 @@ public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let operation: u32 = |symbols|::intern_name(@mutable resolved.names, "bind_native");
             let locator: u32 = |symbols|::intern_name(@mutable resolved.names, "Locator");
             let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_STATE, |symbols|::ROOT_SYMBOL, operation, true, 0, 0, 11);
@@ -65,6 +67,8 @@ public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
                         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                             |types|::init_typed_side_table(@mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
                             let formal: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
                             check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
                             check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
@@ -115,6 +119,8 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let name: u32 = |symbols|::intern_name(@mutable resolved.names, "DllImport");
             let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name, true, 0, 0, 9);
             match |types|::typed_syntax_side_table_create() {
@@ -124,6 +130,8 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                     |types|::init_typed_side_table(@mutable typed);
+                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
                     let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
                     mutable lengths: |constructors|::Arguments;
                     lengths.owner = owner;
@@ -163,6 +171,8 @@ public machine test_constructor_arguments_fit_one_parameter_page()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
             match |types|::typed_syntax_side_table_create() {
                 |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
@@ -171,6 +181,8 @@ public machine test_constructor_arguments_fit_one_parameter_page()
                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                     |types|::init_typed_side_table(@mutable typed);
+                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
                     let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
                     mutable inferred: |constructors|::Arguments;
                     inferred.owner = owner;
@@ -227,6 +239,8 @@ public machine test_const_generic_call_inference_and_array_equation_twins()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let gate_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Gate");
             let read_name: u32 = |symbols|::intern_name(@mutable resolved.names, "read_gate");
             let sel_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Selected");
@@ -253,6 +267,8 @@ public machine test_const_generic_call_inference_and_array_equation_twins()
                         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                             |types|::init_typed_side_table(@mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
                             let binder_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
                             let formal_arg_start: u32 = typed.pool.args_count;
                             check(|types|::append_type_arg(@mutable typed.pool, binder_ty));
@@ -345,6 +361,8 @@ public machine test_binding_walks_nested_applications_in_argument_order()
         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
             |types|::init_typed_side_table(@mutable typed);
+            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
             let binder: u32 = 90;
             let pair_owner: u32 = 91;
             let other_owner: u32 = 92;
@@ -414,6 +432,8 @@ machine check_width(
 )
     crashes? Trap {
     |types|::init_typed_side_table(typed);
+    |types|::begin_page(typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |types|::ensure_symbol_len(typed, 256u64);
     let owner: u32 = 91;
     let expected: u32 = wide(owner, width, |types|::TYPE_U8, typed);
     let parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, 90, 0, 0);
@@ -481,6 +501,8 @@ public machine test_payload_fields_must_have_one_declaring_case()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let only: u32 = |symbols|::intern_name(@mutable resolved.names, "only");
             let shared: u32 = |symbols|::intern_name(@mutable resolved.names, "shared");
             let direct: u32 = |symbols|::intern_name(@mutable resolved.names, "direct");

@@ -144,7 +144,7 @@ machine set_fn_1(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start < |tside|::MAX_TYPE_ARGS && start < typed.pool.args.length {
+    match sym != |rside|::SYMBOL_NONE && start < |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 1u64) {
         false -> {},
         true -> {
             |tside|::pool_args_set(@mutable typed.pool, start, first_param);
@@ -163,7 +163,7 @@ machine set_fn_2(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start + 2u64 <= |tside|::MAX_TYPE_ARGS && start + 2u64 <= typed.pool.args.length {
+    match sym != |rside|::SYMBOL_NONE && start + 2u64 <= |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 2u64) {
         false -> {},
         true -> {
             |tside|::pool_args_set(@mutable typed.pool, start, first_param);
@@ -184,7 +184,7 @@ machine set_fn_3(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start + 3u64 <= |tside|::MAX_TYPE_ARGS && start + 3u64 <= typed.pool.args.length {
+    match sym != |rside|::SYMBOL_NONE && start + 3u64 <= |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 3u64) {
         false -> {},
         true -> {
             |tside|::pool_args_set(@mutable typed.pool, start, first_param);
@@ -207,7 +207,7 @@ machine set_fn_4(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start + 4u64 <= |tside|::MAX_TYPE_ARGS && start + 4u64 <= typed.pool.args.length {
+    match sym != |rside|::SYMBOL_NONE && start + 4u64 <= |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 4u64) {
         false -> {},
         true -> {
             |tside|::pool_args_set(@mutable typed.pool, start, first_param);
@@ -308,8 +308,11 @@ machine seed_prelude_data_lifetimes(
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
-                match slot < typed.data_parameters.length && slot < resolved.build_prelude_data.length && |rside|::build_prelude_data_get(resolved, slot) && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA
-                        && slot < resolved.data_lifetime_count.length && |rside|::data_lifetime_count_get(resolved, slot) > 0u32 {
+                match slot < typed.data_parameters.length && slot < resolved.build_prelude_data.length && |rside|::build_prelude_data_get(resolved, slot)
+                        && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA && slot < resolved.data_lifetime_count.length && |rside|::data_lifetime_count_get(
+                        resolved,
+                        slot
+                    ) > 0u32 {
                     true -> {
                         mutable row_w_314: |tside|::DataParameters = |tside|::data_parameters_get(typed, slot);
                         row_w_314.lifetimes = |rside|::data_lifetime_count_get(resolved, slot);
