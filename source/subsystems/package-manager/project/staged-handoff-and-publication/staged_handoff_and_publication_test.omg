@@ -637,3 +637,83 @@ public machine test_unbounded_settled_sources_and_sorted_unique_ids(
     // Negative twin 2: new key (99) past full 32-slot capacity fails closed with ERR_CAPACITY.
     require_true(|hp|::insert_sorted_unique_id_slice(@mutable ids32[..], 32u64, 99u64).err == |hp|::ERR_CAPACITY);
 }
+
+public machine test_validate_dependency_subjects_and_suppliers(
+    bufs: @mutable HandoffTestBufs
+)
+    satisfies StagedHandoffAndPublicationTests::run
+    crashes? Trap {
+    let _unused: u64 = bufs.demands.length;
+    require_true(|hp|::resolve_validation_deployment_target(true, 4u8, 2u8) == 4u8);
+    require_true(|hp|::resolve_validation_deployment_target(false, 4u8, 2u8) == 2u8);
+
+    let subjects: [|hp|::DependencyValidationSubject; 2] = [
+        |hp|::DependencyValidationSubject {
+            package_id: 10u64,
+            configuration_id: 100u64,
+            inputs_digest: 1000u64,
+            is_product_purpose: true,
+            expected_supplier_count: 2u64
+        },
+        |hp|::DependencyValidationSubject {
+            package_id: 20u64,
+            configuration_id: 200u64,
+            inputs_digest: 2000u64,
+            is_product_purpose: false,
+            expected_supplier_count: 1u64
+        }
+    ];
+    let suppliers_ok: [|hp|::SettledSupplierRecord; 2] = [
+        |hp|::SettledSupplierRecord {
+            package_id: 10u64,
+            configuration_id: 100u64,
+            inputs_digest: 1000u64,
+            component_supplier_count: 2u64,
+            check_succeeded: true
+        },
+        |hp|::SettledSupplierRecord {
+            package_id: 20u64,
+            configuration_id: 200u64,
+            inputs_digest: 2000u64,
+            component_supplier_count: 1u64,
+            check_succeeded: true
+        }
+    ];
+    let ok_res: |hp|::DependencyValidationOutcome = |hp|::validate_dependency_subjects(@subjects[..], 2u64, @suppliers_ok[..], 2u64, 4u8, 2u8);
+    require_true(ok_res.status == |hp|::VAL_OK && ok_res.validated_count == 2u64);
+
+    // Missing original Build when inputs_digest differs even if configuration_id matches.
+    let suppliers_wrong_inputs: [|hp|::SettledSupplierRecord; 1] = [|hp|::SettledSupplierRecord { package_id: 10u64, configuration_id: 100u64, inputs_digest: 9999u64, component_supplier_count: 2u64, check_succeeded: true }];
+    let miss_res: |hp|::DependencyValidationOutcome = |hp|::validate_dependency_subjects(@subjects[..], 2u64, @suppliers_wrong_inputs[..], 1u64, 4u8, 2u8);
+    require_true(miss_res.status == |hp|::VAL_ERR_MISSING_ORIGINAL_BUILD && miss_res.attributed_package_id == 10u64 && miss_res.deployment_target == 4u8);
+
+    // Supplier count mismatch fails closed with attributed package.
+    let suppliers_bad_count: [|hp|::SettledSupplierRecord; 2] = [
+        suppliers_ok[0u64],
+        |hp|::SettledSupplierRecord {
+            package_id: 20u64,
+            configuration_id: 200u64,
+            inputs_digest: 2000u64,
+            component_supplier_count: 3u64,
+            check_succeeded: true
+        }
+    ];
+    let count_res: |hp|::DependencyValidationOutcome = |hp|::validate_dependency_subjects(@subjects[..], 2u64, @suppliers_bad_count[..], 2u64, 4u8, 2u8);
+    require_true(count_res.status == |hp|::VAL_ERR_SUPPLIER_COUNT_MISMATCH && count_res.failing_subject_index == 1u64 && count_res.attributed_package_id == 20u64
+        && count_res.deployment_target == 2u8);
+
+    // Failed dependency check attributes diagnostics to the supplier package at its deployment target.
+    let suppliers_failed: [|hp|::SettledSupplierRecord; 2] = [
+        suppliers_ok[0u64],
+        |hp|::SettledSupplierRecord {
+            package_id: 20u64,
+            configuration_id: 200u64,
+            inputs_digest: 2000u64,
+            component_supplier_count: 1u64,
+            check_succeeded: false
+        }
+    ];
+    let fail_res: |hp|::DependencyValidationOutcome = |hp|::validate_dependency_subjects(@subjects[..], 2u64, @suppliers_failed[..], 2u64, 4u8, 2u8);
+    require_true(fail_res.status == |hp|::VAL_ERR_CHECK_FAILED && fail_res.failing_subject_index == 1u64 && fail_res.attributed_package_id == 20u64
+        && fail_res.deployment_target == 2u8);
+}

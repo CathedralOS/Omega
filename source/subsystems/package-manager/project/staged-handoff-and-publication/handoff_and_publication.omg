@@ -1436,3 +1436,153 @@ public machine insert_sorted_unique_id_slice(
         }
     }
 }
+
+// 5. Dependency validation & ComponentSuppliers matching (`project/validation.rs`).
+public const VAL_OK: u8 = 0u8;
+public const VAL_ERR_MISSING_ORIGINAL_BUILD: u8 = 1u8;
+public const VAL_ERR_SUPPLIER_COUNT_MISMATCH: u8 = 2u8;
+public const VAL_ERR_CHECK_FAILED: u8 = 3u8;
+
+public data DependencyValidationSubject [copy] {
+    package_id: u64;
+    configuration_id: u64;
+    inputs_digest: u64;
+    is_product_purpose: bool8;
+    expected_supplier_count: u64;
+}
+
+public data SettledSupplierRecord [copy] {
+    package_id: u64;
+    configuration_id: u64;
+    inputs_digest: u64;
+    component_supplier_count: u64;
+    check_succeeded: bool8;
+}
+
+public data DependencyValidationOutcome [copy] {
+    status: u8;
+    validated_count: u64;
+    failing_subject_index: u64;
+    attributed_package_id: u64;
+    deployment_target: u8;
+}
+
+// Mirrors `project/validation.rs:34-38`: product-purpose subjects validate at the
+// requested target profile; build-purpose subjects validate at the host profile.
+public machine resolve_validation_deployment_target(
+    is_product_purpose: bool8,
+    target_profile: u8,
+    host_profile: u8
+) -> u8 {
+    match is_product_purpose {
+        true -> target_profile,
+        false -> host_profile
+    }
+}
+
+machine find_supplier_loop(
+    suppliers: @[SettledSupplierRecord],
+    supplier_count: u64,
+    configuration_id: u64,
+    inputs_digest: u64,
+    index: u64
+) -> u64
+    requires supplier_count <= suppliers.length, index <= supplier_count
+    ensures result <= supplier_count
+    terminates by supplier_count - index {
+    match index == supplier_count {
+        true -> supplier_count,
+        false -> {
+            let row: SettledSupplierRecord = suppliers[index];
+            match row.configuration_id == configuration_id && row.inputs_digest == inputs_digest {
+                true -> index,
+                false -> find_supplier_loop(suppliers, supplier_count, configuration_id, inputs_digest, index + 1u64)
+            }
+        }
+    }
+}
+
+// Matches a validation subject to its exact settled Build execution by
+// `(configuration_id, inputs_digest)` (`Arc::ptr_eq` + exact input equality in `validation.rs:19-23`).
+public machine find_matching_supplier(
+    suppliers: @[SettledSupplierRecord],
+    supplier_count: u64,
+    configuration_id: u64,
+    inputs_digest: u64
+) -> u64
+    requires supplier_count <= suppliers.length
+    ensures result <= supplier_count {
+    find_supplier_loop(suppliers, supplier_count, configuration_id, inputs_digest, 0u64)
+}
+
+machine validate_subjects_loop(
+    subjects: @[DependencyValidationSubject],
+    subject_count: u64,
+    suppliers: @[SettledSupplierRecord],
+    supplier_count: u64,
+    target_profile: u8,
+    host_profile: u8,
+    index: u64
+) -> DependencyValidationOutcome
+    requires subject_count <= subjects.length, supplier_count <= suppliers.length, index <= subject_count
+    terminates by subject_count - index {
+    match index == subject_count {
+        true ->
+            DependencyValidationOutcome {
+                status: VAL_OK,
+                validated_count: subject_count,
+                failing_subject_index: 0u64,
+                attributed_package_id: 0u64,
+                deployment_target: 0u8
+            },
+        false -> {
+            let subject: DependencyValidationSubject = subjects[index];
+            let deployment: u8 = resolve_validation_deployment_target(subject.is_product_purpose, target_profile, host_profile);
+            let supplier_index: u64 = find_matching_supplier(suppliers, supplier_count, subject.configuration_id, subject.inputs_digest);
+            match supplier_index == supplier_count {
+                true ->
+                    DependencyValidationOutcome {
+                        status: VAL_ERR_MISSING_ORIGINAL_BUILD,
+                        validated_count: index,
+                        failing_subject_index: index,
+                        attributed_package_id: subject.package_id,
+                        deployment_target: deployment
+                    },
+                false -> {
+                    let supplier: SettledSupplierRecord = suppliers[supplier_index];
+                    match {
+                        supplier.component_supplier_count != subject.expected_supplier_count ->
+                            DependencyValidationOutcome {
+                                status: VAL_ERR_SUPPLIER_COUNT_MISMATCH,
+                                validated_count: index,
+                                failing_subject_index: index,
+                                attributed_package_id: supplier.package_id,
+                                deployment_target: deployment
+                            },
+                        !supplier.check_succeeded ->
+                            DependencyValidationOutcome {
+                                status: VAL_ERR_CHECK_FAILED,
+                                validated_count: index,
+                                failing_subject_index: index,
+                                attributed_package_id: supplier.package_id,
+                                deployment_target: deployment
+                            },
+                        _ -> validate_subjects_loop(subjects, subject_count, suppliers, supplier_count, target_profile, host_profile, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_dependency_subjects(
+    subjects: @[DependencyValidationSubject],
+    subject_count: u64,
+    suppliers: @[SettledSupplierRecord],
+    supplier_count: u64,
+    target_profile: u8,
+    host_profile: u8
+) -> DependencyValidationOutcome
+    requires subject_count <= subjects.length, supplier_count <= suppliers.length {
+    validate_subjects_loop(subjects, subject_count, suppliers, supplier_count, target_profile, host_profile, 0u64)
+}

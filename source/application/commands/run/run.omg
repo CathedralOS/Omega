@@ -401,7 +401,7 @@ machine execute_saved_with_catalog(
                             let host_windows: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
                             transition {
                                 target == |targets|::PROFILE_NONE -> |run_policy|::compile_failure_exit_status(true, false),
-                                (blocks? |host_packages|::check_configured_host_packages(host_windows)) in |host_packages|::HostPackageCheck::Refused ->
+                                (blocks? |host_packages|::check_configured_host_packages(host_windows, target)) in |host_packages|::HostPackageCheck::Refused ->
                                     |run_policy|::RUN_FAILURE_EXIT,
                                 _ -> {
                                     let contained_run: bool8 = saved_route in |run_policy|::SavedProgramRoute::Contained;
