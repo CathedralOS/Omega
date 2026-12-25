@@ -997,7 +997,7 @@ machine exec_numeric_boundary(
     transition struct_count == 0u64 && has_sres && scalar_count >= 1u64 && scalar_count <= 3u64 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 104u8 }),
         true -> {
-            let tmp_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+            let tmp_sc: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
             transition tmp_sc.length < scalar_count {
                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 104u8 }),
                 false -> {
@@ -1056,7 +1056,7 @@ machine exec_c_numeric_boundary(
                         true -> |c_int|::C_INT_FUNC_ABS,
                         false -> |c_int|::C_INT_FUNC_TOUPPER
                     };
-                    let tmp_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+                    let tmp_sc: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
                     transition tmp_sc.length < 1u64 {
                         true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 107u8 }),
                         false -> {
@@ -1085,7 +1085,7 @@ machine exec_c_numeric_boundary(
             transition struct_count == 0u64 && scalar_count == 2u64 && has_pres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 107u8 }),
                 true -> {
-                    let tmp_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+                    let tmp_sc: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
                     transition tmp_sc.length < 2u64 {
                         true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 107u8 }),
                         false -> {

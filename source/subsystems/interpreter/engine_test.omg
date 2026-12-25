@@ -232,7 +232,7 @@ public machine vm_tmp_scalar(
     index: u64
 ) -> |vals|::ScalarVal
     crashes? Trap {
-    let slice: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+    let slice: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
     transition index < slice.length {
         true -> slice[index],
         false -> {
@@ -246,7 +246,7 @@ public machine vm_tmp_place(
     index: u64
 ) -> |st|::PlaceBinding
     crashes? Trap {
-    let slice: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+    let slice: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
     transition index < slice.length {
         true -> slice[index],
         false -> {
@@ -349,16 +349,8 @@ public machine set_vm_field_case_id(
             crash Trap;
         },
         false -> {
-            require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_case_ids, index + 1u64));
-            let slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_case_ids);
-            transition index < slice.length {
-                true -> {
-                    slice[index] = value;
-                },
-                false -> {
-                    crash Trap;
-                }
-            }
+            require_ok(|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.field_case_ids, index + 1u64));
+            require_ok(|st|::opt_set_at::<u64>(@mutable vm.field_case_ids, index, value));
         }
     }
 }
@@ -375,16 +367,8 @@ public machine set_vm_tmp_place(
             crash Trap;
         },
         false -> {
-            require_ok(|dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
-            let slice: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-            transition index < slice.length {
-                true -> {
-                    slice[index] = value;
-                },
-                false -> {
-                    crash Trap;
-                }
-            }
+            require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
+            require_ok(|st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, index, value));
         }
     }
 }

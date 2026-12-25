@@ -37,9 +37,9 @@ machine eval_scalar_ids_loop(
     transition index >= total {
         true -> true,
         false -> {
-            let ensured: bool8 = match total <= |dyn|::len::<|vals|::ScalarVal>(@vm.tmp_scalars) {
+            let ensured: bool8 = match total <= |st|::opt_len::<|vals|::ScalarVal>(@vm.tmp_scalars) {
                 true -> true,
-                false -> |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, total)
+                false -> |st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, total)
             };
             transition ensured {
                 false -> false,
@@ -68,13 +68,9 @@ machine eval_scalar_ids_loop(
                         match got.found {
                             false -> false,
                             true -> {
-                                let tmp_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
-                                transition index < tmp_sc.length {
+                                transition |st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index, got.val) {
                                     false -> false,
-                                    true -> {
-                                        tmp_sc[index] = got.val;
-                                        eval_scalar_ids_step(reader, semantic, vm, index + 1u64, total)
-                                    }
+                                    true -> eval_scalar_ids_step(reader, semantic, vm, index + 1u64, total)
                                 }
                             }
                         }
@@ -665,10 +661,10 @@ machine eval_structural_arguments_loop(
         true -> true,
         false -> {
             let has_quals: bool8 = vm.has_place_quals;
-            let base_ok: bool8 = match total <= |dyn|::len::<|st|::PlaceBinding>(@vm.tmp_places) && total <= |st|::opt_len::<u64>(@vm.tmp_ids) {
+            let base_ok: bool8 = match total <= |st|::opt_len::<|st|::PlaceBinding>(@vm.tmp_places) && total <= |st|::opt_len::<u64>(@vm.tmp_ids) {
                 true -> true,
                 false ->
-                    |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, total) && |st|::opt_ensure_len_zeroed_in_place::<u64>(
+                    |st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, total) && |st|::opt_ensure_len_zeroed_in_place::<u64>(
                         @mutable vm.tmp_ids,
                         total
                     )
@@ -708,23 +704,20 @@ machine eval_structural_arguments_loop(
                             true -> |st|::frame_get_place_quals(vm, src_pid),
                             false -> |st|::PlaceQualificationSpans { .. }
                         };
-                        let tmp_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                        transition index < tmp_pl.length {
+                        transition |st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, index, arg_binding) && |st|::opt_set_at::<u64>(
+                                @mutable vm.tmp_ids,
+                                index,
+                                src_pid
+                            ) {
                             false -> false,
                             true -> {
-                                tmp_pl[index] = arg_binding;
-                                transition |st|::opt_set_at::<u64>(@mutable vm.tmp_ids, index, src_pid) {
-                                    false -> false,
+                                match has_quals {
                                     true -> {
-                                        match has_quals {
-                                            true -> {
-                                                _ = |st|::opt_set_at::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, index, carried);
-                                            },
-                                            false -> {}
-                                        };
-                                        eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index + 1u64, total)
-                                    }
-                                }
+                                        _ = |st|::opt_set_at::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, index, carried);
+                                    },
+                                    false -> {}
+                                };
+                                eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index + 1u64, total)
                             }
                         }
                     }
@@ -808,7 +801,7 @@ machine declared_field_slot(
 ) -> u64 {
     let range: |st|::FieldRange = |st|::field_scan_range(vm, owner_type);
     let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-    let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
+    let case_ids: @[u64] = |st|::opt_as_slice::<u64>(@vm.field_case_ids);
     let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
     let limit_a: u64 = match range.end <= vm.field_map_count {
         true -> range.end,

@@ -53,10 +53,18 @@ public machine test_index_last_published_field(
     let fields: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
     let types: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
     let machines: u64 = |publish|::CANONICAL_MAX_MACHINES;
-    check(|storage|::catalog_structural_types(@bufs.catalog_bufs).length >= types);
-    check(|storage|::catalog_machines(@bufs.catalog_bufs).length >= machines);
-    check(|storage|::catalog_callable_descriptors(@bufs.catalog_bufs).length >= machines);
-    check(|storage|::catalog_boundary_machines(@bufs.catalog_bufs).length >= |publish|::CANONICAL_MAX_BOUNDARY_MACHINES);
+    match |storage|::create_catalog_buffers() {
+        |storage|::CatalogBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CatalogBuffersOutcome::Ok { buffers as full_cat } -> {
+            check(|storage|::catalog_structural_types(@full_cat).length >= types);
+            check(|storage|::catalog_machines(@full_cat).length >= machines);
+            check(|storage|::catalog_callable_descriptors(@full_cat).length >= machines);
+            check(|storage|::catalog_boundary_machines(@full_cat).length >= |publish|::CANONICAL_MAX_BOUNDARY_MACHINES);
+            |storage|::release_catalog_buffers(move full_cat);
+        }
+    };
     let last: u64 = fields - 1;
     bufs.vm.field_map_count = last;
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, |storage|::plain_layout()));
