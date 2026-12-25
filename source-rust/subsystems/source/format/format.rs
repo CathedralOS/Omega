@@ -24,6 +24,7 @@
 // End-to-end idempotence tests over the bundled library and Omega compiler sources live in
 // `format/tests.rs`.
 
+#[path = "printer/printer.rs"]
 mod printer;
 mod rules;
 mod stream;

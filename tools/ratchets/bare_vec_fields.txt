@@ -1569,7 +1569,7 @@
 3 source-rust/subsystems/source/complexity/summaries.rs
 1 source-rust/subsystems/source/complexity/views.rs
 1 source-rust/subsystems/source/format/format.rs
-4 source-rust/subsystems/source/format/printer.rs
+4 source-rust/subsystems/source/format/printer/printer.rs
 2 source-rust/subsystems/source/format/stream.rs
 1 source-rust/subsystems/source/rewrite/plan.rs
 1 source-rust/subsystems/source/rewrite/tokens.rs
