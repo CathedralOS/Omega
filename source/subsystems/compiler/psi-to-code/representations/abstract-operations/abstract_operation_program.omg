@@ -124,6 +124,7 @@ public const ADMIT_OP_FRAME_ADDRESS: u8 = 32;
 public const ADMIT_OP_LITERAL_ADDRESS: u8 = 33;
 public const ADMIT_OP_COUNT_ONES: u8 = 34;
 public const ADMIT_OP_SCAN_BYTE_SEQUENCE: u8 = 35;
+public const ADMIT_OP_BYTE_SEQUENCE_EQUAL: u8 = 36;
 
 // Byte-sequence predicate identifiers matching `encode_scan_byte_sequence`.
 public const SCAN_PRED_NON_EMPTY: u8 = 0u8;

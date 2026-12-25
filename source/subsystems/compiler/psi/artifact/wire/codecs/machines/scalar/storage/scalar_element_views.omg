@@ -207,6 +207,69 @@ public machine read_byte_predicate(
     }
 }
 
+// Decodes `ByteSequenceEqual` (wire tag 105): two `mode == 2` byte-sequence
+// operands `(left_place, left_length)` and `(right_place, right_length)`.
+// Stores `left_place`/`right_place` in `op.left`/`op.right` and both lengths
+// in the cold `RuntimeIndex` (`measurement = left_len`, `end = right_len`).
+public machine read_byte_equal(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let left_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    mutable left_source: |operands|::StructuralArgument;
+    let left_ok: bool8 = left_mode.status == |err|::CODEC_OK && left_mode.value == 2u8 && |local_records|::read_argument(
+        locals,
+        @mutable reader,
+        bytes,
+        @mutable left_source
+    ) == |err|::CODEC_OK && left_source.access == |tags|::ACCESS_SHARED_BORROW && left_source.path.len == 0;
+    let left_len: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let right_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    mutable right_source: |operands|::StructuralArgument;
+    let right_ok: bool8 = right_mode.status == |err|::CODEC_OK && right_mode.value == 2u8 && |local_records|::read_argument(
+        locals,
+        @mutable reader,
+        bytes,
+        @mutable right_source
+    ) == |err|::CODEC_OK && right_source.access == |tags|::ACCESS_SHARED_BORROW && right_source.path.len == 0;
+    let right_len: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let left_place: u64 = left_source.place;
+    let right_place: u64 = right_source.place;
+    transition {
+        !left_ok || !right_ok || left_place == 0 || left_place > locals.count || left_place > locals.slots.length -> false,
+        right_place == 0 || right_place > locals.count || right_place > locals.slots.length -> false,
+        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        left_len.status != |err|::CODEC_OK || left_len.value == 0u64 -> false,
+        right_len.status != |err|::CODEC_OK || right_len.value == 0u64 -> false,
+        _ -> {
+            let left_home: |local_records|::Place = locals.slots[left_place - 1];
+            let right_home: |local_records|::Place = locals.slots[right_place - 1];
+            transition {
+                !left_home.live || !left_home.byte_view || left_home.count != 2 -> false,
+                !right_home.live || !right_home.byte_view || right_home.count != 2 -> false,
+                left_home.byte_literal && locals.closed && !|sets|::contains (locals.copies, left_place) -> false,
+                right_home.byte_literal && locals.closed && !|sets|::contains (locals.copies, right_place) -> false,
+                !|scalar|::same_type(view_scalar_type(left_home), |scalar|::unsigned_type(8)) -> false,
+                !|scalar|::same_type(view_scalar_type(right_home), |scalar|::unsigned_type(8)) -> false,
+                _ -> {
+                    pos.offset = reader.offset;
+                    op.left = left_place;
+                    op.right = right_place;
+                    |scalar|::alloc_runtime_index(
+                        runtime_indices,
+                        @mutable op.runtime_index_slot,
+                        |scalar|::RuntimeIndex { measurement: left_len.value, end: right_len.value, .. }
+                    )
+                }
+            }
+        }
+    }
+}
+
 public machine write_element_view(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,

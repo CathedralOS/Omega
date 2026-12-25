@@ -2177,6 +2177,31 @@ machine zero_bytes(
 
 // Reuses `byte_sequences.omg::emit_byte_sequence_predicate` for live
 // `OP_SCAN_BYTE_SEQUENCE` (`NonEmpty` / `NoNul` / `AsciiOnly` / `ValidUtf8`).
+machine byte_sequence_equal(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    bf_arg_rows: @[|bound|::CallArgument],
+    op: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let first: u64 = op.call_arg_start as u64;
+    transition op.call_arg_count == 2u16 && first <= bf_arg_rows.length && 2u64 <= bf_arg_rows.length - first && first + 1u64 < bf_arg_rows.length {
+        false -> false,
+        true -> {
+            let left_count: |bound|::CallArgument = bf_arg_rows[first];
+            let right_count: |bound|::CallArgument = bf_arg_rows[first + 1u64];
+            transition {
+                !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5u8) -> false,
+                !|frame|::read_home(t, out, func, left_count.preg, left_count.spill_slot, 6u8) -> false,
+                !|frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 8u8) -> false,
+                !|frame|::read_home(t, out, func, right_count.preg, right_count.spill_slot, 9u8) -> false,
+                !|byte_seq|::emit_byte_sequence_equal(t, out, 5u8, 6u8, 8u8, 9u8, 7u8) -> false,
+                _ -> |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7u8)
+            }
+        }
+    }
+}
+
 machine scan_byte_sequence(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -2198,6 +2223,7 @@ public machine emit(
     func: @|bound|::BoundFunctionEntry,
     trapping: @|bound|::BoundTrappingTable,
     bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     transition {
@@ -2218,6 +2244,17 @@ public machine emit(
             let saved_tracking: bool8 = t.const_tracking;
             t.const_tracking = false;
             let ok: bool8 = zero_bytes(t, out, func, op);
+            t.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(t),
+                false -> {}
+            };
+            ok
+        },
+        op.opcode == |machine_forms|::OP_BYTE_SEQUENCE_EQUAL -> {
+            let saved_tracking: bool8 = t.const_tracking;
+            t.const_tracking = false;
+            let ok: bool8 = byte_sequence_equal(t, out, func, bf_arg_rows, op);
             t.const_tracking = saved_tracking;
             match saved_tracking {
                 true -> |tape|::reset_const_cache(t),

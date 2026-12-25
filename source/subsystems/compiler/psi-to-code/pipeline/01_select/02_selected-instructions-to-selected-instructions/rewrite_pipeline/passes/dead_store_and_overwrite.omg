@@ -145,14 +145,16 @@ machine is_memory_or_call_barrier(
     op: u8
 ) -> bool8 {
     op == |selected_ir|::SEL_OP_LOAD_MEM || op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL || op == |selected_ir|::SEL_OP_COPY_BYTES
-        || op == |selected_ir|::SEL_OP_ZERO_BYTES || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_RESULT_POINTER
+        || op == |selected_ir|::SEL_OP_ZERO_BYTES || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL
+        || op == |selected_ir|::SEL_OP_RESULT_POINTER
 }
 
 machine is_full_def_barrier(
     op: u8
 ) -> bool8 {
     op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL || op == |selected_ir|::SEL_OP_COPY_BYTES || op == |selected_ir|::SEL_OP_ZERO_BYTES
-        || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER
+        || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER
+        || op == |selected_ir|::SEL_OP_SATURATING_INTEGER
 }
 
 machine sweep_block_loop(

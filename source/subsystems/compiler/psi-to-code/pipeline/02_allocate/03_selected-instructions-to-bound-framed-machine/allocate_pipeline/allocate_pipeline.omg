@@ -6624,8 +6624,9 @@ public machine allocate_with_state(
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                             false -> {
                                 let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                                let has_extra_args: bool8 = is_call_op || inst.opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
                                 let first: u64 = out_prog.arguments.count;
-                                let span: |selected_ir|::CallArgumentSpan = match is_call_op {
+                                let span: |selected_ir|::CallArgumentSpan = match has_extra_args {
                                     true -> inst.arguments,
                                     false -> |selected_ir|::CallArgumentSpan { .. }
                                 };

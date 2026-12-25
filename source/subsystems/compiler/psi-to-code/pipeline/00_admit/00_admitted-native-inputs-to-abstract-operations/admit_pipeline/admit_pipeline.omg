@@ -747,6 +747,10 @@ machine lower_operation_entry(
                     let scan_bytes_ok: bool8 = !is_scan_bytes || (source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64
                         && !source_op.has_immediate && source_op.left_value_id != 0u64 && source_op.right_value_id != 0u64 && source_op.result_value_id != 0u64
                         && source_op.immediate_magnitude <= 3u64 && source_op.obligation == 0u64);
+                    let is_byte_equal: bool8 = op_kind == |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL;
+                    let byte_equal_ok: bool8 = !is_byte_equal || (source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64
+                        && !source_op.has_immediate && source_op.left_value_id != 0u64 && source_op.right_value_id != 0u64 && source_op.result_value_id != 0u64
+                        && source_op.arguments.count == 2u32 && source_op.obligation == 0u64);
                     let extend_ok: bool8 = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0
                         && source_op.immediate_magnitude < 64);
                     let minmax_ok: bool8 = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
@@ -769,8 +773,8 @@ machine lower_operation_entry(
                     };
                     let is_known_op: bool8 = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
                         || is_extend || is_minmax || is_bit_op || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise
-                        || is_not || is_shift || is_compare || is_call || address || is_scan_bytes) && local_ok && extend_ok && minmax_ok && bit_op_ok
-                        && scan_bytes_ok;
+                        || is_not || is_shift || is_compare || is_call || address || is_scan_bytes || is_byte_equal) && local_ok && extend_ok
+                        && minmax_ok && bit_op_ok && scan_bytes_ok && byte_equal_ok;
                     match is_known_op {
                         false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
                         true -> {

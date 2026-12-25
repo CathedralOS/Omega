@@ -16,6 +16,18 @@ use selection/structural.omg;
 use selection/wide_integer.omg as wide;
 use tape.omg;
 
+machine emit_no_args(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    trapping: @|bound|::BoundTrappingTable,
+    bf_trapping: @[|bound|::TrappingInteger],
+    op: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let empty_args: [|bound|::CallArgument; 0] = [];
+    |operations|::emit(t, out, func, trapping, bf_trapping, @empty_args[..], op)
+}
+
 machine emit_no_trap(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -24,7 +36,7 @@ machine emit_no_trap(
 ) -> bool8 {
     mutable empty_traps: |bound|::BoundTrappingTable;
     mutable empty_bf_traps: [|bound|::TrappingInteger; 1];
-    |operations|::emit(t, out, func, @empty_traps, @empty_bf_traps[..], op)
+    emit_no_args(t, out, func, @empty_traps, @empty_bf_traps[..], op)
 }
 
 public trait AlphaFrameTests {
@@ -1333,7 +1345,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
             operand_carrier: |arithmetic|::SAT_I64
         }
     );
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
+    require_true(!emit_no_args(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     traps.count = 0u64;
     op.trapping_index = |bound|::record_trapping(
@@ -1341,7 +1353,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
         @mutable bf_traps[..],
         make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_U64)
     );
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
+    require_true(!emit_no_args(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     op.source_right_preg = 17;
     traps.count = 0u64;
@@ -1350,7 +1362,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
         @mutable bf_traps[..],
         make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_I64)
     );
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
+    require_true(!emit_no_args(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     traps.count = 0u64;
     op.trapping_index = |bound|::record_trapping(
@@ -1358,7 +1370,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
         @mutable bf_traps[..],
         make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I8, |arithmetic|::SAT_I16)
     );
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
+    require_true(!emit_no_args(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     machine make_trap(
         operation: u8,
@@ -1381,14 +1393,14 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
     ) -> u64
         crashes? Trap {
         mutable t: |tape|::Tape;
-        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, trapping, bf_traps, inst));
+        require_true(emit_no_args(@mutable t, out_buf, fn_entry, trapping, bf_traps, inst));
         |tape|::byte(@mutable t, out_buf, |tape|::HALT);
         |tape|::byte(@mutable t, out_buf, 17);
         let total: u64 = t.length;
         require_true(total <= out_buf.length);
         t.length = 0;
         t.writing = true;
-        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, trapping, bf_traps, inst));
+        require_true(emit_no_args(@mutable t, out_buf, fn_entry, trapping, bf_traps, inst));
         |tape|::byte(@mutable t, out_buf, |tape|::HALT);
         |tape|::byte(@mutable t, out_buf, 17);
         require_true(t.length == total);
@@ -10959,6 +10971,37 @@ public machine test_bulk_copy_zero_and_scan_byte_sequence()
     require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_copy));
     require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_zero));
     require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_scan));
+
+    // Positive & negative twins: Alpha OP_BYTE_SEQUENCE_EQUAL requires 2 valid count arguments.
+    let bad_eq: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BYTE_SEQUENCE_EQUAL,
+        source_left_preg: 17u8,
+        source_right_preg: 21u8,
+        destination_preg: 22u8,
+        call_arg_start: 0u16,
+        call_arg_count: 1u16,
+        ..
+    };
+    require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_eq));
+    let good_eq: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BYTE_SEQUENCE_EQUAL,
+        source_left_preg: 17u8,
+        source_right_preg: 21u8,
+        destination_preg: 22u8,
+        call_arg_start: 0u16,
+        call_arg_count: 2u16,
+        ..
+    };
+    let eq_args: [|bound|::CallArgument; 2] = [
+        |bound|::CallArgument { preg: 18u8, spill_slot: |bound|::SPILL_SLOT_NONE, .. },
+        |bound|::CallArgument { preg: 19u8, spill_slot: |bound|::SPILL_SLOT_NONE, .. }
+    ];
+    mutable eq_tape: |tape|::Tape;
+    mutable eq_code: [u8; 256];
+    mutable eq_empty_traps: |bound|::BoundTrappingTable;
+    mutable eq_empty_bf_traps: [|bound|::TrappingInteger; 1];
+    require_true(|operations|::emit(@mutable eq_tape, @mutable eq_code[..], @func, @eq_empty_traps, @eq_empty_bf_traps[..], @eq_args[..], @good_eq));
+    require_true(eq_tape.length > 0u64);
 }
 
 machine emit_assert_reg_eq(

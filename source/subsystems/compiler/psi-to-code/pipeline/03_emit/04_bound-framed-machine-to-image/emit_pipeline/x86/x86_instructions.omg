@@ -2167,3 +2167,186 @@ machine encode_x86_64_instruction(
             }
     }
 }
+
+// Saved-register stack slot offset for `r8..r15` inside
+// `encode_x86_64_byte_sequence_equal` (`rsp` shifted by -96).
+machine x86_bse_saved_offset(
+    reg: u8
+) -> u8 {
+    match reg {
+        11u8 -> 32u8,
+        10u8 -> 40u8,
+        9u8 -> 48u8,
+        8u8 -> 56u8,
+        15u8 -> 64u8,
+        14u8 -> 72u8,
+        13u8 -> 80u8,
+        12u8 -> 88u8,
+        _ -> 255u8
+    }
+}
+
+machine append_x86_load_rsp_disp8(
+    text_store: @mutable [u8],
+    dst_reg: u8,
+    disp: u8,
+    start: u64
+) -> u64 {
+    transition dst_reg >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let rex: u8 = 72u8 | (
+                match dst_reg >= 8u8 {
+                    true -> 4u8,
+                    false -> 0u8
+                }
+            );
+            let modrm: u8 = 68u8 | ((dst_reg & 7u8) << 3u8);
+            let seq: [u8; 5] = [rex, 139u8, modrm, 36u8, disp];
+            |text|::append_text_slice(@seq[..], 5u64, start, text_store)
+        }
+    }
+}
+
+machine append_x86_store_rsp_disp8(
+    text_store: @mutable [u8],
+    src_reg: u8,
+    disp: u8,
+    start: u64
+) -> u64 {
+    transition src_reg >= 16u8 || start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let rex: u8 = 72u8 | (
+                match src_reg >= 8u8 {
+                    true -> 4u8,
+                    false -> 0u8
+                }
+            );
+            let modrm: u8 = 68u8 | ((src_reg & 7u8) << 3u8);
+            let seq: [u8; 5] = [rex, 137u8, modrm, 36u8, disp];
+            |text|::append_text_slice(@seq[..], 5u64, start, text_store)
+        }
+    }
+}
+
+machine append_x86_bse_stage(
+    text_store: @mutable [u8],
+    arg_spilled: bool8,
+    arg_preg: u8,
+    arg_slot: u16,
+    dst_disp: u8,
+    start: u64,
+    ws: @mutable |pipeline|::EmitScratch
+) -> u64 {
+    transition start > |text|::REL32_SPAN {
+        true -> |text|::INVALID_OFFSET,
+        false ->
+            match arg_spilled {
+                true ->
+                    match arg_slot == 0u16 || (arg_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
+                        true -> |text|::INVALID_OFFSET,
+                        false -> {
+                            let slot_disp: u32 = ((arg_slot - 1u16) as u32) * 8u32 + 96u32;
+                            let pre: [u8; 2] = [76u8, 139u8];
+                            let after_pre: u64 = |text|::append_text_slice(@pre[..], 2u64, start, text_store);
+                            let after_ld: u64 = match after_pre > |text|::REL32_SPAN {
+                                true -> after_pre,
+                                false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 14u8, 4u8, slot_disp, after_pre, ws)
+                            };
+                            append_x86_store_rsp_disp8(text_store, 14u8, dst_disp, after_ld)
+                        }
+                    },
+                false -> append_x86_store_rsp_disp8(text_store, arg_preg, dst_disp, start)
+            }
+    }
+}
+
+// Alias-proof x86-64 `OP_BYTE_SEQUENCE_EQUAL` emitter reusing
+// `encode_compare_byte_sequences`. Saves `r12..r15, r8..r11` on stack
+// (`rsp` shifted by -96), stages `(left_base, left_count, right_base, right_count)`
+// at `[rsp+0..24]`, executes compare into `r15`, writes `dst` (or its saved slot),
+// and restores all saved registers.
+machine encode_x86_64_byte_sequence_equal(
+    text_store: @mutable [u8],
+    lhs: u8,
+    rhs: u8,
+    dst: u8,
+    left_count_arg: |bound_ir|::CallArgument,
+    right_count_arg: |bound_ir|::CallArgument,
+    spill_slot_count: u64,
+    site: u64,
+    cursor: |text|::EncodeCursor,
+    ws: @mutable |pipeline|::EmitScratch
+) -> |text|::EncodeCursor {
+    let lc_spilled: bool8 = left_count_arg.preg == |bound_ir|::PHYS_REG_NONE && left_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (left_count_arg.spill_slot as u64) <= spill_slot_count;
+    let rc_spilled: bool8 = right_count_arg.preg == |bound_ir|::PHYS_REG_NONE && right_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (right_count_arg.spill_slot as u64) <= spill_slot_count;
+    let lc_ok: bool8 = lc_spilled || left_count_arg.preg < 16u8;
+    let rc_ok: bool8 = rc_spilled || right_count_arg.preg < 16u8;
+    transition {
+        lhs >= 16u8 || rhs >= 16u8 || dst >= 16u8 || !lc_ok || !rc_ok ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            // push r12..r15, r8..r11; sub rsp, 32
+            let pro: [u8; 20] = [
+                65u8, 84u8, 65u8, 85u8, 65u8, 86u8, 65u8, 87u8, 65u8, 80u8, 65u8, 81u8, 65u8, 82u8, 65u8, 83u8, 72u8, 131u8, 236u8, 32u8
+            ];
+            let p0: u64 = |text|::append_text_slice(@pro[..], 20u64, cursor.text_len, text_store);
+            let s0: u64 = append_x86_bse_stage(text_store, false, lhs, 0u16, 0u8, p0, ws);
+            let s1: u64 = append_x86_bse_stage(text_store, lc_spilled, left_count_arg.preg, left_count_arg.spill_slot, 8u8, s0, ws);
+            let s2: u64 = append_x86_bse_stage(text_store, false, rhs, 0u16, 16u8, s1, ws);
+            let s3: u64 = append_x86_bse_stage(text_store, rc_spilled, right_count_arg.preg, right_count_arg.spill_slot, 24u8, s2, ws);
+            let l0: u64 = append_x86_load_rsp_disp8(text_store, 8u8, 0u8, s3);
+            let l1: u64 = append_x86_load_rsp_disp8(text_store, 9u8, 8u8, l0);
+            let l2: u64 = append_x86_load_rsp_disp8(text_store, 12u8, 16u8, l1);
+            let l3: u64 = append_x86_load_rsp_disp8(text_store, 13u8, 24u8, l2);
+            mutable cmp_buf: [u8; 128];
+            let cmp_res: |x86_selected|::AppendResult = |x86_blf|::encode_compare_byte_sequences(
+                8u8,
+                9u8,
+                12u8,
+                13u8,
+                10u8,
+                11u8,
+                14u8,
+                15u8,
+                @mutable cmp_buf[..]
+            );
+            let after_cmp: u64 = match cmp_res.ok && l3 <= |text|::REL32_SPAN && cmp_res.next_len <= cmp_buf.length {
+                true -> |text|::append_text_slice(@cmp_buf[..], cmp_res.next_len, l3, text_store),
+                false -> |text|::INVALID_OFFSET
+            };
+            let saved_off: u8 = x86_bse_saved_offset(dst);
+            let after_dst: u64 = match after_cmp > |text|::REL32_SPAN {
+                true -> after_cmp,
+                false ->
+                    match saved_off != 255u8 {
+                        true -> append_x86_store_rsp_disp8(text_store, 15u8, saved_off, after_cmp),
+                        false -> |x86_bytes|::append_x86_copy_i64(text_store, dst, 15u8, after_cmp, ws)
+                    }
+            };
+            // add rsp, 32; pop r11..r8, r15..r12
+            let ep: [u8; 20] = [
+                72u8, 131u8, 196u8, 32u8, 65u8, 91u8, 65u8, 90u8, 65u8, 89u8, 65u8, 88u8, 65u8, 95u8, 65u8, 94u8, 65u8, 93u8, 65u8, 92u8
+            ];
+            let end: u64 = match after_dst > |text|::REL32_SPAN {
+                true -> after_dst,
+                false -> |text|::append_text_slice(@ep[..], 20u64, after_dst, text_store)
+            };
+            match end > |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> |text|::finish_instruction(end, cursor, site)
+            }
+        }
+    }
+}
