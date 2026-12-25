@@ -217,7 +217,7 @@ machine parse_packages_audit_loop(
                         |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as dir_len } ->
-                                    match dir_len <= scratch.length && |policies|::find_directory_mapping_separator(@scratch[0u64..dir_len]).found {
+                                    match dir_len <= scratch.length && |policies|::validate_directory_mapping(@scratch[0u64..dir_len], false).status == |policies|::DIR_MAP_OK {
                                         true -> {
                                             state.build_dir_mapping_count = state.build_dir_mapping_count +| 1u64;
                                             parse_packages_audit_loop(args, output, scratch, state, names, inputs)
@@ -522,7 +522,7 @@ machine parse_packages_command_loop(
                         |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as dir_len } ->
-                                    match dir_len <= scratch.length && |policies|::find_directory_mapping_separator(@scratch[0u64..dir_len]).found {
+                                    match dir_len <= scratch.length && |policies|::validate_directory_mapping(@scratch[0u64..dir_len], false).status == |policies|::DIR_MAP_OK {
                                         true -> {
                                             state.build_dir_mapping_count = state.build_dir_mapping_count +| 1u64;
                                             parse_packages_command_loop(args, output, scratch, state, names, inputs)

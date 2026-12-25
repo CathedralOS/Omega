@@ -1,5 +1,6 @@
 use alpha.omg as alpha_pub;
 use components_wasm.omg as cw;
+use macos_bundle.omg as bundle;
 use output.omg as out_mod;
 use output_directory.omg as od;
 use psi_section_stream.omg as psi_stream;
@@ -581,4 +582,167 @@ public machine test_symbols_sidecar_helpers_and_collision()
     require_true(|pub_mod|::check_companion_files("omega-program", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_OK);
     // Negative twin: colliding executable or component filename fails closed.
     require_true(|pub_mod|::check_companion_files("omega-symbols.tsv", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+}
+
+public machine test_components_sidecar_helpers_and_collision()
+    satisfies PublicationTests::run
+    crashes? Trap {
+    let sidecar_name: [u8; 20] = |pub_mod|::components_sidecar_filename();
+    require_true(|pub_mod|::is_components_sidecar_filename(@sidecar_name[..]));
+    require_true(!|pub_mod|::is_components_sidecar_filename("omega-symbols.tsv"));
+
+    let valid_tsv: @[u8] = "omega-native-components-v1\nFoo::bar\tcomp.so\tsym_1\n";
+    let bad_tsv: @[u8] = "omega-native-components-v2\nFoo::bar\tcomp.so\tsym_1\n";
+    require_true(|pub_mod|::has_valid_components_sidecar_header(valid_tsv));
+    require_true(!|pub_mod|::has_valid_components_sidecar_header(bad_tsv));
+    require_true(!|pub_mod|::has_valid_components_sidecar_header("short"));
+
+    let companion_pool: @[u8] = "omega-components.tsv";
+    let companion_rows: [|pub_mod|::CompanionFileRow; 1] = [|pub_mod|::CompanionFileRow { filename: |pub_mod|::TextSpan { start: 0u64, len: 20u64 }, contents_hash: 77u64 }];
+    let no_components: [|pub_mod|::TextSpan; 0] = [];
+    require_true(|pub_mod|::check_companion_files("omega-program", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_OK);
+    require_true(|pub_mod|::check_companion_files("omega-components.tsv", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+}
+
+public machine test_apple_app_bundle_layout_and_info_plist()
+    satisfies PublicationTests::run
+    crashes? Trap {
+    require_true(|bundle|::is_valid_application_name("MyApp_1-beta"));
+    require_true(!|bundle|::is_valid_application_name(""));
+    require_true(!|bundle|::is_valid_application_name("My/App"));
+    require_true(!|bundle|::is_valid_application_name("My.App"));
+    require_true(!|bundle|::is_valid_application_name("My<App"));
+
+    require_true(|bundle|::is_valid_application_identifier("com.example.My-App1"));
+    require_true(!|bundle|::is_valid_application_identifier(""));
+    require_true(!|bundle|::is_valid_application_identifier(".example.app"));
+    require_true(!|bundle|::is_valid_application_identifier("example.app."));
+    require_true(!|bundle|::is_valid_application_identifier("example..app"));
+    require_true(!|bundle|::is_valid_application_identifier("example_app"));
+
+    mutable path_buf: [u8; 128];
+    let app_root: |bundle|::BundleWriteResult = |bundle|::format_app_root_path("/tmp/out", "DemoApp", @mutable path_buf[..]);
+    let expected_root: @[u8] = "/tmp/out/DemoApp.app";
+    require_true(app_root.status == |bundle|::BUNDLE_OK && app_root.len == expected_root.length && app_root.len <= path_buf.length && |cw|::bytes_eq(
+        @path_buf[0u64..app_root.len],
+        expected_root
+    ));
+
+    let app_root_trail: |bundle|::BundleWriteResult = |bundle|::format_app_root_path("/tmp/out/", "DemoApp", @mutable path_buf[..]);
+    require_true(app_root_trail.status == |bundle|::BUNDLE_OK && app_root_trail.len == expected_root.length && app_root_trail.len <= path_buf.length
+        && |cw|::bytes_eq(@path_buf[0u64..app_root_trail.len], expected_root));
+
+    let app_root_empty_dir: |bundle|::BundleWriteResult = |bundle|::format_app_root_path("", "DemoApp", @mutable path_buf[..]);
+    let expected_bare: @[u8] = "DemoApp.app";
+    require_true(app_root_empty_dir.status == |bundle|::BUNDLE_OK && app_root_empty_dir.len == expected_bare.length && app_root_empty_dir.len <= path_buf.length
+        && |cw|::bytes_eq(@path_buf[0u64..app_root_empty_dir.len], expected_bare));
+
+    require_true(|bundle|::format_app_root_path("/tmp/out", "bad/name", @mutable path_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_APP_NAME);
+    require_true(|bundle|::format_app_root_path("/tmp/out", "DemoApp", @mutable path_buf[0u64..6u64]).status == |bundle|::BUNDLE_ERR_BUFFER_SMALL);
+
+    let mac_plist_rel: |bundle|::BundleWriteResult = |bundle|::format_bundle_plist_relpath(|bundle|::APPLE_PLATFORM_MACOS, @mutable path_buf[..]);
+    require_true(mac_plist_rel.status == |bundle|::BUNDLE_OK && mac_plist_rel.len <= path_buf.length && |cw|::bytes_eq(
+        @path_buf[0u64..mac_plist_rel.len],
+        "Contents/Info.plist"
+    ));
+
+    let ios_plist_rel: |bundle|::BundleWriteResult = |bundle|::format_bundle_plist_relpath(|bundle|::APPLE_PLATFORM_IOS, @mutable path_buf[..]);
+    require_true(ios_plist_rel.status == |bundle|::BUNDLE_OK && ios_plist_rel.len <= path_buf.length && |cw|::bytes_eq(
+        @path_buf[0u64..ios_plist_rel.len],
+        "Info.plist"
+    ));
+
+    require_true(|bundle|::format_bundle_plist_relpath(99u8, @mutable path_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_PLATFORM);
+
+    let mac_exec_rel: |bundle|::BundleWriteResult = |bundle|::format_bundle_executable_relpath(|bundle|::APPLE_PLATFORM_MACOS, "DemoApp", @mutable path_buf[..]);
+    require_true(mac_exec_rel.status == |bundle|::BUNDLE_OK && mac_exec_rel.len <= path_buf.length && |cw|::bytes_eq(
+        @path_buf[0u64..mac_exec_rel.len],
+        "Contents/MacOS/DemoApp"
+    ));
+
+    let ios_exec_rel: |bundle|::BundleWriteResult = |bundle|::format_bundle_executable_relpath(
+        |bundle|::APPLE_PLATFORM_IOS_SIMULATOR,
+        "DemoApp",
+        @mutable path_buf[..]
+    );
+    require_true(ios_exec_rel.status == |bundle|::BUNDLE_OK && ios_exec_rel.len <= path_buf.length && |cw|::bytes_eq(
+        @path_buf[0u64..ios_exec_rel.len],
+        "DemoApp"
+    ));
+
+    require_true(|bundle|::format_bundle_executable_relpath(99u8, "DemoApp", @mutable path_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_PLATFORM);
+    require_true(|bundle|::format_bundle_executable_relpath(|bundle|::APPLE_PLATFORM_MACOS, "bad.name", @mutable path_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_APP_NAME);
+
+    mutable plist_buf: [u8; 1024];
+    let mac_plist: |bundle|::BundleWriteResult = |bundle|::format_info_plist(
+        |bundle|::APPLE_PLATFORM_MACOS,
+        "DemoApp",
+        "com.example.demo",
+        @mutable plist_buf[..]
+    );
+    let expected_mac_plist: @[u8] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>DemoApp</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>com.example.demo</string>\n\t<key>CFBundleName</key>\n\t<string>DemoApp</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n</dict>\n</plist>\n";
+    match mac_plist.status == |bundle|::BUNDLE_OK && mac_plist.len == expected_mac_plist.length && mac_plist.len <= plist_buf.length {
+        false -> require_true(false),
+        true -> {
+            require_true(|cw|::bytes_eq(@plist_buf[0u64..mac_plist.len], expected_mac_plist));
+            require_true(|bundle|::verify_plist_identifier(@plist_buf[0u64..mac_plist.len], "com.example.demo") == |bundle|::BUNDLE_OK);
+            require_true(|bundle|::verify_plist_identifier(@plist_buf[0u64..mac_plist.len], "com.example.other") == |bundle|::BUNDLE_ERR_IDENTIFIER_MISMATCH);
+        }
+    };
+    require_true(|bundle|::verify_plist_identifier("<plist/>", "com.example.demo") == |bundle|::BUNDLE_ERR_MISSING_PLIST_IDENTIFIER);
+
+    let ios_plist: |bundle|::BundleWriteResult = |bundle|::format_info_plist(
+        |bundle|::APPLE_PLATFORM_IOS,
+        "DemoApp",
+        "com.example.demo",
+        @mutable plist_buf[..]
+    );
+    let expected_ios_plist: @[u8] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>DemoApp</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>com.example.demo</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>DemoApp</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>iPhoneOS</string>\n\t</array>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n</dict>\n</plist>\n";
+    match ios_plist.status == |bundle|::BUNDLE_OK && ios_plist.len == expected_ios_plist.length && ios_plist.len <= plist_buf.length {
+        false -> require_true(false),
+        true -> {
+            require_true(|cw|::bytes_eq(@plist_buf[0u64..ios_plist.len], expected_ios_plist));
+            require_true(|bundle|::verify_plist_identifier(@plist_buf[0u64..ios_plist.len], "com.example.demo") == |bundle|::BUNDLE_OK);
+        }
+    };
+
+    let sim_plist: |bundle|::BundleWriteResult = |bundle|::format_info_plist(
+        |bundle|::APPLE_PLATFORM_IOS_SIMULATOR,
+        "DemoApp",
+        "com.example.demo",
+        @mutable plist_buf[..]
+    );
+    let expected_sim_plist: @[u8] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>DemoApp</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>com.example.demo</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>DemoApp</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>iPhoneSimulator</string>\n\t</array>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n</dict>\n</plist>\n";
+    match sim_plist.status == |bundle|::BUNDLE_OK && sim_plist.len == expected_sim_plist.length && sim_plist.len <= plist_buf.length {
+        false -> require_true(false),
+        true -> require_true(|cw|::bytes_eq(@plist_buf[0u64..sim_plist.len], expected_sim_plist))
+    };
+
+    require_true(|bundle|::format_info_plist(|bundle|::APPLE_PLATFORM_MACOS, "DemoApp", "bad..id", @mutable plist_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_IDENTIFIER);
+    require_true(|bundle|::format_info_plist(|bundle|::APPLE_PLATFORM_MACOS, "DemoApp", "com.example.demo", @mutable plist_buf[0u64..32u64]).status == |bundle|::BUNDLE_ERR_BUFFER_SMALL);
+
+    require_true(|bundle|::verify_bundle_contract_paths(
+        |bundle|::APPLE_PLATFORM_MACOS,
+        "/tmp/out/DemoApp.app",
+        "DemoApp",
+        "Contents/Info.plist",
+        "Contents/MacOS/DemoApp"
+    ));
+    require_true(|bundle|::verify_bundle_contract_paths(|bundle|::APPLE_PLATFORM_IOS, "/tmp/out/DemoApp.app", "DemoApp", "Info.plist", "DemoApp"));
+    require_true(!|bundle|::verify_bundle_contract_paths(|bundle|::APPLE_PLATFORM_MACOS, "/tmp/out/DemoApp.app", "DemoApp", "Info.plist", "DemoApp"));
+    require_true(!|bundle|::verify_bundle_contract_paths(
+        |bundle|::APPLE_PLATFORM_IOS,
+        "/tmp/out/DemoApp.app",
+        "DemoApp",
+        "Contents/Info.plist",
+        "Contents/MacOS/DemoApp"
+    ));
+    require_true(!|bundle|::verify_bundle_contract_paths(
+        |bundle|::APPLE_PLATFORM_MACOS,
+        "/tmp/out/OtherApp.app",
+        "DemoApp",
+        "Contents/Info.plist",
+        "Contents/MacOS/DemoApp"
+    ));
+    require_true(!|bundle|::verify_bundle_contract_paths(99u8, "/tmp/out/DemoApp.app", "DemoApp", "Info.plist", "DemoApp"));
 }

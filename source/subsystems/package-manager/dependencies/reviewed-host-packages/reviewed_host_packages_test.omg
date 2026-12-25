@@ -401,3 +401,19 @@ public machine test_foreign_grant_package_refused()
         @mutable role_scratch[..]
     ).status == |reviewed_host|::PROVIDER_STATUS_CAPACITY_EXCEEDED);
 }
+
+public machine test_host_lock_env_pair_policy()
+    satisfies ReviewedHostPackagesTests::run
+    crashes? Trap {
+    assert_true(|reviewed_host|::classify_host_lock_env_pair(false, false) == |reviewed_host|::HOST_LOCK_PAIR_DISABLED);
+    assert_true(|reviewed_host|::classify_host_lock_env_pair(true, true) == |reviewed_host|::HOST_LOCK_PAIR_CONFIGURED);
+    assert_true(|reviewed_host|::classify_host_lock_env_pair(true, false) == |reviewed_host|::HOST_LOCK_PAIR_INCOMPLETE);
+    assert_true(|reviewed_host|::classify_host_lock_env_pair(false, true) == |reviewed_host|::HOST_LOCK_PAIR_INCOMPLETE);
+
+    let path_env: [u8; 23] = |reviewed_host|::host_lock_path_env_name();
+    let digest_env: [u8; 30] = |reviewed_host|::host_lock_digest_env_name();
+    let msg: [u8; 104] = |reviewed_host|::host_lock_pair_incomplete_message();
+    assert_true(path_env[0u64] == 79u8 && path_env[22u64] == 75u8);
+    assert_true(digest_env[0u64] == 79u8 && digest_env[29u64] == 51u8);
+    assert_true(msg[0u64] == 115u8 && msg[103u64] == 115u8);
+}

@@ -519,6 +519,27 @@ machine install_companion(
     }
 }
 
+machine publish_sidecar(
+    directory: @[u8],
+    windows: bool8,
+    final_leaf: @[u8],
+    pending_leaf: @[u8],
+    contents: @[u8]
+) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable destination: [u8; 16896];
+    mutable staging: [u8; 16904];
+    let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, final_leaf, windows, @mutable destination[..]);
+    let pending_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, pending_leaf, windows, @mutable staging[..]);
+    transition final_name.ok && final_name.len > 0 && final_name.len <= destination.length && pending_name.ok && pending_name.len > 0 && pending_name.len <= staging.length
+            && contents.length > 0 {
+        false -> false,
+        true -> blocks? install_companion(@staging[..pending_name.len], @destination[..final_name.len], contents)
+    }
+}
+
 // Atomically stage and install the `omega-symbols.tsv` sidecar beside the
 // published executable (outside Apple `.app` bundles), leaving any prior sidecar
 // untouched on failure.
@@ -530,15 +551,21 @@ public machine publish_symbols_sidecar(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
-    mutable destination: [u8; 16896];
-    mutable staging: [u8; 16904];
-    let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, "omega-symbols.tsv", windows, @mutable destination[..]);
-    let pending_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-symbols.tsv.pending", windows, @mutable staging[..]);
-    transition final_name.ok && final_name.len > 0 && final_name.len <= destination.length && pending_name.ok && pending_name.len > 0 && pending_name.len <= staging.length
-            && symbols_tsv.length > 0 {
-        false -> false,
-        true -> blocks? install_companion(@staging[..pending_name.len], @destination[..final_name.len], symbols_tsv)
-    }
+    blocks? publish_sidecar(directory, windows, "omega-symbols.tsv", ".omega-symbols.tsv.pending", symbols_tsv)
+}
+
+// Atomically stage and install the `omega-components.tsv` sidecar beside flat
+// native executables and component shared libraries, leaving any prior sidecar
+// untouched on failure.
+public machine publish_components_sidecar(
+    directory: @[u8],
+    windows: bool8,
+    components_tsv: @[u8]
+) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    blocks? publish_sidecar(directory, windows, "omega-components.tsv", ".omega-components.tsv.pending", components_tsv)
 }
 
 machine finish(

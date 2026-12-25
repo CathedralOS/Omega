@@ -217,6 +217,131 @@ public machine find_directory_mapping_separator(
     }
 }
 
+public const DIR_MAP_OK: u8 = 0u8;
+public const DIR_MAP_ERR_SEPARATOR: u8 = 1u8;
+public const DIR_MAP_ERR_EMPTY_HOST: u8 = 2u8;
+public const DIR_MAP_ERR_NUL_IN_HOST: u8 = 3u8;
+public const DIR_MAP_ERR_INVALID_GUEST: u8 = 4u8;
+
+public data DirectoryMappingCheck [copy] {
+    status: u8;
+    separator: u64;
+}
+
+machine bytes_contain_nul(
+    bytes: @[u8],
+    byte_index: u64
+) -> bool8
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index {
+    match byte_index < bytes.length {
+        false -> false,
+        true ->
+            match bytes[byte_index] == 0u8 {
+                true -> true,
+                false -> bytes_contain_nul(bytes, byte_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `foundation/filesystem/directory_mappings.rs::valid_components` on the
+// relative guest suffix after the leading `/`: rejects empty segments, `.`, `..`,
+// NUL, `\`, and (when `reject_colon` is true) `:`.
+public machine guest_directory_components_valid(
+    guest_path: @[u8],
+    reject_colon: bool8
+) -> bool8 {
+    match guest_path.length == 0u64 || guest_path[0u64] != 47u8 {
+        true -> false,
+        false ->
+            match guest_path.length == 1u64 {
+                true -> true,
+                false -> scan_segments(guest_path, 1u64, 1u64, reject_colon)
+            }
+    }
+
+    machine segment_is_valid(
+        text: @[u8],
+        start_index: u64,
+        end_index: u64
+    ) -> bool8
+        requires start_index <= end_index
+        requires end_index <= text.length {
+        let segment_len: u64 = end_index - start_index;
+        match segment_len {
+            0u64 -> false,
+            1u64 ->
+                match start_index < text.length {
+                    true -> text[start_index] != 46u8,
+                    false -> false
+                },
+            2u64 ->
+                match start_index < text.length && start_index + 1u64 < text.length {
+                    true -> !(text[start_index] == 46u8 && text[start_index + 1u64] == 46u8),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine scan_segments(
+        text: @[u8],
+        byte_index: u64,
+        segment_start: u64,
+        forbid_colon: bool8
+    ) -> bool8
+        requires segment_start <= byte_index
+        requires byte_index <= text.length
+        terminates by text.length - byte_index {
+        match byte_index < text.length {
+            false -> segment_is_valid(text, segment_start, text.length),
+            true -> {
+                let current_byte: u8 = text[byte_index];
+                let forbidden_char: bool8 = current_byte == 0u8 || current_byte == 92u8 || (forbid_colon && current_byte == 58u8);
+                match forbidden_char {
+                    true -> false,
+                    false ->
+                        match current_byte == 47u8 {
+                            true ->
+                                match segment_is_valid(text, segment_start, byte_index) {
+                                    false -> false,
+                                    true -> scan_segments(text, byte_index + 1u64, byte_index + 1u64, forbid_colon)
+                                },
+                            false -> scan_segments(text, byte_index + 1u64, segment_start, forbid_colon)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `arguments.rs::parse_directory` plus `DirectoryMappings::insert`:
+// rightmost `::/`, non-empty NUL-free host path, and canonical `/`-rooted guest path.
+public machine validate_directory_mapping(
+    bytes: @[u8],
+    reject_colon: bool8
+) -> DirectoryMappingCheck {
+    let sep: OptionalU64 = find_directory_mapping_separator(bytes);
+    match !sep.found || bytes.length < 3u64 || sep.value > bytes.length - 3u64 {
+        true -> DirectoryMappingCheck { status: DIR_MAP_ERR_SEPARATOR, separator: 0u64 },
+        false ->
+            match sep.value == 0u64 {
+                true -> DirectoryMappingCheck { status: DIR_MAP_ERR_EMPTY_HOST, separator: 0u64 },
+                false ->
+                    match bytes_contain_nul(@bytes[0u64..sep.value], 0u64) {
+                        true -> DirectoryMappingCheck { status: DIR_MAP_ERR_NUL_IN_HOST, separator: sep.value },
+                        false -> {
+                            let guest_start: u64 = sep.value + 2u64;
+                            match guest_directory_components_valid(@bytes[guest_start..bytes.length], reject_colon) {
+                                true -> DirectoryMappingCheck { status: DIR_MAP_OK, separator: sep.value },
+                                false -> DirectoryMappingCheck { status: DIR_MAP_ERR_INVALID_GUEST, separator: sep.value }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 public machine is_recognized_run_option(
     token: @[u8]
 ) -> bool8 {

@@ -4,6 +4,7 @@
 // - `publication.omg`      — publication index formatting, shared-component agreement, companion collisions, and package facade
 // - `alpha.omg`            — Alpha tape staging checks
 // - `components_wasm.omg`  — Wasm component publication helpers
+// - `macos_bundle.omg`     — Apple `.app` bundle layout, `Info.plist` XML formatting, and identifier checks
 // - `output.omg`           — product output kind mapping
 // - `output_directory.omg` — output directory owner record checks
 //
@@ -57,6 +58,33 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 machine index_header(
 ) -> [u8; 27] {
     "omega-native-components-v1\n"
+}
+
+public machine components_sidecar_filename(
+) -> [u8; 20] {
+    "omega-components.tsv"
+}
+
+public machine components_sidecar_header(
+) -> [u8; 27] {
+    index_header()
+}
+
+public machine is_components_sidecar_filename(
+    name: @[u8]
+) -> bool8 {
+    let expected: [u8; 20] = components_sidecar_filename();
+    |cw|::bytes_eq(name, @expected[..])
+}
+
+public machine has_valid_components_sidecar_header(
+    contents: @[u8]
+) -> bool8 {
+    let expected: [u8; 27] = components_sidecar_header();
+    match contents.length < expected.length {
+        true -> false,
+        false -> |cw|::bytes_eq(@contents[0u64..expected.length], @expected[..])
+    }
 }
 
 public machine symbols_sidecar_filename(
