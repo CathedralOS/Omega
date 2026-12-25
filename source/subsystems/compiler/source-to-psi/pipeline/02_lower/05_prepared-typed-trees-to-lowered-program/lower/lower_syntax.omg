@@ -3622,7 +3622,7 @@ machine finish_lower_expr(
                                     let zero_kind: u8 = |tside|::type_kind(@typed.pool, expr_ty);
                                     match {
                                         zero_scalar != |lpir|::VALUE_NONE -> zero_scalar,
-                                        (zero_kind == |tside|::TY_KIND_DATA || zero_kind == |tside|::TY_KIND_ARRAY) && !|record_storage|::uninhabited(@typed.pool, program, expr_ty) ->
+                                        (zero_kind == |tside|::TY_KIND_DATA || zero_kind == |tside|::TY_KIND_GENERIC_INSTANCE || zero_kind == |tside|::TY_KIND_ARRAY) && !|record_storage|::uninhabited(@typed.pool, program, expr_ty) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, expr_ty, 0u32, 0u32, 0u64),
                                         _ -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);

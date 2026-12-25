@@ -6341,6 +6341,26 @@ machine check_instruction(
                         },
                         false -> {}
                     };
+                    match receiver_clean && inst.imm_u64 == 0u64 {
+                        true -> {
+                            let callee_field_len: |cverdict|::Interval = |result_checks|::call_result_field_length_bound(program, inst.arg_a, inst.arg_b);
+                            match callee_field_len.known {
+                                true -> {
+                                    let cur_len: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
+                                    let merged_len: |cverdict|::Interval = match cur_len.known {
+                                        true -> |scalar_facts|::intersect_intervals(cur_len, callee_field_len),
+                                        false -> callee_field_len
+                                    };
+                                    match merged_len.known {
+                                        true -> |check_workspace|::set_collection_length(workspace, inst_slot, merged_len),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || |scalar_facts|::is_float_type(inst.type_id as u32)
                             || |lowered_types|::is_boolean_type(@facts.pool, inst.type_id as u32)) {
                         true -> {
@@ -7138,6 +7158,21 @@ machine check_instruction(
                                             };
                                             match combined.known {
                                                 true -> |cverdict|::set_value_range(verdict, inst_id, combined),
+                                                false -> {}
+                                            };
+                                            let call_len: |cverdict|::Interval = |result_checks|::call_result_length_bound(program, callee_slot);
+                                            match call_len.known {
+                                                true -> {
+                                                    let cur_len: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
+                                                    let merged_len: |cverdict|::Interval = match cur_len.known {
+                                                        true -> |scalar_facts|::intersect_intervals(cur_len, call_len),
+                                                        false -> call_len
+                                                    };
+                                                    match merged_len.known {
+                                                        true -> |check_workspace|::set_collection_length(workspace, inst_slot, merged_len),
+                                                        false -> {}
+                                                    };
+                                                },
                                                 false -> {}
                                             };
                                             |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, inst.arg_b, states);
