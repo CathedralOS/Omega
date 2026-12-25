@@ -209,7 +209,7 @@ public machine is_access_projection_loop(
     }
 }
 
-// O(1) empty fast path before unwrapping up to 16 FixedArray layers.
+// O(1) empty fast path before unwrapping FixedArray layers.
 public machine is_access_projection_record(
     records: @[RecordShapeRow],
     views: @[AccessViewRow],
@@ -224,7 +224,7 @@ public machine is_access_projection_record(
                 false ->
                     match accessors.length == 0u64 {
                         true -> false,
-                        false -> is_access_projection_loop(records, accessors, record, 16u64)
+                        false -> is_access_projection_loop(records, accessors, record, records.length +| 1u64)
                     }
             }
     }
@@ -284,7 +284,7 @@ public machine accessor_array_matches_declared(
 ) -> bool8 {
     match !declared_is_record || accessors.length == 0u64 {
         true -> false,
-        false -> accessor_array_matches_loop(records, accessors, accessor_record, declared_record, 16u64)
+        false -> accessor_array_matches_loop(records, accessors, accessor_record, declared_record, records.length +| 1u64)
     }
 }
 
@@ -484,6 +484,22 @@ public machine select_observation_policy_domain(
     }
 }
 
+machine unwrap_res(
+    status: u64,
+    leaf_kind: u64,
+    leaf_id: u64,
+    dim_count: u64,
+    element_count: u64
+) -> UnwrapShapeResult {
+    UnwrapShapeResult {
+        status: status,
+        leaf_kind: leaf_kind,
+        leaf_id: leaf_id,
+        dim_count: dim_count,
+        element_count: element_count
+    }
+}
+
 public machine unwrap_access_field_shape_loop(
     records: @[RecordShapeRow],
     val_kind: u64,
@@ -493,99 +509,38 @@ public machine unwrap_access_field_shape_loop(
     steps: u64
 ) -> UnwrapShapeResult
     terminates by steps {
-    match steps == 0u64 {
-        true -> UnwrapShapeResult {
-                status: AV_UNSUPPORTED,
-                leaf_kind: 0u64,
-                leaf_id: 0u64,
-                dim_count: 0u64,
-                element_count: 0u64
-            },
-        false ->
-            match val_kind == VALUE_SCALAR {
-                true -> UnwrapShapeResult {
-                        status: AV_OK,
-                        leaf_kind: VALUE_SCALAR,
-                        leaf_id: val_id,
-                        dim_count: dim_count,
-                        element_count: elem_count
-                    },
-                false ->
-                    match val_kind == VALUE_RIGID {
-                        true -> UnwrapShapeResult {
-                                status: AV_UNSUPPORTED,
-                                leaf_kind: 0u64,
-                                leaf_id: 0u64,
-                                dim_count: 0u64,
-                                element_count: 0u64
-                            },
-                        false ->
-                            match val_id >= records.length {
-                                true -> UnwrapShapeResult {
-                                        status: AV_FOREIGN,
-                                        leaf_kind: 0u64,
-                                        leaf_id: 0u64,
-                                        dim_count: 0u64,
-                                        element_count: 0u64
-                                    },
-                                false -> {
-                                    let row: RecordShapeRow = records[val_id];
-                                    match row.shape_kind == SHAPE_PRIMITIVE_SCALAR {
-                                        true ->
-                                            UnwrapShapeResult {
-                                                status: AV_OK,
-                                                leaf_kind: VALUE_SCALAR,
-                                                leaf_id: row.scalar_tag,
-                                                dim_count: dim_count,
-                                                element_count: elem_count
-                                            },
-                                        false ->
-                                            match row.shape_kind == SHAPE_FIXED_ARRAY {
-                                                true ->
-                                                    match row.array_len == 0u64 || dim_count >= 16u64 || elem_count > 1000000000u64 || row.array_len > 1000000000u64 {
-                                                        true ->
-                                                            UnwrapShapeResult {
-                                                                status: AV_UNSUPPORTED,
-                                                                leaf_kind: 0u64,
-                                                                leaf_id: 0u64,
-                                                                dim_count: 0u64,
-                                                                element_count: 0u64
-                                                            },
-                                                        false ->
-                                                            unwrap_access_field_shape_loop(
-                                                                records,
-                                                                VALUE_RECORD,
-                                                                row.element_or_referent,
-                                                                dim_count + 1u64,
-                                                                elem_count * row.array_len,
-                                                                steps - 1u64
-                                                            )
-                                                    },
-                                                false ->
-                                                    match row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM {
-                                                        true ->
-                                                            UnwrapShapeResult {
-                                                                status: AV_OK,
-                                                                leaf_kind: VALUE_RECORD,
-                                                                leaf_id: val_id,
-                                                                dim_count: dim_count,
-                                                                element_count: elem_count
-                                                            },
-                                                        false ->
-                                                            UnwrapShapeResult {
-                                                                status: AV_UNSUPPORTED,
-                                                                leaf_kind: 0u64,
-                                                                leaf_id: 0u64,
-                                                                dim_count: 0u64,
-                                                                element_count: 0u64
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
+    match {
+        steps == 0u64 -> unwrap_res(AV_UNSUPPORTED, 0u64, 0u64, 0u64, 0u64),
+        val_kind == VALUE_SCALAR -> unwrap_res(AV_OK, VALUE_SCALAR, val_id, dim_count, elem_count),
+        val_kind == VALUE_RIGID -> unwrap_res(AV_UNSUPPORTED, 0u64, 0u64, 0u64, 0u64),
+        val_id >= records.length -> unwrap_res(AV_FOREIGN, 0u64, 0u64, 0u64, 0u64),
+        true -> {
+            let row: RecordShapeRow = records[val_id];
+            match {
+                row.shape_kind == SHAPE_PRIMITIVE_SCALAR -> unwrap_res(AV_OK, VALUE_SCALAR, row.scalar_tag, dim_count, elem_count),
+                row.shape_kind == SHAPE_FIXED_ARRAY ->
+                    match row.array_len == 0u64 || dim_count == 18446744073709551615u64 {
+                        true -> unwrap_res(AV_UNSUPPORTED, 0u64, 0u64, 0u64, 0u64),
+                        false -> {
+                            let max_elem: u64 = 18446744073709551615u64 / row.array_len;
+                            match elem_count > max_elem {
+                                true -> unwrap_res(AV_UNSUPPORTED, 0u64, 0u64, 0u64, 0u64),
+                                false ->
+                                    unwrap_access_field_shape_loop(
+                                        records,
+                                        VALUE_RECORD,
+                                        row.element_or_referent,
+                                        dim_count + 1u64,
+                                        elem_count *| row.array_len,
+                                        steps - 1u64
+                                    )
                             }
-                    }
+                        }
+                    },
+                row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM -> unwrap_res(AV_OK, VALUE_RECORD, val_id, dim_count, elem_count),
+                true -> unwrap_res(AV_UNSUPPORTED, 0u64, 0u64, 0u64, 0u64)
             }
+        }
     }
 }
 

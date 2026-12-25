@@ -52,67 +52,30 @@ public machine view_elements(
     2u64
 }
 
+machine source_view_res(
+    status: u64,
+    found: bool8,
+    kind: u64,
+    payload_id: u64
+) -> SourceViewResult {
+    SourceViewResult {
+        status: status,
+        found: found,
+        kind: kind,
+        payload_id: payload_id
+    }
+}
+
 public machine resolve_source_view(
     input: @SourceViewInput
 ) -> SourceViewResult {
-    match !input.reference_valid {
-        true -> SourceViewResult {
-                status: sv_err_foreign_identity(),
-                found: false,
-                kind: view_none(),
-                payload_id: 0u64
-            },
-        false ->
-            match !input.is_slice_application {
-                true -> SourceViewResult {
-                        status: sv_ok(),
-                        found: false,
-                        kind: view_none(),
-                        payload_id: 0u64
-                    },
-                false ->
-                    match input.byte_view_error {
-                        true -> SourceViewResult {
-                                status: sv_err_byte_view(),
-                                found: false,
-                                kind: view_none(),
-                                payload_id: 0u64
-                            },
-                        false ->
-                            match input.is_byte_view {
-                                true -> SourceViewResult {
-                                        status: sv_ok(),
-                                        found: true,
-                                        kind: view_bytes(),
-                                        payload_id: input.byte_view_carrier_kind
-                                    },
-                                false ->
-                                    match input.sequence_view_error {
-                                        true -> SourceViewResult {
-                                                status: sv_err_sequence_view(),
-                                                found: false,
-                                                kind: view_none(),
-                                                payload_id: 0u64
-                                            },
-                                        false ->
-                                            match input.is_sequence_view {
-                                                true ->
-                                                    SourceViewResult {
-                                                        status: sv_ok(),
-                                                        found: true,
-                                                        kind: view_elements(),
-                                                        payload_id: input.sequence_element_id
-                                                    },
-                                                false -> SourceViewResult {
-                                                        status: sv_ok(),
-                                                        found: false,
-                                                        kind: view_none(),
-                                                        payload_id: 0u64
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        !input.reference_valid -> source_view_res(sv_err_foreign_identity(), false, view_none(), 0u64),
+        !input.is_slice_application -> source_view_res(sv_ok(), false, view_none(), 0u64),
+        input.byte_view_error -> source_view_res(sv_err_byte_view(), false, view_none(), 0u64),
+        input.is_byte_view -> source_view_res(sv_ok(), true, view_bytes(), input.byte_view_carrier_kind),
+        input.sequence_view_error -> source_view_res(sv_err_sequence_view(), false, view_none(), 0u64),
+        input.is_sequence_view -> source_view_res(sv_ok(), true, view_elements(), input.sequence_element_id),
+        true -> source_view_res(sv_ok(), false, view_none(), 0u64)
     }
 }
