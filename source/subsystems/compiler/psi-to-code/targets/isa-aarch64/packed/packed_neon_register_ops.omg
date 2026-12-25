@@ -1426,3 +1426,234 @@ public machine encode_count_ones_neon(
         }
     }
 }
+
+// ---- Register-form `PackedAlignRightBytesU8x16Reg` (`ext`) ----
+
+// Mirrors `PackedAlignRightBytesU8x16Reg { count }`:
+// `ext vd.16b, vr.16b (low=right), vl.16b (high=left), #count`.
+public machine encode_packed_align_right_bytes_reg(
+    count: u8,
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    transition count < 16u8 && left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let word: u32 = 0x6e000000u32 | ((left_vec as u32) << 16u32) | ((count as u32) << 11u32) | ((right_vec as u32) << 5u32) | (destination_vec as u32);
+            append_word(output, 0u64, word)
+        }
+    }
+}
+
+// ---- Binary NEON register-form dispatcher (`NeonBinaryRegOp`, all 83 ops) ----
+
+public const NEON_BIN_ADD_U8X16: u8 = 0u8;
+public const NEON_BIN_UNPACK_LOW_BYTES_U8X16: u8 = 1u8;
+public const NEON_BIN_UNPACK_HIGH_BYTES_U8X16: u8 = 2u8;
+public const NEON_BIN_ADD_I16X8: u8 = 3u8;
+public const NEON_BIN_SUB_I16X8: u8 = 4u8;
+public const NEON_BIN_MIN_I16X8: u8 = 5u8;
+public const NEON_BIN_CMP_GT_I16X8: u8 = 6u8;
+public const NEON_BIN_BIT_AND_I16X8: u8 = 7u8;
+public const NEON_BIN_BIT_AND_NOT_I16X8: u8 = 8u8;
+public const NEON_BIN_ADD_U32X4: u8 = 9u8;
+public const NEON_BIN_BIT_XOR_U64X2: u8 = 10u8;
+public const NEON_BIN_ADD_F32X4: u8 = 11u8;
+public const NEON_BIN_SUB_F32X4: u8 = 12u8;
+public const NEON_BIN_MUL_F32X4: u8 = 13u8;
+public const NEON_BIN_ABS_DIFF_I16X8: u8 = 14u8;
+public const NEON_BIN_MUL_I16X8: u8 = 15u8;
+public const NEON_BIN_TBL_U8X16: u8 = 16u8;
+public const NEON_BIN_BIT_OR_U8X16: u8 = 17u8;
+public const NEON_BIN_CMP_EQ_U8X16: u8 = 18u8;
+public const NEON_BIN_CMP_GT_I8X16: u8 = 19u8;
+public const NEON_BIN_BIT_AND_U8X16: u8 = 20u8;
+public const NEON_BIN_BIT_AND_U32X4: u8 = 21u8;
+public const NEON_BIN_BIT_AND_NOT_U32X4: u8 = 22u8;
+public const NEON_BIN_BIT_XOR_U32X4: u8 = 23u8;
+public const NEON_BIN_BIT_OR_U32X4: u8 = 24u8;
+public const NEON_BIN_MUL_I32X4: u8 = 25u8;
+public const NEON_BIN_SUB_I32X4: u8 = 26u8;
+public const NEON_BIN_SUB_U8X16: u8 = 27u8;
+public const NEON_BIN_MIN_U8X16: u8 = 28u8;
+public const NEON_BIN_MAX_U8X16: u8 = 29u8;
+public const NEON_BIN_CMP_EQ_U32X4: u8 = 30u8;
+public const NEON_BIN_CMP_GT_I32X4: u8 = 31u8;
+public const NEON_BIN_DIV_F32X4: u8 = 32u8;
+public const NEON_BIN_ADD_F64X2: u8 = 33u8;
+public const NEON_BIN_SUB_F64X2: u8 = 34u8;
+public const NEON_BIN_MUL_F64X2: u8 = 35u8;
+public const NEON_BIN_DIV_F64X2: u8 = 36u8;
+public const NEON_BIN_MIN_F32X4: u8 = 37u8;
+public const NEON_BIN_MAX_F32X4: u8 = 38u8;
+public const NEON_BIN_MIN_F64X2: u8 = 39u8;
+public const NEON_BIN_MAX_F64X2: u8 = 40u8;
+public const NEON_BIN_CMP_EQ_F32X4: u8 = 41u8;
+public const NEON_BIN_CMP_LT_F32X4: u8 = 42u8;
+public const NEON_BIN_CMP_LE_F32X4: u8 = 43u8;
+public const NEON_BIN_CMP_EQ_F64X2: u8 = 44u8;
+public const NEON_BIN_CMP_LT_F64X2: u8 = 45u8;
+public const NEON_BIN_CMP_LE_F64X2: u8 = 46u8;
+public const NEON_BIN_MUL_HIGH_ROUND_SCALE_I16X8: u8 = 47u8;
+public const NEON_BIN_ADD_U64X2: u8 = 48u8;
+public const NEON_BIN_SUB_U64X2: u8 = 49u8;
+public const NEON_BIN_MAX_I16X8: u8 = 50u8;
+public const NEON_BIN_CMP_EQ_I16X8: u8 = 51u8;
+public const NEON_BIN_SAT_ADD_U8X16: u8 = 52u8;
+public const NEON_BIN_SAT_SUB_U8X16: u8 = 53u8;
+public const NEON_BIN_SAT_ADD_I8X16: u8 = 54u8;
+public const NEON_BIN_SAT_SUB_I8X16: u8 = 55u8;
+public const NEON_BIN_SAT_ADD_I16X8: u8 = 56u8;
+public const NEON_BIN_SAT_SUB_I16X8: u8 = 57u8;
+public const NEON_BIN_SAT_ADD_U16X8: u8 = 58u8;
+public const NEON_BIN_SAT_SUB_U16X8: u8 = 59u8;
+public const NEON_BIN_MIN_I8X16: u8 = 60u8;
+public const NEON_BIN_MAX_I8X16: u8 = 61u8;
+public const NEON_BIN_MIN_U16X8: u8 = 62u8;
+public const NEON_BIN_MAX_U16X8: u8 = 63u8;
+public const NEON_BIN_MIN_I32X4: u8 = 64u8;
+public const NEON_BIN_MAX_I32X4: u8 = 65u8;
+public const NEON_BIN_MIN_U32X4: u8 = 66u8;
+public const NEON_BIN_MAX_U32X4: u8 = 67u8;
+public const NEON_BIN_AVG_U8X16: u8 = 68u8;
+public const NEON_BIN_AVG_U16X8: u8 = 69u8;
+public const NEON_BIN_CMP_EQ_U64X2: u8 = 70u8;
+public const NEON_BIN_CMP_GT_I64X2: u8 = 71u8;
+public const NEON_BIN_WIDEN_ADD_U8X8_TO_I16X8: u8 = 72u8;
+public const NEON_BIN_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u8 = 73u8;
+public const NEON_BIN_WIDEN_MUL_U8X8_TO_U16X8: u8 = 74u8;
+public const NEON_BIN_WIDEN_MUL_HIGH_U8X16_TO_U16X8: u8 = 75u8;
+public const NEON_BIN_WIDEN_MUL_I16X4_TO_I32X4: u8 = 76u8;
+public const NEON_BIN_WIDEN_MUL_HIGH_I16X8_TO_I32X4: u8 = 77u8;
+public const NEON_BIN_CMP_GE_U16X8: u8 = 78u8;
+public const NEON_BIN_CMP_GT_U16X8: u8 = 79u8;
+public const NEON_BIN_SUB_HALVING_U16X8: u8 = 80u8;
+public const NEON_BIN_SHIFT_LANES_I16X8: u8 = 81u8;
+public const NEON_BIN_SHIFT_LANES_U16X8: u8 = 82u8;
+
+machine neon_binary_reg_base_op(
+    operation: u8
+) -> u32 {
+    transition {
+        operation == NEON_BIN_ADD_U8X16 -> 0x4e208400u32,
+        operation == NEON_BIN_UNPACK_LOW_BYTES_U8X16 -> 0x4e003800u32,
+        operation == NEON_BIN_UNPACK_HIGH_BYTES_U8X16 -> 0x4e007800u32,
+        operation == NEON_BIN_ADD_I16X8 -> 0x4e608400u32,
+        operation == NEON_BIN_SUB_I16X8 -> 0x6e608400u32,
+        operation == NEON_BIN_MIN_I16X8 -> 0x4e606c00u32,
+        operation == NEON_BIN_CMP_GT_I16X8 -> 0x4e603400u32,
+        operation == NEON_BIN_BIT_AND_I16X8 -> 0x4e201c00u32,
+        operation == NEON_BIN_BIT_AND_NOT_I16X8 -> 0x4e601c00u32,
+        operation == NEON_BIN_ADD_U32X4 -> 0x4ea08400u32,
+        operation == NEON_BIN_BIT_XOR_U64X2 -> 0x6e201c00u32,
+        operation == NEON_BIN_ADD_F32X4 -> 0x4e20d400u32,
+        operation == NEON_BIN_SUB_F32X4 -> 0x4ea0d400u32,
+        operation == NEON_BIN_MUL_F32X4 -> 0x6e20dc00u32,
+        operation == NEON_BIN_ABS_DIFF_I16X8 -> 0x4e607400u32,
+        operation == NEON_BIN_MUL_I16X8 -> 0x4e609c00u32,
+        operation == NEON_BIN_TBL_U8X16 -> 0x4e000000u32,
+        operation == NEON_BIN_BIT_OR_U8X16 -> 0x4ea01c00u32,
+        operation == NEON_BIN_CMP_EQ_U8X16 -> 0x6e208c00u32,
+        operation == NEON_BIN_CMP_GT_I8X16 -> 0x4e203400u32,
+        operation == NEON_BIN_BIT_AND_U8X16 -> 0x4e201c00u32,
+        operation == NEON_BIN_BIT_AND_U32X4 -> 0x4e201c00u32,
+        operation == NEON_BIN_BIT_AND_NOT_U32X4 -> 0x4e601c00u32,
+        operation == NEON_BIN_BIT_XOR_U32X4 -> 0x6e201c00u32,
+        operation == NEON_BIN_BIT_OR_U32X4 -> 0x4ea01c00u32,
+        operation == NEON_BIN_MUL_I32X4 -> 0x4ea09c00u32,
+        operation == NEON_BIN_SUB_I32X4 -> 0x6ea08400u32,
+        operation == NEON_BIN_SUB_U8X16 -> 0x6e208400u32,
+        operation == NEON_BIN_MIN_U8X16 -> 0x6e206c00u32,
+        operation == NEON_BIN_MAX_U8X16 -> 0x6e206400u32,
+        operation == NEON_BIN_CMP_EQ_U32X4 -> 0x6ea08c00u32,
+        operation == NEON_BIN_CMP_GT_I32X4 -> 0x4ea03400u32,
+        operation == NEON_BIN_DIV_F32X4 -> 0x6e20fc00u32,
+        operation == NEON_BIN_ADD_F64X2 -> 0x4e60d400u32,
+        operation == NEON_BIN_SUB_F64X2 -> 0x4ee0d400u32,
+        operation == NEON_BIN_MUL_F64X2 -> 0x6e60dc00u32,
+        operation == NEON_BIN_DIV_F64X2 -> 0x6e60fc00u32,
+        operation == NEON_BIN_MIN_F32X4 -> 0x4ea0c400u32,
+        operation == NEON_BIN_MAX_F32X4 -> 0x4e20c400u32,
+        operation == NEON_BIN_MIN_F64X2 -> 0x4ee0c400u32,
+        operation == NEON_BIN_MAX_F64X2 -> 0x4e60c400u32,
+        operation == NEON_BIN_CMP_EQ_F32X4 -> 0x4e20e400u32,
+        operation == NEON_BIN_CMP_LT_F32X4 -> 0x6ea0e400u32,
+        operation == NEON_BIN_CMP_LE_F32X4 -> 0x6e20e400u32,
+        operation == NEON_BIN_CMP_EQ_F64X2 -> 0x4e60e400u32,
+        operation == NEON_BIN_CMP_LT_F64X2 -> 0x6ee0e400u32,
+        operation == NEON_BIN_CMP_LE_F64X2 -> 0x6e60e400u32,
+        operation == NEON_BIN_MUL_HIGH_ROUND_SCALE_I16X8 -> 0x6e60b400u32,
+        operation == NEON_BIN_ADD_U64X2 -> 0x4ee08400u32,
+        operation == NEON_BIN_SUB_U64X2 -> 0x6ee08400u32,
+        operation == NEON_BIN_MAX_I16X8 -> 0x4e606400u32,
+        operation == NEON_BIN_CMP_EQ_I16X8 -> 0x6e608c00u32,
+        operation == NEON_BIN_SAT_ADD_U8X16 -> 0x6e200c00u32,
+        operation == NEON_BIN_SAT_SUB_U8X16 -> 0x6e202c00u32,
+        operation == NEON_BIN_SAT_ADD_I8X16 -> 0x4e200c00u32,
+        operation == NEON_BIN_SAT_SUB_I8X16 -> 0x4e202c00u32,
+        operation == NEON_BIN_SAT_ADD_I16X8 -> 0x4e600c00u32,
+        operation == NEON_BIN_SAT_SUB_I16X8 -> 0x4e602c00u32,
+        operation == NEON_BIN_SAT_ADD_U16X8 -> 0x6e600c00u32,
+        operation == NEON_BIN_SAT_SUB_U16X8 -> 0x6e602c00u32,
+        operation == NEON_BIN_MIN_I8X16 -> 0x4e206c00u32,
+        operation == NEON_BIN_MAX_I8X16 -> 0x4e206400u32,
+        operation == NEON_BIN_MIN_U16X8 -> 0x6e606c00u32,
+        operation == NEON_BIN_MAX_U16X8 -> 0x6e606400u32,
+        operation == NEON_BIN_MIN_I32X4 -> 0x4ea06c00u32,
+        operation == NEON_BIN_MAX_I32X4 -> 0x4ea06400u32,
+        operation == NEON_BIN_MIN_U32X4 -> 0x6ea06c00u32,
+        operation == NEON_BIN_MAX_U32X4 -> 0x6ea06400u32,
+        operation == NEON_BIN_AVG_U8X16 -> 0x6e201400u32,
+        operation == NEON_BIN_AVG_U16X8 -> 0x6e601400u32,
+        operation == NEON_BIN_CMP_EQ_U64X2 -> 0x6ee08c00u32,
+        operation == NEON_BIN_CMP_GT_I64X2 -> 0x4ee03400u32,
+        operation == NEON_BIN_WIDEN_ADD_U8X8_TO_I16X8 -> 0x2e200000u32,
+        operation == NEON_BIN_WIDEN_ADD_HIGH_U8X16_TO_I16X8 -> 0x6e200000u32,
+        operation == NEON_BIN_WIDEN_MUL_U8X8_TO_U16X8 -> 0x2e20c000u32,
+        operation == NEON_BIN_WIDEN_MUL_HIGH_U8X16_TO_U16X8 -> 0x6e20c000u32,
+        operation == NEON_BIN_WIDEN_MUL_I16X4_TO_I32X4 -> 0x0e60c000u32,
+        operation == NEON_BIN_WIDEN_MUL_HIGH_I16X8_TO_I32X4 -> 0x4e60c000u32,
+        operation == NEON_BIN_CMP_GE_U16X8 -> 0x6e603c00u32,
+        operation == NEON_BIN_CMP_GT_U16X8 -> 0x6e603400u32,
+        operation == NEON_BIN_SUB_HALVING_U16X8 -> 0x6e602400u32,
+        operation == NEON_BIN_SHIFT_LANES_I16X8 -> 0x4e604400u32,
+        operation == NEON_BIN_SHIFT_LANES_U16X8 -> 0x6e604400u32,
+        _ -> 0u32
+    }
+}
+
+machine neon_binary_reg_swaps_operands(
+    operation: u8
+) -> bool8 {
+    operation == NEON_BIN_BIT_AND_NOT_I16X8 || operation == NEON_BIN_BIT_AND_NOT_U32X4 || operation == NEON_BIN_CMP_LT_F32X4 || operation == NEON_BIN_CMP_LE_F32X4
+        || operation == NEON_BIN_CMP_LT_F64X2 || operation == NEON_BIN_CMP_LE_F64X2
+}
+
+public machine encode_packed_binary_neon_reg(
+    operation: u8,
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    let base_word: u32 = neon_binary_reg_base_op(operation);
+    transition base_word != 0u32 && left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let swapped: bool8 = neon_binary_reg_swaps_operands(operation);
+            let vn: u8 = match swapped {
+                true -> right_vec,
+                false -> left_vec
+            };
+            let vm: u8 = match swapped {
+                true -> left_vec,
+                false -> right_vec
+            };
+            append_word(output, 0u64, |pn|::word_neon_rrr(base_word, destination_vec, vn, vm))
+        }
+    }
+}
