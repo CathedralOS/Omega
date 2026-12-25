@@ -285,5 +285,7 @@ public machine select(
 public machine reduce_sum(
     input: @|simd|::Lanes<f64, 4>
 ) -> f64 {
-    (input.values[0] + input.values[1]) + (input.values[2] + input.values[3])
+    let lo: |simd|::Lanes<f64, 2> = low(input);
+    let hi: |simd|::Lanes<f64, 2> = high(input);
+    |f64x2|::reduce_sum(@lo) + |f64x2|::reduce_sum(@hi)
 }
