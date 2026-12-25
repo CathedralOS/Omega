@@ -137,7 +137,7 @@ public machine call_preserves_field(
             transition start <= program.locals.length && count <= program.locals.length - start && call.imm_u64 == count && live <= program.locals.length
                     && start <= live && count <= live - start && (count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count)) {
                 false -> false,
-                true -> check_params(program, facts, call, protected_local, protected_field, start, 0u64, count)
+                true -> check_params(program, facts, callee - 1u64, call, protected_local, protected_field, start, 0u64, count)
             }
         },
         _ -> false
@@ -197,6 +197,7 @@ public machine call_preserves_field(
     machine check_params(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
+        callee_slot: u64,
         call: |ir|::LoweredInst,
         protected_local: u32,
         protected_field: u64,
@@ -221,13 +222,25 @@ public machine call_preserves_field(
                         true,
                     _ -> false
                 };
-                let separate: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                let is_mut_ref_param: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                     @facts.pool,
                     parameter.type_id as u32
-                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, parameter.type_id as u32, protected_local, protected_field);
-                transition !parameter.is_param || !(shared_or_value || separate) {
+                ) == |types|::REF_ACCESS_MUTABLE;
+                let separate: bool8 = is_mut_ref_param && separate_input(
+                    program,
+                    facts,
+                    call,
+                    offset,
+                    parameter.type_id as u32,
+                    protected_local,
+                    protected_field
+                );
+                let param_id_u64: u64 = (start +| offset) +| 1u64;
+                let callee_preserves: bool8 = !separate && is_mut_ref_param && protected_field > 0u64 && callee_slot < program.machines.length
+                    && param_id_u64 <= 4294967295u64 && callee_preserves_direct_field(program, facts, callee_slot, param_id_u64 as u32, protected_field);
+                transition !parameter.is_param || !(shared_or_value || separate || callee_preserves) {
                     true -> false,
-                    false -> check_params(program, facts, call, protected_local, protected_field, start, offset + 1u64, count)
+                    false -> check_params(program, facts, callee_slot, call, protected_local, protected_field, start, offset + 1u64, count)
                 }
             }
         }
@@ -2010,5 +2023,409 @@ machine narrow_shifted_branch(
             |bounds|::narrow_operand(shifted, yes, false, true, prior)
         },
         _ -> |bounds|::narrow_operand(branch, yes, left_s.matched, right_s.matched, prior)
+    }
+}
+
+data FieldWorkResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+// Bounded interprocedural field-effect proof (iterative tail-recursive worklist):
+// verify that `callee_slot` never writes `protected_field` (1-based) of its `@mutable`
+// reference parameter `param_local` along any block or transitively reached helper call.
+machine callee_preserves_direct_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee_slot: u64,
+    param_local: u32,
+    protected_field: u64
+) -> bool8 {
+    transition callee_slot >= program.machines.length || callee_slot >= (program.machine_count as u64) || protected_field == 0u64 || param_local == 0u32 {
+        true -> false,
+        false -> {
+            mutable pending_slots: [u64; 8];
+            mutable pending_locals: [u32; 8];
+            pending_slots[0] = callee_slot;
+            pending_locals[0] = param_local;
+            drain_worklist(program, facts, protected_field, @mutable pending_slots, @mutable pending_locals, 1u64, 16u32)
+        }
+    }
+
+    machine drain_worklist(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        protected_field: u64,
+        pending_slots: @mutable [u64; 8],
+        pending_locals: @mutable [u32; 8],
+        count: u64,
+        fuel: u32
+    ) -> bool8
+        requires count <= 8u64 && protected_field > 0u64
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u32 -> false,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let owner_slot: u64 = pending_slots[top];
+                let p_local: u32 = pending_locals[top];
+                transition owner_slot >= program.machines.length || owner_slot >= (program.machine_count as u64) {
+                    true -> false,
+                    false -> {
+                        let m_row: |ir|::LoweredMachine = program.machines[owner_slot];
+                        let b_start: u64 = m_row.block_start as u64;
+                        let b_count: u64 = m_row.block_count as u64;
+                        transition b_count == 0u64 || b_count > 32u64 || b_start > program.blocks.length || b_count > program.blocks.length - b_start {
+                            true -> false,
+                            false -> {
+                                let res: FieldWorkResult = scan_blocks(
+                                    program,
+                                    facts,
+                                    owner_slot,
+                                    p_local,
+                                    protected_field,
+                                    b_start,
+                                    0u64,
+                                    b_count,
+                                    pending_slots,
+                                    pending_locals,
+                                    top
+                                );
+                                transition res.ok && res.count <= 8u64 {
+                                    true -> drain_worklist(program, facts, protected_field, pending_slots, pending_locals, res.count, fuel - 1u32),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner_slot: u64,
+        param_local: u32,
+        protected_field: u64,
+        b_start: u64,
+        offset: u64,
+        b_count: u64,
+        pending_slots: @mutable [u64; 8],
+        pending_locals: @mutable [u32; 8],
+        count: u64
+    ) -> FieldWorkResult
+        requires offset <= b_count && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start && count <= 8u64 && protected_field > 0u64
+        terminates by b_count - offset {
+        transition offset == b_count {
+            true -> FieldWorkResult { ok: true, count: count },
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[b_start + offset];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_count: u64 = blk.inst_count as u64;
+                transition i_count > 256u64 || i_start > program.insts.length || i_count > program.insts.length - i_start {
+                    true -> FieldWorkResult { .. },
+                    false -> {
+                        let step: FieldWorkResult = scan_insts(
+                            program,
+                            facts,
+                            owner_slot,
+                            param_local,
+                            protected_field,
+                            i_start,
+                            0u64,
+                            i_count,
+                            pending_slots,
+                            pending_locals,
+                            count
+                        );
+                        transition step.ok && step.count <= 8u64 {
+                            true ->
+                                scan_blocks(
+                                    program,
+                                    facts,
+                                    owner_slot,
+                                    param_local,
+                                    protected_field,
+                                    b_start,
+                                    offset + 1u64,
+                                    b_count,
+                                    pending_slots,
+                                    pending_locals,
+                                    step.count
+                                ),
+                            false -> FieldWorkResult { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_insts(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner_slot: u64,
+        param_local: u32,
+        protected_field: u64,
+        i_start: u64,
+        offset: u64,
+        i_count: u64,
+        pending_slots: @mutable [u64; 8],
+        pending_locals: @mutable [u32; 8],
+        count: u64
+    ) -> FieldWorkResult
+        requires offset <= i_count && i_start <= program.insts.length && i_count <= program.insts.length - i_start && count <= 8u64 && protected_field > 0u64
+        terminates by i_count - offset {
+        transition offset == i_count {
+            true -> FieldWorkResult { ok: true, count: count },
+            false -> {
+                let inst: |ir|::LoweredInst = program.insts[i_start + offset];
+                let step: FieldWorkResult = inst_preserves_direct_field(
+                    program,
+                    facts,
+                    owner_slot,
+                    param_local,
+                    protected_field,
+                    inst,
+                    pending_slots,
+                    pending_locals,
+                    count
+                );
+                transition step.ok && step.count <= 8u64 {
+                    false -> FieldWorkResult { .. },
+                    true ->
+                        scan_insts(
+                            program,
+                            facts,
+                            owner_slot,
+                            param_local,
+                            protected_field,
+                            i_start,
+                            offset + 1u64,
+                            i_count,
+                            pending_slots,
+                            pending_locals,
+                            step.count
+                        )
+                }
+            }
+        }
+    }
+
+    machine inst_preserves_direct_field(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner_slot: u64,
+        param_local: u32,
+        protected_field: u64,
+        inst: |ir|::LoweredInst,
+        pending_slots: @mutable [u64; 8],
+        pending_locals: @mutable [u32; 8],
+        count: u64
+    ) -> FieldWorkResult
+        requires count <= 8u64 && protected_field > 0u64 {
+        let op: u8 = inst.op;
+        let want_off: u64 = protected_field - 1u64;
+        match {
+            op == |ir|::OP_FIELD_WRITE -> {
+                let root: u32 = write_target_local(program, inst.arg_a);
+                let direct_diff: bool8 = |bounds|::loaded_local(program, inst.arg_a) == param_local && inst.imm_u64 != want_off;
+                FieldWorkResult {
+                    ok: is_disjoint_write_root(program, facts, root, param_local) || direct_diff || write_target_sibling_field(
+                        program,
+                        facts,
+                        inst.arg_a,
+                        param_local,
+                        protected_field
+                    ),
+                    count: count
+                }
+            },
+            op == |ir|::OP_INDEX_WRITE -> {
+                let root: u32 = write_target_local(program, inst.arg_a);
+                FieldWorkResult {
+                    ok: is_disjoint_write_root(program, facts, root, param_local) || write_target_sibling_field(
+                        program,
+                        facts,
+                        inst.arg_a,
+                        param_local,
+                        protected_field
+                    ),
+                    count: count
+                }
+            },
+            op == |ir|::OP_BORROW && inst.arg_b != |types|::REF_ACCESS_SHARED -> {
+                let root: u32 = write_target_local(program, inst.arg_a);
+                FieldWorkResult {
+                    ok: is_disjoint_write_root(program, facts, root, param_local) || write_target_sibling_field(
+                        program,
+                        facts,
+                        inst.arg_a,
+                        param_local,
+                        protected_field
+                    ),
+                    count: count
+                }
+            },
+            op == |ir|::OP_STORE_LOCAL -> FieldWorkResult { ok: inst.arg_a != param_local, count: count },
+            op == |ir|::OP_CALL ->
+                call_preserves_direct_field(program, facts, owner_slot, param_local, protected_field, inst, pending_slots, pending_locals, count),
+            op == |ir|::OP_BOUNDARY_CALL || op == |ir|::OP_INDIRECT_CALL || op == |ir|::OP_AUTHORED_ASSEMBLY || op == |ir|::OP_ATOMIC_OP || op == |ir|::OP_BYTE_WORD_WRITE ->
+                FieldWorkResult { .. },
+            _ -> FieldWorkResult { ok: true, count: count }
+        }
+    }
+
+    machine call_preserves_direct_field(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner_slot: u64,
+        param_local: u32,
+        protected_field: u64,
+        call: |ir|::LoweredInst,
+        pending_slots: @mutable [u64; 8],
+        pending_locals: @mutable [u32; 8],
+        count: u64
+    ) -> FieldWorkResult
+        requires count <= 8u64 {
+        let sub_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+        transition sub_id == 0u64 || sub_id >(program.machine_count as u64) || sub_id > program.machines.length {
+            true -> FieldWorkResult { .. },
+            false -> {
+                let sub_slot: u64 = sub_id - 1u64;
+                let sub_m: |ir|::LoweredMachine = program.machines[sub_slot];
+                let p_start: u64 = sub_m.param_start as u64;
+                let p_count: u64 = sub_m.param_count as u64;
+                transition call.imm_u64 != p_count || p_start > program.locals.length || p_count > program.locals.length - p_start {
+                    true -> FieldWorkResult { .. },
+                    false ->
+                        check_sub_args(
+                            program,
+                            facts,
+                            owner_slot,
+                            sub_slot,
+                            param_local,
+                            protected_field,
+                            call,
+                            p_start,
+                            0u64,
+                            p_count,
+                            pending_slots,
+                            pending_locals,
+                            count
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_sub_args(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner_slot: u64,
+        sub_slot: u64,
+        param_local: u32,
+        protected_field: u64,
+        call: |ir|::LoweredInst,
+        p_start: u64,
+        offset: u64,
+        p_count: u64,
+        pending_slots: @mutable [u64; 8],
+        pending_locals: @mutable [u32; 8],
+        count: u64
+    ) -> FieldWorkResult
+        requires offset <= p_count && p_start <= program.locals.length && p_count <= program.locals.length - p_start && count <= 8u64
+        terminates by p_count - offset {
+        transition offset == p_count {
+            true -> FieldWorkResult { ok: true, count: count },
+            false -> {
+                let formal: |ir|::LoweredLocal = program.locals[p_start + offset];
+                let kind: u8 = |types|::type_kind(@facts.pool, formal.type_id as u32);
+                let is_mut_ref: bool8 = kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, formal.type_id as u32) != |types|::REF_ACCESS_SHARED;
+                let arg_pos: u64 = (call.arg_b as u64) +| offset;
+                transition {
+                    !is_mut_ref ->
+                        check_sub_args(
+                            program,
+                            facts,
+                            owner_slot,
+                            sub_slot,
+                            param_local,
+                            protected_field,
+                            call,
+                            p_start,
+                            offset + 1u64,
+                            p_count,
+                            pending_slots,
+                            pending_locals,
+                            count
+                        ),
+                    arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length -> FieldWorkResult { .. },
+                    _ -> {
+                        let arg_val: u32 = program.args[arg_pos];
+                        let root: u32 = write_target_local(program, arg_val);
+                        let disjoint: bool8 = is_disjoint_write_root(program, facts, root, param_local) || write_target_sibling_field(
+                            program,
+                            facts,
+                            arg_val,
+                            param_local,
+                            protected_field
+                        );
+                        let sub_param_u64: u64 = (p_start +| offset) +| 1u64;
+                        let sub_param: u32 = match sub_param_u64 <= 4294967295u64 {
+                            true -> sub_param_u64 as u32,
+                            false -> 0u32
+                        };
+                        let same_self_rec: bool8 = sub_param != 0u32 && sub_slot == owner_slot && sub_param == param_local && |bounds|::loaded_local(
+                            program,
+                            arg_val
+                        ) == param_local;
+                        transition {
+                            disjoint || same_self_rec ->
+                                check_sub_args(
+                                    program,
+                                    facts,
+                                    owner_slot,
+                                    sub_slot,
+                                    param_local,
+                                    protected_field,
+                                    call,
+                                    p_start,
+                                    offset + 1u64,
+                                    p_count,
+                                    pending_slots,
+                                    pending_locals,
+                                    count
+                                ),
+                            sub_param != 0u32 && |bounds|::loaded_local(program, arg_val) == param_local && count < 8u64 -> {
+                                pending_slots[count] = sub_slot;
+                                pending_locals[count] = sub_param;
+                                check_sub_args(
+                                    program,
+                                    facts,
+                                    owner_slot,
+                                    sub_slot,
+                                    param_local,
+                                    protected_field,
+                                    call,
+                                    p_start,
+                                    offset + 1u64,
+                                    p_count,
+                                    pending_slots,
+                                    pending_locals,
+                                    count + 1u64
+                                )
+                            },
+                            _ -> FieldWorkResult { .. }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
