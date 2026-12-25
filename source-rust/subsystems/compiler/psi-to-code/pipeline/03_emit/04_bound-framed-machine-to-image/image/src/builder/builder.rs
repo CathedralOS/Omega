@@ -109,7 +109,7 @@ mod tests {
             alignment: 32,
         });
         let entry = object.layout.symbols.insert(SymbolPlan {
-            name: "main".to_owned(),
+            name: "main".into(),
             section: SymbolSection::Section(SectionKind::Text),
             offset: 0,
             size: 16,
