@@ -1,0 +1,290 @@
+// Software scalar fallbacks for 128-bit `PackedInteger` operations on Alpha,
+// mirroring `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/scalars/packed.rs`.
+use selection/operations.omg as ops;
+use tape.omg;
+
+public const ALPHA_PACKED_UNARY_COPY_16: u8 = 0u8;
+public const ALPHA_PACKED_UNARY_MOVEMASK_U8X16: u8 = 1u8;
+public const ALPHA_PACKED_UNARY_SHR_LOGICAL_I16X8: u8 = 2u8;
+
+public const ALPHA_PACKED_BIN_BIT_OR_U8X16: u8 = 0u8;
+public const ALPHA_PACKED_BIN_BIT_AND_U8X16: u8 = 1u8;
+public const ALPHA_PACKED_BIN_BIT_AND_NOT_U8X16: u8 = 2u8;
+public const ALPHA_PACKED_BIN_UNPACK_LO_QWORDS_U8X16: u8 = 3u8;
+public const ALPHA_PACKED_BIN_UNPACK_HI_QWORDS_U8X16: u8 = 4u8;
+public const ALPHA_PACKED_BIN_ADD_U8X16: u8 = 5u8;
+public const ALPHA_PACKED_BIN_CMP_EQ_U8X16: u8 = 6u8;
+public const ALPHA_PACKED_BIN_SHUFFLE_BYTES_U8X16: u8 = 7u8;
+
+const ALPHA_ALL_ONES: u64 = 18446744073709551615u64;
+
+machine is_alloc_reg(
+    reg: u8
+) -> bool8 {
+    reg >= 16u8 && reg < 32u8
+}
+
+// Emits a 128-bit packed unary operation from memory pointer `src_ptr_reg` into
+// `dst_ptr_reg`. For `ALPHA_PACKED_UNARY_MOVEMASK_U8X16`, writes a 4-byte LE
+// `u32` mask to `dst_ptr_reg`. For `ALPHA_PACKED_UNARY_SHR_LOGICAL_I16X8`,
+// `shift_count` must be `<= 15`. Clobbers `R3..R15`.
+public machine emit_packed_unary(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    op_kind: u8,
+    shift_count: u8,
+    src_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    transition {
+        !is_alloc_reg(src_ptr_reg) || !is_alloc_reg(dst_ptr_reg) -> false,
+        op_kind == ALPHA_PACKED_UNARY_COPY_16 -> {
+            // Copy 16 bytes via two 8-byte words (alias-safe even if src == dst).
+            |tape|::pair(t, out, |tape|::MOV, 10u8, src_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::LOAD, 12u8, 10u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, 13u8, 10u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            true
+        },
+        op_kind == ALPHA_PACKED_UNARY_MOVEMASK_U8X16 -> {
+            // For i = 15 down to 0: mask = (mask << 1) | ((src[i] >= 128) ? 1 : 0).
+            // Stores 4-byte LE u32 at `dst_ptr_reg`.
+            |tape|::pair(t, out, |tape|::MOV, 10u8, src_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+            |tape|::immediate(t, out, 12u8, 0u64); // mask accumulator
+            |tape|::immediate(t, out, 5u8, 16u64); // remaining count
+            |tape|::immediate(t, out, 6u8, 1u64); // step 1
+            |tape|::immediate(t, out, 7u8, 127u64); // > 127 iff bit 7 set
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 5u8);
+            let done_mask: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
+            |tape|::pair(t, out, |tape|::MOV, 3u8, 10u8);
+            |tape|::pair(t, out, |tape|::ADD, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::LOADB, 4u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 12u8);
+            |tape|::pair(t, out, |tape|::JLT, 7u8, 4u8);
+            let bit_set: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let bit_clear: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, bit_set);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 6u8);
+            |tape|::resolve(t, out, bit_clear);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+            |tape|::resolve(t, out, done_mask);
+            // Store 4-byte LE u32 (mask is in [0, 65535], so top 2 bytes are 0).
+            |tape|::immediate(t, out, 8u8, 256u64);
+            |tape|::pair(t, out, |tape|::STOREB, 11u8, 12u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+            |tape|::pair(t, out, |tape|::DIV, 12u8, 8u8);
+            |tape|::pair(t, out, |tape|::STOREB, 11u8, 12u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+            |tape|::immediate(t, out, 3u8, 0u64);
+            |tape|::pair(t, out, |tape|::STOREB, 11u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+            |tape|::pair(t, out, |tape|::STOREB, 11u8, 3u8);
+            true
+        },
+        op_kind == ALPHA_PACKED_UNARY_SHR_LOGICAL_I16X8 -> {
+            transition shift_count > 15u8 {
+                true -> false,
+                false -> {
+                    let divisor: u64 = 1u64 <<% (shift_count as u64);
+                    |tape|::pair(t, out, |tape|::MOV, 10u8, src_ptr_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+                    |tape|::immediate(t, out, 5u8, 8u64); // 8 lanes
+                    |tape|::immediate(t, out, 6u8, 1u64);
+                    |tape|::immediate(t, out, 7u8, 256u64);
+                    |tape|::immediate(t, out, 8u8, divisor);
+                    let loop_head: u64 = t.length;
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 5u8);
+                    let done_shr: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::LOADB, 3u8, 10u8);
+                    |tape|::pair(t, out, |tape|::ADD, 10u8, 6u8);
+                    |tape|::pair(t, out, |tape|::LOADB, 4u8, 10u8);
+                    |tape|::pair(t, out, |tape|::ADD, 10u8, 6u8);
+                    |tape|::pair(t, out, |tape|::MUL, 4u8, 7u8);
+                    |tape|::pair(t, out, |tape|::ADD, 3u8, 4u8);
+                    |tape|::pair(t, out, |tape|::DIV, 3u8, 8u8);
+                    |tape|::pair(t, out, |tape|::STOREB, 11u8, 3u8);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+                    |tape|::pair(t, out, |tape|::DIV, 3u8, 7u8);
+                    |tape|::pair(t, out, |tape|::STOREB, 11u8, 3u8);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+                    |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+                    |tape|::resolve(t, out, done_shr);
+                    true
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Emits a 128-bit packed binary operation from memory pointers `left_ptr_reg`
+// and `right_ptr_reg` into `dst_ptr_reg`. Uses staging registers `R128..R133`
+// for bitwise word operands. Clobbers `R3..R15`, `R128..R133`.
+public machine emit_packed_binary(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    op_kind: u8,
+    left_ptr_reg: u8,
+    right_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    transition {
+        !is_alloc_reg(left_ptr_reg) || !is_alloc_reg(right_ptr_reg) || !is_alloc_reg(dst_ptr_reg) -> false,
+        op_kind == ALPHA_PACKED_BIN_BIT_OR_U8X16 || op_kind == ALPHA_PACKED_BIN_BIT_AND_U8X16 || op_kind == ALPHA_PACKED_BIN_BIT_AND_NOT_U8X16 -> {
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_ptr_reg);
+            |tape|::pair(t, out, |tape|::LOAD, 128u8, 10u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, 129u8, 10u8);
+            |tape|::pair(t, out, |tape|::MOV, 10u8, right_ptr_reg);
+            |tape|::pair(t, out, |tape|::LOAD, 130u8, 10u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, 131u8, 10u8);
+            match op_kind == ALPHA_PACKED_BIN_BIT_AND_NOT_U8X16 {
+                true -> {
+                    |tape|::immediate(t, out, 3u8, ALPHA_ALL_ONES);
+                    |tape|::pair(t, out, |tape|::SUB, 3u8, 128u8);
+                    |tape|::pair(t, out, |tape|::MOV, 128u8, 3u8);
+                    |tape|::immediate(t, out, 3u8, ALPHA_ALL_ONES);
+                    |tape|::pair(t, out, |tape|::SUB, 3u8, 129u8);
+                    |tape|::pair(t, out, |tape|::MOV, 129u8, 3u8);
+                },
+                false -> {}
+            };
+            let bit_kind: u8 = match op_kind == ALPHA_PACKED_BIN_BIT_OR_U8X16 {
+                true -> 1u8,
+                false -> 0u8
+            };
+            |tape|::pair(t, out, |tape|::MOV, 5u8, 128u8);
+            |tape|::pair(t, out, |tape|::MOV, 6u8, 130u8);
+            |ops|::bitwise_64(t, out, bit_kind);
+            |tape|::pair(t, out, |tape|::MOV, 132u8, 7u8);
+            |tape|::pair(t, out, |tape|::MOV, 5u8, 129u8);
+            |tape|::pair(t, out, |tape|::MOV, 6u8, 131u8);
+            |ops|::bitwise_64(t, out, bit_kind);
+            |tape|::pair(t, out, |tape|::MOV, 133u8, 7u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::MOV, 10u8, dst_ptr_reg);
+            |tape|::pair(t, out, |tape|::STORE, 10u8, 132u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 10u8, 133u8);
+            true
+        },
+        op_kind == ALPHA_PACKED_BIN_UNPACK_LO_QWORDS_U8X16 || op_kind == ALPHA_PACKED_BIN_UNPACK_HI_QWORDS_U8X16 -> {
+            let high: bool8 = op_kind == ALPHA_PACKED_BIN_UNPACK_HI_QWORDS_U8X16;
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, right_ptr_reg);
+            match high {
+                true -> {
+                    |tape|::pair(t, out, |tape|::ADD, 10u8, 4u8);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                },
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::LOAD, 12u8, 10u8);
+            |tape|::pair(t, out, |tape|::LOAD, 13u8, 11u8);
+            |tape|::pair(t, out, |tape|::MOV, 10u8, dst_ptr_reg);
+            |tape|::pair(t, out, |tape|::STORE, 10u8, 12u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 10u8, 13u8);
+            true
+        },
+        op_kind == ALPHA_PACKED_BIN_ADD_U8X16 -> {
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, right_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, dst_ptr_reg);
+            |tape|::immediate(t, out, 5u8, 16u64);
+            |tape|::immediate(t, out, 6u8, 1u64);
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 5u8);
+            let done_add: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 10u8);
+            |tape|::pair(t, out, |tape|::LOADB, 4u8, 11u8);
+            |tape|::pair(t, out, |tape|::ADD, 3u8, 4u8);
+            |tape|::pair(t, out, |tape|::STOREB, 12u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 6u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 6u8);
+            |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+            |tape|::resolve(t, out, done_add);
+            true
+        },
+        op_kind == ALPHA_PACKED_BIN_CMP_EQ_U8X16 -> {
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, right_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, dst_ptr_reg);
+            |tape|::immediate(t, out, 5u8, 16u64);
+            |tape|::immediate(t, out, 6u8, 1u64);
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 5u8);
+            let done_eq: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 10u8);
+            |tape|::pair(t, out, |tape|::LOADB, 4u8, 11u8);
+            |tape|::immediate(t, out, 7u8, 255u64);
+            |tape|::pair(t, out, |tape|::JEQ, 3u8, 4u8);
+            let store_eq: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 7u8, 0u64);
+            |tape|::resolve(t, out, store_eq);
+            |tape|::pair(t, out, |tape|::STOREB, 12u8, 7u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 6u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 6u8);
+            |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+            |tape|::resolve(t, out, done_eq);
+            true
+        },
+        op_kind == ALPHA_PACKED_BIN_SHUFFLE_BYTES_U8X16 -> {
+            // `out[i] = if right[i] < 16 { left[right[i]] } else { 0 }`.
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, right_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, dst_ptr_reg);
+            |tape|::immediate(t, out, 5u8, 16u64);
+            |tape|::immediate(t, out, 6u8, 1u64);
+            |tape|::immediate(t, out, 8u8, 16u64);
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 5u8);
+            let done_shuf: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 11u8);
+            |tape|::pair(t, out, |tape|::JLT, 3u8, 8u8);
+            let in_range: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 7u8, 0u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let store_shuf: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, in_range);
+            |tape|::pair(t, out, |tape|::ADD, 3u8, 10u8);
+            |tape|::pair(t, out, |tape|::LOADB, 7u8, 3u8);
+            |tape|::resolve(t, out, store_shuf);
+            |tape|::pair(t, out, |tape|::STOREB, 12u8, 7u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 6u8);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 6u8);
+            |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+            |tape|::resolve(t, out, done_shuf);
+            true
+        },
+        _ -> false
+    }
+}
