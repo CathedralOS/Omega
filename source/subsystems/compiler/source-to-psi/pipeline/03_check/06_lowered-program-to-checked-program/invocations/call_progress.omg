@@ -1325,6 +1325,9 @@ machine compare_with_dominators(
     let same_bounded_dist: bool8 = source.bounded_distance == target.bounded_distance && !source.length && !target.length && source.fixed_limit == 0
         && target.fixed_limit == 0 && source.upper_local != 0 && target.upper_local != 0 && source.upper_path.field == 0 && target.upper_path.field == 0
         && source.upper_is_length == target.upper_is_length && source.scale == target.scale && source.offset == target.offset && source.carrier == target.carrier;
+    let same_fixed_dist: bool8 = source.bounded_distance == target.bounded_distance && !source.length && !target.length && source.fixed_limit > 0
+        && source.fixed_limit == target.fixed_limit && source.upper_local == 0 && target.upper_local == 0 && source.scale > 0 && source.scale == target.scale
+        && source.offset == target.offset && source.carrier == target.carrier;
     transition {
         target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= (program.arg_count as u64) || block < block_start || block_slot >= (owner.block_count as u64) || block_slot >= workspace.dominators.length ->
             Comparison::Unknown,
@@ -1340,7 +1343,75 @@ machine compare_with_dominators(
             }
         },
         same_bounded_dist -> bounded_distance_decreases(workspace, program, facts, verdict, block_slot, source, target, call, program.args[argument]),
+        same_fixed_dist -> fixed_distance_decreases(workspace, program, facts, verdict, block_slot, source, program.args[argument]),
         _ -> Comparison::Unknown
+    }
+
+    machine fixed_distance_decreases(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checked|::CheckedProgramVerdict,
+        block_slot: u64,
+        source: Rank,
+        arg_val: u32
+    ) -> Comparison
+        requires block_slot < workspace.dominators.length {
+        let cur_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.local, .. };
+        let direct_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, arg_val);
+        let next_op: |branch_bounds|::Operand = match direct_op.local != 0u32 {
+            true -> direct_op,
+            false -> |branch_bounds|::affine_operand(program, facts, verdict, arg_val)
+        };
+        let lim_op: |branch_bounds|::Operand = |branch_bounds|::Operand {
+            local: 0u32,
+            delta: 0i128,
+            range: |checked|::Interval {
+                known: true,
+                minimum: source.fixed_limit as i128,
+                maximum: source.fixed_limit as i128
+            },
+            float_kind: |branch_bounds|::FLOAT_NONE
+        };
+        let grows: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+            program,
+            facts,
+            verdict,
+            @workspace.branches[..],
+            @workspace.dominators[block_slot].positive,
+            @workspace.dominators[block_slot].negative,
+            cur_op,
+            next_op
+        );
+        let cur_below: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+            program,
+            facts,
+            verdict,
+            @workspace.branches[..],
+            @workspace.dominators[block_slot].positive,
+            @workspace.dominators[block_slot].negative,
+            cur_op,
+            lim_op
+        );
+        let next_le_lim: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+            program,
+            facts,
+            verdict,
+            @workspace.branches[..],
+            @workspace.dominators[block_slot].positive,
+            @workspace.dominators[block_slot].negative,
+            next_op,
+            lim_op
+        );
+        let strict_below_lim: bool8 = cur_below.less && !cur_below.equal && !cur_below.greater;
+        let fits_lim: bool8 = !next_le_lim.greater && (next_le_lim.less || next_le_lim.equal);
+        let strict_grow: bool8 = grows.less && !grows.equal && !grows.greater;
+        let same_cur: bool8 = !grows.less && grows.equal && !grows.greater;
+        match {
+            strict_grow && (strict_below_lim || fits_lim) -> Comparison::Decreasing,
+            same_cur -> Comparison::NonIncreasing,
+            _ -> Comparison::Unknown
+        }
     }
 
     machine bounded_distance_decreases(
@@ -2866,8 +2937,9 @@ machine refine_inherited_scc_ranks(
                                         let callee_slot: u64 = callee_one - 1u64;
                                         let src_rank: Rank = ranks[caller_slot];
                                         let dst_rank: Rank = ranks[callee_slot];
-                                        // Forwarding the cursor alone drops the endpoint.
-                                        match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_path.field == 0 && src_rank.fixed_limit == 0
+                                        // Forwarding the cursor alone drops a parameter endpoint,
+                                        // but constant `fixed_limit` (`Nat::IncreasingTo(K)`) travels with the cursor.
+                                        match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_path.field == 0 && src_rank.upper_local == 0u32
                                                 && dst_rank.local == 0u32 && program.progress[callee_slot].rank_count <= 1 && component(program, callee_slot, 0).rank_upper_path.field == 0
                                                 && component(program, callee_slot, 0).fixed_limit == 0 && graph.component[caller_slot] != 0u64
                                                 && graph.component[caller_slot] == graph.component[callee_slot] {
@@ -2924,11 +2996,16 @@ machine refine_inherited_scc_ranks(
                     }
                 };
                 transition matched && p_slot < 2048u64 {
-                    true -> Rank {
+                    true ->
+                        Rank {
                             local: (p_slot as u32) +| 1u32,
                             parameter: arg_offset,
                             carrier: src_rank.carrier,
                             length: false,
+                            bounded_distance: src_rank.bounded_distance,
+                            fixed_limit: src_rank.fixed_limit,
+                            scale: src_rank.scale,
+                            offset: src_rank.offset,
                             ..
                         },
                     false -> find_forwarded_param(graph, program, src_rank, callee_m, call_inst, arg_offset + 1u64)

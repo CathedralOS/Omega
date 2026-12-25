@@ -121,7 +121,7 @@ machine valid_float_operation(
                 key < 16 || key >= 98 -> 3,
                 _ -> 2
             };
-            valid_result && count == arity && operands(program, start, count, input)
+            valid_result && count == arity && operands(program, facts, start, count, input)
         }
     }
 
@@ -142,6 +142,7 @@ machine valid_float_operation(
 
     machine operands(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         at: u64,
         count: u64,
         ty: u32
@@ -152,8 +153,17 @@ machine valid_float_operation(
             at >= program.args.length -> false,
             _ -> {
                 let value: u64 = program.args[at] as u64;
-                transition value > 0 && value <= (program.inst_count as u64) && value <= program.insts.length && program.insts[value - 1].type_id == ty {
-                    true -> operands(program, at + 1, count - 1, ty),
+                let arg_ok: bool8 = match value > 0 && value <= (program.inst_count as u64) && value <= program.insts.length {
+                    false -> false,
+                    true -> {
+                        let arg_ty: u32 = program.insts[value - 1].type_id as u32;
+                        let target_is_float: bool8 = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_FLOAT;
+                        let arg_is_untyped_int: bool8 = |lowered_types|::type_kind(@facts.pool, arg_ty) == |lowered_types|::TY_KIND_UNTYPED_INT;
+                        arg_ty == ty || |lowered_types|::types_compatible(@facts.pool, ty, arg_ty) || (target_is_float && arg_is_untyped_int)
+                    }
+                };
+                transition arg_ok {
+                    true -> operands(program, facts, at + 1, count - 1, ty),
                     false -> false
                 }
             }
@@ -860,18 +870,43 @@ machine byte_field_qualification(
     inst: |lpir|::LoweredInst,
     slot: u64
 ) -> bool8 {
+    transition inst.arg_b != 0u32 {
+        true -> false,
+        false -> byte_field_qualification_for_domain(program, facts, workspace, verdict, block_idx, block_local_slot, inst, slot, inst.imm_u64)
+    }
+}
+
+machine byte_field_qualification_for_domain(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_idx: u32,
+    block_local_slot: u64,
+    inst: |lpir|::LoweredInst,
+    slot: u64,
+    domain: u64
+) -> bool8 {
     let source: u64 = inst.arg_a as u64;
-    let domain: u64 = inst.imm_u64;
     let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, inst.type_id as u32);
     let carrier_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
+    let dom_ty: u32 = match domain > 0u64 && domain <= facts.sym_types.length {
+        true -> facts.sym_types[domain - 1u64] as u32,
+        false -> |lowered_types|::TYPE_NONE
+    };
+    let dom_is_byte_slice: bool8 = |lowered_types|::type_kind(@facts.pool, dom_ty) == |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_data_a(
+        @facts.pool,
+        dom_ty
+    ) == |lowered_types|::TYPE_U8;
+    let dom_carrier_ok: bool8 = dom_ty == carrier || (carrier_kind == |lowered_types|::TY_KIND_ARRAY && dom_is_byte_slice);
     transition {
-        source == 0u64 || source > slot || slot >= program.insts.length || inst.arg_b != 0u32 || block_local_slot >= workspace.dominators.length -> false,
+        source == 0u64 || source > slot || slot >= program.insts.length || block_local_slot >= workspace.dominators.length -> false,
         domain == 0u64 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
         !(|lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_ARRAY || (|lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::REF_ACCESS_SHARED)) ->
             false,
         (carrier_kind != |lowered_types|::TY_KIND_SLICE && carrier_kind != |lowered_types|::TY_KIND_ARRAY) || |lowered_types|::type_data_a(@facts.pool, carrier) != |lowered_types|::TYPE_U8 ->
             false,
-        program.insts[source - 1u64].type_id != inst.type_id || facts.sym_types[domain - 1u64] != carrier -> false,
+        program.insts[source - 1u64].type_id != inst.type_id || !dom_carrier_ok -> false,
         _ -> {
             let mask: u8 = |lowered_types|::domain_predicate_mask_at(facts, domain - 1u64);
             let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
@@ -1013,6 +1048,20 @@ machine trace_byte_predicates(
                         row.arg_a as u64,
                         current,
                         true,
+                        required,
+                        remaining - 1u32
+                    ),
+                row.op == |lpir|::OP_CAST && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current && program.insts[(row.arg_a as u64) - 1u64].type_id == row.type_id ->
+                    trace_byte_predicates(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        block_idx,
+                        block_local_slot,
+                        row.arg_a as u64,
+                        current,
+                        windowed,
                         required,
                         remaining - 1u32
                     ),

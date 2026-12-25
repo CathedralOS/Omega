@@ -11,9 +11,329 @@ use bounds/element_bounds.omg;
 
 // The cast must establish the declared predicate from the input range.
 // The qualified result cannot supply its own proof.
+machine interval_union(
+    left_iv: |cverdict|::Interval,
+    right_iv: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    match {
+        !left_iv.known -> right_iv,
+        !right_iv.known -> left_iv,
+        _ -> {
+            let lo: i128 = match left_iv.minimum <= right_iv.minimum {
+                true -> left_iv.minimum,
+                false -> right_iv.minimum
+            };
+            let hi: i128 = match left_iv.maximum >= right_iv.maximum {
+                true -> left_iv.maximum,
+                false -> right_iv.maximum
+            };
+            |cverdict|::Interval { known: true, minimum: lo, maximum: hi }
+        }
+    }
+}
+
+machine conjunction_narrow_range(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    history: @|projection_bounds|::History,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    src_local: u32,
+    src_val: u32,
+    expr_id: u32,
+    p0: u32,
+    p1: u32,
+    p2: u32,
+    p3: u32,
+    seed: |cverdict|::Interval,
+    current: |cverdict|::Interval,
+    narrowed_any: bool8,
+    depth: u32
+) -> |cverdict|::Interval
+    terminates by depth {
+    let id: u64 = expr_id as u64;
+    transition depth == 0u32 || !current.known {
+        true -> |cverdict|::Interval { .. },
+        false ->
+            match id == 0u64 || id > program.insts.length {
+                true ->
+                    match narrowed_any {
+                        true -> current,
+                        false -> |cverdict|::Interval { .. }
+                    },
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[id - 1u64];
+                    let op: u8 = row.op;
+                    transition {
+                        op == |lpir|::OP_LOG_AND && p3 == 0u32 ->
+                            conjunction_narrow_range(
+                                program,
+                                facts,
+                                history,
+                                verdict,
+                                src_local,
+                                src_val,
+                                row.arg_a,
+                                row.arg_b,
+                                p0,
+                                p1,
+                                p2,
+                                seed,
+                                current,
+                                narrowed_any,
+                                depth - 1u32
+                            ),
+                        op == |lpir|::OP_EQ || op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE -> {
+                            let next_iv: |cverdict|::Interval = narrow_cast_atom(
+                                program,
+                                facts,
+                                history,
+                                verdict,
+                                src_local,
+                                src_val,
+                                op,
+                                row.arg_a,
+                                row.arg_b,
+                                true,
+                                current
+                            );
+                            let got_tighter: bool8 = next_iv.known && (next_iv.minimum > seed.minimum || next_iv.maximum < seed.maximum);
+                            let merged_iv: |cverdict|::Interval = match next_iv.known {
+                                true -> next_iv,
+                                false -> current
+                            };
+                            conjunction_narrow_range(
+                                program,
+                                facts,
+                                history,
+                                verdict,
+                                src_local,
+                                src_val,
+                                p0,
+                                p1,
+                                p2,
+                                p3,
+                                0u32,
+                                seed,
+                                merged_iv,
+                                narrowed_any || got_tighter,
+                                depth - 1u32
+                            )
+                        },
+                        _ ->
+                            conjunction_narrow_range(
+                                program,
+                                facts,
+                                history,
+                                verdict,
+                                src_local,
+                                src_val,
+                                p0,
+                                p1,
+                                p2,
+                                p3,
+                                0u32,
+                                seed,
+                                current,
+                                narrowed_any,
+                                depth - 1u32
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine disjunction_union_range(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    history: @|projection_bounds|::History,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    src_local: u32,
+    src_val: u32,
+    expr_id: u32,
+    p0: u32,
+    p1: u32,
+    p2: u32,
+    p3: u32,
+    seed: |cverdict|::Interval,
+    acc: |cverdict|::Interval,
+    depth: u32
+) -> |cverdict|::Interval
+    terminates by depth {
+    let id: u64 = expr_id as u64;
+    transition !seed.known || depth == 0u32 {
+        true -> |cverdict|::Interval { .. },
+        false ->
+            match id == 0u64 || id > program.insts.length {
+                true -> acc,
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[id - 1u64];
+                    transition row.op == |lpir|::OP_LOG_OR {
+                        true -> {
+                            let b_id: u64 = row.arg_b as u64;
+                            let b_is_or: bool8 = b_id > 0u64 && b_id <= program.insts.length && program.insts[b_id - 1u64].op == |lpir|::OP_LOG_OR;
+                            transition {
+                                !b_is_or -> {
+                                    let leaf: |cverdict|::Interval = conjunction_narrow_range(
+                                        program,
+                                        facts,
+                                        history,
+                                        verdict,
+                                        src_local,
+                                        src_val,
+                                        row.arg_b,
+                                        0u32,
+                                        0u32,
+                                        0u32,
+                                        0u32,
+                                        seed,
+                                        seed,
+                                        false,
+                                        16u32
+                                    );
+                                    transition leaf.known {
+                                        false -> |cverdict|::Interval { .. },
+                                        true ->
+                                            disjunction_union_range(
+                                                program,
+                                                facts,
+                                                history,
+                                                verdict,
+                                                src_local,
+                                                src_val,
+                                                row.arg_a,
+                                                p0,
+                                                p1,
+                                                p2,
+                                                p3,
+                                                seed,
+                                                interval_union(acc, leaf),
+                                                depth - 1u32
+                                            )
+                                    }
+                                },
+                                p3 == 0u32 ->
+                                    disjunction_union_range(
+                                        program,
+                                        facts,
+                                        history,
+                                        verdict,
+                                        src_local,
+                                        src_val,
+                                        row.arg_a,
+                                        row.arg_b,
+                                        p0,
+                                        p1,
+                                        p2,
+                                        seed,
+                                        acc,
+                                        depth - 1u32
+                                    ),
+                                _ -> |cverdict|::Interval { .. }
+                            }
+                        },
+                        false -> {
+                            let leaf: |cverdict|::Interval = conjunction_narrow_range(
+                                program,
+                                facts,
+                                history,
+                                verdict,
+                                src_local,
+                                src_val,
+                                expr_id,
+                                0u32,
+                                0u32,
+                                0u32,
+                                0u32,
+                                seed,
+                                seed,
+                                false,
+                                16u32
+                            );
+                            transition leaf.known {
+                                false -> |cverdict|::Interval { .. },
+                                true ->
+                                    disjunction_union_range(
+                                        program,
+                                        facts,
+                                        history,
+                                        verdict,
+                                        src_local,
+                                        src_val,
+                                        p0,
+                                        p1,
+                                        p2,
+                                        p3,
+                                        0u32,
+                                        seed,
+                                        interval_union(acc, leaf),
+                                        depth - 1u32
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine narrow_by_positive_disjunctions(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    history: @|projection_bounds|::History,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    branches: @[|branch_bounds|::Branch],
+    positive: @|branch_bounds|::BlockSet,
+    negative: @|branch_bounds|::BlockSet,
+    src_local: u32,
+    src_val: u32,
+    slot: u64,
+    current: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && slot < positive.limit && current.known {
+        false -> current,
+        true -> {
+            let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(negative, slot);
+            let br: |branch_bounds|::Branch = branches[slot];
+            let next: |cverdict|::Interval = match yes && !no && br.op == |lpir|::OP_LOG_OR {
+                false -> current,
+                true -> {
+                    let union_iv: |cverdict|::Interval = disjunction_union_range(
+                        program,
+                        facts,
+                        history,
+                        verdict,
+                        src_local,
+                        src_val,
+                        br.left_value,
+                        br.right_value,
+                        0u32,
+                        0u32,
+                        0u32,
+                        current,
+                        |cverdict|::Interval { .. },
+                        32u32
+                    );
+                    match union_iv.known {
+                        false -> current,
+                        true -> |scalar_facts|::intersect_intervals(current, union_iv)
+                    }
+                }
+            };
+            narrow_by_positive_disjunctions(program, facts, history, verdict, branches, positive, negative, src_local, src_val, slot + 1u64, next)
+        }
+    }
+}
+
 machine establishes_domain(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     block_idx: u32,
+    block_local_slot: u64,
     inst_id: u32,
     inst: |lpir|::LoweredInst,
     verdict: @|cverdict|::CheckedProgramVerdict
@@ -24,7 +344,43 @@ machine establishes_domain(
         domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::MAX_CHECKED_VALUES -> false,
         _ -> {
             let predicate: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
-            let actual: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);
+            let raw_actual: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);
+            let carrier_seed: |cverdict|::Interval = match raw_actual.known {
+                true -> raw_actual,
+                false -> |branch_bounds|::operand(program, facts, verdict, inst.arg_a).range
+            };
+            let actual: |cverdict|::Interval = match carrier_seed.known && block_local_slot < workspace.dominators.length {
+                false -> raw_actual,
+                true -> {
+                    let src_local: u32 = |branch_bounds|::stable_local(program, inst.arg_a);
+                    let refined_a: |cverdict|::Interval = refine_cast_input_with_branches(
+                        program,
+                        facts,
+                        @workspace.history,
+                        verdict,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative,
+                        src_local,
+                        inst.arg_a,
+                        0u64,
+                        carrier_seed
+                    );
+                    narrow_by_positive_disjunctions(
+                        program,
+                        facts,
+                        @workspace.history,
+                        verdict,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative,
+                        src_local,
+                        inst.arg_a,
+                        0u64,
+                        refined_a
+                    )
+                }
+            };
             let interval_ok: bool8 = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
                 |lpir|::EntryRange::Unrestricted -> true,
                 |lpir|::EntryRange::Bounded { minimum, maximum } ->
@@ -323,11 +679,13 @@ machine check_integer_cast(
             let slot: u64 = id - 1;
             let original: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[slot].type_id as u32);
             let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, target_type);
+            let orig_kind: u8 = |lowered_types|::type_kind(@facts.pool, original);
+            let from_untyped: bool8 = orig_kind == |lowered_types|::TY_KIND_UNTYPED_INT;
             let raw_from_width: u32 = |lowered_types|::type_data_b(@facts.pool, original);
             let raw_to_width: u32 = |lowered_types|::type_data_b(@facts.pool, target_carrier);
             let from_is_address: bool8 = original == |lowered_types|::TYPE_ADDRESS;
             let to_is_address: bool8 = target_carrier == |lowered_types|::TYPE_ADDRESS;
-            let from_width: u32 = match from_is_address {
+            let from_width: u32 = match from_is_address || from_untyped {
                 true -> 64u32,
                 false -> raw_from_width
             };
@@ -340,7 +698,7 @@ machine check_integer_cast(
             let address_boundary_cast: bool8 = from_is_address != to_is_address;
             let valid_widths: bool8 = from_width > 0 && (from_width <= 64 || from_width == 128) && to_width > 0 && (to_width <= 64 || to_width == 128);
             transition {
-                |lowered_types|::type_kind(@facts.pool, original) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || !valid_widths -> {},
+                (orig_kind != |lowered_types|::TY_KIND_INT && !from_untyped) || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || !valid_widths -> {},
                 original == target_carrier || (!address_boundary_cast && from_width < to_width && (!signed || target_signed)) -> {
                     match from_width <= 64 && to_width <= 64 {
                         true -> {
