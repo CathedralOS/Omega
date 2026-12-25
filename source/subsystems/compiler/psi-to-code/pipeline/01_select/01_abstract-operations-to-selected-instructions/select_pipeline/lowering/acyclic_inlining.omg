@@ -16,7 +16,34 @@ use {backend_target_lowering}/abstract_inlining/provenance_and_inline_site.omg a
 
 public const MAX_INLINE_NEST_DEPTH: u64 = 4u64;
 public const MAX_GUARD_BRANCH_BLOCKS: u64 = 4u64;
+public const MAX_SUBSTITUTED_ARGS: u64 = 4u64;
 const VALIDATION_STEP_BUDGET: u64 = 4096u64;
+
+public data ResolvedArgs [copy] {
+    count: u64;
+    a0: u64;
+    a1: u64;
+    a2: u64;
+    a3: u64;
+}
+
+public data DirectReturnTarget [copy] {
+    mode: u8;
+    ret_0: u64;
+    dest_0: u64;
+    ret_1: u64;
+    dest_1: u64;
+}
+
+public machine empty_resolved_args(
+) -> ResolvedArgs {
+    ResolvedArgs { count: 0u64, .. }
+}
+
+public machine no_direct_return(
+) -> DirectReturnTarget {
+    DirectReturnTarget { mode: 0u8, .. }
+}
 
 public data DirectInlinePlan [copy] {
     eligible: bool8;
@@ -24,6 +51,8 @@ public data DirectInlinePlan [copy] {
     ops_start: u64;
     ops_len: u64;
     arg_count: u64;
+    can_substitute_args: bool8;
+    can_direct_return: bool8;
     vreg_span: u64;
     next_highest_vreg: u64;
     has_return_value: bool8;
@@ -610,13 +639,15 @@ machine plan_frame_with_ops(
         false -> skipped_plan(),
         true -> {
             let limit: u64 = max_tracked_vregs - 4u64;
-            let span: u64 = match max_vreg < max_tracked_vregs {
-                true -> max_vreg + 1u64,
-                false -> 0u64
-            };
+            let span: u64 = max_vreg + 1u64;
             let ret_bounds_ok: bool8 = match is_view_ret {
                 true -> ret_f0 < max_tracked_vregs && ret_f1 < max_tracked_vregs,
                 false -> !has_ret || ret_id < max_tracked_vregs
+            };
+            let can_sub_args: bool8 = arg_count <= MAX_SUBSTITUTED_ARGS && !ops_overwrite_any_arg(operations, ops_start, ops_end, arg_count);
+            let can_dir_ret: bool8 = match is_view_ret {
+                true -> ret_f0 >= arg_count && ret_f1 >= arg_count && ret_f0 != ret_f1,
+                false -> has_ret && ret_id >= arg_count
             };
             transition max_vreg < max_tracked_vregs && ret_bounds_ok && highest_vreg < limit && span <= limit - highest_vreg {
                 false -> skipped_plan(),
@@ -627,6 +658,8 @@ machine plan_frame_with_ops(
                         ops_start: ops_start,
                         ops_len: ops_len,
                         arg_count: arg_count,
+                        can_substitute_args: can_sub_args,
+                        can_direct_return: can_dir_ret,
                         vreg_span: span,
                         next_highest_vreg: highest_vreg +| span,
                         has_return_value: has_ret && !is_view_ret,
@@ -1083,6 +1116,11 @@ public data GuardBranchInlinePlan [copy] {
     blocks_start: u64;
     blocks_len: u64;
     arg_count: u64;
+    can_substitute_args: bool8;
+    can_direct_return: bool8;
+    guard_ret_count: u8;
+    guard_ret_0: u64;
+    guard_ret_1: u64;
     vreg_span: u64;
     next_highest_vreg: u64;
     is_unit_return: bool8;
@@ -1094,6 +1132,350 @@ public data GuardBranchInlinePlan [copy] {
 public machine skipped_guard_plan(
 ) -> GuardBranchInlinePlan {
     GuardBranchInlinePlan { eligible: false, .. }
+}
+
+machine op_reads_vreg(
+    op: @|abstract_ir|::AbstractOperationEntry,
+    target_vreg: u64,
+    arg_values: @[u32]
+) -> bool8 {
+    let kind: u8 = op.operation_kind;
+    transition kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+        true -> {
+            let a_start: u64 = op.arguments.start as u64;
+            let a_count: u64 = op.arguments.count as u64;
+            transition a_start <= arg_values.length && a_count <= arg_values.length - a_start {
+                false -> true,
+                true -> call_args_contain_vreg(arg_values, a_start, a_count, 0u64, target_vreg)
+            }
+        },
+        false -> {
+            let ignores_left: bool8 = |abstract_ir|::scalar_constant(kind) || kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
+            let ignores_right: bool8 = ignores_left || kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || kind == |abstract_ir|::ADMIT_OP_ZEXT || kind == |abstract_ir|::ADMIT_OP_SEXT
+                || kind == |abstract_ir|::ADMIT_OP_NOT || kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS
+                || kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES || kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
+                || |abstract_ir|::integer_conversion(kind) || (op.has_immediate && kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
+            (!ignores_left && op.left_value_id == target_vreg) || (!ignores_right && op.right_value_id == target_vreg)
+        }
+    }
+}
+
+machine call_args_contain_vreg(
+    arg_values: @[u32],
+    arg_start: u64,
+    arg_count: u64,
+    index: u64,
+    target_vreg: u64
+) -> bool8
+    requires arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && index <= arg_count
+    terminates by arg_count - index {
+    transition index < arg_count {
+        false -> false,
+        true ->
+            match (arg_values[arg_start + index] as u64) == target_vreg {
+                true -> true,
+                false -> call_args_contain_vreg(arg_values, arg_start, arg_count, index + 1u64, target_vreg)
+            }
+    }
+}
+
+machine ops_overwrite_any_arg(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    cursor: u64,
+    end: u64,
+    arg_count: u64
+) -> bool8
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> false,
+        true -> {
+            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            let writes: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD;
+            let hits_0: bool8 = writes && op.result_value_id < arg_count;
+            let hits_1: bool8 = writes && op.result_field_count == 2u32 && op.result_value_id +| 1u64 < arg_count;
+            match hits_0 || hits_1 {
+                true -> true,
+                false -> ops_overwrite_any_arg(operations, cursor + 1u64, end, arg_count)
+            }
+        }
+    }
+}
+
+machine guard_blocks_overwrite_any_arg(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    arg_count: u64,
+    index: u64
+) -> bool8
+    requires blocks_start <=
+    blocks.length && blocks_len <=
+    blocks.length - blocks_start && index <= blocks_len
+    terminates by blocks_len - index {
+    transition index < blocks_len {
+        false -> false,
+        true -> {
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + index];
+            let ops_s: u64 = blk.operations_start as u64;
+            let ops_l: u64 = blk.operations_len as u64;
+            transition ops_s <= operations.length && ops_l <= operations.length - ops_s {
+                false -> true,
+                true ->
+                    match ops_overwrite_any_arg(operations, ops_s, ops_s + ops_l, arg_count) {
+                        true -> true,
+                        false -> guard_blocks_overwrite_any_arg(blocks, operations, blocks_start, blocks_len, arg_count, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine ops_read_or_write_vreg(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    cursor: u64,
+    end: u64,
+    target_vreg: u64,
+    arg_values: @[u32]
+) -> bool8
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> false,
+        true -> {
+            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            let writes_target: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD && (op.result_value_id == target_vreg || (op.result_field_count == 2u32
+                && op.result_value_id +| 1u64 == target_vreg));
+            match writes_target || op_reads_vreg(op, target_vreg, arg_values) {
+                true -> true,
+                false -> ops_read_or_write_vreg(operations, cursor + 1u64, end, target_vreg, arg_values)
+            }
+        }
+    }
+}
+
+data GuardReturnSummary [copy] {
+    ok: bool8;
+    count: u8;
+    ret_0: u64;
+    ret_1: u64;
+    blk_0: u64;
+    blk_1: u64;
+}
+
+machine collect_guard_returns(
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    index: u64,
+    summary: GuardReturnSummary
+) -> GuardReturnSummary
+    requires blocks_start <= terminators.length && blocks_len <= terminators.length - blocks_start && index <= blocks_len
+    terminates by blocks_len - index {
+    transition !summary.ok || index >= blocks_len {
+        true -> summary,
+        false -> {
+            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blocks_start + index];
+            transition term.terminator_kind != |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                true -> collect_guard_returns(terminators, blocks_start, blocks_len, index + 1u64, summary),
+                false -> {
+                    let ret_id: u64 = term.value_id as u64;
+                    let next_sum: GuardReturnSummary = match summary.count == 0u8 {
+                        true -> GuardReturnSummary {
+                                ok: true,
+                                count: 1u8,
+                                ret_0: ret_id,
+                                ret_1: 0u64,
+                                blk_0: index,
+                                blk_1: 0u64
+                            },
+                        false ->
+                            match ret_id == summary.ret_0 {
+                                true -> summary,
+                                false ->
+                                    match summary.count == 1u8 {
+                                        true ->
+                                            GuardReturnSummary {
+                                                ok: true,
+                                                count: 2u8,
+                                                ret_0: summary.ret_0,
+                                                ret_1: ret_id,
+                                                blk_0: summary.blk_0,
+                                                blk_1: index
+                                            },
+                                        false ->
+                                            match ret_id == summary.ret_1 {
+                                                true -> summary,
+                                                false -> GuardReturnSummary { ok: false, .. }
+                                            }
+                                    }
+                            }
+                    };
+                    collect_guard_returns(terminators, blocks_start, blocks_len, index + 1u64, next_sum)
+                }
+            }
+        }
+    }
+}
+
+machine guard_block_touches_vreg(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    blocks_start: u64,
+    blk_offset: u64,
+    blocks_len: u64,
+    target_vreg: u64
+) -> bool8
+    requires blocks_start <=
+    blocks.length && blocks_len <=
+    blocks.length - blocks_start {
+    transition blk_offset >= blocks_len {
+        true -> true,
+        false -> {
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + blk_offset];
+            let ops_s: u64 = blk.operations_start as u64;
+            let ops_l: u64 = blk.operations_len as u64;
+            transition ops_s <= operations.length && ops_l <= operations.length - ops_s {
+                false -> true,
+                true -> ops_read_or_write_vreg(operations, ops_s, ops_s + ops_l, target_vreg, arg_values)
+            }
+        }
+    }
+}
+
+machine compute_guard_return_summary(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    blocks_start: u64,
+    blocks_len: u64,
+    arg_count: u64,
+    is_unit_ret: bool8
+) -> GuardReturnSummary
+    requires blocks_start <=
+    blocks.length && blocks_start <= terminators.length && blocks_len <=
+    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start {
+    transition is_unit_ret {
+        true -> GuardReturnSummary { ok: false, count: 0u8, .. },
+        false -> {
+            let raw: GuardReturnSummary = collect_guard_returns(terminators, blocks_start, blocks_len, 0u64, GuardReturnSummary { ok: true, count: 0u8,.. });
+            transition !raw.ok || raw.count == 0u8 {
+                true -> GuardReturnSummary { ok: false, .. },
+                false ->
+                    match raw.count == 1u8 {
+                        true -> GuardReturnSummary {
+                                ok: raw.ret_0 >= arg_count,
+                                count: 1u8,
+                                ret_0: raw.ret_0,
+                                ret_1: 0u64,
+                                blk_0: raw.blk_0,
+                                blk_1: 0u64
+                            },
+                        false -> {
+                            let safe_pair: bool8 = raw.ret_0 >= arg_count && raw.ret_1 >= arg_count && raw.ret_0 != raw.ret_1 && !guard_block_touches_vreg(
+                                blocks,
+                                operations,
+                                arg_values,
+                                blocks_start,
+                                raw.blk_0,
+                                blocks_len,
+                                raw.ret_1
+                            ) && !guard_block_touches_vreg(blocks, operations, arg_values, blocks_start, raw.blk_1, blocks_len, raw.ret_0);
+                            GuardReturnSummary {
+                                ok: safe_pair,
+                                count: 2u8,
+                                ret_0: raw.ret_0,
+                                ret_1: raw.ret_1,
+                                blk_0: raw.blk_0,
+                                blk_1: raw.blk_1
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine is_empty_guard_trampoline(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    offset: u64
+) -> bool8
+    requires blocks_start <=
+    blocks.length && blocks_start <= terminators.length && blocks_len <=
+    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start {
+    transition offset == 0u64 || offset >= blocks_len {
+        true -> false,
+        false -> {
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + offset];
+            let term_kind: u8 = terminators[blocks_start + offset].terminator_kind;
+            blk.operations_len == 0u32 && (term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || term_kind == |abstract_ir|::ADMIT_TERM_JUMP)
+        }
+    }
+}
+
+machine find_guard_target_offset_raw(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    target_block_id: u64,
+    probe: u64
+) -> u64
+    requires blocks_start <=
+    blocks.length && blocks_len <=
+    blocks.length - blocks_start && probe <= blocks_len
+    terminates by blocks_len - probe {
+    transition probe < blocks_len {
+        false -> blocks_len,
+        true ->
+            match (blocks[blocks_start + probe].row.block_id as u64) == target_block_id {
+                true -> probe,
+                false -> find_guard_target_offset_raw(blocks, blocks_start, blocks_len, target_block_id, probe + 1u64)
+            }
+    }
+}
+
+// Follows up to `steps` empty forward trampoline blocks (`ops_len == 0`).
+// Returns `blocks_len` when the edge terminates in an empty `RETURN_UNIT`
+// (so the caller can jump straight to `cont_blk_id`), or the resolved offset
+// `< blocks_len` otherwise.
+public machine resolve_guard_target_offset(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    target_block_id: u64,
+    steps: u64
+) -> u64
+    requires blocks_start <=
+    blocks.length && blocks_start <= terminators.length && blocks_len <=
+    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start
+    terminates by steps {
+    let off: u64 = find_guard_target_offset_raw(blocks, blocks_start, blocks_len, target_block_id, 0u64);
+    transition steps == 0u64 || off >= blocks_len {
+        true -> off,
+        false -> {
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + off];
+            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blocks_start + off];
+            transition blk.operations_len != 0u32 {
+                true -> off,
+                false ->
+                    match term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
+                        true -> blocks_len,
+                        false ->
+                            match term.terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP {
+                                true -> resolve_guard_target_offset(blocks, terminators, blocks_start, blocks_len, term.true_target_block, steps - 1u64),
+                                false -> off
+                            }
+                    }
+            }
+        }
+    }
 }
 
 machine find_forward_block_offset(
@@ -1641,6 +2023,24 @@ public machine plan_leaf_guard_branch_inline(
                                 true -> scan.max_vreg + 1u64,
                                 false -> 0u64
                             };
+                            let can_sub_args: bool8 = arg_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
+                                blocks,
+                                operations,
+                                blocks_start,
+                                blocks_len,
+                                arg_count,
+                                0u64
+                            );
+                            let ret_sum: GuardReturnSummary = compute_guard_return_summary(
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                blocks_start,
+                                blocks_len,
+                                arg_count,
+                                is_unit_ret
+                            );
                             transition scan.ok && scan.max_vreg < max_tracked_vregs && highest_vreg < limit && span <= limit - highest_vreg && |inlining|::callee_within_budget(
                                     facts,
                                     1u64,
@@ -1656,6 +2056,11 @@ public machine plan_leaf_guard_branch_inline(
                                         blocks_start: blocks_start,
                                         blocks_len: blocks_len,
                                         arg_count: arg_count,
+                                        can_substitute_args: can_sub_args,
+                                        can_direct_return: ret_sum.ok,
+                                        guard_ret_count: ret_sum.count,
+                                        guard_ret_0: ret_sum.ret_0,
+                                        guard_ret_1: ret_sum.ret_1,
                                         vreg_span: span,
                                         next_highest_vreg: highest_vreg +| span,
                                         is_unit_return: is_unit_ret,
@@ -1959,6 +2364,24 @@ machine plan_guard_with_callee(
                 true -> scan.max_vreg + 1u64,
                 false -> 0u64
             };
+            let can_sub_args: bool8 = arg_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
+                blocks,
+                operations,
+                blocks_start,
+                blocks_len,
+                arg_count,
+                0u64
+            );
+            let ret_sum: GuardReturnSummary = compute_guard_return_summary(
+                blocks,
+                terminators,
+                operations,
+                arg_values,
+                blocks_start,
+                blocks_len,
+                arg_count,
+                is_unit_ret
+            );
             transition scan.ok && scan.max_vreg < max_tracked_vregs && highest_vreg < limit && span <= limit - highest_vreg && |inlining|::callee_within_budget(
                     facts,
                     1u64,
@@ -1974,6 +2397,11 @@ machine plan_guard_with_callee(
                         blocks_start: blocks_start,
                         blocks_len: blocks_len,
                         arg_count: arg_count,
+                        can_substitute_args: can_sub_args,
+                        can_direct_return: ret_sum.ok,
+                        guard_ret_count: ret_sum.count,
+                        guard_ret_0: ret_sum.ret_0,
+                        guard_ret_1: ret_sum.ret_1,
                         vreg_span: span,
                         next_highest_vreg: highest_vreg +| span,
                         is_unit_return: is_unit_ret,
