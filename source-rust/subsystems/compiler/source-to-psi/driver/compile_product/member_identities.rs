@@ -476,7 +476,7 @@ pub(crate) fn opaque_representation_application(
         trait_def.name.source_span(),
         trait_def.name.as_str(syntax),
     )?;
-    let trait_arguments = [opaque_identity.clone(), carrier_identity.clone()];
+    let trait_arguments = [opaque_identity.as_str(), carrier_identity.as_str()];
     let description = ConformanceIdentityDescription {
         declaration: &conformance_identity,
         trait_name: &trait_identity,

@@ -1,6 +1,7 @@
 // Encodes closed conformance applications in the Source-v4 byte framing and
 // computes FNV-1a report fingerprints and domain-separated commitments for
 // conformances, machine applications, and applied requirements.
+use std::sync::Arc;
 use ::wire::digest_encoder::DomainDigestEncoder;
 use wire::fnv1a::Fnv1a;
 
@@ -8,12 +9,12 @@ use wire::fnv1a::Fnv1a;
 pub struct ConformanceIdentityDescription<'identity> {
     pub declaration: &'identity str,
     pub trait_name: &'identity str,
-    pub lifetime_arguments: &'identity [String],
-    pub type_arguments: &'identity [String],
-    pub trait_lifetime_arguments: &'identity [String],
-    pub trait_arguments: &'identity [String],
+    pub lifetime_arguments: &'identity [&'identity str],
+    pub type_arguments: &'identity [&'identity str],
+    pub trait_lifetime_arguments: &'identity [&'identity str],
+    pub trait_arguments: &'identity [&'identity str],
     pub const_arguments: Vec<ConformanceConstIdentity<'identity>>,
-    pub machine_arguments: Vec<String>,
+    pub machine_arguments: Vec<Arc<str>>,
     pub machine_operands: Vec<MachineOperandIdentity>,
     pub rows: Vec<ConformanceRowIdentity<'identity>>,
 }
@@ -21,19 +22,19 @@ pub struct ConformanceIdentityDescription<'identity> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConformanceConstIdentity<'identity> {
     Evaluated {
-        parameter_carrier: String,
-        declared_carrier: String,
+        parameter_carrier: Arc<str>,
+        declared_carrier: Arc<str>,
         value_type: &'identity str,
         value_encoding: &'identity str,
     },
     CallerBinder {
-        parameter_carrier: String,
-        binder_carrier: String,
-        binder_identity: String,
+        parameter_carrier: Arc<str>,
+        binder_carrier: Arc<str>,
+        binder_identity: Arc<str>,
     },
     CallerExpression {
-        parameter_carrier: String,
-        expression_identity: String,
+        parameter_carrier: Arc<str>,
+        expression_identity: Arc<str>,
     },
 }
 
@@ -45,15 +46,15 @@ pub struct MachineOperandIdentity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MachineOperandSelectionIdentity {
-    Machine(String),
-    Const(String),
-    Type(String),
-    Conformance(String),
+    Machine(Arc<str>),
+    Const(Arc<str>),
+    Type(Arc<str>),
+    Conformance(Arc<str>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineOperandApplicationIdentity {
-    pub lifetime_arguments: Vec<String>,
+    pub lifetime_arguments: Vec<Arc<str>>,
     pub arguments: Vec<MachineOperandIdentity>,
 }
 
@@ -213,8 +214,8 @@ impl ConformanceIdentityDescription<'_> {
                 } => {
                     sink.push_byte(0);
                     for identity in [
-                        parameter_carrier.as_str(),
-                        declared_carrier.as_str(),
+                        parameter_carrier.as_ref(),
+                        declared_carrier.as_ref(),
                         value_type,
                         value_encoding,
                     ] {
@@ -373,7 +374,7 @@ pub fn requirement_application_commitment(
                         "applied requirement needs complete type, value, machine or conformance argument identity",
                     );
                 }
-                ("value", identity.as_str()).hash(&mut commitment);
+                ("value", identity.as_ref()).hash(&mut commitment);
             }
             MachineOperandSelectionIdentity::Machine(identity) => {
                 commitment.machine_argument(identity)?
@@ -384,7 +385,7 @@ pub fn requirement_application_commitment(
                         "applied requirement needs complete type, value, machine or conformance argument identity",
                     );
                 }
-                ("conformance", identity.as_str()).hash(&mut commitment);
+                ("conformance", identity.as_ref()).hash(&mut commitment);
             }
         }
     }

@@ -1,17 +1,18 @@
 // Defines private callback slot selections, registration declarations, and
 // boundary callback telescopes with their capacity bounds.
 use semantic_vocabulary::{CallbackRequirementId, NativeParameterId, StaticMachineBinderId};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PrivateCallbackSlotSelection {
-    pub declaration_identity: String,               // Must be non-empty.
-    pub trait_identity: String,                     // Must be non-empty.
-    pub semantic_identity: String,                  // Must be non-empty.
-    pub layout_identity: String,                    // Must be non-empty.
-    pub requirement_identity: String,               // Must be non-empty.
-    pub application_report_fingerprint: u64,        // FNV-1a digest of `application_encoding`.
+    pub declaration_identity: Arc<str>, // Must be non-empty.
+    pub trait_identity: Arc<str>,       // Must be non-empty.
+    pub semantic_identity: Arc<str>,    // Must be non-empty.
+    pub layout_identity: Arc<str>,      // Must be non-empty.
+    pub requirement_identity: Arc<str>, // Must be non-empty.
+    pub application_report_fingerprint: u64, // FNV-1a digest of `application_encoding`.
     pub application_commitment: [u8; 32], // Must be non-zero and match `source_identity_commitments`.
-    pub application_encoding: std::sync::Arc<[u8]>, // Non-empty Source-v4 preimage.
+    pub application_encoding: Arc<[u8]>,  // Non-empty Source-v4 preimage.
 }
 
 impl PrivateCallbackSlotSelection {
@@ -45,11 +46,11 @@ impl PrivateCallbackSlotSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallbackRegistrationDeclaration {
     CheckedSource,
-    External(String),
+    External(Arc<str>),
 }
 
 pub struct CallbackDeclaration<'usage> {
-    pub registration: Result<CallbackRegistrationDeclaration, String>,
+    pub registration: Result<CallbackRegistrationDeclaration, Arc<str>>,
     pub satisfaction_is_boundary: bool,
     pub has_checked_entry: bool,
     pub requirement_overload: &'usage str,
@@ -77,13 +78,13 @@ pub struct BoundaryCallbackBinderDeclaration {
     pub binder: semantic_vocabulary::StaticMachineBinderId,
     pub requirement: semantic_vocabulary::CallbackRequirementId,
     pub static_machine_ordinal: u32,
-    pub requirement_identity: String,
+    pub requirement_identity: Arc<str>,
     pub invokes_synchronously: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BoundaryDirectCallbackDeclaration {
-    pub name: String,
+    pub name: Arc<str>,
     pub identity: semantic_vocabulary::NativeParameterId,
     pub native_ordinal: u32,
     pub binder: semantic_vocabulary::StaticMachineBinderId,
