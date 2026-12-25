@@ -581,6 +581,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
                     crash Trap;
                 }
             };
+            check(buffers.vm.prepared_record.machine_id == 0u64);
             check(buffers.vm.cell_count == 1 && vm_cell(@buffers.vm, 0).root_id == root_id);
             check(vm_cell(@buffers.vm, 0).path.len == 2 && vm_cell(@buffers.vm, 0).val.lo == 64);
             check(buffers.vm.byte_field_count == 4 && vm_byte_field(@buffers.vm, 0).root_id == root_id);
@@ -790,7 +791,7 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
     ];
     check(invoke (buffers, published, 2, @spans[..1], "valid") in |receiver|::Invocation::InvalidPublication);
     match invoke (buffers, published, 1, @spans[..], "validbad\0token") {
-        |receiver|::Invocation::InvalidArgument { index } -> check(index == 1),
+        |receiver|::Invocation::InvalidArgument { index } -> check(index == 1 && buffers.vm.prepared_record.machine_id == 0u64),
         _ -> {
             crash Trap;
         }
