@@ -599,7 +599,8 @@ public machine retain_not_equal_guard(
     let local_id: u64 = guard_subj.local as u64;
     match guard_subj.local != 0 && guard_subj.field == 0 && local_id <= program.locals.length {
         true -> {
-            let carrier: u32 = program.locals[local_id - 1].type_id as u32;
+            let raw_ty: u32 = program.locals[local_id - 1].type_id as u32;
+            let carrier: u32 = |tside|::runtime_carrier(typed, raw_ty);
             let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
             match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && (width <= 64 || (width <= 128 && endpoint == 0i128)) {
                 true -> retain_guard(program, target, carrier, |ir|::ScalarGuard::NotEqual { subject: guard_subj, value: endpoint }),
@@ -902,7 +903,7 @@ public machine compound(
                 |ir|::ScalarGuard::Ordered { lower: lo, upper: hi, upper_prefix: 0u32 }
             )
         },
-        ordered && typed.expr_types[test.left] == typed.expr_types[test.right] && upper_slot < typed.member_fields.length && typed.member_fields[upper_slot] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
+        ordered && typed.expr_types[test.left] == typed.expr_types[test.right] && upper_slot < typed.member_fields.length && typed.member_fields[upper_slot] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && (|tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 || (|tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 1 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }))) && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
             transition target {
                 |pb_root|::Target::Machine { postcondition,.. } if postcondition && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && lower_slot < tables.expressions.nodes.length && tables.expressions.nodes[lower_slot] in |exprs|::ExpressionNode::Name ->
                     retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, false, program),
@@ -3981,6 +3982,61 @@ public machine retain_entry_cond_order_disjunction(
                         strict: is_strict
                     }
                 )
+            }
+        }
+    }
+}
+
+// Lower signed parameter ordering `requires lower <= upper` / `upper >= lower`
+// (e.g. `clamp_i32`) into `ScalarGuard::Ordered` without widening unsigned-only
+// `ParameterComparison` lowering.
+public machine retain_signed_ordered_params(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    operator: |exprs|::BinaryOperator,
+    lhs: u64,
+    rhs: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let is_pre: bool8 = match target {
+        |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
+        |pb_root|::Target::Record { .. } -> false,
+        |pb_root|::Target::Boundary { .. } -> false,
+        |pb_root|::Target::Domain { .. } -> false
+    };
+    transition !(is_le || is_ge) || !is_pre || lhs >= typed.expr_types.length || rhs >= typed.expr_types.length {
+        true -> false,
+        false -> {
+            let carrier: u32 = typed.expr_types[lhs];
+            let signed_int: bool8 = carrier == typed.expr_types[rhs] && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+                @typed.pool,
+                carrier
+            ) == 1u32 && |tside|::type_data_b(@typed.pool, carrier) > 0u32 && |tside|::type_data_b(@typed.pool, carrier) <= 64u32;
+            transition signed_int {
+                false -> false,
+                true -> {
+                    let lo_slot: u64 = match is_ge {
+                        true -> rhs,
+                        false -> lhs
+                    };
+                    let hi_slot: u64 = match is_ge {
+                        true -> lhs,
+                        false -> rhs
+                    };
+                    let lo: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lo_slot);
+                    let hi: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, hi_slot);
+                    lo.local != 0u32 && hi.local != 0u32 && lo.field == 0u32 && hi.field == 0u32 && !lo.is_length && !hi.is_length && retain_guard(
+                        program,
+                        target,
+                        carrier,
+                        |ir|::ScalarGuard::Ordered { lower: lo, upper: hi, upper_prefix: 0u32 }
+                    )
+                }
             }
         }
     }

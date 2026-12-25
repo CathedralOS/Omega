@@ -852,6 +852,16 @@ public machine collect(
                                                         expression.left,
                                                         expression.right,
                                                         program
+                                                    ) || |pb_lin|::retain_signed_ordered_params(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        target,
+                                                        expression.operator,
+                                                        lhs,
+                                                        rhs,
+                                                        program
                                                     ),
                                                 false -> false
                                             }
@@ -1669,7 +1679,7 @@ machine compare(
                                         resolved,
                                         typed,
                                         prepared,
-                                        variable,
+                                        unwrapped_var,
                                         machine_index,
                                         scalar_ne,
                                         postcondition,
