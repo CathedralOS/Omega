@@ -208,10 +208,10 @@ machine u64_subset_sorted(
 public machine crash_guards_contain_truth(
     guards: @[CrashGuardSummary],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     reaches none {
-    match len > 0u64 && start < guards.length && len <= guards.length - start {
+    match byte_length > 0u64 && start < guards.length && byte_length <= guards.length - start {
         false -> false,
         true -> guards[start].kind == CRASH_GUARD_TRUTH
     }
@@ -242,17 +242,17 @@ public machine validate_crash_routes(
     machine routes_ordered(
         routes: @[CrashRouteSummary],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= routes.length && len <= routes.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= routes.length && byte_length <= routes.length - start && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match routes[start + idx - 1u64].cause < routes[start + idx].cause {
+                match routes[start + index - 1u64].cause < routes[start + index].cause {
                     false -> false,
-                    true -> routes_ordered(routes, start, len, idx + 1u64)
+                    true -> routes_ordered(routes, start, byte_length, index + 1u64)
                 }
         }
     }
@@ -260,19 +260,19 @@ public machine validate_crash_routes(
     machine guards_ordered(
         guards: @[CrashGuardSummary],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= guards.length && len <= guards.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= guards.length && byte_length <= guards.length - start && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let a: CrashGuardSummary = guards[start + idx - 1u64];
-                let b: CrashGuardSummary = guards[start + idx];
-                match a.kind < b.kind || (a.kind == b.kind && a.expr_order_key < b.expr_order_key) {
+                let left: CrashGuardSummary = guards[start + index - 1u64];
+                let right: CrashGuardSummary = guards[start + index];
+                match left.kind < right.kind || (left.kind == right.kind && left.expr_order_key < right.expr_order_key) {
                     false -> false,
-                    true -> guards_ordered(guards, start, len, idx + 1u64)
+                    true -> guards_ordered(guards, start, byte_length, index + 1u64)
                 }
             }
         }
@@ -283,14 +283,14 @@ public machine validate_crash_routes(
         r_start: u64,
         r_len: u64,
         guards: @[CrashGuardSummary],
-        idx: u64
+        index: u64
     ) -> u8
-        requires r_start <= routes.length && r_len <= routes.length - r_start && idx <= r_len
-        terminates by r_len - idx {
-        transition idx < r_len {
+        requires r_start <= routes.length && r_len <= routes.length - r_start && index <= r_len
+        terminates by r_len - index {
+        transition index < r_len {
             false -> PUB_OK,
             true -> {
-                let rt: CrashRouteSummary = routes[r_start + idx];
+                let rt: CrashRouteSummary = routes[r_start + index];
                 match rt.guard_start <= guards.length && rt.guard_len <= guards.length - rt.guard_start && rt.guard_len > 0u64 {
                     false -> PUB_ERR_CRASH_ROUTE_GUARDS,
                     true -> {
@@ -303,7 +303,7 @@ public machine validate_crash_routes(
                             false ->
                                 match rt.guard_len != 1u64 && crash_guards_contain_truth(guards, rt.guard_start, rt.guard_len) {
                                     true -> PUB_ERR_CRASH_ROUTE_GUARDS,
-                                    false -> check_routes(routes, r_start, r_len, guards, idx + 1u64)
+                                    false -> check_routes(routes, r_start, r_len, guards, index + 1u64)
                                 }
                         }
                     }
@@ -334,16 +334,16 @@ public machine validate_callable_policy(
 
     machine callables_ordered(
         callables: @[CallablePolicyRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= callables.length
-        terminates by callables.length - idx {
-        transition idx < callables.length {
+        requires index >= 1u64 && index <= callables.length
+        terminates by callables.length - index {
+        transition index < callables.length {
             false -> true,
             true ->
-                match callables[idx - 1u64].identity_id < callables[idx].identity_id {
+                match callables[index - 1u64].identity_id < callables[index].identity_id {
                     false -> false,
-                    true -> callables_ordered(callables, idx + 1u64)
+                    true -> callables_ordered(callables, index + 1u64)
                 }
         }
     }
@@ -949,18 +949,18 @@ public machine validate_public_data(
 
 // Mirrors `public_policy/validation/declarations.rs::{domain,domain_access_plan}`.
 public machine validate_public_domain(
-    d: DomainPolicySummary
+    depth: DomainPolicySummary
 ) -> u8
     reaches none {
-    match !d.predicate_present && d.predicate_fact_len > 0u64 {
+    match !depth.predicate_present && depth.predicate_fact_len > 0u64 {
         true -> PUB_ERR_DOMAIN_BODYLESS_PREDICATES,
         false -> {
-            let bad_alias: bool8 = d.requirements_kind == DOMAIN_REQ_ALIAS && (d.constituent_len == 0u64 || d.has_issuance || d.has_access_plan
-                || d.has_classification || d.semantic_role_len > 0u64 || d.predicate_present || d.predicate_fact_len > 0u64);
+            let bad_alias: bool8 = depth.requirements_kind == DOMAIN_REQ_ALIAS && (depth.constituent_len == 0u64 || depth.has_issuance || depth.has_access_plan
+                || depth.has_classification || depth.semantic_role_len > 0u64 || depth.predicate_present || depth.predicate_fact_len > 0u64);
             match bad_alias {
                 true -> PUB_ERR_DOMAIN_ALIAS_INVALID,
                 false ->
-                    match d.has_access_plan && d.access_plan_rule_count == 0u64 {
+                    match depth.has_access_plan && depth.access_plan_rule_count == 0u64 {
                         true -> PUB_ERR_DOMAIN_ACCESS_PLAN_EMPTY,
                         false -> PUB_OK
                     }
@@ -1003,20 +1003,20 @@ public machine validate_trait_requirement_surface(
     machine check_struct_positions(
         positions: @[u32],
         start: u64,
-        len: u64,
+        byte_length: u64,
         param_count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires start <= positions.length && len <= positions.length - start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= positions.length && byte_length <= positions.length - start && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let p: u32 = positions[start + idx];
-                let ord_ok: bool8 = idx == 0u64 || positions[start + idx - 1u64] < p;
-                match !ord_ok || (p as u64) >= param_count {
+                let position: u32 = positions[start + index];
+                let ord_ok: bool8 = index == 0u64 || positions[start + index - 1u64] < position;
+                match !ord_ok || (position as u64) >= param_count {
                     true -> false,
-                    false -> check_struct_positions(positions, start, len, param_count, idx + 1u64)
+                    false -> check_struct_positions(positions, start, byte_length, param_count, index + 1u64)
                 }
             }
         }
@@ -1025,38 +1025,38 @@ public machine validate_trait_requirement_surface(
     machine append_paths(
         hashes: @[u64],
         start: u64,
-        len: u64,
+        byte_length: u64,
         scratch: @mutable [u64],
         out_len: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires start <= hashes.length && len <= hashes.length - start && idx <= len && out_len <= scratch.length
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= hashes.length && byte_length <= hashes.length - start && index <= byte_length && out_len <= scratch.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> out_len,
             true ->
                 match out_len >= scratch.length {
                     true -> 18446744073709551615u64,
                     false -> {
-                        scratch[out_len] = hashes[start + idx];
-                        append_paths(hashes, start, len, scratch, out_len + 1u64, idx + 1u64)
+                        scratch[out_len] = hashes[start + index];
+                        append_paths(hashes, start, byte_length, scratch, out_len + 1u64, index + 1u64)
                     }
                 }
         }
     }
 
     machine is_u64_non_decreasing(
-        buf: @[u64],
-        n: u64,
-        idx: u64
+        buffer: @[u64],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= buf.length && idx >= 1u64 && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= buffer.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match buf[idx - 1u64] <= buf[idx] {
-                    true -> is_u64_non_decreasing(buf, n, idx + 1u64),
+                match buffer[index - 1u64] <= buffer[index] {
+                    true -> is_u64_non_decreasing(buffer, count, index + 1u64),
                     false -> false
                 }
         }
@@ -1135,32 +1135,32 @@ public machine validate_trait_requirement_surface(
     }
 
     machine heapsort_u64(
-        buf: @mutable [u64],
-        n: u64
+        buffer: @mutable [u64],
+        count: u64
     )
-        requires n <= buf.length {
-        match n <= 1u64 || is_u64_non_decreasing(buf, n, 1u64) {
+        requires count <= buffer.length {
+        match count <= 1u64 || is_u64_non_decreasing(buffer, count, 1u64) {
             true -> {},
             false -> {
-                build_heap_u64(buf, n, n / 2u64);
-                drain_heap_u64(buf, n);
+                build_heap_u64(buffer, count, count / 2u64);
+                drain_heap_u64(buffer, count);
             }
         }
     }
 
     machine has_adj_dup(
-        buf: @[u64],
-        n: u64,
-        idx: u64
+        buffer: @[u64],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= buf.length && idx >= 1u64 && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= buffer.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true ->
-                match buf[idx - 1u64] == buf[idx] {
+                match buffer[index - 1u64] == buffer[index] {
                     true -> true,
-                    false -> has_adj_dup(buf, n, idx + 1u64)
+                    false -> has_adj_dup(buffer, count, index + 1u64)
                 }
         }
     }
@@ -1170,13 +1170,13 @@ public machine validate_trait_requirement_surface(
         origins: @[BorrowOriginSummary],
         hashes: @[u64],
         scratch: @mutable [u64],
-        idx: u64,
+        index: u64,
         path_len: u64,
         has_root_borrow: bool8
     ) -> u8
-        requires idx <= origins.length && path_len <= scratch.length
-        terminates by origins.length - idx {
-        transition idx < origins.length {
+        requires index <= origins.length && path_len <= scratch.length
+        terminates by origins.length - index {
+        transition index < origins.length {
             false ->
                 match path_len <= 1u64 {
                     true -> PUB_OK,
@@ -1189,16 +1189,16 @@ public machine validate_trait_requirement_surface(
                     }
                 },
             true -> {
-                let o: BorrowOriginSummary = origins[idx];
-                match o.has_param_index && (o.param_index as u64) >= req.struct_pos_len {
+                let offset: BorrowOriginSummary = origins[index];
+                match offset.has_param_index && (offset.param_index as u64) >= req.struct_pos_len {
                     true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
                     false -> {
-                        let next_root: bool8 = has_root_borrow || o.has_param_index;
-                        match !o.is_projected {
-                            true -> check_borrows(req, origins, hashes, scratch, idx + 1u64, path_len, next_root),
+                        let next_root: bool8 = has_root_borrow || offset.has_param_index;
+                        match !offset.is_projected {
+                            true -> check_borrows(req, origins, hashes, scratch, index + 1u64, path_len, next_root),
                             false ->
-                                match !req.has_return_type || o.input_count == 0u64 || o.result_path_len == 0u64 || !o.has_projected_paths || o.result_path_start > hashes.length
-                                        || o.result_path_len > hashes.length - o.result_path_start {
+                                match !req.has_return_type || offset.input_count == 0u64 || offset.result_path_len == 0u64 || !offset.has_projected_paths
+                                        || offset.result_path_start > hashes.length || offset.result_path_len > hashes.length - offset.result_path_start {
                                     true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
                                     false -> {
                                         // If a root parameter borrow is already present, record the root sentinel (0u64)
@@ -1210,10 +1210,10 @@ public machine validate_trait_requirement_surface(
                                             },
                                             false -> path_len
                                         };
-                                        let next_len: u64 = append_paths(hashes, o.result_path_start, o.result_path_len, scratch, base_len, 0u64);
+                                        let next_len: u64 = append_paths(hashes, offset.result_path_start, offset.result_path_len, scratch, base_len, 0u64);
                                         match next_len > scratch.length {
                                             true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
-                                            false -> check_borrows(req, origins, hashes, scratch, idx + 1u64, next_len, next_root)
+                                            false -> check_borrows(req, origins, hashes, scratch, index + 1u64, next_len, next_root)
                                         }
                                     }
                                 }

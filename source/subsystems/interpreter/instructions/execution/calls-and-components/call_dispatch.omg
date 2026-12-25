@@ -56,24 +56,24 @@ public machine direct_call_role_matches(
 
 machine partition_params_slice_loop(
     specs: @[ProviderParamSpec],
-    idx: u64,
+    index: u64,
     out_owned_array_positions: @mutable [u64],
     owned_count: u64,
     out_opaque_positions: @mutable [u64],
     opaque_count: u64
 ) -> ProviderPartitionSliceResult
-    requires idx <= specs.length
+    requires index <= specs.length
     requires owned_count <= out_owned_array_positions.length
     requires opaque_count <= out_opaque_positions.length
-    terminates by specs.length - idx {
-    transition (idx >= specs.length) {
+    terminates by specs.length - index {
+    transition (index >= specs.length) {
         true -> ProviderPartitionSliceResult {
                 ok: true,
                 owned_array_count: owned_count,
                 opaque_count: opaque_count
             },
         false -> {
-            let spec: ProviderParamSpec = specs[idx];
+            let spec: ProviderParamSpec = specs[index];
             transition (spec.is_owned && spec.is_scalar_array) {
                 true -> {
                     transition (owned_count >= out_owned_array_positions.length) {
@@ -83,8 +83,8 @@ machine partition_params_slice_loop(
                                 opaque_count: opaque_count
                             },
                         false -> {
-                            out_owned_array_positions[owned_count] = idx;
-                            partition_params_slice_loop(specs, idx + 1u64, out_owned_array_positions, owned_count + 1u64, out_opaque_positions, opaque_count)
+                            out_owned_array_positions[owned_count] = index;
+                            partition_params_slice_loop(specs, index + 1u64, out_owned_array_positions, owned_count + 1u64, out_opaque_positions, opaque_count)
                         }
                     }
                 },
@@ -96,8 +96,8 @@ machine partition_params_slice_loop(
                                 opaque_count: opaque_count
                             },
                         false -> {
-                            out_opaque_positions[opaque_count] = idx;
-                            partition_params_slice_loop(specs, idx + 1u64, out_owned_array_positions, owned_count, out_opaque_positions, opaque_count + 1u64)
+                            out_opaque_positions[opaque_count] = index;
+                            partition_params_slice_loop(specs, index + 1u64, out_owned_array_positions, owned_count, out_opaque_positions, opaque_count + 1u64)
                         }
                     }
                 }

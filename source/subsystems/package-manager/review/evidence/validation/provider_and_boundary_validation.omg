@@ -174,28 +174,28 @@ public data BoundaryRealizationSummary [copy] {
 machine bytes_valid_nonempty_no_nul(
     pool: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     reaches none {
-    match len == 0u64 || start > pool.length || len > pool.length - start {
+    match byte_length == 0u64 || start > pool.length || byte_length > pool.length - start {
         true -> false,
-        false -> scan(pool, start, len, 0u64)
+        false -> scan(pool, start, byte_length, 0u64)
     }
 
     machine scan(
         pool: @[u8],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= pool.length && len <= pool.length - start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= pool.length && byte_length <= pool.length - start && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match pool[start + idx] == 0u8 {
+                match pool[start + index] == 0u8 {
                     true -> false,
-                    false -> scan(pool, start, len, idx + 1u64)
+                    false -> scan(pool, start, byte_length, index + 1u64)
                 }
         }
     }
@@ -339,19 +339,19 @@ public machine find_provider_row_in_plan(
                     false -> rows.length,
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
+                        let remaining: u64 = span - half;
                         match mid < rows.length {
                             false -> rows.length,
                             true -> {
-                                let v: u64 = rows[mid].requirement_id;
-                                match v == requirement_id {
+                                let value: u64 = rows[mid].requirement_id;
+                                match value == requirement_id {
                                     true -> mid,
                                     false ->
-                                        match v < requirement_id {
+                                        match value < requirement_id {
                                             true ->
-                                                match rem >= 1u64 {
+                                                match remaining >= 1u64 {
                                                     false -> rows.length,
-                                                    true -> search(rows, requirement_id, mid + 1u64, rem - 1u64)
+                                                    true -> search(rows, requirement_id, mid + 1u64, remaining - 1u64)
                                                 },
                                             false -> search(rows, requirement_id, lo, half)
                                         }
@@ -394,19 +394,19 @@ public machine find_family_coordinate(
                     false -> coords.length,
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
+                        let remaining: u64 = span - half;
                         match mid < coords.length {
                             false -> coords.length,
                             true -> {
-                                let c: ProviderFamilyCoordinateSummary = coords[mid];
-                                match c.requirement_id == requirement_id && c.operator_decl_id == operator_decl_id {
+                                let count: ProviderFamilyCoordinateSummary = coords[mid];
+                                match count.requirement_id == requirement_id && count.operator_decl_id == operator_decl_id {
                                     true -> mid,
                                     false ->
-                                        match c.requirement_id < requirement_id || (c.requirement_id == requirement_id && c.operator_decl_id < operator_decl_id) {
+                                        match count.requirement_id < requirement_id || (count.requirement_id == requirement_id && count.operator_decl_id < operator_decl_id) {
                                             true ->
-                                                match rem >= 1u64 {
+                                                match remaining >= 1u64 {
                                                     false -> coords.length,
-                                                    true -> search(coords, requirement_id, operator_decl_id, mid + 1u64, rem - 1u64)
+                                                    true -> search(coords, requirement_id, operator_decl_id, mid + 1u64, remaining - 1u64)
                                                 },
                                             false -> search(coords, requirement_id, operator_decl_id, lo, half)
                                         }
@@ -449,16 +449,16 @@ public machine validate_selected_providers(
 
     machine plans_ordered(
         plans: @[ProviderPlanSummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= plans.length
-        terminates by plans.length - idx {
-        transition idx < plans.length {
+        requires index >= 1u64 && index <= plans.length
+        terminates by plans.length - index {
+        transition index < plans.length {
             false -> true,
             true ->
-                match plans[idx - 1u64].plan_order_key < plans[idx].plan_order_key {
+                match plans[index - 1u64].plan_order_key < plans[index].plan_order_key {
                     false -> false,
-                    true -> plans_ordered(plans, idx + 1u64)
+                    true -> plans_ordered(plans, index + 1u64)
                 }
         }
     }
@@ -466,17 +466,17 @@ public machine validate_selected_providers(
     machine rows_ordered(
         rows: @[ProviderRowSummary],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= rows.length && len <= rows.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= rows.length && byte_length <= rows.length - start && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match rows[start + idx - 1u64].requirement_id < rows[start + idx].requirement_id {
+                match rows[start + index - 1u64].requirement_id < rows[start + index].requirement_id {
                     false -> false,
-                    true -> rows_ordered(rows, start, len, idx + 1u64)
+                    true -> rows_ordered(rows, start, byte_length, index + 1u64)
                 }
         }
     }
@@ -488,21 +488,21 @@ public machine validate_selected_providers(
         rows: @[ProviderRowSummary],
         r_start: u64,
         r_len: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires m_start <= methods.length && m_len <= methods.length - m_start && idx <= m_len
-        terminates by m_len - idx {
-        transition idx < m_len {
+        requires m_start <= methods.length && m_len <= methods.length - m_start && index <= m_len
+        terminates by m_len - index {
+        transition index < m_len {
             false -> PROV_OK,
             true -> {
-                let m: ProviderMethodSummary = methods[m_start + idx];
-                let ri: u64 = find_provider_row_in_plan(rows, r_start, r_len, m.requirement_id);
+                let mask: ProviderMethodSummary = methods[m_start + index];
+                let ri: u64 = find_provider_row_in_plan(rows, r_start, r_len, mask.requirement_id);
                 match ri >= rows.length {
                     true -> PROV_ERR_METHOD_ROW_MISMATCH,
                     false ->
-                        match rows[ri].method_name_hash != m.method_name_hash {
+                        match rows[ri].method_name_hash != mask.method_name_hash {
                             true -> PROV_ERR_METHOD_ROW_MISMATCH,
-                            false -> check_methods_against_rows(methods, m_start, m_len, rows, r_start, r_len, idx + 1u64)
+                            false -> check_methods_against_rows(methods, m_start, m_len, rows, r_start, r_len, index + 1u64)
                         }
                 }
             }
@@ -515,16 +515,16 @@ public machine validate_selected_providers(
         upper_len: u64,
         res_start: u64,
         res_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires res_start <= service_pool.length && res_len <= service_pool.length - res_start && idx <= res_len
-        terminates by res_len - idx {
-        transition idx < res_len {
+        requires res_start <= service_pool.length && res_len <= service_pool.length - res_start && index <= res_len
+        terminates by res_len - index {
+        transition index < res_len {
             false -> true,
             true ->
-                match |bv|::binary_search_u64_slice(service_pool, upper_start, upper_len, service_pool[res_start + idx]) {
+                match |bv|::binary_search_u64_slice(service_pool, upper_start, upper_len, service_pool[res_start + index]) {
                     false -> false,
-                    true -> check_reach_subset(service_pool, upper_start, upper_len, res_start, res_len, idx + 1u64)
+                    true -> check_reach_subset(service_pool, upper_start, upper_len, res_start, res_len, index + 1u64)
                 }
         }
     }
@@ -536,41 +536,41 @@ public machine validate_selected_providers(
         service_pool: @[u64],
         r_start: u64,
         r_len: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires r_start <= rows.length && r_len <= rows.length - r_start && idx <= r_len
-        terminates by r_len - idx {
-        transition idx < r_len {
+        requires r_start <= rows.length && r_len <= rows.length - r_start && index <= r_len
+        terminates by r_len - index {
+        transition index < r_len {
             false -> PROV_OK,
             true -> {
-                let r: ProviderRowSummary = rows[r_start + idx];
-                let owner_ok: bool8 = match r.has_realization {
-                    true -> matches_owner(r.realization_owner_kind, r.realization_owner_pkg, plan.has_realizing_pkg, plan.realizing_pkg),
+                let row: ProviderRowSummary = rows[r_start + index];
+                let owner_ok: bool8 = match row.has_realization {
+                    true -> matches_owner(row.realization_owner_kind, row.realization_owner_pkg, plan.has_realizing_pkg, plan.realizing_pkg),
                     false ->
-                        match r.has_native_build {
-                            true -> plan.has_realizing_pkg && r.native_build_pkg == plan.realizing_pkg,
+                        match row.has_native_build {
+                            true -> plan.has_realizing_pkg && row.native_build_pkg == plan.realizing_pkg,
                             false -> !plan.has_realizing_pkg
                         }
                 };
                 match !owner_ok {
                     true -> PROV_ERR_ROW_OWNER_MISMATCH,
                     false -> {
-                        let nb_bad: bool8 = r.has_native_build && (r.has_realization || r.has_intrinsic_exec || r.has_lifetime_partition);
+                        let nb_bad: bool8 = row.has_native_build && (row.has_realization || row.has_intrinsic_exec || row.has_lifetime_partition);
                         match nb_bad {
                             true -> PROV_ERR_NATIVE_BUILD_MIXED,
                             false -> {
-                                let reach_ok: bool8 = match r.has_installation_reach {
+                                let reach_ok: bool8 = match row.has_installation_reach {
                                     false -> true,
                                     true ->
-                                        match r.reach_resolved_start <= service_pool.length && r.reach_resolved_len <= service_pool.length - r.reach_resolved_start {
+                                        match row.reach_resolved_start <= service_pool.length && row.reach_resolved_len <= service_pool.length - row.reach_resolved_start {
                                             false -> false,
                                             true ->
                                                 check_reach_subset(
                                                     service_pool,
-                                                    r.reach_upper_start,
-                                                    r.reach_upper_len,
-                                                    r.reach_resolved_start,
-                                                    r.reach_resolved_len,
+                                                    row.reach_upper_start,
+                                                    row.reach_upper_len,
+                                                    row.reach_resolved_start,
+                                                    row.reach_resolved_len,
                                                     0u64
                                                 )
                                         }
@@ -578,10 +578,10 @@ public machine validate_selected_providers(
                                 match !reach_ok {
                                     true -> PROV_ERR_REACH_EXCEEDS_UPPER_BOUND,
                                     false -> {
-                                        let b_err: u8 = validate_provider_row_binding(r, target);
+                                        let b_err: u8 = validate_provider_row_binding(row, target);
                                         match b_err != PROV_OK {
                                             true -> b_err,
-                                            false -> check_rows(target, plan, rows, service_pool, r_start, r_len, idx + 1u64)
+                                            false -> check_rows(target, plan, rows, service_pool, r_start, r_len, index + 1u64)
                                         }
                                     }
                                 }
@@ -599,35 +599,43 @@ public machine validate_selected_providers(
         methods: @[ProviderMethodSummary],
         rows: @[ProviderRowSummary],
         service_pool: @[u64],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= plans.length
-        terminates by plans.length - idx {
-        transition idx < plans.length {
+        requires index <= plans.length
+        terminates by plans.length - index {
+        transition index < plans.length {
             false -> PROV_OK,
             true -> {
-                let p: ProviderPlanSummary = plans[idx];
-                let bad_header: bool8 = !p.plan_name_nonempty || p.target != target || p.method_len == 0u64 || p.method_len != p.row_len || (!p.has_provider_decl
-                    && p.has_provider_app) || p.method_start > methods.length || p.method_len > methods.length - p.method_start || p.row_start > rows.length
-                    || p.row_len > rows.length - p.row_start;
+                let position: ProviderPlanSummary = plans[index];
+                let bad_header: bool8 = !position.plan_name_nonempty || position.target != target || position.method_len == 0u64 || position.method_len != position.row_len
+                    || (!position.has_provider_decl && position.has_provider_app) || position.method_start > methods.length || position.method_len > methods.length - position.method_start
+                    || position.row_start > rows.length || position.row_len > rows.length - position.row_start;
                 match bad_header {
                     true -> PROV_ERR_PLAN_HEADER,
                     false -> {
-                        let r_ord: bool8 = match p.row_len <= 1u64 {
+                        let r_ord: bool8 = match position.row_len <= 1u64 {
                             true -> true,
-                            false -> rows_ordered(rows, p.row_start, p.row_len, 1u64)
+                            false -> rows_ordered(rows, position.row_start, position.row_len, 1u64)
                         };
                         match !r_ord {
                             true -> PROV_ERR_UNORDERED,
                             false -> {
-                                let m_err: u8 = check_methods_against_rows(methods, p.method_start, p.method_len, rows, p.row_start, p.row_len, 0u64);
+                                let m_err: u8 = check_methods_against_rows(
+                                    methods,
+                                    position.method_start,
+                                    position.method_len,
+                                    rows,
+                                    position.row_start,
+                                    position.row_len,
+                                    0u64
+                                );
                                 match m_err != PROV_OK {
                                     true -> m_err,
                                     false -> {
-                                        let r_err: u8 = check_rows(target, p, rows, service_pool, p.row_start, p.row_len, 0u64);
+                                        let r_err: u8 = check_rows(target, position, rows, service_pool, position.row_start, position.row_len, 0u64);
                                         match r_err != PROV_OK {
                                             true -> r_err,
-                                            false -> check_plans(target, plans, methods, rows, service_pool, idx + 1u64)
+                                            false -> check_plans(target, plans, methods, rows, service_pool, index + 1u64)
                                         }
                                     }
                                 }
@@ -641,16 +649,16 @@ public machine validate_selected_providers(
 
     machine families_ordered(
         families: @[ProviderFamilySummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= families.length
-        terminates by families.length - idx {
-        transition idx < families.length {
+        requires index >= 1u64 && index <= families.length
+        terminates by families.length - index {
+        transition index < families.length {
             false -> true,
             true ->
-                match families[idx - 1u64].family_order_key < families[idx].family_order_key {
+                match families[index - 1u64].family_order_key < families[index].family_order_key {
                     false -> false,
-                    true -> families_ordered(families, idx + 1u64)
+                    true -> families_ordered(families, index + 1u64)
                 }
         }
     }
@@ -658,19 +666,19 @@ public machine validate_selected_providers(
     machine coords_ordered(
         coords: @[ProviderFamilyCoordinateSummary],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= coords.length && len <= coords.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= coords.length && byte_length <= coords.length - start && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let a: ProviderFamilyCoordinateSummary = coords[start + idx - 1u64];
-                let b: ProviderFamilyCoordinateSummary = coords[start + idx];
-                match a.requirement_id < b.requirement_id || (a.requirement_id == b.requirement_id && a.operator_decl_id < b.operator_decl_id) {
+                let left: ProviderFamilyCoordinateSummary = coords[start + index - 1u64];
+                let right: ProviderFamilyCoordinateSummary = coords[start + index];
+                match left.requirement_id < right.requirement_id || (left.requirement_id == right.requirement_id && left.operator_decl_id < right.operator_decl_id) {
                     false -> false,
-                    true -> coords_ordered(coords, start, len, idx + 1u64)
+                    true -> coords_ordered(coords, start, byte_length, index + 1u64)
                 }
             }
         }
@@ -683,26 +691,26 @@ public machine validate_selected_providers(
         coords: @[ProviderFamilyCoordinateSummary],
         c_start: u64,
         c_len: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires c_start <= coords.length && c_len <= coords.length - c_start && idx <= c_len
-        terminates by c_len - idx {
-        transition idx < c_len {
+        requires c_start <= coords.length && c_len <= coords.length - c_start && index <= c_len
+        terminates by c_len - index {
+        transition index < c_len {
             false -> PROV_OK,
             true -> {
-                let c: ProviderFamilyCoordinateSummary = coords[c_start + idx];
-                let pi: u64 = c.plan_index as u64;
+                let count: ProviderFamilyCoordinateSummary = coords[c_start + index];
+                let pi: u64 = count.plan_index as u64;
                 match pi >= plans.length {
                     true -> PROV_ERR_FAMILY_MISSING_PLAN,
                     false -> {
-                        let p: ProviderPlanSummary = plans[pi];
-                        let ri: u64 = find_provider_row_in_plan(rows, p.row_start, p.row_len, c.requirement_id);
-                        let linked: bool8 = p.has_provider_decl && p.provider_decl_id == fam.provider_decl_id && p.schema_decl_id == c.operator_decl_id
-                            && c.operator_decl_id == fam.family_decl_id && ri < rows.length && rows[ri].requirement_owner_kind == c.operator_decl_owner_kind
-                            && rows[ri].requirement_owner_pkg == c.operator_decl_owner_pkg;
+                        let position: ProviderPlanSummary = plans[pi];
+                        let ri: u64 = find_provider_row_in_plan(rows, position.row_start, position.row_len, count.requirement_id);
+                        let linked: bool8 = position.has_provider_decl && position.provider_decl_id == fam.provider_decl_id && position.schema_decl_id == count.operator_decl_id
+                            && count.operator_decl_id == fam.family_decl_id && ri < rows.length && rows[ri].requirement_owner_kind == count.operator_decl_owner_kind
+                            && rows[ri].requirement_owner_pkg == count.operator_decl_owner_pkg;
                         match !linked {
                             true -> PROV_ERR_FAMILY_UNLINKED_COORD,
-                            false -> check_family_coords(fam, plans, rows, coords, c_start, c_len, idx + 1u64)
+                            false -> check_family_coords(fam, plans, rows, coords, c_start, c_len, index + 1u64)
                         }
                     }
                 }
@@ -718,18 +726,18 @@ public machine validate_selected_providers(
         r_start: u64,
         r_len: u64,
         coords: @[ProviderFamilyCoordinateSummary],
-        idx: u64
+        index: u64
     ) -> u8
-        requires r_start <= rows.length && r_len <= rows.length - r_start && idx <= r_len
-        terminates by r_len - idx {
-        transition idx < r_len {
+        requires r_start <= rows.length && r_len <= rows.length - r_start && index <= r_len
+        terminates by r_len - index {
+        transition index < r_len {
             false -> PROV_OK,
             true -> {
-                let r: ProviderRowSummary = rows[r_start + idx];
-                let ci: u64 = find_family_coordinate(coords, fam.coord_start, fam.coord_len, r.requirement_id, schema_decl_id);
+                let row: ProviderRowSummary = rows[r_start + index];
+                let ci: u64 = find_family_coordinate(coords, fam.coord_start, fam.coord_len, row.requirement_id, schema_decl_id);
                 match ci >= coords.length || coords[ci].plan_index != plan_index {
                     true -> PROV_ERR_FAMILY_MISSING_DECL,
-                    false -> check_plan_rows_in_family(fam, plan_index, schema_decl_id, rows, r_start, r_len, coords, idx + 1u64)
+                    false -> check_plan_rows_in_family(fam, plan_index, schema_decl_id, rows, r_start, r_len, coords, index + 1u64)
                 }
             }
         }
@@ -747,17 +755,26 @@ public machine validate_selected_providers(
         transition pi < plans.length {
             false -> PROV_OK,
             true -> {
-                let p: ProviderPlanSummary = plans[pi];
-                let matches_fam: bool8 = p.schema_decl_id == fam.family_decl_id && p.has_provider_decl && p.provider_decl_id == fam.provider_decl_id;
+                let position: ProviderPlanSummary = plans[pi];
+                let matches_fam: bool8 = position.schema_decl_id == fam.family_decl_id && position.has_provider_decl && position.provider_decl_id == fam.provider_decl_id;
                 match !matches_fam {
                     true -> check_family_plan_coverage(fam, plans, rows, coords, pi + 1u64),
                     false ->
-                        match p.row_start > rows.length || p.row_len > rows.length - p.row_start || pi > 4294967295u64 {
+                        match position.row_start > rows.length || position.row_len > rows.length - position.row_start || pi > 4294967295u64 {
                             true -> PROV_ERR_FAMILY_MISSING_DECL,
                             false -> {
-                                let err: u8 = check_plan_rows_in_family(fam, pi as u32, p.schema_decl_id, rows, p.row_start, p.row_len, coords, 0u64);
-                                match err != PROV_OK {
-                                    true -> err,
+                                let error: u8 = check_plan_rows_in_family(
+                                    fam,
+                                    pi as u32,
+                                    position.schema_decl_id,
+                                    rows,
+                                    position.row_start,
+                                    position.row_len,
+                                    coords,
+                                    0u64
+                                );
+                                match error != PROV_OK {
+                                    true -> error,
                                     false -> check_family_plan_coverage(fam, plans, rows, coords, pi + 1u64)
                                 }
                             }
@@ -797,22 +814,22 @@ public machine validate_selected_providers(
             transition fi < families.length {
                 false -> PROV_OK,
                 true -> {
-                    let f: ProviderFamilySummary = families[fi];
-                    match f.target != target || f.coord_len == 0u64 || f.coord_start > coords.length || f.coord_len > coords.length - f.coord_start {
+                    let field_value: ProviderFamilySummary = families[fi];
+                    match field_value.target != target || field_value.coord_len == 0u64 || field_value.coord_start > coords.length || field_value.coord_len > coords.length - field_value.coord_start {
                         true -> PROV_ERR_FAMILY_INVALID,
                         false -> {
-                            let c_ord: bool8 = match f.coord_len <= 1u64 {
+                            let c_ord: bool8 = match field_value.coord_len <= 1u64 {
                                 true -> true,
-                                false -> coords_ordered(coords, f.coord_start, f.coord_len, 1u64)
+                                false -> coords_ordered(coords, field_value.coord_start, field_value.coord_len, 1u64)
                             };
                             match !c_ord {
                                 true -> PROV_ERR_UNORDERED,
                                 false -> {
-                                    let ce: u8 = check_family_coords(f, plans, rows, coords, f.coord_start, f.coord_len, 0u64);
+                                    let ce: u8 = check_family_coords(field_value, plans, rows, coords, field_value.coord_start, field_value.coord_len, 0u64);
                                     match ce != PROV_OK {
                                         true -> ce,
                                         false -> {
-                                            let cov: u8 = check_family_plan_coverage(f, plans, rows, coords, 0u64);
+                                            let cov: u8 = check_family_plan_coverage(field_value, plans, rows, coords, 0u64);
                                             match cov != PROV_OK {
                                                 true -> cov,
                                                 false -> check_fams(target, plans, rows, families, coords, fi + 1u64)
@@ -847,16 +864,16 @@ public machine validate_terminal_permissions(
 
     machine services_ordered(
         services: @[TerminalServiceSummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= services.length
-        terminates by services.length - idx {
-        transition idx < services.length {
+        requires index >= 1u64 && index <= services.length
+        terminates by services.length - index {
+        transition index < services.length {
             false -> true,
             true ->
-                match services[idx - 1u64].service_id < services[idx].service_id {
+                match services[index - 1u64].service_id < services[index].service_id {
                     false -> false,
-                    true -> services_ordered(services, idx + 1u64)
+                    true -> services_ordered(services, index + 1u64)
                 }
         }
     }
@@ -864,17 +881,17 @@ public machine validate_terminal_permissions(
     machine perms_ordered(
         perms: @[TerminalPermissionSummary],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= perms.length && len <= perms.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= perms.length && byte_length <= perms.length - start && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match perms[start + idx - 1u64].requirement_id < perms[start + idx].requirement_id {
+                match perms[start + index - 1u64].requirement_id < perms[start + index].requirement_id {
                     false -> false,
-                    true -> perms_ordered(perms, start, len, idx + 1u64)
+                    true -> perms_ordered(perms, start, byte_length, index + 1u64)
                 }
         }
     }
@@ -882,18 +899,18 @@ public machine validate_terminal_permissions(
     machine method_has_req(
         method_req_ids: @[u64],
         start: u64,
-        len: u64,
+        byte_length: u64,
         req_id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires start <= method_req_ids.length && len <= method_req_ids.length - start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= method_req_ids.length && byte_length <= method_req_ids.length - start && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true ->
-                match method_req_ids[start + idx] == req_id {
+                match method_req_ids[start + index] == req_id {
                     true -> true,
-                    false -> method_has_req(method_req_ids, start, len, req_id, idx + 1u64)
+                    false -> method_has_req(method_req_ids, start, byte_length, req_id, index + 1u64)
                 }
         }
     }
@@ -905,20 +922,20 @@ public machine validate_terminal_permissions(
         perms: @[TerminalPermissionSummary],
         p_start: u64,
         p_len: u64,
-        idx: u64
+        index: u64
     ) -> u8
         requires m_start <= method_req_ids.length
             && m_len <= method_req_ids.length - m_start
             && p_start <= perms.length
             && p_len <= perms.length - p_start
-            && idx <= p_len
-        terminates by p_len - idx {
-        transition idx < p_len {
+            && index <= p_len
+        terminates by p_len - index {
+        transition index < p_len {
             false -> PROV_OK,
             true ->
-                match !method_has_req(method_req_ids, m_start, m_len, perms[p_start + idx].requirement_id, 0u64) {
+                match !method_has_req(method_req_ids, m_start, m_len, perms[p_start + index].requirement_id, 0u64) {
                     true -> PROV_ERR_TERM_DETACHED_PERM,
-                    false -> check_perms(method_req_ids, m_start, m_len, perms, p_start, p_len, idx + 1u64)
+                    false -> check_perms(method_req_ids, m_start, m_len, perms, p_start, p_len, index + 1u64)
                 }
         }
     }
@@ -927,29 +944,29 @@ public machine validate_terminal_permissions(
         services: @[TerminalServiceSummary],
         method_req_ids: @[u64],
         perms: @[TerminalPermissionSummary],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= services.length
-        terminates by services.length - idx {
-        transition idx < services.length {
+        requires index <= services.length
+        terminates by services.length - index {
+        transition index < services.length {
             false -> PROV_OK,
             true -> {
-                let s: TerminalServiceSummary = services[idx];
-                match s.perm_len == 0u64 || s.perm_start > perms.length || s.perm_len > perms.length - s.perm_start || s.method_start > method_req_ids.length
-                        || s.method_len > method_req_ids.length - s.method_start {
+                let slice: TerminalServiceSummary = services[index];
+                match slice.perm_len == 0u64 || slice.perm_start > perms.length || slice.perm_len > perms.length - slice.perm_start || slice.method_start > method_req_ids.length
+                        || slice.method_len > method_req_ids.length - slice.method_start {
                     true -> PROV_ERR_TERM_EMPTY_PERMS,
                     false -> {
-                        let p_ord: bool8 = match s.perm_len <= 1u64 {
+                        let p_ord: bool8 = match slice.perm_len <= 1u64 {
                             true -> true,
-                            false -> perms_ordered(perms, s.perm_start, s.perm_len, 1u64)
+                            false -> perms_ordered(perms, slice.perm_start, slice.perm_len, 1u64)
                         };
                         match !p_ord {
                             true -> PROV_ERR_UNORDERED,
                             false -> {
-                                let pe: u8 = check_perms(method_req_ids, s.method_start, s.method_len, perms, s.perm_start, s.perm_len, 0u64);
+                                let pe: u8 = check_perms(method_req_ids, slice.method_start, slice.method_len, perms, slice.perm_start, slice.perm_len, 0u64);
                                 match pe != PROV_OK {
                                     true -> pe,
-                                    false -> check_services(services, method_req_ids, perms, idx + 1u64)
+                                    false -> check_services(services, method_req_ids, perms, index + 1u64)
                                 }
                             }
                         }
@@ -999,32 +1016,32 @@ public machine validate_boundary_applications(
 
     machine demands_ordered(
         demands: @[BoundaryDemandSummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= demands.length
-        terminates by demands.length - idx {
-        transition idx < demands.length {
+        requires index >= 1u64 && index <= demands.length
+        terminates by demands.length - index {
+        transition index < demands.length {
             false -> true,
             true ->
-                match demands[idx - 1u64].order_key < demands[idx].order_key {
+                match demands[index - 1u64].order_key < demands[index].order_key {
                     false -> false,
-                    true -> demands_ordered(demands, idx + 1u64)
+                    true -> demands_ordered(demands, index + 1u64)
                 }
         }
     }
 
     machine realizations_ordered(
         realizations: @[BoundaryRealizationSummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= realizations.length
-        terminates by realizations.length - idx {
-        transition idx < realizations.length {
+        requires index >= 1u64 && index <= realizations.length
+        terminates by realizations.length - index {
+        transition index < realizations.length {
             false -> true,
             true ->
-                match realizations[idx - 1u64].order_key < realizations[idx].order_key {
+                match realizations[index - 1u64].order_key < realizations[index].order_key {
                     false -> false,
-                    true -> realizations_ordered(realizations, idx + 1u64)
+                    true -> realizations_ordered(realizations, index + 1u64)
                 }
         }
     }
@@ -1032,17 +1049,17 @@ public machine validate_boundary_applications(
     machine check_binder_ordinals(
         ordinals: @[u32],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= ordinals.length && len <= ordinals.length - start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= ordinals.length && byte_length <= ordinals.length - start && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match (ordinals[start + idx] as u64) != idx {
+                match (ordinals[start + index] as u64) != index {
                     true -> false,
-                    false -> check_binder_ordinals(ordinals, start, len, idx + 1u64)
+                    false -> check_binder_ordinals(ordinals, start, byte_length, index + 1u64)
                 }
         }
     }
@@ -1051,21 +1068,21 @@ public machine validate_boundary_applications(
         package_id: u64,
         demands: @[BoundaryDemandSummary],
         ordinals: @[u32],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= demands.length
-        terminates by demands.length - idx {
-        transition idx < demands.length {
+        requires index <= demands.length
+        terminates by demands.length - index {
+        transition index < demands.length {
             false -> PROV_OK,
             true -> {
-                let d: BoundaryDemandSummary = demands[idx];
-                match d.producer_owner_kind != |bv|::OWNER_KIND_PACKAGE || d.producer_owner_pkg != package_id || d.arg_len == 0u64 || d.arg_start > ordinals.length
-                        || d.arg_len > ordinals.length - d.arg_start {
+                let depth: BoundaryDemandSummary = demands[index];
+                match depth.producer_owner_kind != |bv|::OWNER_KIND_PACKAGE || depth.producer_owner_pkg != package_id || depth.arg_len == 0u64
+                        || depth.arg_start > ordinals.length || depth.arg_len > ordinals.length - depth.arg_start {
                     true -> PROV_ERR_BOUNDARY_DEMAND_INVALID,
                     false ->
-                        match !check_binder_ordinals(ordinals, d.arg_start, d.arg_len, 0u64) {
+                        match !check_binder_ordinals(ordinals, depth.arg_start, depth.arg_len, 0u64) {
                             true -> PROV_ERR_BOUNDARY_DEMAND_BINDER_ORDER,
-                            false -> check_demands(package_id, demands, ordinals, idx + 1u64)
+                            false -> check_demands(package_id, demands, ordinals, index + 1u64)
                         }
                 }
             }
@@ -1076,23 +1093,23 @@ public machine validate_boundary_applications(
         plans: @[ProviderPlanSummary],
         rows: @[ProviderRowSummary],
         realizations: @[BoundaryRealizationSummary],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= realizations.length
-        terminates by realizations.length - idx {
-        transition idx < realizations.length {
+        requires index <= realizations.length
+        terminates by realizations.length - index {
+        transition index < realizations.length {
             false -> PROV_OK,
             true -> {
-                let rz: BoundaryRealizationSummary = realizations[idx];
+                let rz: BoundaryRealizationSummary = realizations[index];
                 let pi: u64 = rz.selected_plan_index as u64;
                 match pi >= plans.length {
                     true -> PROV_ERR_BOUNDARY_REALIZATION_PLAN,
                     false -> {
-                        let p: ProviderPlanSummary = plans[pi];
-                        match p.schema_decl_id != rz.operator_decl_id {
+                        let position: ProviderPlanSummary = plans[pi];
+                        match position.schema_decl_id != rz.operator_decl_id {
                             true -> PROV_ERR_BOUNDARY_REALIZATION_PLAN,
                             false -> {
-                                let ri: u64 = find_provider_row_in_plan(rows, p.row_start, p.row_len, rz.requirement_id);
+                                let ri: u64 = find_provider_row_in_plan(rows, position.row_start, position.row_len, rz.requirement_id);
                                 match ri >= rows.length {
                                     true -> PROV_ERR_BOUNDARY_REALIZATION_ROW,
                                     false -> {
@@ -1109,7 +1126,7 @@ public machine validate_boundary_applications(
                                         };
                                         match !shape_ok {
                                             true -> PROV_ERR_BOUNDARY_REALIZATION_SHAPE,
-                                            false -> check_realizations(plans, rows, realizations, idx + 1u64)
+                                            false -> check_realizations(plans, rows, realizations, index + 1u64)
                                         }
                                     }
                                 }

@@ -208,24 +208,24 @@ boundary trait WindowsConsoleProcessIo {
 }
 
 machine clamp_u64(
-    v: u64,
+    value: u64,
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi {
-    transition v <= hi {
-        true -> v,
+    ensures result <= value && result <= hi {
+    transition value <= hi {
+        true -> value,
         false -> hi
     }
 }
 
 machine close_if_valid(
-    h: u64
+    handle: u64
 )
     reaches none {
-    match h != 0 && h != INVALID_HANDLE_VALUE {
+    match handle != 0 && handle != INVALID_HANDLE_VALUE {
         true -> {
-            _ = WindowsConsoleProcessIo::close_handle(h);
+            _ = WindowsConsoleProcessIo::close_handle(handle);
         },
         false -> {}
     };
@@ -239,69 +239,69 @@ data U16Cursor [copy] {
 }
 
 machine push_u16_32k(
-    buf: @mutable [u16],
-    pos: u64,
+    buffer: @mutable [u16],
+    position: u64,
     unit: u16
 ) -> U16Cursor
-    requires buf.length > 0 && buf.length <= 32768
+    requires buffer.length > 0 && buffer.length <= 32768
     reaches none {
-    transition pos < buf.length - 1 {
+    transition position < buffer.length - 1 {
         true -> {
-            buf[pos] = unit;
-            U16Cursor { ok: true, pos: pos + 1 }
+            buffer[position] = unit;
+            U16Cursor { ok: true, pos: position + 1 }
         },
-        false -> U16Cursor { ok: false, pos: pos }
+        false -> U16Cursor { ok: false, pos: position }
     }
 }
 
 machine push_repeat_u16_32k(
-    buf: @mutable [u16],
-    pos: u64,
+    buffer: @mutable [u16],
+    position: u64,
     unit: u16,
     count: u64
 ) -> U16Cursor
-    requires buf.length > 0 && buf.length <= 32768
+    requires buffer.length > 0 && buffer.length <= 32768
     reaches none {
-    walk(buf, pos, unit, count)
+    walk(buffer, position, unit, count)
 
     machine walk(
-        buf: @mutable [u16],
-        pos: u64,
+        buffer: @mutable [u16],
+        position: u64,
         unit: u16,
-        rem: u64
+        remaining: u64
     ) -> U16Cursor
-        requires buf.length > 0 && buf.length <= 32768
+        requires buffer.length > 0 && buffer.length <= 32768
         reaches none
-        terminates by rem {
-        transition rem > 0 {
+        terminates by remaining {
+        transition remaining > 0 {
             true -> {
-                let c: U16Cursor = push_u16_32k(buf, pos, unit);
-                match c.ok {
-                    true -> walk(buf, c.pos, unit, rem - 1),
-                    false -> c
+                let cursor: U16Cursor = push_u16_32k(buffer, position, unit);
+                match cursor.ok {
+                    true -> walk(buffer, cursor.pos, unit, remaining - 1),
+                    false -> cursor
                 }
             },
-            false -> U16Cursor { ok: true, pos: pos }
+            false -> U16Cursor { ok: true, pos: position }
         }
     }
 }
 
 machine push_scalar_32k(
-    buf: @mutable [u16],
-    pos: u64,
+    buffer: @mutable [u16],
+    position: u64,
     point: u32
 ) -> U16Cursor
-    requires buf.length > 0 && buf.length <= 32768
+    requires buffer.length > 0 && buffer.length <= 32768
     reaches none {
     transition point < 65536 {
-        true -> push_u16_32k(buf, pos, |numeric|::narrow_u32_to_u16_wrapping(point)),
+        true -> push_u16_32k(buffer, position, |numeric|::narrow_u32_to_u16_wrapping(point)),
         false -> {
             let above: u32 = point - 65536;
             let hi: u16 = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
             let lo: u16 = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
-            let c1: U16Cursor = push_u16_32k(buf, pos, hi);
+            let c1: U16Cursor = push_u16_32k(buffer, position, hi);
             match c1.ok {
-                true -> push_u16_32k(buf, c1.pos, lo),
+                true -> push_u16_32k(buffer, c1.pos, lo),
                 false -> c1
             }
         }
@@ -309,27 +309,27 @@ machine push_scalar_32k(
 }
 
 machine arg_needs_quotes(
-    s: @[u8]
+    slice: @[u8]
 ) -> bool8
     reaches none {
-    transition s.length == 0 {
+    transition slice.length == 0 {
         true -> true,
-        false -> walk(s, 0, s.length)
+        false -> walk(slice, 0, slice.length)
     }
 
     machine walk(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         fuel: u64
     ) -> bool8
         reaches none
         terminates by fuel {
-        transition i < s.length && fuel > 0 {
+        transition index < slice.length && fuel > 0 {
             true -> {
-                let b: u8 = s[i];
-                match b == 32 || b == 9 || b == 34 {
+                let byte: u8 = slice[index];
+                match byte == 32 || byte == 9 || byte == 34 {
                     true -> true,
-                    false -> walk(s, i + 1, fuel - 1)
+                    false -> walk(slice, index + 1, fuel - 1)
                 }
             },
             false -> false
@@ -339,90 +339,90 @@ machine arg_needs_quotes(
 
 // Append one argument following Microsoft's `CommandLineToArgvW` quoting rules.
 machine append_quoted_arg(
-    buf: @mutable [u16],
+    buffer: @mutable [u16],
     start_pos: u64,
     arg: @[u8]
 ) -> U16Cursor
-    requires buf.length > 0 && buf.length <= 32768
+    requires buffer.length > 0 && buffer.length <= 32768
     reaches none {
     let quote: bool8 = arg_needs_quotes(arg);
     transition quote {
         true -> {
-            let c0: U16Cursor = push_u16_32k(buf, start_pos, 34);
+            let c0: U16Cursor = push_u16_32k(buffer, start_pos, 34);
             match c0.ok {
-                true -> walk_quoted(buf, c0.pos, arg, 0, arg.length, 0),
+                true -> walk_quoted(buffer, c0.pos, arg, 0, arg.length, 0),
                 false -> c0
             }
         },
-        false -> walk_plain(buf, start_pos, arg, 0, arg.length)
+        false -> walk_plain(buffer, start_pos, arg, 0, arg.length)
     }
 
     machine walk_plain(
-        buf: @mutable [u16],
-        pos: u64,
-        s: @[u8],
-        i: u64,
+        buffer: @mutable [u16],
+        position: u64,
+        slice: @[u8],
+        index: u64,
         fuel: u64
     ) -> U16Cursor
-        requires buf.length > 0 && buf.length <= 32768
+        requires buffer.length > 0 && buffer.length <= 32768
         reaches none
         terminates by fuel {
-        transition i < s.length && fuel > 0 {
+        transition index < slice.length && fuel > 0 {
             true -> {
-                let ch: |utf8|::Character = |utf8|::decode_character(s, i);
+                let ch: |utf8|::Character = |utf8|::decode_character(slice, index);
                 match ch.valid {
                     true -> {
-                        let c: U16Cursor = push_scalar_32k(buf, pos, ch.point);
-                        match c.ok {
-                            true -> walk_plain(buf, c.pos, s, ch.next_input, fuel - 1),
-                            false -> c
+                        let cursor: U16Cursor = push_scalar_32k(buffer, position, ch.point);
+                        match cursor.ok {
+                            true -> walk_plain(buffer, cursor.pos, slice, ch.next_input, fuel - 1),
+                            false -> cursor
                         }
                     },
-                    false -> U16Cursor { ok: false, pos: pos }
+                    false -> U16Cursor { ok: false, pos: position }
                 }
             },
-            false -> U16Cursor { ok: i == s.length, pos: pos }
+            false -> U16Cursor { ok: index == slice.length, pos: position }
         }
     }
 
     machine walk_quoted(
-        buf: @mutable [u16],
-        pos: u64,
-        s: @[u8],
-        i: u64,
+        buffer: @mutable [u16],
+        position: u64,
+        slice: @[u8],
+        index: u64,
         fuel: u64,
         slashes: u64
     ) -> U16Cursor
-        requires buf.length > 0 && buf.length <= 32768
+        requires buffer.length > 0 && buffer.length <= 32768
         reaches none
         terminates by fuel {
-        transition i < s.length && fuel > 0 {
+        transition index < slice.length && fuel > 0 {
             true -> {
-                let ch: |utf8|::Character = |utf8|::decode_character(s, i);
+                let ch: |utf8|::Character = |utf8|::decode_character(slice, index);
                 match ch.valid {
                     true ->
                         match ch.point == 92 {
                             true ->
                                 match slashes < 32767 {
-                                    true -> walk_quoted(buf, pos, s, ch.next_input, fuel - 1, slashes + 1),
-                                    false -> U16Cursor { ok: false, pos: pos }
+                                    true -> walk_quoted(buffer, position, slice, ch.next_input, fuel - 1, slashes + 1),
+                                    false -> U16Cursor { ok: false, pos: position }
                                 },
                             false ->
                                 match ch.point == 34 {
                                     true -> {
                                         // Emit 2 * slashes + 1 backslashes, then '"'.
-                                        let c1: U16Cursor = push_repeat_u16_32k(buf, pos, 92, slashes);
+                                        let c1: U16Cursor = push_repeat_u16_32k(buffer, position, 92, slashes);
                                         match c1.ok {
                                             true -> {
-                                                let c2: U16Cursor = push_repeat_u16_32k(buf, c1.pos, 92, slashes);
+                                                let c2: U16Cursor = push_repeat_u16_32k(buffer, c1.pos, 92, slashes);
                                                 match c2.ok {
                                                     true -> {
-                                                        let c3: U16Cursor = push_u16_32k(buf, c2.pos, 92);
+                                                        let c3: U16Cursor = push_u16_32k(buffer, c2.pos, 92);
                                                         match c3.ok {
                                                             true -> {
-                                                                let c4: U16Cursor = push_u16_32k(buf, c3.pos, 34);
+                                                                let c4: U16Cursor = push_u16_32k(buffer, c3.pos, 34);
                                                                 match c4.ok {
-                                                                    true -> walk_quoted(buf, c4.pos, s, ch.next_input, fuel - 1, 0),
+                                                                    true -> walk_quoted(buffer, c4.pos, slice, ch.next_input, fuel - 1, 0),
                                                                     false -> c4
                                                                 }
                                                             },
@@ -436,12 +436,12 @@ machine append_quoted_arg(
                                         }
                                     },
                                     false -> {
-                                        let c1: U16Cursor = push_repeat_u16_32k(buf, pos, 92, slashes);
+                                        let c1: U16Cursor = push_repeat_u16_32k(buffer, position, 92, slashes);
                                         match c1.ok {
                                             true -> {
-                                                let c2: U16Cursor = push_scalar_32k(buf, c1.pos, ch.point);
+                                                let c2: U16Cursor = push_scalar_32k(buffer, c1.pos, ch.point);
                                                 match c2.ok {
-                                                    true -> walk_quoted(buf, c2.pos, s, ch.next_input, fuel - 1, 0),
+                                                    true -> walk_quoted(buffer, c2.pos, slice, ch.next_input, fuel - 1, 0),
                                                     false -> c2
                                                 }
                                             },
@@ -450,26 +450,26 @@ machine append_quoted_arg(
                                     }
                                 }
                         },
-                    false -> U16Cursor { ok: false, pos: pos }
+                    false -> U16Cursor { ok: false, pos: position }
                 }
             },
             false ->
-                match i == s.length {
+                match index == slice.length {
                     true -> {
                         // Emit 2 * slashes backslashes, then closing '"'.
-                        let c1: U16Cursor = push_repeat_u16_32k(buf, pos, 92, slashes);
+                        let c1: U16Cursor = push_repeat_u16_32k(buffer, position, 92, slashes);
                         match c1.ok {
                             true -> {
-                                let c2: U16Cursor = push_repeat_u16_32k(buf, c1.pos, 92, slashes);
+                                let c2: U16Cursor = push_repeat_u16_32k(buffer, c1.pos, 92, slashes);
                                 match c2.ok {
-                                    true -> push_u16_32k(buf, c2.pos, 34),
+                                    true -> push_u16_32k(buffer, c2.pos, 34),
                                     false -> c2
                                 }
                             },
                             false -> c1
                         }
                     },
-                    false -> U16Cursor { ok: false, pos: pos }
+                    false -> U16Cursor { ok: false, pos: position }
                 }
         }
     }
@@ -491,20 +491,20 @@ machine encode_command_line(
     machine walk_args(
         arguments: @[@[u8]],
         cmd: @mutable [u16],
-        pos: u64,
-        i: u64
+        position: u64,
+        index: u64
     ) -> bool8
-        requires cmd.length > 0 && cmd.length <= 32768 && i <= 127
+        requires cmd.length > 0 && cmd.length <= 32768 && index <= 127
         reaches none
-        terminates by 127 - i {
-        transition i < arguments.length && i < 127 {
+        terminates by 127 - index {
+        transition index < arguments.length && index < 127 {
             true -> {
-                let sp: U16Cursor = push_u16_32k(cmd, pos, 32);
+                let sp: U16Cursor = push_u16_32k(cmd, position, 32);
                 match sp.ok {
                     true -> {
-                        let next: U16Cursor = append_quoted_arg(cmd, sp.pos, arguments[i]);
+                        let next: U16Cursor = append_quoted_arg(cmd, sp.pos, arguments[index]);
                         match next.ok {
-                            true -> walk_args(arguments, cmd, next.pos, i + 1),
+                            true -> walk_args(arguments, cmd, next.pos, index + 1),
                             false -> false
                         }
                     },
@@ -512,9 +512,9 @@ machine encode_command_line(
                 }
             },
             false ->
-                match i == arguments.length && pos < cmd.length {
+                match index == arguments.length && position < cmd.length {
                     true -> {
-                        cmd[pos] = 0;
+                        cmd[position] = 0;
                         true
                     },
                     false -> false
@@ -524,12 +524,12 @@ machine encode_command_line(
 }
 
 machine ascii_lower(
-    b: u8
+    byte: u8
 ) -> u8
     reaches none {
-    match b >= 65 && b <= 90 {
-        true -> b + 32,
-        false -> b
+    match byte >= 65 && byte <= 90 {
+        true -> byte + 32,
+        false -> byte
     }
 }
 
@@ -550,15 +550,15 @@ machine entry_matches_key_ci(
     machine walk(
         entry: @[u8],
         key: @[u8],
-        rem: u64
+        remaining: u64
     ) -> bool8
-        requires entry.length > key.length && rem <= key.length
+        requires entry.length > key.length && remaining <= key.length
         reaches none
-        terminates by rem {
-        transition rem > 0 {
+        terminates by remaining {
+        transition remaining > 0 {
             true ->
-                match ascii_lower(entry[rem - 1]) == ascii_lower(key[rem - 1]) {
-                    true -> walk(entry, key, rem - 1),
+                match ascii_lower(entry[remaining - 1]) == ascii_lower(key[remaining - 1]) {
+                    true -> walk(entry, key, remaining - 1),
                     false -> false
                 },
             false -> true
@@ -567,25 +567,25 @@ machine entry_matches_key_ci(
 }
 
 machine env_has_key_ci(
-    env: @[@[u8]],
+    environment: @[@[u8]],
     key: @[u8]
 ) -> bool8
     reaches none {
-    walk(env, key, env.length)
+    walk(environment, key, environment.length)
 
     machine walk(
-        env: @[@[u8]],
+        environment: @[@[u8]],
         key: @[u8],
-        rem: u64
+        remaining: u64
     ) -> bool8
-        requires rem <= env.length
+        requires remaining <= environment.length
         reaches none
-        terminates by rem {
-        transition rem > 0 {
+        terminates by remaining {
+        transition remaining > 0 {
             true ->
-                match entry_matches_key_ci(env[rem - 1], key) {
+                match entry_matches_key_ci(environment[remaining - 1], key) {
                     true -> true,
-                    false -> walk(env, key, rem - 1)
+                    false -> walk(environment, key, remaining - 1)
                 },
             false -> false
         }
@@ -594,27 +594,27 @@ machine env_has_key_ci(
 
 machine copy_ascii_key_to_u16_32(
     key: @[u8],
-    dst: @mutable [u16; 32]
+    destination: @mutable [u16; 32]
 )
     requires key.length < 32
     reaches none {
-    walk(key, dst, 0)
+    walk(key, destination, 0)
 
     machine walk(
         key: @[u8],
-        dst: @mutable [u16; 32],
-        i: u64
+        destination: @mutable [u16; 32],
+        index: u64
     )
-        requires key.length < 32 && i <= key.length
+        requires key.length < 32 && index <= key.length
         reaches none
-        terminates by key.length - i {
-        transition i < key.length {
+        terminates by key.length - index {
+        transition index < key.length {
             true -> {
-                dst[i] = key[i] as u16;
-                walk(key, dst, i + 1)
+                destination[index] = key[index] as u16;
+                walk(key, destination, index + 1)
             },
             false -> {
-                dst[i] = 0;
+                destination[index] = 0;
             }
         }
     }
@@ -622,26 +622,30 @@ machine copy_ascii_key_to_u16_32(
 
 machine copy_ascii_key_to_env(
     key: @[u8],
-    dst: @mutable [u16],
+    destination: @mutable [u16],
     start_o: u64
 )
-    requires dst.length <= 16384 && start_o <= dst.length && key.length < 32 && start_o + key.length <= dst.length
+    requires destination.length <= 16384 && start_o <= destination.length && key.length < 32 && start_o + key.length <= destination.length
     reaches none {
-    walk(key, dst, start_o, 0)
+    walk(key, destination, start_o, 0)
 
     machine walk(
         key: @[u8],
-        dst: @mutable [u16],
+        destination: @mutable [u16],
         start_o: u64,
-        i: u64
+        index: u64
     )
-        requires dst.length <= 16384 && start_o <= dst.length && key.length < 32 && start_o + key.length <= dst.length && i <= key.length
+        requires destination.length <= 16384
+            && start_o <= destination.length
+            && key.length < 32
+            && start_o + key.length <= destination.length
+            && index <= key.length
         reaches none
-        terminates by key.length - i {
-        transition i < key.length {
+        terminates by key.length - index {
+        transition index < key.length {
             true -> {
-                dst[start_o + i] = key[i] as u16;
-                walk(key, dst, start_o, i + 1)
+                destination[start_o + index] = key[index] as u16;
+                walk(key, destination, start_o, index + 1)
             },
             false -> {}
         }
@@ -649,29 +653,34 @@ machine copy_ascii_key_to_env(
 }
 
 machine copy_u16_slice_to_env(
-    src: @[u16],
-    dst: @mutable [u16],
+    source: @[u16],
+    destination: @mutable [u16],
     start_o: u64,
-    n: u64
+    count: u64
 )
-    requires dst.length <= 16384 && start_o <= dst.length && n <= src.length && n < 4096 && start_o + n <= dst.length
+    requires destination.length <= 16384 && start_o <= destination.length && count <= source.length && count < 4096 && start_o + count <= destination.length
     reaches none {
-    walk(src, dst, start_o, 0, n)
+    walk(source, destination, start_o, 0, count)
 
     machine walk(
-        src: @[u16],
-        dst: @mutable [u16],
+        source: @[u16],
+        destination: @mutable [u16],
         start_o: u64,
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires dst.length <= 16384 && start_o <= dst.length && n <= src.length && n < 4096 && start_o + n <= dst.length && i <= n
+        requires destination.length <= 16384
+            && start_o <= destination.length
+            && count <= source.length
+            && count < 4096
+            && start_o + count <= destination.length
+            && index <= count
         reaches none
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             true -> {
-                dst[start_o + i] = src[i];
-                walk(src, dst, start_o, i + 1, n)
+                destination[start_o + index] = source[index];
+                walk(source, destination, start_o, index + 1, count)
             },
             false -> {}
         }
@@ -682,28 +691,28 @@ machine copy_u16_slice_to_env(
 // path) when building a custom `CreateProcessW` environment block unless the
 // caller already supplied an explicit override for that key.
 machine append_inherited_env_var(
-    env: @[@[u8]],
+    environment: @[@[u8]],
     key: @[u8],
-    dst: @mutable [u16],
+    destination: @mutable [u16],
     start_o: u64
 ) -> u64
-    requires dst.length >= 4 && dst.length <= 16384 && key.length < 32 && start_o < dst.length
+    requires destination.length >= 4 && destination.length <= 16384 && key.length < 32 && start_o < destination.length
     reaches none
-    ensures result < dst.length {
-    transition env_has_key_ci(env, key) {
+    ensures result < destination.length {
+    transition env_has_key_ci(environment, key) {
         true -> start_o,
-        false -> append_inherited_env_var_small(key, dst, start_o)
+        false -> append_inherited_env_var_small(key, destination, start_o)
     }
 }
 
 machine append_inherited_env_var_small(
     key: @[u8],
-    dst: @mutable [u16],
+    destination: @mutable [u16],
     start_o: u64
 ) -> u64
-    requires dst.length >= 4 && dst.length <= 16384 && key.length < 32 && start_o < dst.length
+    requires destination.length >= 4 && destination.length <= 16384 && key.length < 32 && start_o < destination.length
     reaches none
-    ensures result < dst.length {
+    ensures result < destination.length {
     mutable name_w: [u16; 32];
     copy_ascii_key_to_u16_32(key, @mutable name_w);
     mutable val_w: [u16; 1024];
@@ -711,25 +720,25 @@ machine append_inherited_env_var_small(
     let val_len: u64 = val_len_u32 as u64;
     transition {
         val_len == 0 -> start_o,
-        val_len < 1024 -> write_inherited_env_if_fits(key, @val_w[0..val_len], val_len, dst, start_o),
-        _ -> append_inherited_env_var_large(key, @name_w, dst, start_o)
+        val_len < 1024 -> write_inherited_env_if_fits(key, @val_w[0..val_len], val_len, destination, start_o),
+        _ -> append_inherited_env_var_large(key, @name_w, destination, start_o)
     }
 }
 
 machine append_inherited_env_var_large(
     key: @[u8],
     name_w: @[u16; 32],
-    dst: @mutable [u16],
+    destination: @mutable [u16],
     start_o: u64
 ) -> u64
-    requires dst.length >= 4 && dst.length <= 16384 && key.length < 32 && start_o < dst.length
+    requires destination.length >= 4 && destination.length <= 16384 && key.length < 32 && start_o < destination.length
     reaches none
-    ensures result < dst.length {
+    ensures result < destination.length {
     mutable val_w: [u16; 4096];
     let val_len_u32: u32 = WindowsConsoleProcessIo::get_environment_variable::<4096>(name_w, @mutable val_w, 4096);
     let val_len: u64 = val_len_u32 as u64;
     transition val_len > 0 && val_len < 4096 {
-        true -> write_inherited_env_if_fits(key, @val_w[0..val_len], val_len, dst, start_o),
+        true -> write_inherited_env_if_fits(key, @val_w[0..val_len], val_len, destination, start_o),
         false -> start_o
     }
 }
@@ -738,22 +747,29 @@ machine write_inherited_env_if_fits(
     key: @[u8],
     val_w: @[u16],
     val_len: u64,
-    dst: @mutable [u16],
+    destination: @mutable [u16],
     start_o: u64
 ) -> u64
-    requires dst.length >= 4 && dst.length <= 16384 && key.length < 32 && val_len > 0 && val_len < 4096 && val_len <= val_w.length && start_o < dst.length
+    requires destination.length >= 4
+        && destination.length <= 16384
+        && key.length < 32
+        && val_len > 0
+        && val_len < 4096
+        && val_len <= val_w.length
+        && start_o < destination.length
     reaches none
-    ensures result < dst.length {
+    ensures result < destination.length {
     let eq_pos: u64 = start_o + key.length;
     let val_pos: u64 = eq_pos + 1;
     let nul_pos: u64 = val_pos + val_len;
     let next_o: u64 = nul_pos + 1;
-    transition eq_pos < dst.length && val_pos <= dst.length && val_pos + val_len <= dst.length && nul_pos < dst.length && next_o < dst.length {
+    transition eq_pos < destination.length && val_pos <= destination.length && val_pos + val_len <= destination.length && nul_pos < destination.length
+            && next_o < destination.length {
         true -> {
-            copy_ascii_key_to_env(key, dst, start_o);
-            dst[eq_pos] = 61;
-            copy_u16_slice_to_env(val_w, dst, val_pos, val_len);
-            dst[nul_pos] = 0;
+            copy_ascii_key_to_env(key, destination, start_o);
+            destination[eq_pos] = 61;
+            copy_u16_slice_to_env(val_w, destination, val_pos, val_len);
+            destination[nul_pos] = 0;
             next_o
         },
         false -> start_o
@@ -761,115 +777,115 @@ machine write_inherited_env_if_fits(
 }
 
 machine encode_env_block(
-    env: @[@[u8]],
-    dst: @mutable [u16]
+    environment: @[@[u8]],
+    destination: @mutable [u16]
 ) -> bool8
-    requires dst.length >= 4 && dst.length <= 16384
+    requires destination.length >= 4 && destination.length <= 16384
     reaches none {
-    walk_entries(env, dst, 0, 0)
+    walk_entries(environment, destination, 0, 0)
 
     machine walk_entries(
-        env: @[@[u8]],
-        dst: @mutable [u16],
-        i: u64,
-        o: u64
+        environment: @[@[u8]],
+        destination: @mutable [u16],
+        index: u64,
+        offset: u64
     ) -> bool8
-        requires dst.length >= 4 && dst.length <= 16384 && i <= 64
+        requires destination.length >= 4 && destination.length <= 16384 && index <= 64
         reaches none
-        terminates by 64 - i {
-        transition i < env.length && i < 64 {
+        terminates by 64 - index {
+        transition index < environment.length && index < 64 {
             true -> {
-                let c: U16Cursor = append_env_entry(env[i], dst, o);
-                match c.ok {
-                    true -> walk_entries(env, dst, i + 1, c.pos),
+                let cursor: U16Cursor = append_env_entry(environment[index], destination, offset);
+                match cursor.ok {
+                    true -> walk_entries(environment, destination, index + 1, cursor.pos),
                     false -> false
                 }
             },
             false ->
-                match i == env.length && o <= dst.length - 1 {
-                    true -> finish_with_windows_baseline(env, dst, o),
+                match index == environment.length && offset <= destination.length - 1 {
+                    true -> finish_with_windows_baseline(environment, destination, offset),
                     false -> false
                 }
         }
     }
 
     machine finish_with_windows_baseline(
-        env: @[@[u8]],
-        dst: @mutable [u16],
+        environment: @[@[u8]],
+        destination: @mutable [u16],
         o0: u64
     ) -> bool8
-        requires dst.length >= 4 && dst.length <= 16384 && o0 <= dst.length - 1
+        requires destination.length >= 4 && destination.length <= 16384 && o0 <= destination.length - 1
         reaches none {
-        let o1: u64 = append_inherited_env_var(env, "TEMP", dst, o0);
-        let o2: u64 = append_inherited_env_var(env, "TMP", dst, o1);
-        let o3: u64 = append_inherited_env_var(env, "USERPROFILE", dst, o2);
-        let o4: u64 = append_inherited_env_var(env, "LOCALAPPDATA", dst, o3);
-        let o5: u64 = append_inherited_env_var(env, "SystemRoot", dst, o4);
-        let o6: u64 = append_inherited_env_var(env, "WINDIR", dst, o5);
-        let o7: u64 = append_inherited_env_var(env, "SYSTEMDRIVE", dst, o6);
-        let o8: u64 = append_inherited_env_var(env, "ComSpec", dst, o7);
-        let o9: u64 = append_inherited_env_var(env, "PATH", dst, o8);
-        dst[o9] = 0;
+        let o1: u64 = append_inherited_env_var(environment, "TEMP", destination, o0);
+        let o2: u64 = append_inherited_env_var(environment, "TMP", destination, o1);
+        let o3: u64 = append_inherited_env_var(environment, "USERPROFILE", destination, o2);
+        let o4: u64 = append_inherited_env_var(environment, "LOCALAPPDATA", destination, o3);
+        let o5: u64 = append_inherited_env_var(environment, "SystemRoot", destination, o4);
+        let o6: u64 = append_inherited_env_var(environment, "WINDIR", destination, o5);
+        let o7: u64 = append_inherited_env_var(environment, "SYSTEMDRIVE", destination, o6);
+        let o8: u64 = append_inherited_env_var(environment, "ComSpec", destination, o7);
+        let o9: u64 = append_inherited_env_var(environment, "PATH", destination, o8);
+        destination[o9] = 0;
         true
     }
 
     machine append_env_entry(
-        src: @[u8],
-        dst: @mutable [u16],
+        source: @[u8],
+        destination: @mutable [u16],
         start_o: u64
     ) -> U16Cursor
-        requires dst.length >= 4 && dst.length <= 16384
+        requires destination.length >= 4 && destination.length <= 16384
         reaches none {
-        walk(src, dst, 0, start_o, src.length)
+        walk(source, destination, 0, start_o, source.length)
 
         machine walk(
-            src: @[u8],
-            dst: @mutable [u16],
-            i: u64,
-            o: u64,
+            source: @[u8],
+            destination: @mutable [u16],
+            index: u64,
+            offset: u64,
             fuel: u64
         ) -> U16Cursor
-            requires dst.length >= 4 && dst.length <= 16384
+            requires destination.length >= 4 && destination.length <= 16384
             reaches none
             terminates by fuel {
-            let cap_1: u64 = dst.length - 1;
-            let cap_2: u64 = dst.length - 2;
-            let cap_3: u64 = dst.length - 3;
-            transition i < src.length && fuel > 0 {
+            let cap_1: u64 = destination.length - 1;
+            let cap_2: u64 = destination.length - 2;
+            let cap_3: u64 = destination.length - 3;
+            transition index < source.length && fuel > 0 {
                 true -> {
-                    let ch: |utf8|::Character = |utf8|::decode_character(src, i);
+                    let ch: |utf8|::Character = |utf8|::decode_character(source, index);
                     match ch.valid {
                         true ->
                             match ch.point < 65536 {
                                 true ->
-                                    match o < cap_2 {
+                                    match offset < cap_2 {
                                         true -> {
-                                            dst[o] = |numeric|::narrow_u32_to_u16_wrapping(ch.point);
-                                            walk(src, dst, ch.next_input, o + 1, fuel - 1)
+                                            destination[offset] = |numeric|::narrow_u32_to_u16_wrapping(ch.point);
+                                            walk(source, destination, ch.next_input, offset + 1, fuel - 1)
                                         },
-                                        false -> U16Cursor { ok: false, pos: o }
+                                        false -> U16Cursor { ok: false, pos: offset }
                                     },
                                 false ->
-                                    match o < cap_3 {
+                                    match offset < cap_3 {
                                         true -> {
                                             let above: u32 = ch.point - 65536;
-                                            dst[o] = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
-                                            dst[o + 1] = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
-                                            walk(src, dst, ch.next_input, o + 2, fuel - 1)
+                                            destination[offset] = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
+                                            destination[offset + 1] = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
+                                            walk(source, destination, ch.next_input, offset + 2, fuel - 1)
                                         },
-                                        false -> U16Cursor { ok: false, pos: o }
+                                        false -> U16Cursor { ok: false, pos: offset }
                                     }
                             },
-                        false -> U16Cursor { ok: false, pos: o }
+                        false -> U16Cursor { ok: false, pos: offset }
                     }
                 },
                 false ->
-                    match i == src.length && o < cap_1 {
+                    match index == source.length && offset < cap_1 {
                         true -> {
-                            dst[o] = 0;
-                            U16Cursor { ok: true, pos: o + 1 }
+                            destination[offset] = 0;
+                            U16Cursor { ok: true, pos: offset + 1 }
                         },
-                        false -> U16Cursor { ok: false, pos: o }
+                        false -> U16Cursor { ok: false, pos: offset }
                     }
             }
         }
@@ -877,78 +893,78 @@ machine encode_env_block(
 }
 
 machine copy_to_4k(
-    src: @[u8],
-    dst: @mutable [u8; 4096],
-    n: u64
+    source: @[u8],
+    destination: @mutable [u8; 4096],
+    count: u64
 )
-    requires n <= src.length && n <= 4096
+    requires count <= source.length && count <= 4096
     reaches none {
-    walk(src, dst, 0, n)
+    walk(source, destination, 0, count)
 
     machine walk(
-        src: @[u8],
-        dst: @mutable [u8; 4096],
-        i: u64,
-        n: u64
+        source: @[u8],
+        destination: @mutable [u8; 4096],
+        index: u64,
+        count: u64
     )
-        requires n <= src.length && n <= 4096 && i <= n
+        requires count <= source.length && count <= 4096 && index <= count
         reaches none
-        terminates by n - i {
-        transition i < n {
-            true -> step(src, dst, i, n),
+        terminates by count - index {
+        transition index < count {
+            true -> step(source, destination, index, count),
             false -> {}
         }
     }
 
     machine step(
-        src: @[u8],
-        dst: @mutable [u8; 4096],
-        i: u64,
-        n: u64
+        source: @[u8],
+        destination: @mutable [u8; 4096],
+        index: u64,
+        count: u64
     )
-        requires n <= src.length && n <= 4096 && i < n
+        requires count <= source.length && count <= 4096 && index < count
         reaches none
-        terminates by n - i {
-        dst[i] = src[i];
-        walk(src, dst, i + 1, n)
+        terminates by count - index {
+        destination[index] = source[index];
+        walk(source, destination, index + 1, count)
     }
 }
 
 machine copy_from_4k(
-    src: @[u8; 4096],
-    dst: @mutable [u8],
-    n: u64
+    source: @[u8; 4096],
+    destination: @mutable [u8],
+    count: u64
 )
-    requires n <= dst.length && n <= 4096
+    requires count <= destination.length && count <= 4096
     reaches none {
-    walk(src, dst, 0, n)
+    walk(source, destination, 0, count)
 
     machine walk(
-        src: @[u8; 4096],
-        dst: @mutable [u8],
-        i: u64,
-        n: u64
+        source: @[u8; 4096],
+        destination: @mutable [u8],
+        index: u64,
+        count: u64
     )
-        requires n <= dst.length && n <= 4096 && i <= n
+        requires count <= destination.length && count <= 4096 && index <= count
         reaches none
-        terminates by n - i {
-        transition i < n {
-            true -> step(src, dst, i, n),
+        terminates by count - index {
+        transition index < count {
+            true -> step(source, destination, index, count),
             false -> {}
         }
     }
 
     machine step(
-        src: @[u8; 4096],
-        dst: @mutable [u8],
-        i: u64,
-        n: u64
+        source: @[u8; 4096],
+        destination: @mutable [u8],
+        index: u64,
+        count: u64
     )
-        requires n <= dst.length && n <= 4096 && i < n
+        requires count <= destination.length && count <= 4096 && index < count
         reaches none
-        terminates by n - i {
-        dst[i] = src[i];
-        walk(src, dst, i + 1, n)
+        terminates by count - index {
+        destination[index] = source[index];
+        walk(source, destination, index + 1, count)
     }
 }
 
@@ -991,11 +1007,19 @@ machine setup_stream(
             true -> GENERIC_READ,
             false -> GENERIC_WRITE
         };
-        let h: u64 = blocks? WindowsConsoleProcessIo::open_nul_device(@nul_path, access, FILE_SHARE_RW, sa_inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-        transition h != INVALID_HANDLE_VALUE && h != 0 {
+        let handle: u64 = blocks? WindowsConsoleProcessIo::open_nul_device(
+            @nul_path,
+            access,
+            FILE_SHARE_RW,
+            sa_inherit,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            0
+        );
+        transition handle != INVALID_HANDLE_VALUE && handle != 0 {
             true -> |pipes|::StreamPair {
                     ok: true,
-                    child_handle: h,
+                    child_handle: handle,
                     parent_handle: 0,
                     close_child: true,
                     error_code: 0
@@ -1013,26 +1037,26 @@ machine setup_stream(
 }
 
 machine cleanup_stream_pair(
-    p: |pipes|::StreamPair,
+    position: |pipes|::StreamPair,
     close_parent: bool8
 )
     reaches none {
-    match p.close_child {
+    match position.close_child {
         true -> {
-            close_if_valid(p.child_handle);
+            close_if_valid(position.child_handle);
         },
         false -> {}
     };
     match close_parent {
         true -> {
-            close_if_valid(p.parent_handle);
+            close_if_valid(position.parent_handle);
         },
         false -> {}
     };
 }
 
 machine fail_spawn(
-    err: u32
+    error: u32
 ) -> |raw_cp|::WindowsSpawnRaw
     reaches none {
     |raw_cp|::WindowsSpawnRaw {
@@ -1041,7 +1065,7 @@ machine fail_spawn(
         stdin_handle: 0,
         stdout_handle: 0,
         stderr_handle: 0,
-        error_code: err
+        error_code: error
     }
 }
 
@@ -1158,7 +1182,7 @@ machine abort_suspended_process(
     proc_handle: u64,
     thread_handle: u64,
     job: u64,
-    err: u32
+    error: u32
 ) -> u32
     blocks?
     reaches none {
@@ -1167,7 +1191,7 @@ machine abort_suspended_process(
     _ = blocks? WindowsConsoleProcessIo::wait_for_single_object(proc_handle, INFINITE);
     close_if_valid(thread_handle);
     cleanup_process_and_job(proc_handle, job);
-    err
+    error
 }
 
 machine assign_and_resume_job(
@@ -1181,22 +1205,22 @@ machine assign_and_resume_job(
     transition assigned != 0 {
         false -> {
             let raw_err: u32 = WindowsConsoleProcessIo::get_last_error();
-            let err: u32 = match raw_err != 0 {
+            let error: u32 = match raw_err != 0 {
                 true -> raw_err,
                 false -> |raw_cp|::WIN_ERR_ACCESS_DENIED
             };
-            blocks? abort_suspended_process(proc_handle, thread_handle, job, err)
+            blocks? abort_suspended_process(proc_handle, thread_handle, job, error)
         },
         true -> {
             let resumed: bool8 = resume_thread_fully(thread_handle);
             transition resumed {
                 false -> {
                     let raw_err: u32 = WindowsConsoleProcessIo::get_last_error();
-                    let err: u32 = match raw_err != 0 {
+                    let failure: u32 = match raw_err != 0 {
                         true -> raw_err,
                         false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER
                     };
-                    blocks? abort_suspended_process(proc_handle, thread_handle, job, err)
+                    blocks? abort_suspended_process(proc_handle, thread_handle, job, failure)
                 },
                 true -> {
                     // Close the initial thread handle; we track lifecycle via `hProcess` and `job`.
@@ -1209,11 +1233,11 @@ machine assign_and_resume_job(
 }
 
 machine neg_win_err_i32(
-    e: u32
+    entry: u32
 ) -> i32
     reaches none {
-    transition e > 0 && e <= 2147483647 {
-        true -> (0 - (e as i32)),
+    transition entry > 0 && entry <= 2147483647 {
+        true -> (0 - (entry as i32)),
         false -> (0 - (|raw_cp|::WIN_ERR_INVALID_PARAMETER as i32))
     }
 }
@@ -1224,16 +1248,16 @@ machine write_bytes(
 ) -> i64
     blocks?
     reaches none {
-    let n: u64 = clamp_u64(bytes.length, 4096);
-    mutable buf: [u8; 4096];
-    copy_to_4k(bytes, @mutable buf, n);
+    let count: u64 = clamp_u64(bytes.length, 4096);
+    mutable buffer: [u8; 4096];
+    copy_to_4k(bytes, @mutable buffer, count);
     mutable written: u32 = 0;
-    let ok: i32 = blocks? |pipes|::write(handle, @buf, n as u32, @mutable written);
+    let ok: i32 = blocks? |pipes|::write(handle, @buffer, count as u32, @mutable written);
     transition ok != 0 {
         true -> written as i64,
         false -> {
-            let e: u32 = WindowsConsoleProcessIo::get_last_error();
-            0 - (e as i64)
+            let entry: u32 = WindowsConsoleProcessIo::get_last_error();
+            0 - (entry as i64)
         }
     }
 }
@@ -1319,13 +1343,13 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
         let job: u64 = create_kill_on_close_job(cpu_seconds);
         transition job != 0 {
             false -> {
-                let err: u32 = WindowsConsoleProcessIo::get_last_error();
+                let error: u32 = WindowsConsoleProcessIo::get_last_error();
                 cleanup_stream_pair(s_err, true);
                 cleanup_stream_pair(s_out, true);
                 cleanup_stream_pair(s_in, true);
                 fail_spawn(
-                    match err != 0 {
-                        true -> err,
+                    match error != 0 {
+                        true -> error,
                         false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER
                     }
                 )
@@ -1369,7 +1393,7 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
         };
         mutable pi: [u64; 3];
         let ok: i32 = blocks? win_dispatch_create::<CmdCap>(cmd, working_directory, environment, inherit_flag, base_flags, @si, @mutable pi, has_cwd, has_env);
-        let err: u32 = read_create_error(ok);
+        let error: u32 = read_create_error(ok);
         // Always close child-side pipe/NUL handles in the parent.
         cleanup_stream_pair(s_err, ok == 0);
         cleanup_stream_pair(s_out, ok == 0);
@@ -1379,8 +1403,8 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
             false -> {
                 close_if_valid(job);
                 fail_spawn(
-                    match err != 0 {
-                        true -> err,
+                    match error != 0 {
+                        true -> error,
                         false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER
                     }
                 )
@@ -1685,9 +1709,9 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             258 -> |raw_cp|::WindowsWaitRaw { state: 0, exit_code: 0, error_code: 0 },
             0 -> finish_exited(process_handle, job_handle),
             _ -> {
-                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
                 cleanup_process_and_job(process_handle, job_handle);
-                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
             }
         }
     }
@@ -1702,9 +1726,9 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         transition wr == WAIT_OBJECT_0 {
             true -> finish_exited(process_handle, job_handle),
             false -> {
-                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
                 cleanup_process_and_job(process_handle, job_handle);
-                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
             }
         }
     }
@@ -1721,9 +1745,9 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         transition wr == WAIT_OBJECT_0 {
             true -> finish_exited(process_handle, job_handle),
             false -> {
-                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
                 cleanup_process_and_job(process_handle, job_handle);
-                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
             }
         }
     }
@@ -1771,23 +1795,23 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     ) -> i64
         blocks?
         reaches none {
-        let cap: u64 = clamp_u64(count, buffer.length);
-        let n: u64 = clamp_u64(cap, 4096);
-        mutable buf: [u8; 4096];
+        let capacity: u64 = clamp_u64(count, buffer.length);
+        let total_count: u64 = clamp_u64(capacity, 4096);
+        mutable byte_buffer: [u8; 4096];
         mutable got: u32 = 0;
-        let ok: i32 = blocks? |pipes|::read(handle, @mutable buf, n as u32, @mutable got);
+        let ok: i32 = blocks? |pipes|::read(handle, @mutable byte_buffer, total_count as u32, @mutable got);
         transition ok != 0 {
             true -> {
-                let safe_got: u64 = clamp_u64(clamp_u64(got as u64, cap), 4096);
-                copy_from_4k(@buf, buffer, safe_got);
+                let safe_got: u64 = clamp_u64(clamp_u64(got as u64, capacity), 4096);
+                copy_from_4k(@byte_buffer, buffer, safe_got);
                 safe_got as i64
             },
             false -> {
-                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
                 // Win32 reports anonymous pipe EOF as ERROR_BROKEN_PIPE (109).
-                match e == |raw_cp|::WIN_ERR_BROKEN_PIPE {
+                match entry == |raw_cp|::WIN_ERR_BROKEN_PIPE {
                     true -> 0,
-                    false -> (0 - (e as i64))
+                    false -> (0 - (entry as i64))
                 }
             }
         }
@@ -1806,20 +1830,20 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
 }
 
 machine finish_exited(
-    h: u64,
+    handle: u64,
     job: u64
 ) -> |raw_cp|::WindowsWaitRaw
     reaches none {
     mutable code: u32 = 0;
-    let ok: i32 = WindowsConsoleProcessIo::get_exit_code_process(h, @mutable code);
-    let e: u32 = match ok != 0 {
+    let ok: i32 = WindowsConsoleProcessIo::get_exit_code_process(handle, @mutable code);
+    let entry: u32 = match ok != 0 {
         true -> 0,
         false -> WindowsConsoleProcessIo::get_last_error()
     };
-    cleanup_process_and_job(h, job);
+    cleanup_process_and_job(handle, job);
     transition ok != 0 {
         true -> |raw_cp|::WindowsWaitRaw { state: 1, exit_code: code, error_code: 0 },
-        false -> |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+        false -> |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
     }
 }
 

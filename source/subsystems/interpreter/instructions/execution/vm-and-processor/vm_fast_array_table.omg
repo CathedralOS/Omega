@@ -4,24 +4,24 @@
 use vm_dispatch.omg as vm;
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a > b) {
-        true -> a,
-        false -> b
+    transition (left > right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a
-    ensures result <= b {
-    transition (a < b) {
-        true -> a,
-        false -> b
+    ensures result <= left
+    ensures result <= right {
+    transition (left < right) {
+        true -> left,
+        false -> right
     }
 }
 

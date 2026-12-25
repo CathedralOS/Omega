@@ -34,50 +34,50 @@ public const KW_WHEN: u8 = 36;
 public const KW_WHILE: u8 = 37;
 
 public machine is_identifier(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    length: u64
 ) -> bool8 {
-    is_word(src, start, len) && classify_keyword(src, start, len) == IDENT
+    is_word(source, start, length) && classify_keyword(source, start, length) == IDENT
 }
 
 public machine is_word(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    transition len > 0 && start < 1000000000 && len < 1000000000 && start <= src.length && len <= src.length - start {
-        true -> check_first(src, start, start + len),
+    transition byte_length > 0 && start < 1000000000 && byte_length < 1000000000 && start <= source.length && byte_length <= source.length - start {
+        true -> check_first(source, start, start + byte_length),
         _ -> false
     }
 
     machine check_first(
-        src: @[u8],
-        s: u64,
+        source: @[u8],
+        slice: u64,
         end: u64
     ) -> bool8
-        requires s < end, end < 2000000000, end <= src.length {
-        let b: u8 = src[s];
-        let ok0: bool8 = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+        requires slice < end, end < 2000000000, end <= source.length {
+        let byte: u8 = source[slice];
+        let ok0: bool8 = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95;
         transition ok0 {
-            true -> walk(src, s + 1, end),
+            true -> walk(source, slice + 1, end),
             _ -> false
         }
     }
 
     machine walk(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        index: u64,
         end: u64
     ) -> bool8
-        requires i <= end, end < 2000000000, end <= src.length
-        terminates by end - i {
-        transition i < end {
+        requires index <= end, end < 2000000000, end <= source.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let b: u8 = src[i];
-                let ok: bool8 = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95;
+                let byte: u8 = source[index];
+                let ok: bool8 = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95;
                 transition ok {
-                    true -> walk(src, i + 1, end),
+                    true -> walk(source, index + 1, end),
                     _ -> false
                 }
             },
@@ -87,14 +87,19 @@ public machine is_word(
 }
 
 public machine span_eq_bytes(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     lit: @[u8]
 ) -> bool8 {
-    transition start <= src.length && len <= src.length - start {
+    transition start <= source.length && byte_length <= source.length - start {
         true ->
-            |st|::source_bytes_eq(src, |st|::SourceByteRange { start: start, end: start + len }, lit, |st|::SourceByteRange { start: 0u64, end: lit.length }),
+            |st|::source_bytes_eq(
+                source,
+                |st|::SourceByteRange { start: start, end: start + byte_length },
+                lit,
+                |st|::SourceByteRange { start: 0u64, end: lit.length }
+            ),
         _ -> false
     }
 }
@@ -201,12 +206,12 @@ machine classify_word(
 }
 
 public machine classify_keyword(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u8 {
-    transition start <= src.length && len <= src.length - start {
+    transition start <= source.length && byte_length <= source.length - start {
         false -> IDENT,
-        true -> classify_word(@src[start..start + len])
+        true -> classify_word(@source[start..start + byte_length])
     }
 }

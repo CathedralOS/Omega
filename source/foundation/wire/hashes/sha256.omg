@@ -11,51 +11,51 @@ public data Sha256 {
 }
 
 machine wadd32(
-    x: u32,
-    y: u32
+    first_value: u32,
+    second_value: u32
 ) -> u32 {
-    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    let yw: u32 in |numeric_policy|::Wrapping = y as + |numeric_policy|::Wrapping;
-    let s: u32 in |numeric_policy|::Wrapping = xw + yw;
-    s as - |numeric_policy|::Wrapping
+    let xw: u32 in |numeric_policy|::Wrapping = first_value as + |numeric_policy|::Wrapping;
+    let yw: u32 in |numeric_policy|::Wrapping = second_value as + |numeric_policy|::Wrapping;
+    let slice: u32 in |numeric_policy|::Wrapping = xw + yw;
+    slice as - |numeric_policy|::Wrapping
 }
 
 machine wadd64(
-    x: u64,
-    y: u64
+    first_value: u64,
+    second_value: u64
 ) -> u64 {
-    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    let yw: u64 in |numeric_policy|::Wrapping = y as + |numeric_policy|::Wrapping;
-    let s: u64 in |numeric_policy|::Wrapping = xw + yw;
-    s as - |numeric_policy|::Wrapping
+    let xw: u64 in |numeric_policy|::Wrapping = first_value as + |numeric_policy|::Wrapping;
+    let yw: u64 in |numeric_policy|::Wrapping = second_value as + |numeric_policy|::Wrapping;
+    let slice: u64 in |numeric_policy|::Wrapping = xw + yw;
+    slice as - |numeric_policy|::Wrapping
 }
 
 machine wmul64(
-    x: u64,
-    y: u64
+    first_value: u64,
+    second_value: u64
 ) -> u64 {
-    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    let yw: u64 in |numeric_policy|::Wrapping = y as + |numeric_policy|::Wrapping;
-    let p: u64 in |numeric_policy|::Wrapping = xw * yw;
-    p as - |numeric_policy|::Wrapping
+    let xw: u64 in |numeric_policy|::Wrapping = first_value as + |numeric_policy|::Wrapping;
+    let yw: u64 in |numeric_policy|::Wrapping = second_value as + |numeric_policy|::Wrapping;
+    let position: u64 in |numeric_policy|::Wrapping = xw * yw;
+    position as - |numeric_policy|::Wrapping
 }
 
 machine wshl32(
-    x: u32,
-    s: u8
+    first_value: u32,
+    slice: u8
 ) -> u32
-    requires s < 32u8 {
-    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    let r: u32 in |numeric_policy|::Wrapping = xw << s;
-    r as - |numeric_policy|::Wrapping
+    requires slice < 32u8 {
+    let xw: u32 in |numeric_policy|::Wrapping = first_value as + |numeric_policy|::Wrapping;
+    let range_value: u32 in |numeric_policy|::Wrapping = xw << slice;
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine ror32(
-    x: u32,
-    s: u8
+    first_value: u32,
+    slice: u8
 ) -> u32
-    requires s > 0u8 && s < 32u8 {
-    (x >> s) | wshl32(x, 32u8 - s)
+    requires slice > 0u8 && slice < 32u8 {
+    (first_value >> slice) | wshl32(first_value, 32u8 - slice)
 }
 
 machine be_u32(
@@ -68,93 +68,37 @@ machine be_u32(
 }
 
 const ROUND_CONSTANTS: [u32; 64] = [
-    0x428a_2f98u32,
-    0x7137_4491u32,
-    0xb5c0_fbcfu32,
-    0xe9b5_dba5u32,
-    0x3956_c25bu32,
-    0x59f1_11f1u32,
-    0x923f_82a4u32,
-    0xab1c_5ed5u32,
-    0xd807_aa98u32,
-    0x1283_5b01u32,
-    0x2431_85beu32,
-    0x550c_7dc3u32,
-    0x72be_5d74u32,
-    0x80de_b1feu32,
-    0x9bdc_06a7u32,
-    0xc19b_f174u32,
-    0xe49b_69c1u32,
-    0xefbe_4786u32,
-    0x0fc1_9dc6u32,
-    0x240c_a1ccu32,
-    0x2de9_2c6fu32,
-    0x4a74_84aau32,
-    0x5cb0_a9dcu32,
-    0x76f9_88dau32,
-    0x983e_5152u32,
-    0xa831_c66du32,
-    0xb003_27c8u32,
-    0xbf59_7fc7u32,
-    0xc6e0_0bf3u32,
-    0xd5a7_9147u32,
-    0x06ca_6351u32,
-    0x1429_2967u32,
-    0x27b7_0a85u32,
-    0x2e1b_2138u32,
-    0x4d2c_6dfcu32,
-    0x5338_0d13u32,
-    0x650a_7354u32,
-    0x766a_0abbu32,
-    0x81c2_c92eu32,
-    0x9272_2c85u32,
-    0xa2bf_e8a1u32,
-    0xa81a_664bu32,
-    0xc24b_8b70u32,
-    0xc76c_51a3u32,
-    0xd192_e819u32,
-    0xd699_0624u32,
-    0xf40e_3585u32,
-    0x106a_a070u32,
-    0x19a4_c116u32,
-    0x1e37_6c08u32,
-    0x2748_774cu32,
-    0x34b0_bcb5u32,
-    0x391c_0cb3u32,
-    0x4ed8_aa4au32,
-    0x5b9c_ca4fu32,
-    0x682e_6ff3u32,
-    0x748f_82eeu32,
-    0x78a5_636fu32,
-    0x84c8_7814u32,
-    0x8cc7_0208u32,
-    0x90be_fffau32,
-    0xa450_6cebu32,
-    0xbef9_a3f7u32,
+    0x428a_2f98u32, 0x7137_4491u32, 0xb5c0_fbcfu32, 0xe9b5_dba5u32, 0x3956_c25bu32, 0x59f1_11f1u32, 0x923f_82a4u32, 0xab1c_5ed5u32, 0xd807_aa98u32,
+    0x1283_5b01u32, 0x2431_85beu32, 0x550c_7dc3u32, 0x72be_5d74u32, 0x80de_b1feu32, 0x9bdc_06a7u32, 0xc19b_f174u32, 0xe49b_69c1u32, 0xefbe_4786u32,
+    0x0fc1_9dc6u32, 0x240c_a1ccu32, 0x2de9_2c6fu32, 0x4a74_84aau32, 0x5cb0_a9dcu32, 0x76f9_88dau32, 0x983e_5152u32, 0xa831_c66du32, 0xb003_27c8u32,
+    0xbf59_7fc7u32, 0xc6e0_0bf3u32, 0xd5a7_9147u32, 0x06ca_6351u32, 0x1429_2967u32, 0x27b7_0a85u32, 0x2e1b_2138u32, 0x4d2c_6dfcu32, 0x5338_0d13u32,
+    0x650a_7354u32, 0x766a_0abbu32, 0x81c2_c92eu32, 0x9272_2c85u32, 0xa2bf_e8a1u32, 0xa81a_664bu32, 0xc24b_8b70u32, 0xc76c_51a3u32, 0xd192_e819u32,
+    0xd699_0624u32, 0xf40e_3585u32, 0x106a_a070u32, 0x19a4_c116u32, 0x1e37_6c08u32, 0x2748_774cu32, 0x34b0_bcb5u32, 0x391c_0cb3u32, 0x4ed8_aa4au32,
+    0x5b9c_ca4fu32, 0x682e_6ff3u32, 0x748f_82eeu32, 0x78a5_636fu32, 0x84c8_7814u32, 0x8cc7_0208u32, 0x90be_fffau32, 0xa450_6cebu32, 0xbef9_a3f7u32,
     0xc671_78f2u32
 ];
 
 machine sha256_step(
-    a: u32,
-    b: u32,
-    c: u32,
-    d: @mutable u32,
-    e: u32,
-    f: u32,
-    g: u32,
-    h: @mutable u32,
+    left: u32,
+    right: u32,
+    count: u32,
+    depth: @mutable u32,
+    entry: u32,
+    field_value: u32,
+    group: u32,
+    handle: @mutable u32,
     round_index: u64,
     word: u32
 )
     requires round_index < 64u64 {
-    let big_s1: u32 = ror32(e, 6u8) ^ ror32(e, 11u8) ^ ror32(e, 25u8);
-    let ch: u32 = g ^ (e & (f ^ g));
-    let t1: u32 = wadd32(wadd32(wadd32($h, big_s1), ch), wadd32(ROUND_CONSTANTS[round_index], word));
-    let big_s0: u32 = ror32(a, 2u8) ^ ror32(a, 13u8) ^ ror32(a, 22u8);
-    let maj: u32 = (a & (b | c)) | (b & c);
+    let big_s1: u32 = ror32(entry, 6u8) ^ ror32(entry, 11u8) ^ ror32(entry, 25u8);
+    let ch: u32 = group ^ (entry & (field_value ^ group));
+    let t1: u32 = wadd32(wadd32(wadd32($handle, big_s1), ch), wadd32(ROUND_CONSTANTS[round_index], word));
+    let big_s0: u32 = ror32(left, 2u8) ^ ror32(left, 13u8) ^ ror32(left, 22u8);
+    let maj: u32 = (left & (right | count)) | (right & count);
     let t2: u32 = wadd32(big_s0, maj);
-    $d = wadd32($d, t1);
-    $h = wadd32(t1, t2);
+    $depth = wadd32($depth, t1);
+    $handle = wadd32(t1, t2);
 }
 
 machine sha256_next_word(
@@ -179,45 +123,67 @@ machine compress_block_slice(
     offset: u64
 )
     requires offset <= block.length && block.length - offset >= 64u64 {
-    let blk: @[u8] = @block[offset..offset + 64u64];
+    let block_id: @[u8] = @block[offset..offset + 64u64];
     mutable schedule: [u32; 16];
-    load_words(@mutable schedule, blk, 0u64);
-    mutable a: u32 = state [0u64];
-    mutable b: u32 = state [1u64];
-    mutable c: u32 = state [2u64];
-    mutable d: u32 = state [3u64];
-    mutable e: u32 = state [4u64];
-    mutable f: u32 = state [5u64];
-    mutable g: u32 = state [6u64];
-    mutable h: u32 = state [7u64];
+    load_words(@mutable schedule, block_id, 0u64);
+    mutable left: u32 = state [0u64];
+    mutable right: u32 = state [1u64];
+    mutable count: u32 = state [2u64];
+    mutable depth: u32 = state [3u64];
+    mutable entry: u32 = state [4u64];
+    mutable field_value: u32 = state [5u64];
+    mutable guard: u32 = state [6u64];
+    mutable handle: u32 = state [7u64];
 
     // Rounds 0..16: read loaded words directly (2 unrolled groups of 8, zero rotation copies).
-    run_initial_groups(@schedule, @mutable a, @mutable b, @mutable c, @mutable d, @mutable e, @mutable f, @mutable g, @mutable h, 0u64);
+    run_initial_groups(
+        @schedule,
+        @mutable left,
+        @mutable right,
+        @mutable count,
+        @mutable depth,
+        @mutable entry,
+        @mutable field_value,
+        @mutable guard,
+        @mutable handle,
+        0u64
+    );
     // Rounds 16..64: rolling 16-word schedule expansion (6 unrolled groups of 8).
-    run_expanded_groups(@mutable schedule, @mutable a, @mutable b, @mutable c, @mutable d, @mutable e, @mutable f, @mutable g, @mutable h, 2u64);
+    run_expanded_groups(
+        @mutable schedule,
+        @mutable left,
+        @mutable right,
+        @mutable count,
+        @mutable depth,
+        @mutable entry,
+        @mutable field_value,
+        @mutable guard,
+        @mutable handle,
+        2u64
+    );
 
-    state [0u64] = wadd32(state [0u64], a);
-    state [1u64] = wadd32(state [1u64], b);
-    state [2u64] = wadd32(state [2u64], c);
-    state [3u64] = wadd32(state [3u64], d);
-    state [4u64] = wadd32(state [4u64], e);
-    state [5u64] = wadd32(state [5u64], f);
-    state [6u64] = wadd32(state [6u64], g);
-    state [7u64] = wadd32(state [7u64], h);
+    state [0u64] = wadd32(state [0u64], left);
+    state [1u64] = wadd32(state [1u64], right);
+    state [2u64] = wadd32(state [2u64], count);
+    state [3u64] = wadd32(state [3u64], depth);
+    state [4u64] = wadd32(state [4u64], entry);
+    state [5u64] = wadd32(state [5u64], field_value);
+    state [6u64] = wadd32(state [6u64], guard);
+    state [7u64] = wadd32(state [7u64], handle);
 
     machine load_words(
         schedule: @mutable [u32; 16],
-        blk: @[u8],
-        i: u64
+        block: @[u8],
+        index: u64
     )
-        requires blk.length == 64u64
-        requires i <= 16u64
-        terminates by 16u64 - i {
-        transition i < 16u64 {
+        requires block.length == 64u64
+        requires index <= 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             true -> {
-                let p: u64 = i * 4u64;
-                schedule[i] = be_u32(blk[p], blk[p + 1u64], blk[p + 2u64], blk[p + 3u64]);
-                load_words(schedule, blk, i + 1u64)
+                let position: u64 = index * 4u64;
+                schedule[index] = be_u32(block[position], block[position + 1u64], block[position + 2u64], block[position + 3u64]);
+                load_words(schedule, block, index + 1u64)
             },
             _ -> done()
         }
@@ -228,14 +194,14 @@ machine compress_block_slice(
 
     machine run_initial_groups(
         schedule: @[u32; 16],
-        a: @mutable u32,
-        b: @mutable u32,
-        c: @mutable u32,
-        d: @mutable u32,
-        e: @mutable u32,
-        f: @mutable u32,
-        g: @mutable u32,
-        h: @mutable u32,
+        left: @mutable u32,
+        right: @mutable u32,
+        count: @mutable u32,
+        depth: @mutable u32,
+        entry: @mutable u32,
+        field_value: @mutable u32,
+        guard: @mutable u32,
+        handle: @mutable u32,
         group: u64
     )
         requires group <= 2u64
@@ -243,15 +209,15 @@ machine compress_block_slice(
         transition group < 2u64 {
             true -> {
                 let first: u64 = group * 8u64;
-                sha256_step($a, $b, $c, d, $e, $f, $g, h, first, schedule[first]);
-                sha256_step($h, $a, $b, c, $d, $e, $f, g, first + 1u64, schedule[first + 1u64]);
-                sha256_step($g, $h, $a, b, $c, $d, $e, f, first + 2u64, schedule[first + 2u64]);
-                sha256_step($f, $g, $h, a, $b, $c, $d, e, first + 3u64, schedule[first + 3u64]);
-                sha256_step($e, $f, $g, h, $a, $b, $c, d, first + 4u64, schedule[first + 4u64]);
-                sha256_step($d, $e, $f, g, $h, $a, $b, c, first + 5u64, schedule[first + 5u64]);
-                sha256_step($c, $d, $e, f, $g, $h, $a, b, first + 6u64, schedule[first + 6u64]);
-                sha256_step($b, $c, $d, e, $f, $g, $h, a, first + 7u64, schedule[first + 7u64]);
-                run_initial_groups(schedule, a, b, c, d, e, f, g, h, group + 1u64)
+                sha256_step($left, $right, $count, depth, $entry, $field_value, $guard, handle, first, schedule[first]);
+                sha256_step($handle, $left, $right, count, $depth, $entry, $field_value, guard, first + 1u64, schedule[first + 1u64]);
+                sha256_step($guard, $handle, $left, right, $count, $depth, $entry, field_value, first + 2u64, schedule[first + 2u64]);
+                sha256_step($field_value, $guard, $handle, left, $right, $count, $depth, entry, first + 3u64, schedule[first + 3u64]);
+                sha256_step($entry, $field_value, $guard, handle, $left, $right, $count, depth, first + 4u64, schedule[first + 4u64]);
+                sha256_step($depth, $entry, $field_value, guard, $handle, $left, $right, count, first + 5u64, schedule[first + 5u64]);
+                sha256_step($count, $depth, $entry, field_value, $guard, $handle, $left, right, first + 6u64, schedule[first + 6u64]);
+                sha256_step($right, $count, $depth, entry, $field_value, $guard, $handle, left, first + 7u64, schedule[first + 7u64]);
+                run_initial_groups(schedule, left, right, count, depth, entry, field_value, guard, handle, group + 1u64)
             },
             _ -> {}
         }
@@ -259,14 +225,14 @@ machine compress_block_slice(
 
     machine run_expanded_groups(
         schedule: @mutable [u32; 16],
-        a: @mutable u32,
-        b: @mutable u32,
-        c: @mutable u32,
-        d: @mutable u32,
-        e: @mutable u32,
-        f: @mutable u32,
-        g: @mutable u32,
-        h: @mutable u32,
+        left: @mutable u32,
+        right: @mutable u32,
+        count: @mutable u32,
+        depth: @mutable u32,
+        entry: @mutable u32,
+        field_value: @mutable u32,
+        guard: @mutable u32,
+        handle: @mutable u32,
         group: u64
     )
         requires group >= 2u64 && group <= 8u64
@@ -275,22 +241,22 @@ machine compress_block_slice(
             true -> {
                 let first: u64 = group * 8u64;
                 let w0: u32 = sha256_next_word(schedule, first);
-                sha256_step($a, $b, $c, d, $e, $f, $g, h, first, w0);
+                sha256_step($left, $right, $count, depth, $entry, $field_value, $guard, handle, first, w0);
                 let w1: u32 = sha256_next_word(schedule, first + 1u64);
-                sha256_step($h, $a, $b, c, $d, $e, $f, g, first + 1u64, w1);
+                sha256_step($handle, $left, $right, count, $depth, $entry, $field_value, guard, first + 1u64, w1);
                 let w2: u32 = sha256_next_word(schedule, first + 2u64);
-                sha256_step($g, $h, $a, b, $c, $d, $e, f, first + 2u64, w2);
+                sha256_step($guard, $handle, $left, right, $count, $depth, $entry, field_value, first + 2u64, w2);
                 let w3: u32 = sha256_next_word(schedule, first + 3u64);
-                sha256_step($f, $g, $h, a, $b, $c, $d, e, first + 3u64, w3);
+                sha256_step($field_value, $guard, $handle, left, $right, $count, $depth, entry, first + 3u64, w3);
                 let w4: u32 = sha256_next_word(schedule, first + 4u64);
-                sha256_step($e, $f, $g, h, $a, $b, $c, d, first + 4u64, w4);
+                sha256_step($entry, $field_value, $guard, handle, $left, $right, $count, depth, first + 4u64, w4);
                 let w5: u32 = sha256_next_word(schedule, first + 5u64);
-                sha256_step($d, $e, $f, g, $h, $a, $b, c, first + 5u64, w5);
+                sha256_step($depth, $entry, $field_value, guard, $handle, $left, $right, count, first + 5u64, w5);
                 let w6: u32 = sha256_next_word(schedule, first + 6u64);
-                sha256_step($c, $d, $e, f, $g, $h, $a, b, first + 6u64, w6);
+                sha256_step($count, $depth, $entry, field_value, $guard, $handle, $left, right, first + 6u64, w6);
                 let w7: u32 = sha256_next_word(schedule, first + 7u64);
-                sha256_step($b, $c, $d, e, $f, $g, $h, a, first + 7u64, w7);
-                run_expanded_groups(schedule, a, b, c, d, e, f, g, h, group + 1u64)
+                sha256_step($right, $count, $depth, entry, $field_value, $guard, $handle, left, first + 7u64, w7);
+                run_expanded_groups(schedule, left, right, count, depth, entry, field_value, guard, handle, group + 1u64)
             },
             _ -> {}
         }
@@ -298,43 +264,43 @@ machine compress_block_slice(
 }
 
 machine compress_buffered(
-    h: @mutable Sha256
+    handle: @mutable Sha256
 ) {
-    compress_block_slice(@mutable h.state, @h.buffer[..], 0u64);
+    compress_block_slice(@mutable handle.state, @handle.buffer[..], 0u64);
 }
 
 public machine sha256_init(
-    h: @mutable Sha256
+    handle: @mutable Sha256
 ) {
-    h.state [0u64] = 0x6a09_e667u32;
-    h.state [1u64] = 0xbb67_ae85u32;
-    h.state [2u64] = 0x3c6e_f372u32;
-    h.state [3u64] = 0xa54f_f53au32;
-    h.state [4u64] = 0x510e_527fu32;
-    h.state [5u64] = 0x9b05_688cu32;
-    h.state [6u64] = 0x1f83_d9abu32;
-    h.state [7u64] = 0x5be0_cd19u32;
-    h.buffer_len = 0u64;
-    h.total_bytes = 0u64;
+    handle.state [0u64] = 0x6a09_e667u32;
+    handle.state [1u64] = 0xbb67_ae85u32;
+    handle.state [2u64] = 0x3c6e_f372u32;
+    handle.state [3u64] = 0xa54f_f53au32;
+    handle.state [4u64] = 0x510e_527fu32;
+    handle.state [5u64] = 0x9b05_688cu32;
+    handle.state [6u64] = 0x1f83_d9abu32;
+    handle.state [7u64] = 0x5be0_cd19u32;
+    handle.buffer_len = 0u64;
+    handle.total_bytes = 0u64;
 }
 
 public machine sha256_update(
-    h: @mutable Sha256,
+    handle: @mutable Sha256,
     data: @[u8]
 ) {
     match data.length == 0u64 {
         true -> {},
         _ -> {
-            h.total_bytes = wadd64(h.total_bytes, data.length);
-            let pos0: u64 = match h.buffer_len > 0u64 && h.buffer_len < 64u64 {
-                true -> fill_buffer(h, data, 0u64),
+            handle.total_bytes = wadd64(handle.total_bytes, data.length);
+            let pos0: u64 = match handle.buffer_len > 0u64 && handle.buffer_len < 64u64 {
+                true -> fill_buffer(handle, data, 0u64),
                 _ -> 0u64
             };
             match pos0 <= data.length {
                 true -> {
-                    let pos1: u64 = compress_chunks(h, data, pos0);
+                    let pos1: u64 = compress_chunks(handle, data, pos0);
                     match pos1 <= data.length {
-                        true -> stash_remainder(h, data, pos1),
+                        true -> stash_remainder(handle, data, pos1),
                         _ -> {}
                     }
                 },
@@ -344,62 +310,62 @@ public machine sha256_update(
     }
 
     machine fill_buffer(
-        h: @mutable Sha256,
+        handle: @mutable Sha256,
         data: @[u8],
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= data.length
-        terminates by data.length - pos {
-        transition pos < data.length && h.buffer_len < 64u64 {
+        requires position <= data.length
+        terminates by data.length - position {
+        transition position < data.length && handle.buffer_len < 64u64 {
             true -> {
-                let bi: u64 = h.buffer_len;
-                h.buffer[bi] = data [pos];
+                let bi: u64 = handle.buffer_len;
+                handle.buffer[bi] = data [position];
                 let next_bl: u64 = bi + 1u64;
                 match next_bl == 64u64 {
                     true -> {
-                        compress_buffered(h);
-                        h.buffer_len = 0u64;
-                        pos + 1u64
+                        compress_buffered(handle);
+                        handle.buffer_len = 0u64;
+                        position + 1u64
                     },
                     _ -> {
-                        h.buffer_len = next_bl;
-                        fill_buffer(h, data, pos + 1u64)
+                        handle.buffer_len = next_bl;
+                        fill_buffer(handle, data, position + 1u64)
                     }
                 }
             },
-            _ -> pos
+            _ -> position
         }
     }
 
     machine compress_chunks(
-        h: @mutable Sha256,
+        handle: @mutable Sha256,
         data: @[u8],
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= data.length
-        terminates by data.length - pos {
-        transition data.length - pos >= 64u64 {
+        requires position <= data.length
+        terminates by data.length - position {
+        transition data.length - position >= 64u64 {
             true -> {
-                compress_block_slice(@mutable h.state, data, pos);
-                compress_chunks(h, data, pos + 64u64)
+                compress_block_slice(@mutable handle.state, data, position);
+                compress_chunks(handle, data, position + 64u64)
             },
-            _ -> pos
+            _ -> position
         }
     }
 
     machine stash_remainder(
-        h: @mutable Sha256,
+        handle: @mutable Sha256,
         data: @[u8],
-        pos: u64
+        position: u64
     )
-        requires pos <= data.length
-        terminates by data.length - pos {
-        transition pos < data.length && h.buffer_len < 64u64 {
+        requires position <= data.length
+        terminates by data.length - position {
+        transition position < data.length && handle.buffer_len < 64u64 {
             true -> {
-                let bi: u64 = h.buffer_len;
-                h.buffer[bi] = data [pos];
-                h.buffer_len = bi + 1u64;
-                stash_remainder(h, data, pos + 1u64)
+                let bi: u64 = handle.buffer_len;
+                handle.buffer[bi] = data [position];
+                handle.buffer_len = bi + 1u64;
+                stash_remainder(handle, data, position + 1u64)
             },
             _ -> done()
         }
@@ -410,50 +376,50 @@ public machine sha256_update(
 }
 
 public machine sha256_finalize(
-    h: @mutable Sha256
+    handle: @mutable Sha256
 ) -> [u8; 32] {
-    let bit_len: u64 = wmul64(h.total_bytes, 8u64);
-    let bl0: u64 = match h.buffer_len < 64u64 {
-        true -> h.buffer_len,
+    let bit_len: u64 = wmul64(handle.total_bytes, 8u64);
+    let bl0: u64 = match handle.buffer_len < 64u64 {
+        true -> handle.buffer_len,
         _ -> 0u64
     };
-    h.buffer[bl0] = 0x80u8;
+    handle.buffer[bl0] = 0x80u8;
     let bl1: u64 = bl0 + 1u64;
     let bl2: u64 = match bl1 > 56u64 {
         true -> {
-            zero_buf(h, bl1, 64u64);
-            compress_buffered(h);
+            zero_buf(handle, bl1, 64u64);
+            compress_buffered(handle);
             0u64
         },
         _ -> bl1
     };
-    zero_buf(h, bl2, 56u64);
-    h.buffer[56u64] = ((bit_len >> 56u8) & 0xFFu64) as u8;
-    h.buffer[57u64] = ((bit_len >> 48u8) & 0xFFu64) as u8;
-    h.buffer[58u64] = ((bit_len >> 40u8) & 0xFFu64) as u8;
-    h.buffer[59u64] = ((bit_len >> 32u8) & 0xFFu64) as u8;
-    h.buffer[60u64] = ((bit_len >> 24u8) & 0xFFu64) as u8;
-    h.buffer[61u64] = ((bit_len >> 16u8) & 0xFFu64) as u8;
-    h.buffer[62u64] = ((bit_len >> 8u8) & 0xFFu64) as u8;
-    h.buffer[63u64] = (bit_len & 0xFFu64) as u8;
-    compress_buffered(h);
-    h.buffer_len = 0u64;
+    zero_buf(handle, bl2, 56u64);
+    handle.buffer[56u64] = ((bit_len >> 56u8) & 0xFFu64) as u8;
+    handle.buffer[57u64] = ((bit_len >> 48u8) & 0xFFu64) as u8;
+    handle.buffer[58u64] = ((bit_len >> 40u8) & 0xFFu64) as u8;
+    handle.buffer[59u64] = ((bit_len >> 32u8) & 0xFFu64) as u8;
+    handle.buffer[60u64] = ((bit_len >> 24u8) & 0xFFu64) as u8;
+    handle.buffer[61u64] = ((bit_len >> 16u8) & 0xFFu64) as u8;
+    handle.buffer[62u64] = ((bit_len >> 8u8) & 0xFFu64) as u8;
+    handle.buffer[63u64] = (bit_len & 0xFFu64) as u8;
+    compress_buffered(handle);
+    handle.buffer_len = 0u64;
 
     mutable out: [u8; 32];
-    write_out(@h.state, @mutable out, 0u64);
+    write_out(@handle.state, @mutable out, 0u64);
     out
 
     machine zero_buf(
-        h: @mutable Sha256,
-        i: u64,
+        handle: @mutable Sha256,
+        index: u64,
         limit: u64
     )
-        requires limit <= 64u64 && i <= limit
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= 64u64 && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                h.buffer[i] = 0u8;
-                zero_buf(h, i + 1u64, limit)
+                handle.buffer[index] = 0u8;
+                zero_buf(handle, index + 1u64, limit)
             },
             _ -> done()
         }
@@ -465,19 +431,19 @@ public machine sha256_finalize(
     machine write_out(
         st: @[u32; 8],
         out: @mutable [u8; 32],
-        i: u64
+        index: u64
     )
-        requires i <= 8u64
-        terminates by 8u64 - i {
-        transition i < 8u64 {
+        requires index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                let word: u32 = st[i];
-                let p: u64 = i * 4u64;
-                out[p] = ((word >> 24u8) & 0xFFu32) as u8;
-                out[p + 1u64] = ((word >> 16u8) & 0xFFu32) as u8;
-                out[p + 2u64] = ((word >> 8u8) & 0xFFu32) as u8;
-                out[p + 3u64] = (word & 0xFFu32) as u8;
-                write_out(st, out, i + 1u64)
+                let word: u32 = st[index];
+                let position: u64 = index * 4u64;
+                out[position] = ((word >> 24u8) & 0xFFu32) as u8;
+                out[position + 1u64] = ((word >> 16u8) & 0xFFu32) as u8;
+                out[position + 2u64] = ((word >> 8u8) & 0xFFu32) as u8;
+                out[position + 3u64] = (word & 0xFFu32) as u8;
+                write_out(st, out, index + 1u64)
             },
             _ -> done()
         }
@@ -488,10 +454,10 @@ public machine sha256_finalize(
 }
 
 public machine sha256_digest(
-    h: @mutable Sha256,
+    handle: @mutable Sha256,
     data: @[u8]
 ) -> [u8; 32] {
-    sha256_init(h);
-    sha256_update(h, data);
-    sha256_finalize(h)
+    sha256_init(handle);
+    sha256_update(handle, data);
+    sha256_finalize(handle)
 }

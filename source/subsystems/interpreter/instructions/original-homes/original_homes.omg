@@ -168,18 +168,18 @@ public data PathSlotEnsureResult [copy] {
 }
 
 machine cmp_u64_slices(
-    a: @[u64],
-    b: @[u64],
-    idx: u64
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64
 ) -> i32
-    requires idx <= a.length && idx <= b.length
-    terminates by a.length - idx {
-    transition (idx == a.length || idx == b.length) {
+    requires index <= left_slice.length && index <= bytes.length
+    terminates by left_slice.length - index {
+    transition (index == left_slice.length || index == bytes.length) {
         true -> {
-            transition (a.length < b.length) {
+            transition (left_slice.length < bytes.length) {
                 true -> -1i32,
                 false -> {
-                    transition (a.length > b.length) {
+                    transition (left_slice.length > bytes.length) {
                         true -> 1i32,
                         false -> 0i32
                     }
@@ -187,14 +187,14 @@ machine cmp_u64_slices(
             }
         },
         false -> {
-            let ca: u64 = a[idx];
-            let cb: u64 = b[idx];
+            let ca: u64 = left_slice[index];
+            let cb: u64 = bytes[index];
             transition (ca < cb) {
                 true -> -1i32,
                 false -> {
                     transition (ca > cb) {
                         true -> 1i32,
-                        false -> cmp_u64_slices(a, b, idx + 1u64)
+                        false -> cmp_u64_slices(left_slice, bytes, index + 1u64)
                     }
                 }
             }
@@ -318,18 +318,18 @@ machine shift_path_slots_right(
 }
 
 machine copy_u64_path(
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_offset: u64,
-    src: @[u64],
-    idx: u64
+    source: @[u64],
+    index: u64
 )
-    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - idx {
-    transition (idx == src.length) {
+    requires index <= source.length && dst_offset <= destination.length && source.length <= destination.length - dst_offset
+    terminates by source.length - index {
+    transition (index == source.length) {
         true -> {},
         false -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_u64_path(dst, dst_offset, src, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_u64_path(destination, dst_offset, source, index + 1u64)
         }
     }
 }
@@ -367,15 +367,15 @@ public machine ensure_reference_slot(
     };
     transition (lookup.found) {
         true -> {
-            let idx: u64 = lookup.index;
-            transition (idx >= count) {
+            let entry_index: u64 = lookup.index;
+            transition (entry_index >= count) {
                 true -> PathSlotEnsureResult {
                         status: HOME_ERR_CAPACITY,
                         new_count: count,
                         new_pool_used: pool_used
                     },
                 false -> {
-                    transition (entries[idx].byte_offset == byte_offset) {
+                    transition (entries[entry_index].byte_offset == byte_offset) {
                         true -> PathSlotEnsureResult { status: HOME_OK, new_count: count, new_pool_used: pool_used },
                         false -> PathSlotEnsureResult {
                                 status: HOME_ERR_MISMATCH,

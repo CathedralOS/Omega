@@ -544,9 +544,9 @@ machine sift_down_service_u64(
             transition services[best] > services[root] && best < heap_len && heap_len - best < heap_len - root {
                 false -> {},
                 true -> {
-                    let tmp: u64 = services[root];
+                    let temporary: u64 = services[root];
                     services[root] = services[best];
-                    services[best] = tmp;
+                    services[best] = temporary;
                     sift_down_service_u64(services, heap_len, best)
                 }
             }

@@ -103,13 +103,13 @@ public machine collect_candidates<'a>(
         parsed_scratch
     );
     let start: u64 = file.source.start;
-    let len: u64 = file.source.len;
+    let byte_length: u64 = file.source.len;
     transition {
         accepted.status != |policy|::DECL_OK -> DiscoveryOutcome::AdmissionRefused { status: accepted.status },
-        accepted.count > rows.length || accepted.count > session.groups.rows.length || start > product_pool.length || len > product_pool.length - start ->
+        accepted.count > rows.length || accepted.count > session.groups.rows.length || start > product_pool.length || byte_length > product_pool.length - start ->
             DiscoveryOutcome::DiscoveryFailed,
         _ -> {
-            let source: @[u8] = @product_pool[start..start + len];
+            let source: @[u8] = @product_pool[start..start + byte_length];
             transition |registered_sources|::discover(input, source, binding, product, parsed_scratch, @mutable discovered[..]) {
                 |test_discovery|::Discovery::Refused -> DiscoveryOutcome::DiscoveryFailed,
                 |test_discovery|::Discovery::Discovered { count as entry_count } -> {

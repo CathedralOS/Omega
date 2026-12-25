@@ -273,16 +273,16 @@ public data WindowsStdIoAdmitResult [copy] {
 machine stdio_bytes_eq_loop(
     left: @[u8],
     right: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
     requires left.length == right.length
-    requires idx <= left.length
-    terminates by left.length - idx {
-    match idx >= left.length {
+    requires index <= left.length
+    terminates by left.length - index {
+    match index >= left.length {
         true -> true,
         false ->
-            match left[idx] == right[idx] {
-                true -> stdio_bytes_eq_loop(left, right, idx + 1u64),
+            match left[index] == right[index] {
+                true -> stdio_bytes_eq_loop(left, right, index + 1u64),
                 false -> false
             }
     }
@@ -377,8 +377,8 @@ public machine admit_windows_stdio_import(
     scalar_params: @[u8],
     param_order: @[u8]
 ) -> WindowsStdIoAdmitResult {
-    let op: u8 = select_windows_stdio_operation(input.is_windows_target, input.is_pe_by_name, library_name, export_name);
-    match op == WINDOWS_STDIO_OP_NONE {
+    let op_entry: u8 = select_windows_stdio_operation(input.is_windows_target, input.is_pe_by_name, library_name, export_name);
+    match op_entry == WINDOWS_STDIO_OP_NONE {
         true ->
             WindowsStdIoAdmitResult {
                 status: WINDOWS_STDIO_ADMIT_UNMATCHED,
@@ -387,13 +387,13 @@ public machine admit_windows_stdio_import(
                 serves_contained_execution: false
             },
         false -> {
-            let reach_ok: bool8 = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+            let reach_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
                 true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDIN | STDIO_REACH_BIT_STDOUT | STDIO_REACH_BIT_STDERR),
                 false ->
-                    match op == WINDOWS_STDIO_OP_READ_FILE {
+                    match op_entry == WINDOWS_STDIO_OP_READ_FILE {
                         true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDIN),
                         false ->
-                            match op == WINDOWS_STDIO_OP_WRITE_FILE {
+                            match op_entry == WINDOWS_STDIO_OP_WRITE_FILE {
                                 true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDOUT | STDIO_REACH_BIT_STDERR),
                                 false -> input.allow_get_last_error && input.fixed_service_reach_empty
                             }
@@ -403,21 +403,21 @@ public machine admit_windows_stdio_import(
                 true ->
                     WindowsStdIoAdmitResult {
                         status: WINDOWS_STDIO_ADMIT_UNMATCHED,
-                        operation: op,
+                        operation: op_entry,
                         needs_storage_arg1: false,
                         serves_contained_execution: false
                     },
                 false -> {
-                    let sig_ok: bool8 = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+                    let sig_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
                         true ->
                             scalar_params.length == 1u64 && scalar_params[0u64] == STDIO_SCALAR_I32 && input.structural_param_count == 0u64 && param_order.length == 1u64
                                 && param_order[0u64] == STDIO_PARAM_SCALAR && input.result_scalar == STDIO_SCALAR_I64,
                         false ->
-                            match op == WINDOWS_STDIO_OP_GET_LAST_ERROR {
+                            match op_entry == WINDOWS_STDIO_OP_GET_LAST_ERROR {
                                 true ->
                                     scalar_params.length == 0u64 && input.structural_param_count == 0u64 && param_order.length == 0u64 && input.result_scalar == STDIO_SCALAR_U32,
                                 false -> {
-                                    let buf_access_ok: bool8 = match op == WINDOWS_STDIO_OP_READ_FILE {
+                                    let buf_access_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_READ_FILE {
                                         true -> input.buf_access_is_mutable,
                                         false -> input.buf_access_is_shared
                                     };
@@ -433,15 +433,15 @@ public machine admit_windows_stdio_import(
                         true ->
                             WindowsStdIoAdmitResult {
                                 status: WINDOWS_STDIO_ADMIT_ERR_CONTRACT,
-                                operation: op,
+                                operation: op_entry,
                                 needs_storage_arg1: false,
                                 serves_contained_execution: false
                             },
                         false ->
                             WindowsStdIoAdmitResult {
                                 status: WINDOWS_STDIO_ADMIT_OK,
-                                operation: op,
-                                needs_storage_arg1: op == WINDOWS_STDIO_OP_READ_FILE || op == WINDOWS_STDIO_OP_WRITE_FILE,
+                                operation: op_entry,
+                                needs_storage_arg1: op_entry == WINDOWS_STDIO_OP_READ_FILE || op_entry == WINDOWS_STDIO_OP_WRITE_FILE,
                                 serves_contained_execution: input.has_output_limits
                             }
                     }

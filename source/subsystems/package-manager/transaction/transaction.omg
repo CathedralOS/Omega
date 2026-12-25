@@ -32,10 +32,10 @@ public machine tx_is_network_source(
 }
 
 public machine tx_cmp_grant_key32(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> i8 {
-    |tx_grants|::cmp_key32(a, b)
+    |tx_grants|::cmp_key32(left_slice, bytes)
 }
 
 public machine tx_budget_single_source_diff(

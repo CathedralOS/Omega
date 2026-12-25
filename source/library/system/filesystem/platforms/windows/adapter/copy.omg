@@ -16,13 +16,13 @@ machine windows_filesystem_copy(
     from: @[u8] in |paths|::Path,
     to: @[u8] in |paths|::Path,
     buffer: @mutable [u8],
-    cap: u64
+    capacity: u64
 ) -> |filesystem|::IoResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
     blocks?
     terminates? {
-    transition cap <= buffer.length {
-        true -> blocks? acquire(from, to, buffer, cap),
+    transition capacity <= buffer.length {
+        true -> blocks? acquire(from, to, buffer, capacity),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
     }
 
@@ -30,14 +30,14 @@ machine windows_filesystem_copy(
         from: @[u8] in |paths|::Path,
         to: @[u8] in |paths|::Path,
         buffer: @mutable [u8],
-        cap: u64
+        capacity: u64
     ) -> |filesystem|::IoResult
         blocks?
         terminates? {
         let acquired: |filesystem|::OpenResult = blocks? |handles|::windows_filesystem_open(from);
         transition acquired {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
-            |filesystem|::OpenResult::Ok { file } -> blocks? metadata(file, to, buffer, cap)
+            |filesystem|::OpenResult::Ok { file } -> blocks? metadata(file, to, buffer, capacity)
         }
     }
 
@@ -45,14 +45,14 @@ machine windows_filesystem_copy(
         source: |filesystem|::File,
         to: @[u8] in |paths|::Path,
         buffer: @mutable [u8],
-        cap: u64
+        capacity: u64
     ) -> |filesystem|::IoResult
         blocks?
         terminates? {
         let result: |filesystem|::MetadataResult = blocks? |metadata|::windows_filesystem_metadata(source);
         transition result {
             |filesystem|::MetadataResult::Error { kind } -> blocks? failed(source, kind),
-            |filesystem|::MetadataResult::Ok { meta } -> blocks? read(source, to, buffer, cap, meta.permissions)
+            |filesystem|::MetadataResult::Ok { meta } -> blocks? read(source, to, buffer, capacity, meta.permissions)
         }
     }
 
@@ -69,12 +69,12 @@ machine windows_filesystem_copy(
         source: |filesystem|::File,
         to: @[u8] in |paths|::Path,
         buffer: @mutable [u8],
-        cap: u64,
+        capacity: u64,
         permissions: |filesystem|::Permissions
     ) -> |filesystem|::IoResult
         blocks?
         terminates? {
-        let result: |filesystem|::IoResult = blocks? |handles|::windows_filesystem_read(source, buffer, cap);
+        let result: |filesystem|::IoResult = blocks? |handles|::windows_filesystem_read(source, buffer, capacity);
         let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(source);
         let finished: |filesystem|::IoResult = |sequences|::windows_filesystem_finish_read(result, released);
         transition finished {

@@ -76,11 +76,11 @@ public machine settle_and_install_return(
 
 public machine destination_frontier_is_vacant_slice(
     rows: @[|sr|::ReturnFrontierRow],
-    len: u64,
+    byte_length: u64,
     place_id: u64
 ) -> bool8
-    requires len <= rows.length {
-    |sr|::destination_frontier_is_vacant_slice(rows, len, place_id)
+    requires byte_length <= rows.length {
+    |sr|::destination_frontier_is_vacant_slice(rows, byte_length, place_id)
 }
 
 public machine frontier_matches_expected_for_place_slices(

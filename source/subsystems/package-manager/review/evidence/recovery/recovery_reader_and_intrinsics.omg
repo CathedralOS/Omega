@@ -130,13 +130,13 @@ public data ReadDigestResult [copy] {
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
-    match a < b {
-        true -> a,
-        false -> b
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -170,17 +170,17 @@ public machine reader_init(
     raw_limits: PackagePolicyRecoveryLimits
 ) -> ReaderInitResult
     reaches none {
-    let lim: PackagePolicyRecoveryLimits = recovery_limits_bounded(raw_limits);
-    match input_len > lim.maximum_bytes {
+    let limit: PackagePolicyRecoveryLimits = recovery_limits_bounded(raw_limits);
+    match input_len > limit.maximum_bytes {
         true ->
             ReaderInitResult {
                 status: REC_ERR_INPUT_TOO_LARGE,
                 reader: PolicyRecoveryReader {
                     offset: 0u64,
                     input_len: 0u64,
-                    limits: lim,
-                    remaining_elements: lim.maximum_sequence_elements,
-                    remaining_owned_bytes: lim.maximum_owned_bytes,
+                    limits: limit,
+                    remaining_elements: limit.maximum_sequence_elements,
+                    remaining_owned_bytes: limit.maximum_owned_bytes,
                     depth: 0u64
                 }
             },
@@ -190,9 +190,9 @@ public machine reader_init(
                 reader: PolicyRecoveryReader {
                     offset: 0u64,
                     input_len: input_len,
-                    limits: lim,
-                    remaining_elements: lim.maximum_sequence_elements,
-                    remaining_owned_bytes: lim.maximum_owned_bytes,
+                    limits: limit,
+                    remaining_elements: limit.maximum_sequence_elements,
+                    remaining_owned_bytes: limit.maximum_owned_bytes,
                     depth: 0u64
                 }
             }
@@ -200,78 +200,78 @@ public machine reader_init(
 }
 
 public machine reader_usage(
-    r: @PolicyRecoveryReader
+    reader: @PolicyRecoveryReader
 ) -> PackagePolicyRecoveryUsage
     reaches none {
-    let owned: u64 = match r.remaining_owned_bytes <= r.limits.maximum_owned_bytes {
-        true -> r.limits.maximum_owned_bytes - r.remaining_owned_bytes,
+    let owned: u64 = match reader.remaining_owned_bytes <= reader.limits.maximum_owned_bytes {
+        true -> reader.limits.maximum_owned_bytes - reader.remaining_owned_bytes,
         false -> 0u64
     };
-    let elems: u64 = match r.remaining_elements <= r.limits.maximum_sequence_elements {
-        true -> r.limits.maximum_sequence_elements - r.remaining_elements,
+    let elems: u64 = match reader.remaining_elements <= reader.limits.maximum_sequence_elements {
+        true -> reader.limits.maximum_sequence_elements - reader.remaining_elements,
         false -> 0u64
     };
     PackagePolicyRecoveryUsage { owned_bytes: owned, sequence_elements: elems }
 }
 
 public machine reader_finish(
-    r: @PolicyRecoveryReader
+    reader: @PolicyRecoveryReader
 ) -> u8
     reaches none {
-    match r.offset == r.input_len {
+    match reader.offset == reader.input_len {
         true -> REC_OK,
         false -> REC_ERR_TRAILING_BYTES
     }
 }
 
 machine reader_charge_owned(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     bytes: u64
 ) -> u8
     reaches none {
-    match bytes > r.remaining_owned_bytes {
+    match bytes > reader.remaining_owned_bytes {
         true -> REC_ERR_ALLOCATION_LIMIT_EXCEEDED,
         false -> {
-            r.remaining_owned_bytes = r.remaining_owned_bytes - bytes;
+            reader.remaining_owned_bytes = reader.remaining_owned_bytes - bytes;
             REC_OK
         }
     }
 }
 
 public machine reader_charge_elements(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     count: u64
 ) -> u8
     reaches none {
-    match count > r.remaining_elements {
+    match count > reader.remaining_elements {
         true -> REC_ERR_ELEMENT_LIMIT_EXCEEDED,
         false -> {
-            r.remaining_elements = r.remaining_elements - count;
+            reader.remaining_elements = reader.remaining_elements - count;
             REC_OK
         }
     }
 }
 
 public machine reader_canonical_scratch(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     bytes: u64
 ) -> u8
     reaches none {
-    reader_charge_owned(r, bytes)
+    reader_charge_owned(reader, bytes)
 }
 
 public machine reader_enter_nested(
-    r: @mutable PolicyRecoveryReader
+    reader: @mutable PolicyRecoveryReader
 ) -> u8
     reaches none {
-    match r.depth >= r.limits.maximum_depth {
+    match reader.depth >= reader.limits.maximum_depth {
         true -> REC_ERR_NESTING_LIMIT_EXCEEDED,
         false -> {
-            let elem_status: u8 = reader_charge_elements(r, 1u64);
+            let elem_status: u8 = reader_charge_elements(reader, 1u64);
             match elem_status != REC_OK {
                 true -> elem_status,
                 false -> {
-                    r.depth = r.depth + 1u64;
+                    reader.depth = reader.depth + 1u64;
                     REC_OK
                 }
             }
@@ -280,40 +280,40 @@ public machine reader_enter_nested(
 }
 
 public machine reader_exit_nested(
-    r: @mutable PolicyRecoveryReader
+    reader: @mutable PolicyRecoveryReader
 )
     reaches none {
-    match r.depth > 0u64 {
+    match reader.depth > 0u64 {
         true -> {
-            r.depth = r.depth - 1u64;
+            reader.depth = reader.depth - 1u64;
         },
         false -> {}
     }
 }
 
 public machine reader_take(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8],
-    len: u64
+    byte_length: u64
 ) -> ReadSpanResult
     reaches none {
-    let off: u64 = r.offset;
-    let bound: u64 = min_u64(r.input_len, input.length);
-    match off > bound || len > bound - off {
+    let byte_offset: u64 = reader.offset;
+    let bound: u64 = min_u64(reader.input_len, input.length);
+    match byte_offset > bound || byte_length > bound - byte_offset {
         true -> ReadSpanResult { status: REC_ERR_UNEXPECTED_END, start: 0u64, len: 0u64 },
         false -> {
-            r.offset = off + len;
-            ReadSpanResult { status: REC_OK, start: off, len: len }
+            reader.offset = byte_offset + byte_length;
+            ReadSpanResult { status: REC_OK, start: byte_offset, len: byte_length }
         }
     }
 }
 
 public machine reader_u8(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU8Result
     reaches none {
-    let sp: ReadSpanResult = reader_take(r, input, 1u64);
+    let sp: ReadSpanResult = reader_take(reader, input, 1u64);
     match sp.status != REC_OK {
         true -> ReadU8Result { status: sp.status, value: 0u8 },
         false ->
@@ -325,35 +325,35 @@ public machine reader_u8(
 }
 
 machine read_u16_le_win(
-    w: @[u8]
+    width: @[u8]
 ) -> u16
-    requires w.length >= 2u64
+    requires width.length >= 2u64
     reaches none {
-    (w[0u64] as u16) | ((w[1u64] as u16) << 8u16)
+    (width[0u64] as u16) | ((width[1u64] as u16) << 8u16)
 }
 
 machine read_u32_le_win(
-    w: @[u8]
+    width: @[u8]
 ) -> u32
-    requires w.length >= 4u64
+    requires width.length >= 4u64
     reaches none {
-    (w[0u64] as u32) | ((w[1u64] as u32) << 8u32) | ((w[2u64] as u32) << 16u32) | ((w[3u64] as u32) << 24u32)
+    (width[0u64] as u32) | ((width[1u64] as u32) << 8u32) | ((width[2u64] as u32) << 16u32) | ((width[3u64] as u32) << 24u32)
 }
 
 machine read_u64_le_win(
-    w: @[u8]
+    width: @[u8]
 ) -> u64
-    requires w.length >= 8u64
+    requires width.length >= 8u64
     reaches none {
-    (w[0u64] as u64) | ((w[1u64] as u64) << 8u64) | ((w[2u64] as u64) << 16u64) | ((w[3u64] as u64) << 24u64) | ((w[4u64] as u64) << 32u64) | ((w[5u64] as u64) << 40u64) | ((w[6u64] as u64) << 48u64) | ((w[7u64] as u64) << 56u64)
+    (width[0u64] as u64) | ((width[1u64] as u64) << 8u64) | ((width[2u64] as u64) << 16u64) | ((width[3u64] as u64) << 24u64) | ((width[4u64] as u64) << 32u64) | ((width[5u64] as u64) << 40u64) | ((width[6u64] as u64) << 48u64) | ((width[7u64] as u64) << 56u64)
 }
 
 public machine reader_u16(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU16Result
     reaches none {
-    let sp: ReadSpanResult = reader_take(r, input, 2u64);
+    let sp: ReadSpanResult = reader_take(reader, input, 2u64);
     match sp.status != REC_OK {
         true -> ReadU16Result { status: sp.status, value: 0u16 },
         false ->
@@ -368,11 +368,11 @@ public machine reader_u16(
 }
 
 public machine reader_u32(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU32Result
     reaches none {
-    let sp: ReadSpanResult = reader_take(r, input, 4u64);
+    let sp: ReadSpanResult = reader_take(reader, input, 4u64);
     match sp.status != REC_OK {
         true -> ReadU32Result { status: sp.status, value: 0u32 },
         false ->
@@ -387,11 +387,11 @@ public machine reader_u32(
 }
 
 public machine reader_u64(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU64Result
     reaches none {
-    let sp: ReadSpanResult = reader_take(r, input, 8u64);
+    let sp: ReadSpanResult = reader_take(reader, input, 8u64);
     match sp.status != REC_OK {
         true -> ReadU64Result { status: sp.status, value: 0u64 },
         false ->
@@ -406,15 +406,15 @@ public machine reader_u64(
 }
 
 public machine reader_boolean(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadBoolResult
     reaches none {
-    let b: ReadU8Result = reader_u8(r, input);
-    match b.status != REC_OK {
-        true -> ReadBoolResult { status: b.status, value: false },
+    let byte: ReadU8Result = reader_u8(reader, input);
+    match byte.status != REC_OK {
+        true -> ReadBoolResult { status: byte.status, value: false },
         false ->
-            match b.value {
+            match byte.value {
                 0u8 -> ReadBoolResult { status: REC_OK, value: false },
                 1u8 -> ReadBoolResult { status: REC_OK, value: true },
                 _ -> ReadBoolResult { status: REC_ERR_INVALID_TAG, value: false }
@@ -423,12 +423,12 @@ public machine reader_boolean(
 }
 
 public machine reader_digest(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadDigestResult
     reaches none {
     mutable out: [u8; 32];
-    let sp: ReadSpanResult = reader_take(r, input, 32u64);
+    let sp: ReadSpanResult = reader_take(reader, input, 32u64);
     match sp.status != REC_OK {
         true -> ReadDigestResult { status: sp.status, digest: out },
         false ->
@@ -442,57 +442,57 @@ public machine reader_digest(
     }
 
     machine copy32(
-        src: @[u8],
-        dst: @mutable [u8],
-        i: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
     )
-        requires src.length == 32u64 && dst.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i {
-        match i == 32u64 {
+        requires source.length == 32u64 && destination.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        match index == 32u64 {
             true -> {},
             false -> {
-                dst[i] = src[i];
-                copy32(src, dst, i + 1u64)
+                destination[index] = source[index];
+                copy32(source, destination, index + 1u64)
             }
         }
     }
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        false -> step(a, b, 0u64)
+        false -> step(left_slice, bytes, 0u64)
     }
 
     machine step(
-        x: @[u8],
-        y: @[u8],
-        i: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> bool8
-        requires x.length == y.length && i <= x.length
-        terminates by x.length - i {
-        match i == x.length {
+        requires first_value.length == second_value.length && index <= first_value.length
+        terminates by first_value.length - index {
+        match index == first_value.length {
             true -> true,
             false ->
-                match x[i] == y[i] {
+                match first_value[index] == second_value[index] {
                     false -> false,
-                    true -> step(x, y, i + 1u64)
+                    true -> step(first_value, second_value, index + 1u64)
                 }
         }
     }
 }
 
 public machine reader_literal(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8],
     expected: @[u8]
 ) -> u8
     reaches none {
-    let sp: ReadSpanResult = reader_take(r, input, expected.length);
+    let sp: ReadSpanResult = reader_take(reader, input, expected.length);
     match sp.status != REC_OK {
         true -> sp.status,
         false ->
@@ -647,22 +647,22 @@ machine is_valid_utf8(
 }
 
 public machine reader_bytes(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadSpanResult
     reaches none {
-    let len_res: ReadU64Result = reader_u64(r, input);
+    let len_res: ReadU64Result = reader_u64(reader, input);
     match len_res.status != REC_OK {
         true -> ReadSpanResult { status: len_res.status, start: 0u64, len: 0u64 },
         false ->
-            match len_res.value > r.limits.maximum_field_bytes {
+            match len_res.value > reader.limits.maximum_field_bytes {
                 true -> ReadSpanResult { status: REC_ERR_FIELD_TOO_LARGE, start: 0u64, len: 0u64 },
                 false -> {
-                    let sp: ReadSpanResult = reader_take(r, input, len_res.value);
+                    let sp: ReadSpanResult = reader_take(reader, input, len_res.value);
                     match sp.status != REC_OK {
                         true -> sp,
                         false -> {
-                            let alloc_status: u8 = reader_charge_owned(r, sp.len);
+                            let alloc_status: u8 = reader_charge_owned(reader, sp.len);
                             match alloc_status != REC_OK {
                                 true -> ReadSpanResult { status: alloc_status, start: 0u64, len: 0u64 },
                                 false -> sp
@@ -676,18 +676,18 @@ public machine reader_bytes(
 
 // Validates UTF-8 on the borrowed input slice BEFORE charging owned storage.
 public machine reader_utf8_string(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadSpanResult
     reaches none {
-    let len_res: ReadU64Result = reader_u64(r, input);
+    let len_res: ReadU64Result = reader_u64(reader, input);
     match len_res.status != REC_OK {
         true -> ReadSpanResult { status: len_res.status, start: 0u64, len: 0u64 },
         false ->
-            match len_res.value > r.limits.maximum_field_bytes {
+            match len_res.value > reader.limits.maximum_field_bytes {
                 true -> ReadSpanResult { status: REC_ERR_FIELD_TOO_LARGE, start: 0u64, len: 0u64 },
                 false -> {
-                    let sp: ReadSpanResult = reader_take(r, input, len_res.value);
+                    let sp: ReadSpanResult = reader_take(reader, input, len_res.value);
                     match sp.status != REC_OK {
                         true -> sp,
                         false ->
@@ -697,7 +697,7 @@ public machine reader_utf8_string(
                                     match is_valid_utf8(@input[sp.start..sp.start + sp.len]) {
                                         false -> ReadSpanResult { status: REC_ERR_INVALID_UTF8, start: 0u64, len: 0u64 },
                                         true -> {
-                                            let alloc_status: u8 = reader_charge_owned(r, sp.len);
+                                            let alloc_status: u8 = reader_charge_owned(reader, sp.len);
                                             match alloc_status != REC_OK {
                                                 true -> ReadSpanResult { status: alloc_status, start: 0u64, len: 0u64 },
                                                 false -> sp
@@ -712,38 +712,38 @@ public machine reader_utf8_string(
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> ReadU64Result
     reaches none {
-    step(a, b, 0u64, 64u64)
+    step(left, right, 0u64, 64u64)
 
     machine step(
-        x: u64,
-        y: u64,
-        acc: u64,
+        first_value: u64,
+        second_value: u64,
+        accumulator: u64,
         rem_bits: u64
     ) -> ReadU64Result
         terminates by rem_bits {
-        match y == 0u64 || rem_bits == 0u64 {
-            true -> ReadU64Result { status: REC_OK, value: acc },
+        match second_value == 0u64 || rem_bits == 0u64 {
+            true -> ReadU64Result { status: REC_OK, value: accumulator },
             false -> {
-                let odd: bool8 = (y & 1u64) != 0u64;
-                let overflow_add: bool8 = odd && x > 18446744073709551615u64 - acc;
+                let odd: bool8 = (second_value & 1u64) != 0u64;
+                let overflow_add: bool8 = odd && first_value > 18446744073709551615u64 - accumulator;
                 match overflow_add {
                     true -> ReadU64Result { status: REC_ERR_LENGTH_OVERFLOW, value: 0u64 },
                     false -> {
                         let next_acc: u64 = match odd {
-                            true -> acc + x,
-                            false -> acc
+                            true -> accumulator + first_value,
+                            false -> accumulator
                         };
-                        let next_y: u64 = y >> 1u64;
+                        let next_y: u64 = second_value >> 1u64;
                         match next_y == 0u64 {
                             true -> ReadU64Result { status: REC_OK, value: next_acc },
                             false ->
-                                match x > 9223372036854775807u64 {
+                                match first_value > 9223372036854775807u64 {
                                     true -> ReadU64Result { status: REC_ERR_LENGTH_OVERFLOW, value: 0u64 },
-                                    false -> step(x << 1u64, next_y, next_acc, rem_bits - 1u64)
+                                    false -> step(first_value << 1u64, next_y, next_acc, rem_bits - 1u64)
                                 }
                         }
                     }
@@ -754,34 +754,34 @@ machine checked_mul_u64(
 }
 
 public machine reader_sequence_begin(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8],
     minimum_encoded_bytes: u64,
     elem_owned_bytes: u64
 ) -> ReadU64Result
     reaches none {
-    let cnt_res: ReadU64Result = reader_u64(r, input);
+    let cnt_res: ReadU64Result = reader_u64(reader, input);
     match cnt_res.status != REC_OK {
         true -> cnt_res,
         false -> {
             let count: u64 = cnt_res.value;
-            let elem_status: u8 = reader_charge_elements(r, count);
+            let elem_status: u8 = reader_charge_elements(reader, count);
             match elem_status != REC_OK {
                 true -> ReadU64Result { status: elem_status, value: 0u64 },
                 false -> {
-                    let bound: u64 = min_u64(r.input_len, input.length);
-                    let rem: u64 = match r.offset <= bound {
-                        true -> bound - r.offset,
+                    let bound: u64 = min_u64(reader.input_len, input.length);
+                    let remaining: u64 = match reader.offset <= bound {
+                        true -> bound - reader.offset,
                         false -> 0u64
                     };
-                    match minimum_encoded_bytes == 0u64 || count > rem / minimum_encoded_bytes {
+                    match minimum_encoded_bytes == 0u64 || count > remaining / minimum_encoded_bytes {
                         true -> ReadU64Result { status: REC_ERR_UNEXPECTED_END, value: 0u64 },
                         false -> {
                             let owned_res: ReadU64Result = checked_mul_u64(count, elem_owned_bytes);
                             match owned_res.status != REC_OK {
                                 true -> owned_res,
                                 false -> {
-                                    let alloc_status: u8 = reader_charge_owned(r, owned_res.value);
+                                    let alloc_status: u8 = reader_charge_owned(reader, owned_res.value);
                                     match alloc_status != REC_OK {
                                         true -> ReadU64Result { status: alloc_status, value: 0u64 },
                                         false -> ReadU64Result { status: REC_OK, value: count }
@@ -810,21 +810,21 @@ public data ReadNumericTypeResult [copy] {
 }
 
 machine all_zero_9(
-    w: @[u8]
+    width: @[u8]
 ) -> bool8
-    requires w.length >= 10u64
+    requires width.length >= 10u64
     reaches none {
-    w[1u64] == 0u8 && w[2u64] == 0u8 && w[3u64] == 0u8 && w[4u64] == 0u8 && w[5u64] == 0u8 && w[6u64] == 0u8 && w[7u64] == 0u8 && w[8u64] == 0u8
-        && w[9u64] == 0u8
+    width[1u64] == 0u8 && width[2u64] == 0u8 && width[3u64] == 0u8 && width[4u64] == 0u8 && width[5u64] == 0u8 && width[6u64] == 0u8 && width[7u64] == 0u8
+        && width[8u64] == 0u8 && width[9u64] == 0u8
 }
 
 public machine decode_numeric_type(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadNumericTypeResult
     reaches none {
     let empty: CompilerNumericType = CompilerNumericType { kind: 0u8, is_signed: false, width: 0u64 };
-    let sp: ReadSpanResult = reader_take(r, input, 10u64);
+    let sp: ReadSpanResult = reader_take(reader, input, 10u64);
     match sp.status != REC_OK {
         true -> ReadNumericTypeResult { status: sp.status, numeric: empty },
         false ->
@@ -832,33 +832,33 @@ public machine decode_numeric_type(
                 false -> ReadNumericTypeResult { status: REC_ERR_UNEXPECTED_END, numeric: empty },
                 true -> {
                     let win: @[u8] = @input[sp.start..sp.start + 10u64];
-                    let k: u8 = win[0u64];
-                    match k == NUMERIC_INTEGER {
+                    let key: u8 = win[0u64];
+                    match key == NUMERIC_INTEGER {
                         true -> {
-                            let s: u8 = win[1u64];
-                            match s != 0u8 && s != 1u8 {
+                            let slice: u8 = win[1u64];
+                            match slice != 0u8 && slice != 1u8 {
                                 true -> ReadNumericTypeResult { status: REC_ERR_INVALID_VALUE, numeric: empty },
                                 false -> {
-                                    let w: u64 = read_u64_le_win(@win[2u64..10u64]);
-                                    match w == 0u64 {
+                                    let word: u64 = read_u64_le_win(@win[2u64..10u64]);
+                                    match word == 0u64 {
                                         true -> ReadNumericTypeResult { status: REC_ERR_INVALID_VALUE, numeric: empty },
                                         false ->
                                             ReadNumericTypeResult {
                                                 status: REC_OK,
-                                                numeric: CompilerNumericType { kind: NUMERIC_INTEGER, is_signed: s == 1u8, width: w }
+                                                numeric: CompilerNumericType { kind: NUMERIC_INTEGER, is_signed: slice == 1u8, width: word }
                                             }
                                     }
                                 }
                             }
                         },
                         false ->
-                            match k == NUMERIC_F32 || k == NUMERIC_F64 {
+                            match key == NUMERIC_F32 || key == NUMERIC_F64 {
                                 true ->
                                     match all_zero_9(win) {
                                         true ->
                                             ReadNumericTypeResult {
                                                 status: REC_OK,
-                                                numeric: CompilerNumericType { kind: k, is_signed: false, width: 0u64 }
+                                                numeric: CompilerNumericType { kind: key, is_signed: false, width: 0u64 }
                                             },
                                         false -> ReadNumericTypeResult { status: REC_ERR_INVALID_VALUE, numeric: empty }
                                     },

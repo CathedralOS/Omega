@@ -25,33 +25,33 @@ public const ERR_CONCURRENT_LOCK_EDIT: u8 = 15;
 public const ERR_MISSING_ROOT_CUSTODY: u8 = 16;
 
 machine hex_nibble(
-    n: u8
+    count: u8
 ) -> u8
-    requires n < 16u8 {
-    transition n < 10u8 {
+    requires count < 16u8 {
+    transition count < 10u8 {
         true -> {
-            48u8 + n
+            48u8 + count
         },
         false -> {
-            87u8 + n
+            87u8 + count
         }
     }
 }
 
 machine encode_entry_name_loop(
     key: @[u8; 32],
-    dst: @mutable [u8; 68],
-    idx: u64
+    destination: @mutable [u8; 68],
+    index: u64
 )
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            let b: u8 = key[idx];
-            let p0: u64 = idx * 2u64;
-            dst[p0] = hex_nibble((b >> 4u8) & 15u8);
-            dst[p0 + 1u64] = hex_nibble(b & 15u8);
-            encode_entry_name_loop(key, dst, idx + 1u64)
+            let byte: u8 = key[index];
+            let first_param: u64 = index * 2u64;
+            destination[first_param] = hex_nibble((byte >> 4u8) & 15u8);
+            destination[first_param + 1u64] = hex_nibble(byte & 15u8);
+            encode_entry_name_loop(key, destination, index + 1u64)
         },
         false -> {}
     }
@@ -60,13 +60,13 @@ machine encode_entry_name_loop(
 // Single-pass 68-byte `<hex>.bin` entry filename matching `bundled_store.rs::entry_file_name`.
 public machine format_entry_file_name(
     key: @[u8; 32],
-    dst: @mutable [u8; 68]
+    destination: @mutable [u8; 68]
 ) {
-    encode_entry_name_loop(key, dst, 0u64);
-    dst[64] = 46u8; // '.'
-    dst[65] = 98u8; // 'b'
-    dst[66] = 105u8; // 'i'
-    dst[67] = 110u8; // 'n'
+    encode_entry_name_loop(key, destination, 0u64);
+    destination[64] = 46u8; // '.'
+    destination[65] = 98u8; // 'b'
+    destination[66] = 105u8; // 'i'
+    destination[67] = 110u8; // 'n'
 }
 
 // =========================================================================
@@ -90,9 +90,9 @@ public data BundledChildInfo [copy] {
 }
 
 public machine backing_is_empty(
-    b: BackingSummary
+    right: BackingSummary
 ) -> bool8 {
-    !b.has_frozen && b.programs_empty && b.directories_empty && !b.has_delegated_fs && !b.has_network
+    !right.has_frozen && right.programs_empty && right.directories_empty && !right.has_delegated_fs && !right.has_network
 }
 
 public machine is_eligible_bundled_child(
@@ -104,15 +104,15 @@ public machine is_eligible_bundled_child(
 // Check if a target slice is already strictly sorted (zero-copy fast path in Rust backport).
 machine targets_strictly_sorted_loop(
     targets: @[u32],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= targets.length, len >= 2u64, idx <= len - 1u64
-    terminates by len - idx {
-    transition idx < len - 1u64 {
+    requires byte_length <= targets.length, byte_length >= 2u64, index <= byte_length - 1u64
+    terminates by byte_length - index {
+    transition index < byte_length - 1u64 {
         true -> {
-            match targets[idx] < targets[idx + 1u64] {
-                true -> targets_strictly_sorted_loop(targets, len, idx + 1u64),
+            match targets[index] < targets[index + 1u64] {
+                true -> targets_strictly_sorted_loop(targets, byte_length, index + 1u64),
                 false -> false
             }
         },
@@ -122,12 +122,12 @@ machine targets_strictly_sorted_loop(
 
 public machine targets_already_canonical(
     targets: @[u32],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= targets.length {
-    transition len <= 1u64 {
+    requires byte_length <= targets.length {
+    transition byte_length <= 1u64 {
         true -> true,
-        false -> targets_strictly_sorted_loop(targets, len, 0u64)
+        false -> targets_strictly_sorted_loop(targets, byte_length, 0u64)
     }
 }
 
@@ -150,17 +150,17 @@ public data RetainedLookup [copy] {
 // Retain the complete capture key for lookup within this invocation.
 // Compare in byte order, matching Rust's [u8; 32] ordering.
 machine compare_key(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    i: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64
 ) -> i8
-    requires i <= 32
-    terminates by 32 - i {
+    requires index <= 32
+    terminates by 32 - index {
     transition {
-        i == 32 -> 0i8,
-        a[i] < b[i] -> -1i8,
-        a[i] > b[i] -> 1i8,
-        _ -> compare_key(a, b, i + 1)
+        index == 32 -> 0i8,
+        left_slice[index] < bytes[index] -> -1i8,
+        left_slice[index] > bytes[index] -> 1i8,
+        _ -> compare_key(left_slice, bytes, index + 1)
     }
 }
 
@@ -185,9 +185,9 @@ machine lower_bound_retained(
                     match compare_key(@entries[mid].key, @key, 0) < 0i8 {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            match next_lo <= entries.length && rem <= entries.length - next_lo {
-                                true -> lower_bound_retained(entries, next_lo, rem, key),
+                            let remaining: u64 = span_m1 - half;
+                            match next_lo <= entries.length && remaining <= entries.length - next_lo {
+                                true -> lower_bound_retained(entries, next_lo, remaining, key),
                                 false -> entries.length
                             }
                         },
@@ -202,18 +202,18 @@ machine lower_bound_retained(
 
 machine lower_bound_retained_fast(
     entries: @[RetainedEntry],
-    len: u64,
+    byte_length: u64,
     key: [u8; 32]
 ) -> u64
-    requires len <= entries.length
+    requires byte_length <= entries.length
     ensures result <= entries.length {
-    match len == 0u64 {
+    match byte_length == 0u64 {
         true -> 0u64,
         false -> {
-            let last_index: u64 = len - 1u64;
+            let last_index: u64 = byte_length - 1u64;
             let last: i8 = compare_key(@entries[last_index].key, @key, 0);
             match last < 0i8 {
-                true -> len,
+                true -> byte_length,
                 false -> {
                     match last == 0i8 {
                         true -> last_index,
@@ -243,15 +243,15 @@ machine lower_bound_retained_fast(
 
 machine shift_retained_right_slice(
     entries: @mutable [RetainedEntry],
-    dst: u64,
+    destination: u64,
     slot: u64
 )
-    requires slot <= dst, dst < entries.length
-    terminates by dst - slot {
-    transition dst > slot {
+    requires slot <= destination, destination < entries.length
+    terminates by destination - slot {
+    transition destination > slot {
         true -> {
-            let prev: u64 = dst - 1u64;
-            entries[dst] = entries[prev];
+            let prev: u64 = destination - 1u64;
+            entries[destination] = entries[prev];
             shift_retained_right_slice(entries, prev, slot)
         },
         false -> {}
@@ -260,12 +260,12 @@ machine shift_retained_right_slice(
 
 public machine load_retained_revision(
     entries: @[RetainedEntry],
-    len: u64,
+    byte_length: u64,
     key: [u8; 32]
 ) -> RetainedLookup
-    requires len <= entries.length {
-    let slot: u64 = lower_bound_retained_fast(entries, len, key);
-    transition slot < len {
+    requires byte_length <= entries.length {
+    let slot: u64 = lower_bound_retained_fast(entries, byte_length, key);
+    transition slot < byte_length {
         true -> {
             match compare_key(@entries[slot].key, @key, 0) == 0i8 {
                 true -> RetainedLookup { found: true, revision: entries[slot].revision },
@@ -278,24 +278,24 @@ public machine load_retained_revision(
 
 public machine retain_in_memory(
     entries: @mutable [RetainedEntry],
-    len: u64,
+    byte_length: u64,
     key: [u8; 32],
     revision: u64
 ) -> StoreCountResult
-    requires len <= entries.length
+    requires byte_length <= entries.length
     ensures result.len <= entries.length {
-    let slot: u64 = lower_bound_retained_fast(@entries[..], len, key);
+    let slot: u64 = lower_bound_retained_fast(@entries[..], byte_length, key);
     let entry: RetainedEntry = RetainedEntry { key: key, revision: revision };
     transition {
-        slot < len && compare_key(@entries[slot].key, @key, 0) == 0i8 -> {
+        slot < byte_length && compare_key(@entries[slot].key, @key, 0) == 0i8 -> {
             entries[slot] = entry;
-            StoreCountResult { ok: true, len: len }
+            StoreCountResult { ok: true, len: byte_length }
         },
-        len == entries.length || slot > len -> StoreCountResult { ok: false, len: len },
+        byte_length == entries.length || slot > byte_length -> StoreCountResult { ok: false, len: byte_length },
         _ -> {
-            shift_retained_right_slice(entries, len, slot);
+            shift_retained_right_slice(entries, byte_length, slot);
             entries[slot] = entry;
-            StoreCountResult { ok: true, len: len + 1 }
+            StoreCountResult { ok: true, len: byte_length + 1 }
         }
     }
 }
@@ -315,17 +315,17 @@ machine target_in_lock_with_compiler_loop(
     lock_len: u64,
     target_id: u32,
     current_compiler: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires lock_len <= lock_targets.length, lock_len <= lock_compilers.length, idx <= lock_len
-    terminates by lock_len - idx {
-    transition idx < lock_len {
+    requires lock_len <= lock_targets.length, lock_len <= lock_compilers.length, index <= lock_len
+    terminates by lock_len - index {
+    transition index < lock_len {
         true -> {
-            match lock_targets[idx] == target_id {
+            match lock_targets[index] == target_id {
                 true -> {
-                    lock_compilers[idx] == current_compiler
+                    lock_compilers[index] == current_compiler
                 },
-                false -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_len, target_id, current_compiler, idx + 1u64)
+                false -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_len, target_id, current_compiler, index + 1u64)
             }
         },
         false -> false
@@ -338,20 +338,20 @@ machine prepare_target_rows_slice_loop(
     lock_targets: @[u32],
     lock_compilers: @[u64],
     current_compiler: u64,
-    idx: u64,
+    index: u64,
     rows_out: @mutable [TargetPrepRow]
 )
-    requires req_targets.length <= rows_out.length, lock_targets.length == lock_compilers.length, idx <= req_targets.length
-    terminates by req_targets.length - idx {
-    transition idx < req_targets.length {
+    requires req_targets.length <= rows_out.length, lock_targets.length == lock_compilers.length, index <= req_targets.length
+    terminates by req_targets.length - index {
+    transition index < req_targets.length {
         true -> {
-            let tid: u32 = req_targets[idx];
+            let tid: u32 = req_targets[index];
             let ok: bool8 = match has_lock {
                 false -> true,
                 true -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_targets.length, tid, current_compiler, 0u64)
             };
-            rows_out[idx] = TargetPrepRow { target_id: tid, accepted_ok: ok };
-            prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, idx + 1u64, rows_out)
+            rows_out[index] = TargetPrepRow { target_id: tid, accepted_ok: ok };
+            prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, index + 1u64, rows_out)
         },
         false -> {}
     }
@@ -387,16 +387,16 @@ public machine begin_preparation_targets_into(
 
 machine any_row_ok_loop(
     rows: @[TargetPrepRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= rows.length, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match rows[idx].accepted_ok {
+            match rows[index].accepted_ok {
                 true -> true,
-                false -> any_row_ok_loop(rows, len, idx + 1u64)
+                false -> any_row_ok_loop(rows, byte_length, index + 1u64)
             }
         },
         false -> false
@@ -450,18 +450,18 @@ public machine check_complete_preparation(
 
 // `PreparedLocalProject::policy_targets`: requested targets followed by non-duplicate accepted lock targets.
 machine target_in_slice_loop(
-    buf: @[u32],
-    len: u64,
+    buffer: @[u32],
+    byte_length: u64,
     target_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= buf.length, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match buf[idx] == target_id {
+            match buffer[index] == target_id {
                 true -> true,
-                false -> target_in_slice_loop(buf, len, target_id, idx + 1u64)
+                false -> target_in_slice_loop(buffer, byte_length, target_id, index + 1u64)
             }
         },
         false -> false
@@ -470,15 +470,15 @@ machine target_in_slice_loop(
 
 machine copy_req_targets_slice_loop(
     req_targets: @[u32],
-    idx: u64,
+    index: u64,
     out: @mutable [u32]
 )
-    requires req_targets.length <= out.length, idx <= req_targets.length
-    terminates by req_targets.length - idx {
-    transition idx < req_targets.length {
+    requires req_targets.length <= out.length, index <= req_targets.length
+    terminates by req_targets.length - index {
+    transition index < req_targets.length {
         true -> {
-            out[idx] = req_targets[idx];
-            copy_req_targets_slice_loop(req_targets, idx + 1u64, out)
+            out[index] = req_targets[index];
+            copy_req_targets_slice_loop(req_targets, index + 1u64, out)
         },
         false -> {}
     }
@@ -486,25 +486,25 @@ machine copy_req_targets_slice_loop(
 
 machine append_extra_lock_targets_slice_loop(
     lock_targets: @[u32],
-    idx: u64,
+    index: u64,
     out_len: u64,
     out: @mutable [u32]
 ) -> StoreCountResult
-    requires idx <= lock_targets.length, out_len <= out.length
+    requires index <= lock_targets.length, out_len <= out.length
     ensures result.len <= out.length
-    terminates by lock_targets.length - idx {
-    transition idx < lock_targets.length {
+    terminates by lock_targets.length - index {
+    transition index < lock_targets.length {
         false -> StoreCountResult { ok: true, len: out_len },
         true -> {
-            let tid: u32 = lock_targets[idx];
+            let tid: u32 = lock_targets[index];
             let dup: bool8 = target_in_slice_loop(@out[..], out_len, tid, 0u64);
             match dup {
-                true -> append_extra_lock_targets_slice_loop(lock_targets, idx + 1u64, out_len, out),
+                true -> append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, out_len, out),
                 false -> {
                     transition out_len < out.length {
                         true -> {
                             out[out_len] = tid;
-                            append_extra_lock_targets_slice_loop(lock_targets, idx + 1u64, out_len + 1u64, out)
+                            append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, out_len + 1u64, out)
                         },
                         false -> StoreCountResult { ok: false, len: out_len }
                     }
@@ -689,49 +689,49 @@ public machine hash_capture(
         enc: @mutable |dde|::DomainDigestEncoder,
         entries: @[CapturedTreeEntry],
         pool: @[u8],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= entries.length
-        terminates by entries.length - idx {
-        transition idx < entries.length {
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition index < entries.length {
             false -> STORE_OK,
             true -> {
-                let e: CapturedTreeEntry = entries[idx];
-                let p_start: u64 = e.path_start;
-                let p_len: u64 = e.path_len;
-                let d_start: u64 = e.data_start;
-                let d_len: u64 = e.data_len;
+                let entry: CapturedTreeEntry = entries[index];
+                let p_start: u64 = entry.path_start;
+                let p_len: u64 = entry.path_len;
+                let d_start: u64 = entry.data_start;
+                let d_len: u64 = entry.data_len;
                 transition p_start <= pool.length && p_len <= pool.length - p_start {
                     false -> ERR_INVALID_CAPTURE_NODE,
                     true -> {
                         |dde|::dde_bytes(enc, @pool[p_start..p_start + p_len]);
-                        transition e.node_kind == CAPTURE_NODE_DIRECTORY {
+                        transition entry.node_kind == CAPTURE_NODE_DIRECTORY {
                             true -> {
                                 |dde|::dde_byte(enc, 0u8);
-                                feed_entries(enc, entries, pool, idx + 1u64)
+                                feed_entries(enc, entries, pool, index + 1u64)
                             },
                             false -> {
-                                transition e.node_kind == CAPTURE_NODE_FILE {
+                                transition entry.node_kind == CAPTURE_NODE_FILE {
                                     true -> {
                                         transition d_start <= pool.length && d_len <= pool.length - d_start {
                                             false -> ERR_INVALID_CAPTURE_NODE,
                                             true -> {
                                                 |dde|::dde_byte(enc, 1u8);
-                                                |dde|::dde_bool(enc, e.executable);
+                                                |dde|::dde_bool(enc, entry.executable);
                                                 |dde|::dde_bytes(enc, @pool[d_start..d_start + d_len]);
-                                                feed_entries(enc, entries, pool, idx + 1u64)
+                                                feed_entries(enc, entries, pool, index + 1u64)
                                             }
                                         }
                                     },
                                     false -> {
-                                        transition e.node_kind == CAPTURE_NODE_SYMLINK {
+                                        transition entry.node_kind == CAPTURE_NODE_SYMLINK {
                                             true -> {
                                                 transition d_start <= pool.length && d_len <= pool.length - d_start {
                                                     false -> ERR_INVALID_CAPTURE_NODE,
                                                     true -> {
                                                         |dde|::dde_byte(enc, 2u8);
                                                         |dde|::dde_bytes(enc, @pool[d_start..d_start + d_len]);
-                                                        feed_entries(enc, entries, pool, idx + 1u64)
+                                                        feed_entries(enc, entries, pool, index + 1u64)
                                                     }
                                                 }
                                             },
@@ -787,17 +787,17 @@ machine bytes_match_at(
 machine bytes_contains_loop(
     haystack: @[u8],
     needle: @[u8],
-    pos: u64,
+    position: u64,
     max_pos: u64
 ) -> bool8
     requires max_pos <= haystack.length
-    requires pos <= max_pos
-    terminates by max_pos - pos {
-    match bytes_match_at(haystack, needle, pos, 0u64) {
+    requires position <= max_pos
+    terminates by max_pos - position {
+    match bytes_match_at(haystack, needle, position, 0u64) {
         true -> true,
         false -> {
-            transition pos < max_pos {
-                true -> bytes_contains_loop(haystack, needle, pos + 1u64, max_pos),
+            transition position < max_pos {
+                true -> bytes_contains_loop(haystack, needle, position + 1u64, max_pos),
                 false -> false
             }
         }

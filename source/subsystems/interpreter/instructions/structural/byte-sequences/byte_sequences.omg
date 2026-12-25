@@ -96,8 +96,8 @@ public machine view_storage_address_coordinate(
     view: ByteSequenceViewMeta,
     index: u64
 ) -> AddressCoordinateResult {
-    let len: u64 = view_len(view);
-    transition (!view_window_is_valid(view) || index >= len || view.has_original_array || !view.has_namespace) {
+    let length: u64 = view_len(view);
+    transition (!view_window_is_valid(view) || index >= length || view.has_original_array || !view.has_namespace) {
         true -> AddressCoordinateResult { valid: false, namespace_id: 0u64, byte_index: 0u64 },
         false -> {
             transition (view.window_start > |st|::U64_MAX_VALUE - index) {
@@ -118,8 +118,8 @@ public machine view_subslice(
     start: u64,
     end: u64
 ) -> SubsliceResult {
-    let len: u64 = view_len(view);
-    transition (!view_window_is_valid(view) || start > end || end > len) {
+    let length: u64 = view_len(view);
+    transition (!view_window_is_valid(view) || start > end || end > length) {
         true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
         false -> {
             let ws: u64 = view.window_start;
@@ -197,8 +197,8 @@ public machine view_replace_byte(
     byte_index: u64,
     value: u8
 ) -> ReplaceByteResult {
-    let len: u64 = view_len(view);
-    transition (!view_window_is_valid(view) || byte_index >= len) {
+    let byte_length: u64 = view_len(view);
+    transition (!view_window_is_valid(view) || byte_index >= byte_length) {
         true -> ReplaceByteResult {
                 status: |st|::BS_ERR_BOUNDS,
                 copied_on_write: false,
@@ -259,7 +259,7 @@ public machine view_replace_byte(
                                     }
                                 },
                                 false -> {
-                                    transition (len > cow_buf.length || view.window_end > backing_buf.length) {
+                                    transition (byte_length > cow_buf.length || view.window_end > backing_buf.length) {
                                         true -> ReplaceByteResult {
                                                 status: |st|::BS_ERR_CAPACITY,
                                                 copied_on_write: false,
@@ -267,7 +267,7 @@ public machine view_replace_byte(
                                                 ledger: ledger
                                             },
                                         false -> {
-                                            let grown: |st|::BudgetOpResult = |st|::budget_grow(ledger, len);
+                                            let grown: |st|::BudgetOpResult = |st|::budget_grow(ledger, byte_length);
                                             transition (grown.status != |st|::BS_OK) {
                                                 true -> ReplaceByteResult {
                                                         status: grown.status,
@@ -276,15 +276,15 @@ public machine view_replace_byte(
                                                         ledger: ledger
                                                     },
                                                 false -> {
-                                                    |st|::copy_bytes_loop(backing_buf, view.window_start, cow_buf, 0u64, len, 0u64);
+                                                    |st|::copy_bytes_loop(backing_buf, view.window_start, cow_buf, 0u64, byte_length, 0u64);
                                                     cow_buf[byte_index] = value;
                                                     let detached: ByteSequenceViewMeta = ByteSequenceViewMeta {
                                                         backing_id: fresh_backing_id,
                                                         has_namespace: view.has_namespace,
                                                         exposure_namespace: fresh_backing_id,
-                                                        backing_len: len,
+                                                        backing_len: byte_length,
                                                         window_start: 0u64,
-                                                        window_end: len,
+                                                        window_end: byte_length,
                                                         ref_count: 1u64,
                                                         has_descriptor_home: false,
                                                         home_identity: 0u64,
@@ -397,13 +397,13 @@ public machine bs_budget_grow(
 
 public machine bs_storage_copy_into(
     ledger: |st|::BudgetLedger,
-    src: @[u8],
+    source: @[u8],
     src_len: u64,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> |st|::StorageCopyResult
-    requires src_len <= src.length
-    ensures result.new_len <= dst.length {
-    |st|::storage_copy_into(ledger, src, src_len, dst)
+    requires src_len <= source.length
+    ensures result.new_len <= destination.length {
+    |st|::storage_copy_into(ledger, source, src_len, destination)
 }
 
 public machine bs_storage_concat_into(
@@ -413,11 +413,11 @@ public machine bs_storage_concat_into(
     left_len: u64,
     right: @[u8],
     right_len: u64,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> |st|::StorageCopyResult
     requires left_len <= left.length && right_len <= right.length
-    ensures result.new_len <= dst.length {
-    |st|::storage_concat_into(ledger, capacity, left, left_len, right, right_len, dst)
+    ensures result.new_len <= destination.length {
+    |st|::storage_concat_into(ledger, capacity, left, left_len, right, right_len, destination)
 }
 
 public machine bs_storage_replace_into(
@@ -425,11 +425,11 @@ public machine bs_storage_replace_into(
     current_len: u64,
     replacement: @[u8],
     replacement_len: u64,
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 ) -> |st|::StorageCopyResult
-    requires current_len <= buf.length && replacement_len <= replacement.length
-    ensures result.new_len <= buf.length {
-    |st|::storage_replace_into(ledger, current_len, replacement, replacement_len, buf)
+    requires current_len <= buffer.length && replacement_len <= replacement.length
+    ensures result.new_len <= buffer.length {
+    |st|::storage_replace_into(ledger, current_len, replacement, replacement_len, buffer)
 }
 
 public machine bs_write_width_for_bits(
@@ -442,21 +442,21 @@ public machine bs_write_width_for_bits(
 }
 
 public machine bs_encode_le_lanes_into(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     byte_index: u64,
     width: u64,
     raw_value: u64
 ) -> bool8 {
-    |bs_wr|::encode_le_lanes_into(buf, byte_index, width, raw_value)
+    |bs_wr|::encode_le_lanes_into(buffer, byte_index, width, raw_value)
 }
 
 public machine bs_apply_le_byte_write_into(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     current_length: u64,
     claimed_length: u64,
     byte_index: u64,
     width: u64,
     raw_value: u64
 ) -> bool8 {
-    |bs_wr|::apply_le_byte_write_into(buf, current_length, claimed_length, byte_index, width, raw_value)
+    |bs_wr|::apply_le_byte_write_into(buffer, current_length, claimed_length, byte_index, width, raw_value)
 }

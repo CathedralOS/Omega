@@ -799,9 +799,9 @@ public machine out_view_push_u8(
 ) -> bool8 {
     transition view.ok && view.len < view.cap && view.len < bytes.length {
         true -> {
-            let pos: u64 = view.len;
-            bytes[pos] = byte_value;
-            view.len = pos + 1u64;
+            let position: u64 = view.len;
+            bytes[position] = byte_value;
+            view.len = position + 1u64;
             true
         },
         _ -> {

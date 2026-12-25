@@ -46,70 +46,70 @@ data KeyDecodeResult [copy] {
 }
 
 machine u64_to_be_bytes(
-    v: u64
+    value: u64
 ) -> [u8; 8] {
     [
-        ((v >> 56u64) & 255u64) as u8,
-        ((v >> 48u64) & 255u64) as u8,
-        ((v >> 40u64) & 255u64) as u8,
-        ((v >> 32u64) & 255u64) as u8,
-        ((v >> 24u64) & 255u64) as u8,
-        ((v >> 16u64) & 255u64) as u8,
-        ((v >> 8u64) & 255u64) as u8,
-        (v & 255u64) as u8
+        ((value >> 56u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        (value & 255u64) as u8
     ]
 }
 
 machine is_ascii_lower(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 97u8 && b <= 122u8
+    byte >= 97u8 && byte <= 122u8
 }
 
 machine is_ascii_upper(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 65u8 && b <= 90u8
+    byte >= 65u8 && byte <= 90u8
 }
 
 machine is_ascii_digit(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 48u8 && b <= 57u8
+    byte >= 48u8 && byte <= 57u8
 }
 
 machine is_ascii_alnum(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    is_ascii_lower(b) || is_ascii_upper(b) || is_ascii_digit(b)
+    is_ascii_lower(byte) || is_ascii_upper(byte) || is_ascii_digit(byte)
 }
 
 machine is_repo_path_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    is_ascii_alnum(b) || b == 46u8 || b == 45u8 || b == 95u8
+    is_ascii_alnum(byte) || byte == 46u8 || byte == 45u8 || byte == 95u8
 }
 
 machine snake_case_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     prev_underscore: bool8
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    transition idx >= bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    transition index >= bytes.length {
         true -> true,
         false -> {
-            let b: u8 = bytes[idx];
-            match b == 95u8 {
+            let byte: u8 = bytes[index];
+            match byte == 95u8 {
                 true ->
                     match prev_underscore {
                         true -> false,
-                        false -> snake_case_loop(bytes, idx + 1u64, true)
+                        false -> snake_case_loop(bytes, index + 1u64, true)
                     },
                 false ->
-                    match is_ascii_lower(b) || is_ascii_digit(b) {
-                        true -> snake_case_loop(bytes, idx + 1u64, false),
+                    match is_ascii_lower(byte) || is_ascii_digit(byte) {
+                        true -> snake_case_loop(bytes, index + 1u64, false),
                         false -> false
                     }
             }
@@ -329,8 +329,8 @@ machine github_owner_loop(
     transition index >= bytes.length {
         true -> true,
         false -> {
-            let b: u8 = bytes[index];
-            match is_ascii_lower(b) || is_ascii_digit(b) || b == 45u8 {
+            let byte: u8 = bytes[index];
+            match is_ascii_lower(byte) || is_ascii_digit(byte) || byte == 45u8 {
                 true -> github_owner_loop(bytes, index + 1u64),
                 false -> false
             }
@@ -360,8 +360,8 @@ machine github_repo_loop(
     transition index >= bytes.length {
         true -> true,
         false -> {
-            let b: u8 = bytes[index];
-            match is_ascii_lower(b) || is_ascii_digit(b) || b == 46u8 || b == 45u8 || b == 95u8 {
+            let byte: u8 = bytes[index];
+            match is_ascii_lower(byte) || is_ascii_digit(byte) || byte == 46u8 || byte == 45u8 || byte == 95u8 {
                 true -> github_repo_loop(bytes, index + 1u64),
                 false -> false
             }
@@ -406,8 +406,8 @@ machine relative_path_loop(
                 }
             },
         false -> {
-            let b: u8 = bytes[index];
-            match b == 47u8 {
+            let byte: u8 = bytes[index];
+            match byte == 47u8 {
                 true ->
                     match comp_start >= index {
                         true -> false,
@@ -421,7 +421,7 @@ machine relative_path_loop(
                         }
                     },
                 false ->
-                    match is_repo_path_byte(b) {
+                    match is_repo_path_byte(byte) {
                         true -> relative_path_loop(bytes, comp_start, index + 1u64, saw_slash, require_slash),
                         false -> false
                     }
@@ -453,8 +453,8 @@ machine ssh_user_loop(
     transition index >= bytes.length {
         true -> true,
         false -> {
-            let b: u8 = bytes[index];
-            match is_ascii_alnum(b) || b == 45u8 || b == 95u8 {
+            let byte: u8 = bytes[index];
+            match is_ascii_alnum(byte) || byte == 45u8 || byte == 95u8 {
                 true -> ssh_user_loop(bytes, index + 1u64),
                 false -> false
             }
@@ -486,15 +486,15 @@ machine git_host_loop(
                 false -> false
             },
         false -> {
-            let b: u8 = bytes[index];
-            match b == 46u8 {
+            let byte: u8 = bytes[index];
+            match byte == 46u8 {
                 true ->
                     match label_start < index && bytes[label_start] != 45u8 && bytes[index - 1u64] != 45u8 {
                         true -> git_host_loop(bytes, index + 1u64, index + 1u64),
                         false -> false
                     },
                 false ->
-                    match is_ascii_lower(b) || is_ascii_digit(b) || b == 45u8 {
+                    match is_ascii_lower(byte) || is_ascii_digit(byte) || byte == 45u8 {
                         true -> git_host_loop(bytes, label_start, index + 1u64),
                         false -> false
                     }
@@ -535,11 +535,11 @@ machine external_path_loop(
                 }
             },
         false -> {
-            let b: u8 = bytes[index];
-            match b == 0u8 {
+            let byte: u8 = bytes[index];
+            match byte == 0u8 {
                 true -> false,
                 false ->
-                    match b == 47u8 {
+                    match byte == 47u8 {
                         true ->
                             match comp_start >= index {
                                 true -> false,
@@ -595,8 +595,8 @@ machine fail_phase3(
 }
 
 machine copy_digest32(
-    src: @[u8; 32],
-    dst: @mutable [u8; 32],
+    source: @[u8; 32],
+    destination: @mutable [u8; 32],
     index: u64
 )
     requires index <= 32u64
@@ -604,14 +604,14 @@ machine copy_digest32(
     transition index >= 32u64 {
         true -> {},
         false -> {
-            dst[index] = src[index];
-            copy_digest32(src, dst, index + 1u64)
+            destination[index] = source[index];
+            copy_digest32(source, destination, index + 1u64)
         }
     }
 }
 
 machine digest32_is_nonzero(
-    d: @[u8; 32],
+    depth: @[u8; 32],
     index: u64
 ) -> bool8
     requires index <= 32u64
@@ -619,9 +619,9 @@ machine digest32_is_nonzero(
     transition index >= 32u64 {
         true -> false,
         false ->
-            match d[index] != 0u8 {
+            match depth[index] != 0u8 {
                 true -> true,
-                false -> digest32_is_nonzero(d, index + 1u64)
+                false -> digest32_is_nonzero(depth, index + 1u64)
             }
     }
 }
@@ -673,10 +673,10 @@ machine read_ocreq_u32(
                         error_offset: cursor
                     },
                 false -> {
-                    let v: u64 = (bytes[cursor] as u64) | ((bytes[cursor + 1u64] as u64) << 8u64) | ((bytes[cursor + 2u64] as u64) << 16u64) | ((b3 as u64) << 24u64);
+                    let entry_value: u64 = (bytes[cursor] as u64) | ((bytes[cursor + 1u64] as u64) << 8u64) | ((bytes[cursor + 2u64] as u64) << 16u64) | ((b3 as u64) << 24u64);
                     DecodeU32Result {
                         ok: true,
-                        value: v,
+                        value: entry_value,
                         next_offset: cursor + 4u64,
                         error_offset: 0u64
                     }
@@ -749,11 +749,11 @@ machine fill_port_digits(
     requires count < 5u64
     ensures result <= 5u64
     terminates by 5u64 - count {
-    let q: u64 = remaining / 10u64;
-    let d: u64 = remaining % 10u64;
-    digits[count] = (48u64 + d) as u8;
-    transition q > 0u64 && count + 1u64 < 5u64 {
-        true -> fill_port_digits(q, digits, count + 1u64),
+    let quotient: u64 = remaining / 10u64;
+    let depth: u64 = remaining % 10u64;
+    digits[count] = (48u64 + depth) as u8;
+    transition quotient > 0u64 && count + 1u64 < 5u64 {
+        true -> fill_port_digits(quotient, digits, count + 1u64),
         false -> count + 1u64
     }
 }
@@ -768,9 +768,9 @@ machine emit_port_digits_reverse(
     transition remaining == 0u64 {
         true -> {},
         false -> {
-            let idx: u64 = remaining - 1u64;
-            |blake3|::update_byte(hasher, digits[idx]);
-            emit_port_digits_reverse(hasher, digits, idx)
+            let index: u64 = remaining - 1u64;
+            |blake3|::update_byte(hasher, digits[index]);
+            emit_port_digits_reverse(hasher, digits, index)
         }
     }
 }
@@ -792,7 +792,7 @@ machine decode_and_hash_ocreq_lineage(
                     hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
                     hash_field_be(hasher, name);
                     let family: u8 = lineage[0u64];
-                    let res: KeyDecodeResult = match family {
+                    let outcome: KeyDecodeResult = match family {
                         0u8 -> decode_hash_github(hasher, lineage),
                         1u8 -> decode_hash_gitlab(hasher, lineage),
                         2u8 -> decode_hash_git(hasher, lineage),
@@ -801,8 +801,8 @@ machine decode_and_hash_ocreq_lineage(
                         5u8 -> decode_hash_digest_path(hasher, lineage, @TAG_BUNDLED[..], false),
                         _ -> KeyDecodeResult { ok: false, in_name: false, error_offset: 0u64 }
                     };
-                    match !res.ok {
-                        true -> res,
+                    match !outcome.ok {
+                        true -> outcome,
                         false -> {
                             let finalized: [u8; 32] = |blake3|::finalize(hasher);
                             match digest32_is_nonzero(@finalized, 0u64) {
@@ -1149,8 +1149,8 @@ public machine package_key_identity_from_ocreq_lineage(
     lineage: @[u8],
     digest_out: @mutable [u8; 32]
 ) -> bool8 {
-    let res: KeyDecodeResult = decode_and_hash_ocreq_lineage(hasher, name, lineage, digest_out);
-    res.ok
+    let outcome: KeyDecodeResult = decode_and_hash_ocreq_lineage(hasher, name, lineage, digest_out);
+    outcome.ok
 }
 
 machine skipped_through(

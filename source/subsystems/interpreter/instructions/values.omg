@@ -52,18 +52,18 @@ public machine zero_val(
 }
 
 public machine with_qualifications(
-    v: ScalarVal,
+    value: ScalarVal,
     qualifications: u64
 ) -> ScalarVal {
-    mutable out: ScalarVal = v;
+    mutable out: ScalarVal = value;
     out.qualifications = qualifications;
     out
 }
 
 public machine bool_val(
-    b: bool8
+    flag: bool8
 ) -> ScalarVal {
-    bool_val_from_type(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN,.. }, b)
+    bool_val_from_type(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN,.. }, flag)
 }
 
 public machine bool_val_from_type(
@@ -82,20 +82,20 @@ public machine bool_val_from_type(
 }
 
 public machine u64_val(
-    n: u64
+    count: u64
 ) -> ScalarVal {
     ScalarVal {
         tag: VAL_INT,
         sign: |places|::INT_WIRE_UNSIGNED,
         width_bits: 64u16,
-        lo: n,
+        lo: count,
         hi: 0u64,
         qualifications: 0u64
     }
 }
 
 public machine i64_val(
-    n: u64,
+    count: u64,
     neg: bool8
 ) -> ScalarVal {
     let hi: u64 = match neg {
@@ -106,20 +106,20 @@ public machine i64_val(
         tag: VAL_INT,
         sign: |places|::INT_WIRE_SIGNED,
         width_bits: 64u16,
-        lo: n,
+        lo: count,
         hi: hi,
         qualifications: 0u64
     }
 }
 
 public machine u8_val(
-    b: u8
+    byte: u8
 ) -> ScalarVal {
     ScalarVal {
         tag: VAL_INT,
         sign: |places|::INT_WIRE_UNSIGNED,
         width_bits: 8u16,
-        lo: b as u64,
+        lo: byte as u64,
         hi: 0u64,
         qualifications: 0u64
     }
@@ -209,21 +209,21 @@ public machine effective_width(
 }
 
 public machine scalar_matches_type(
-    v: ScalarVal,
+    value: ScalarVal,
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
     transition {
         ty.tag == |places|::SCALAR_BOOLEAN || ty.tag == |places|::SCALAR_BOOLEAN_BITS -> {
             let bw: u16 = |places|::boolean_width(ty);
-            v.tag == VAL_BOOL && bw != 0u16 && v.width_bits == bw
+            value.tag == VAL_BOOL && bw != 0u16 && value.width_bits == bw
         },
         ty.tag == |places|::SCALAR_INTEGER ->
-            v.tag == VAL_INT && is_supported_int_carrier(ty.sub_tag, ty.width_bits) && v.sign == ty.sub_tag && v.width_bits == effective_width(
+            value.tag == VAL_INT && is_supported_int_carrier(ty.sub_tag, ty.width_bits) && value.sign == ty.sub_tag && value.width_bits == effective_width(
                 ty.sub_tag,
                 ty.width_bits
-            ) && int_fits_in(v, ty.sub_tag, ty.width_bits),
-        ty.tag == |places|::SCALAR_IEEE_FLOAT -> (ty.sub_tag == 1u8 && v.tag == VAL_FLOAT32) || (ty.sub_tag == 2u8 && v.tag == VAL_FLOAT64),
-        ty.tag == |places|::SCALAR_CALLABLE -> v.tag == VAL_CALLABLE && ty.contract_id != 0u64 && v.hi == ty.contract_id,
+            ) && int_fits_in(value, ty.sub_tag, ty.width_bits),
+        ty.tag == |places|::SCALAR_IEEE_FLOAT -> (ty.sub_tag == 1u8 && value.tag == VAL_FLOAT32) || (ty.sub_tag == 2u8 && value.tag == VAL_FLOAT64),
+        ty.tag == |places|::SCALAR_CALLABLE -> value.tag == VAL_CALLABLE && ty.contract_id != 0u64 && value.hi == ty.contract_id,
         _ -> false
     }
 }
@@ -236,8 +236,8 @@ public machine int_val_from_type(
     match is_supported_int_carrier(ty.sub_tag, ty.width_bits) {
         false -> zero_val(),
         true -> {
-            let w: u16 = effective_width(ty.sub_tag, ty.width_bits);
-            normalize_int(ty.sub_tag, w, lo, hi)
+            let width: u16 = effective_width(ty.sub_tag, ty.width_bits);
+            normalize_int(ty.sub_tag, width, lo, hi)
         }
     }
 }
@@ -247,51 +247,51 @@ public machine int_val_from_type(
 // ============================================================================
 
 public machine wadd64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-    let r: u64 in |numeric_policy|::Wrapping = aw + bw;
-    r as - |numeric_policy|::Wrapping
+    let aw: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    let range_value: u64 in |numeric_policy|::Wrapping = aw + bw;
+    range_value as - |numeric_policy|::Wrapping
 }
 
 public machine wsub64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-    let r: u64 in |numeric_policy|::Wrapping = aw - bw;
-    r as - |numeric_policy|::Wrapping
+    let aw: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    let range_value: u64 in |numeric_policy|::Wrapping = aw - bw;
+    range_value as - |numeric_policy|::Wrapping
 }
 
 public machine wmul64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-    let r: u64 in |numeric_policy|::Wrapping = aw * bw;
-    r as - |numeric_policy|::Wrapping
+    let aw: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    let range_value: u64 in |numeric_policy|::Wrapping = aw * bw;
+    range_value as - |numeric_policy|::Wrapping
 }
 
 public machine wshl64(
-    a: u64,
-    s: u8
+    left: u64,
+    slice: u8
 ) -> u64 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let r: u64 in |numeric_policy|::Wrapping = aw << s;
-    r as - |numeric_policy|::Wrapping
+    let aw: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let range_value: u64 in |numeric_policy|::Wrapping = aw << slice;
+    range_value as - |numeric_policy|::Wrapping
 }
 
 public machine wshr64(
-    a: u64,
-    s: u8
+    left: u64,
+    slice: u8
 ) -> u64 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let r: u64 in |numeric_policy|::Wrapping = aw >> s;
-    r as - |numeric_policy|::Wrapping
+    let aw: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let range_value: u64 in |numeric_policy|::Wrapping = aw >> slice;
+    range_value as - |numeric_policy|::Wrapping
 }
 
 // ============================================================================
@@ -354,13 +354,13 @@ machine u128_shl(
         shift == 0u16 -> U128Pair { lo: lo, hi: hi },
         shift >= 128u16 -> U128Pair { lo: 0u64, hi: 0u64 },
         shift >= 64u16 -> {
-            let s: u8 = (shift - 64u16) as u8;
-            U128Pair { lo: 0u64, hi: wshl64(lo, s) }
+            let slice: u8 = (shift - 64u16) as u8;
+            U128Pair { lo: 0u64, hi: wshl64(lo, slice) }
         },
         _ -> {
-            let s: u8 = shift as u8;
+            let size: u8 = shift as u8;
             let inv: u8 = (64u16 - shift) as u8;
-            U128Pair { lo: wshl64(lo, s), hi: wshl64(hi, s) | wshr64(lo, inv) }
+            U128Pair { lo: wshl64(lo, size), hi: wshl64(hi, size) | wshr64(lo, inv) }
         }
     }
 }
@@ -374,13 +374,13 @@ machine u128_shr_logical(
         shift == 0u16 -> U128Pair { lo: lo, hi: hi },
         shift >= 128u16 -> U128Pair { lo: 0u64, hi: 0u64 },
         shift >= 64u16 -> {
-            let s: u8 = (shift - 64u16) as u8;
-            U128Pair { lo: wshr64(hi, s), hi: 0u64 }
+            let slice: u8 = (shift - 64u16) as u8;
+            U128Pair { lo: wshr64(hi, slice), hi: 0u64 }
         },
         _ -> {
-            let s: u8 = shift as u8;
+            let size: u8 = shift as u8;
             let inv: u8 = (64u16 - shift) as u8;
-            U128Pair { lo: wshr64(lo, s) | wshl64(hi, inv), hi: wshr64(hi, s) }
+            U128Pair { lo: wshr64(lo, size) | wshl64(hi, inv), hi: wshr64(hi, size) }
         }
     }
 }
@@ -399,20 +399,20 @@ machine u128_shr_arith(
         shift == 0u16 -> U128Pair { lo: lo, hi: hi },
         shift >= 128u16 -> U128Pair { lo: fill, hi: fill },
         shift >= 64u16 -> {
-            let s: u8 = (shift - 64u16) as u8;
-            let top_fill: u64 = match s > 0u8 && s < 64u8 {
+            let slice: u8 = (shift - 64u16) as u8;
+            let top_fill: u64 = match slice > 0u8 && slice < 64u8 {
                 false -> 0u64,
-                true -> wshl64(fill, 64u8 - s)
+                true -> wshl64(fill, 64u8 - slice)
             };
-            U128Pair { lo: wshr64(hi, s) | top_fill, hi: fill }
+            U128Pair { lo: wshr64(hi, slice) | top_fill, hi: fill }
         },
         _ -> {
-            let s: u8 = shift as u8;
+            let size: u8 = shift as u8;
             let inv: u8 = (64u16 - shift) as u8;
             let top_fill: u64 = wshl64(fill, inv);
             U128Pair {
-                lo: wshr64(lo, s) | wshl64(hi, inv),
-                hi: wshr64(hi, s) | top_fill
+                lo: wshr64(lo, size) | wshl64(hi, inv),
+                hi: wshr64(hi, size) | top_fill
             }
         }
     }
@@ -420,18 +420,18 @@ machine u128_shr_arith(
 
 // 64x64 -> 128 unsigned multiply using 32-bit halves.
 machine mul_u64_wide(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U128Pair {
     let mask32: u64 = 4294967295u64;
-    let a0: u64 = a & mask32;
-    let a1: u64 = a >> 32u8;
-    let b0: u64 = b & mask32;
-    let b1: u64 = b >> 32u8;
-    let p00: u64 = wmul64(a0, b0);
-    let p01: u64 = wmul64(a0, b1);
-    let p10: u64 = wmul64(a1, b0);
-    let p11: u64 = wmul64(a1, b1);
+    let first_arg: u64 = left & mask32;
+    let second_arg: u64 = left >> 32u8;
+    let b0: u64 = right & mask32;
+    let b1: u64 = right >> 32u8;
+    let p00: u64 = wmul64(first_arg, b0);
+    let p01: u64 = wmul64(first_arg, b1);
+    let p10: u64 = wmul64(second_arg, b0);
+    let p11: u64 = wmul64(second_arg, b1);
     let mid1: U128Pair = u128_add(p00, 0u64, wshl64(p01, 32u8), p01 >> 32u8);
     let mid2: U128Pair = u128_add(mid1.lo, mid1.hi, wshl64(p10, 32u8), p10 >> 32u8);
     U128Pair { lo: mid2.lo, hi: wadd64(mid2.hi, p11) }
@@ -489,10 +489,10 @@ machine u128_divmod_loop(
     transition bit == 0u16 {
         true -> U128DivMod { q_lo: q_lo, q_hi: q_hi, r_lo: r_lo, r_hi: r_hi },
         false -> {
-            let idx: u16 = bit - 1u16;
-            let nbit: u64 = match idx >= 64u16 {
-                true -> wshr64(n_hi, (idx - 64u16) as u8) & 1u64,
-                false -> wshr64(n_lo, idx as u8) & 1u64
+            let index: u16 = bit - 1u16;
+            let nbit: u64 = match index >= 64u16 {
+                true -> wshr64(n_hi, (index - 64u16) as u8) & 1u64,
+                false -> wshr64(n_lo, index as u8) & 1u64
             };
             let shifted: U128Pair = u128_shl(r_lo, r_hi, 1u16);
             let nr_lo: u64 = shifted.lo | nbit;
@@ -500,10 +500,10 @@ machine u128_divmod_loop(
             match u128_le(d_lo, d_hi, nr_lo, nr_hi) {
                 true -> {
                     let sub: U128Pair = u128_sub(nr_lo, nr_hi, d_lo, d_hi);
-                    let qbit: U128Pair = u128_shl(1u64, 0u64, idx);
-                    u128_divmod_loop(n_lo, n_hi, d_lo, d_hi, q_lo | qbit.lo, q_hi | qbit.hi, sub.lo, sub.hi, idx)
+                    let qbit: U128Pair = u128_shl(1u64, 0u64, index);
+                    u128_divmod_loop(n_lo, n_hi, d_lo, d_hi, q_lo | qbit.lo, q_hi | qbit.hi, sub.lo, sub.hi, index)
                 },
-                false -> u128_divmod_loop(n_lo, n_hi, d_lo, d_hi, q_lo, q_hi, nr_lo, nr_hi, idx)
+                false -> u128_divmod_loop(n_lo, n_hi, d_lo, d_hi, q_lo, q_hi, nr_lo, nr_hi, index)
             }
         }
     }
@@ -519,8 +519,8 @@ public machine normalize_int(
     transition is_supported_int_carrier(sign, width_bits) {
         false -> zero_val(),
         true -> {
-            let w: u16 = effective_width(sign, width_bits);
-            transition w >= 128u16 {
+            let width: u16 = effective_width(sign, width_bits);
+            transition width >= 128u16 {
                 true -> ScalarVal {
                         tag: VAL_INT,
                         sign: sign,
@@ -530,7 +530,7 @@ public machine normalize_int(
                         qualifications: 0u64
                     },
                 false -> {
-                    let shift: u16 = 128u16 - w;
+                    let shift: u16 = 128u16 - width;
                     let up: U128Pair = u128_shl(lo, hi, shift);
                     let down: U128Pair = match is_signed_int(sign) {
                         true -> u128_shr_arith(up.lo, up.hi, shift),
@@ -539,7 +539,7 @@ public machine normalize_int(
                     ScalarVal {
                         tag: VAL_INT,
                         sign: sign,
-                        width_bits: w,
+                        width_bits: width,
                         lo: down.lo,
                         hi: down.hi,
                         qualifications: 0u64
@@ -554,12 +554,12 @@ machine min_val_for(
     sign: u8,
     width_bits: u16
 ) -> U128Pair {
-    let w: u16 = effective_width(sign, width_bits);
+    let width: u16 = effective_width(sign, width_bits);
     match is_signed_int(sign) {
         false -> U128Pair { lo: 0u64, hi: 0u64 },
         true -> {
-            let bit: U128Pair = u128_shl(1u64, 0u64, w - 1u16);
-            let norm: ScalarVal = normalize_int(sign, w, bit.lo, bit.hi);
+            let bit: U128Pair = u128_shl(1u64, 0u64, width - 1u16);
+            let norm: ScalarVal = normalize_int(sign, width, bit.lo, bit.hi);
             U128Pair { lo: norm.lo, hi: norm.hi }
         }
     }
@@ -569,14 +569,14 @@ machine max_val_for(
     sign: u8,
     width_bits: u16
 ) -> U128Pair {
-    let w: u16 = effective_width(sign, width_bits);
+    let width: u16 = effective_width(sign, width_bits);
     match is_signed_int(sign) {
         false -> {
-            let shift: u16 = 128u16 - w;
+            let shift: u16 = 128u16 - width;
             u128_shr_logical(18446744073709551615u64, 18446744073709551615u64, shift)
         },
         true -> {
-            let shift: u16 = 128u16 - (w - 1u16);
+            let shift: u16 = 128u16 - (width - 1u16);
             u128_shr_logical(18446744073709551615u64, 18446744073709551615u64, shift)
         }
     }
@@ -587,56 +587,56 @@ machine max_val_for(
 // ============================================================================
 
 machine is_negative_val(
-    v: ScalarVal
+    value: ScalarVal
 ) -> bool8 {
-    is_signed_int(v.sign) && (v.hi >> 63u8) != 0u64
+    is_signed_int(value.sign) && (value.hi >> 63u8) != 0u64
 }
 
 public machine int_eq(
-    a: ScalarVal,
-    b: ScalarVal
+    left: ScalarVal,
+    right: ScalarVal
 ) -> bool8 {
-    let a_neg: bool8 = is_negative_val(a);
-    let b_neg: bool8 = is_negative_val(b);
-    a_neg == b_neg && a.lo == b.lo && a.hi == b.hi
+    let a_neg: bool8 = is_negative_val(left);
+    let b_neg: bool8 = is_negative_val(right);
+    a_neg == b_neg && left.lo == right.lo && left.hi == right.hi
 }
 
 public machine int_lt(
-    a: ScalarVal,
-    b: ScalarVal
+    left: ScalarVal,
+    right: ScalarVal
 ) -> bool8 {
-    let a_neg: bool8 = is_negative_val(a);
-    let b_neg: bool8 = is_negative_val(b);
+    let a_neg: bool8 = is_negative_val(left);
+    let b_neg: bool8 = is_negative_val(right);
     transition {
         a_neg && !b_neg -> true,
         !a_neg && b_neg -> false,
-        _ -> u128_lt(a.lo, a.hi, b.lo, b.hi)
+        _ -> u128_lt(left.lo, left.hi, right.lo, right.hi)
     }
 }
 
 public machine int_le(
-    a: ScalarVal,
-    b: ScalarVal
+    left: ScalarVal,
+    right: ScalarVal
 ) -> bool8 {
-    int_lt(a, b) || int_eq(a, b)
+    int_lt(left, right) || int_eq(left, right)
 }
 
 // Check if mathematical value `v` fits in `(target_sign, target_width)`.
 public machine int_fits_in(
-    v: ScalarVal,
+    value: ScalarVal,
     target_sign: u8,
     target_width: u16
 ) -> bool8 {
-    transition v.tag == VAL_INT && is_supported_int_carrier(v.sign, v.width_bits) && is_supported_int_carrier(target_sign, target_width) {
+    transition value.tag == VAL_INT && is_supported_int_carrier(value.sign, value.width_bits) && is_supported_int_carrier(target_sign, target_width) {
         false -> false,
         true -> {
-            let w: u16 = effective_width(target_sign, target_width);
-            let lo_bound: U128Pair = min_val_for(target_sign, w);
-            let hi_bound: U128Pair = max_val_for(target_sign, w);
+            let width: u16 = effective_width(target_sign, target_width);
+            let lo_bound: U128Pair = min_val_for(target_sign, width);
+            let hi_bound: U128Pair = max_val_for(target_sign, width);
             let min_v: ScalarVal = ScalarVal {
                 tag: VAL_INT,
                 sign: target_sign,
-                width_bits: w,
+                width_bits: width,
                 lo: lo_bound.lo,
                 hi: lo_bound.hi,
                 qualifications: 0u64
@@ -644,28 +644,28 @@ public machine int_fits_in(
             let max_v: ScalarVal = ScalarVal {
                 tag: VAL_INT,
                 sign: target_sign,
-                width_bits: w,
+                width_bits: width,
                 lo: hi_bound.lo,
                 hi: hi_bound.hi,
                 qualifications: 0u64
             };
-            int_le(min_v, v) && int_le(v, max_v)
+            int_le(min_v, value) && int_le(value, max_v)
         }
     }
 }
 
 public machine int_convert_exact(
-    v: ScalarVal,
+    value: ScalarVal,
     target_sign: u8,
     target_width: u16
 ) -> ArithResult {
     transition {
-        v.tag != VAL_INT -> ArithResult { status: ARITH_ERR, val: zero_val() },
-        !is_supported_int_carrier(v.sign, v.width_bits) || !is_supported_int_carrier(target_sign, target_width) ->
+        value.tag != VAL_INT -> ArithResult { status: ARITH_ERR, val: zero_val() },
+        !is_supported_int_carrier(value.sign, value.width_bits) || !is_supported_int_carrier(target_sign, target_width) ->
             ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
-        int_fits_in(v, target_sign, target_width) -> ArithResult {
+        int_fits_in(value, target_sign, target_width) -> ArithResult {
                 status: ARITH_OK,
-                val: normalize_int(target_sign, target_width, v.lo, v.hi)
+                val: normalize_int(target_sign, target_width, value.lo, value.hi)
             },
         _ -> ArithResult { status: ARITH_TRAP, val: zero_val() }
     }
@@ -676,18 +676,18 @@ public machine int_convert_exact(
 // ============================================================================
 
 machine add_overflows(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     sum: U128Pair,
     sign: u8,
-    w: u16
+    width: u16
 ) -> bool8 {
-    let norm: ScalarVal = normalize_int(sign, w, sum.lo, sum.hi);
+    let norm: ScalarVal = normalize_int(sign, width, sum.lo, sum.hi);
     match is_signed_int(sign) {
-        false -> u128_lt(norm.lo, norm.hi, a.lo, a.hi) || norm.lo != sum.lo || norm.hi != sum.hi,
+        false -> u128_lt(norm.lo, norm.hi, left.lo, left.hi) || norm.lo != sum.lo || norm.hi != sum.hi,
         true -> {
-            let a_neg: bool8 = is_negative_val(a);
-            let b_neg: bool8 = is_negative_val(b);
+            let a_neg: bool8 = is_negative_val(left);
+            let b_neg: bool8 = is_negative_val(right);
             let s_neg: bool8 = is_negative_val(norm);
             (a_neg == b_neg && s_neg != a_neg) || norm.lo != sum.lo || norm.hi != sum.hi
         }
@@ -695,18 +695,18 @@ machine add_overflows(
 }
 
 machine sub_overflows(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     diff: U128Pair,
     sign: u8,
-    w: u16
+    width: u16
 ) -> bool8 {
-    let norm: ScalarVal = normalize_int(sign, w, diff.lo, diff.hi);
+    let norm: ScalarVal = normalize_int(sign, width, diff.lo, diff.hi);
     match is_signed_int(sign) {
-        false -> u128_lt(a.lo, a.hi, b.lo, b.hi) || norm.lo != diff.lo || norm.hi != diff.hi,
+        false -> u128_lt(left.lo, left.hi, right.lo, right.hi) || norm.lo != diff.lo || norm.hi != diff.hi,
         true -> {
-            let a_neg: bool8 = is_negative_val(a);
-            let b_neg: bool8 = is_negative_val(b);
+            let a_neg: bool8 = is_negative_val(left);
+            let b_neg: bool8 = is_negative_val(right);
             let d_neg: bool8 = is_negative_val(norm);
             (a_neg != b_neg && d_neg != a_neg) || norm.lo != diff.lo || norm.hi != diff.hi
         }
@@ -715,31 +715,31 @@ machine sub_overflows(
 
 // Check if signed/unsigned 128-bit product fits in (sign, w).
 machine mul_overflows(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     prod: U128Pair,
     sign: u8,
-    w: u16
+    width: u16
 ) -> bool8 {
-    let a_zero: bool8 = a.lo == 0u64 && a.hi == 0u64;
-    let b_zero: bool8 = b.lo == 0u64 && b.hi == 0u64;
+    let a_zero: bool8 = left.lo == 0u64 && left.hi == 0u64;
+    let b_zero: bool8 = right.lo == 0u64 && right.hi == 0u64;
     transition a_zero || b_zero {
         true -> false,
         false -> {
-            let norm: ScalarVal = normalize_int(sign, w, prod.lo, prod.hi);
+            let norm: ScalarVal = normalize_int(sign, width, prod.lo, prod.hi);
             transition norm.lo != prod.lo || norm.hi != prod.hi {
                 true -> true,
                 false -> {
                     // Check 128-bit overflow via |a| * |b| / |b| == |a| and sign match.
-                    let a_neg: bool8 = is_negative_val(a);
-                    let b_neg: bool8 = is_negative_val(b);
+                    let a_neg: bool8 = is_negative_val(left);
+                    let b_neg: bool8 = is_negative_val(right);
                     let ua: U128Pair = match a_neg {
-                        true -> u128_neg(a.lo, a.hi),
-                        false -> U128Pair { lo: a.lo, hi: a.hi }
+                        true -> u128_neg(left.lo, left.hi),
+                        false -> U128Pair { lo: left.lo, hi: left.hi }
                     };
                     let ub: U128Pair = match b_neg {
-                        true -> u128_neg(b.lo, b.hi),
-                        false -> U128Pair { lo: b.lo, hi: b.hi }
+                        true -> u128_neg(right.lo, right.hi),
+                        false -> U128Pair { lo: right.lo, hi: right.hi }
                     };
                     let up: U128Pair = u128_mul(ua.lo, ua.hi, ub.lo, ub.hi);
                     let check: U128DivMod = u128_divmod_loop(up.lo, up.hi, ub.lo, ub.hi, 0u64, 0u64, 0u64, 0u64, 128u16);
@@ -753,35 +753,38 @@ machine mul_overflows(
 }
 
 public machine int_add(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     sign: u8,
-    w: u16,
+    width: u16,
     mode: u8
 ) -> ArithResult {
-    transition !is_supported_int_carrier(sign, w) || !is_supported_int_carrier(a.sign, a.width_bits) || !is_supported_int_carrier(b.sign, b.width_bits) {
+    transition !is_supported_int_carrier(sign, width) || !is_supported_int_carrier(left.sign, left.width_bits) || !is_supported_int_carrier(
+            right.sign,
+            right.width_bits
+        ) {
         true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
         false -> {
             // mode: 0=wrap, 1=sat, 2=exact/trap
-            let sum: U128Pair = u128_add(a.lo, a.hi, b.lo, b.hi);
-            let norm: ScalarVal = normalize_int(sign, w, sum.lo, sum.hi);
+            let sum: U128Pair = u128_add(left.lo, left.hi, right.lo, right.hi);
+            let norm: ScalarVal = normalize_int(sign, width, sum.lo, sum.hi);
             transition mode == 0u8 {
                 true -> ArithResult { status: ARITH_OK, val: norm },
                 false -> {
-                    let ovf: bool8 = add_overflows(a, b, sum, sign, w);
+                    let ovf: bool8 = add_overflows(left, right, sum, sign, width);
                     transition !ovf {
                         true -> ArithResult { status: ARITH_OK, val: norm },
                         false ->
                             match mode == 1u8 {
                                 false -> ArithResult { status: ARITH_TRAP, val: zero_val() },
                                 true -> {
-                                    let bound: U128Pair = match is_negative_val(a) {
-                                        true -> min_val_for(sign, w),
-                                        false -> max_val_for(sign, w)
+                                    let bound: U128Pair = match is_negative_val(left) {
+                                        true -> min_val_for(sign, width),
+                                        false -> max_val_for(sign, width)
                                     };
                                     ArithResult {
                                         status: ARITH_OK,
-                                        val: normalize_int(sign, w, bound.lo, bound.hi)
+                                        val: normalize_int(sign, width, bound.lo, bound.hi)
                                     }
                                 }
                             }
@@ -793,21 +796,24 @@ public machine int_add(
 }
 
 public machine int_sub(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     sign: u8,
-    w: u16,
+    width: u16,
     mode: u8
 ) -> ArithResult {
-    transition !is_supported_int_carrier(sign, w) || !is_supported_int_carrier(a.sign, a.width_bits) || !is_supported_int_carrier(b.sign, b.width_bits) {
+    transition !is_supported_int_carrier(sign, width) || !is_supported_int_carrier(left.sign, left.width_bits) || !is_supported_int_carrier(
+            right.sign,
+            right.width_bits
+        ) {
         true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
         false -> {
-            let diff: U128Pair = u128_sub(a.lo, a.hi, b.lo, b.hi);
-            let norm: ScalarVal = normalize_int(sign, w, diff.lo, diff.hi);
+            let diff: U128Pair = u128_sub(left.lo, left.hi, right.lo, right.hi);
+            let norm: ScalarVal = normalize_int(sign, width, diff.lo, diff.hi);
             transition mode == 0u8 {
                 true -> ArithResult { status: ARITH_OK, val: norm },
                 false -> {
-                    let ovf: bool8 = sub_overflows(a, b, diff, sign, w);
+                    let ovf: bool8 = sub_overflows(left, right, diff, sign, width);
                     transition !ovf {
                         true -> ArithResult { status: ARITH_OK, val: norm },
                         false ->
@@ -815,16 +821,16 @@ public machine int_sub(
                                 false -> ArithResult { status: ARITH_TRAP, val: zero_val() },
                                 true -> {
                                     let bound: U128Pair = match is_signed_int(sign) {
-                                        false -> min_val_for(sign, w),
+                                        false -> min_val_for(sign, width),
                                         true ->
-                                            match is_negative_val(a) {
-                                                true -> min_val_for(sign, w),
-                                                false -> max_val_for(sign, w)
+                                            match is_negative_val(left) {
+                                                true -> min_val_for(sign, width),
+                                                false -> max_val_for(sign, width)
                                             }
                                     };
                                     ArithResult {
                                         status: ARITH_OK,
-                                        val: normalize_int(sign, w, bound.lo, bound.hi)
+                                        val: normalize_int(sign, width, bound.lo, bound.hi)
                                     }
                                 }
                             }
@@ -836,35 +842,38 @@ public machine int_sub(
 }
 
 public machine int_mul(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     sign: u8,
-    w: u16,
+    width: u16,
     mode: u8
 ) -> ArithResult {
-    transition !is_supported_int_carrier(sign, w) || !is_supported_int_carrier(a.sign, a.width_bits) || !is_supported_int_carrier(b.sign, b.width_bits) {
+    transition !is_supported_int_carrier(sign, width) || !is_supported_int_carrier(left.sign, left.width_bits) || !is_supported_int_carrier(
+            right.sign,
+            right.width_bits
+        ) {
         true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
         false -> {
-            let prod: U128Pair = u128_mul(a.lo, a.hi, b.lo, b.hi);
-            let norm: ScalarVal = normalize_int(sign, w, prod.lo, prod.hi);
+            let prod: U128Pair = u128_mul(left.lo, left.hi, right.lo, right.hi);
+            let norm: ScalarVal = normalize_int(sign, width, prod.lo, prod.hi);
             transition mode == 0u8 {
                 true -> ArithResult { status: ARITH_OK, val: norm },
                 false -> {
-                    let ovf: bool8 = mul_overflows(a, b, prod, sign, w);
+                    let ovf: bool8 = mul_overflows(left, right, prod, sign, width);
                     transition !ovf {
                         true -> ArithResult { status: ARITH_OK, val: norm },
                         false ->
                             match mode == 1u8 {
                                 false -> ArithResult { status: ARITH_TRAP, val: zero_val() },
                                 true -> {
-                                    let neg_res: bool8 = is_negative_val(a) != is_negative_val(b);
+                                    let neg_res: bool8 = is_negative_val(left) != is_negative_val(right);
                                     let bound: U128Pair = match neg_res && is_signed_int(sign) {
-                                        true -> min_val_for(sign, w),
-                                        false -> max_val_for(sign, w)
+                                        true -> min_val_for(sign, width),
+                                        false -> max_val_for(sign, width)
                                     };
                                     ArithResult {
                                         status: ARITH_OK,
-                                        val: normalize_int(sign, w, bound.lo, bound.hi)
+                                        val: normalize_int(sign, width, bound.lo, bound.hi)
                                     }
                                 }
                             }
@@ -876,57 +885,63 @@ public machine int_mul(
 }
 
 public machine int_divrem(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     sign: u8,
-    w: u16,
+    width: u16,
     is_rem: bool8,
     mode: u8
 ) -> ArithResult {
-    transition !is_supported_int_carrier(sign, w) || !is_supported_int_carrier(a.sign, a.width_bits) || !is_supported_int_carrier(b.sign, b.width_bits) {
+    transition !is_supported_int_carrier(sign, width) || !is_supported_int_carrier(left.sign, left.width_bits) || !is_supported_int_carrier(
+            right.sign,
+            right.width_bits
+        ) {
         true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
         false -> {
             // mode: 0=wrap, 1=sat, 2=exact/trap
-            transition b.lo == 0u64 && b.hi == 0u64 {
+            transition right.lo == 0u64 && right.hi == 0u64 {
                 true -> ArithResult { status: ARITH_TRAP, val: zero_val() },
                 false -> {
                     let signed: bool8 = is_signed_int(sign);
-                    let min_b: U128Pair = min_val_for(sign, w);
-                    let is_min_div_neg1: bool8 = signed && a.lo == min_b.lo && a.hi == min_b.hi && b.lo == 18446744073709551615u64 && b.hi == 18446744073709551615u64;
+                    let min_b: U128Pair = min_val_for(sign, width);
+                    let is_min_div_neg1: bool8 = signed && left.lo == min_b.lo && left.hi == min_b.hi && right.lo == 18446744073709551615u64 && right.hi == 18446744073709551615u64;
                     transition is_min_div_neg1 {
                         true ->
                             match is_rem {
                                 true ->
                                     match mode == 2u8 {
                                         true -> ArithResult { status: ARITH_TRAP, val: zero_val() },
-                                        false -> ArithResult { status: ARITH_OK, val: normalize_int(sign, w, 0u64, 0u64) }
+                                        false -> ArithResult {
+                                                status: ARITH_OK,
+                                                val: normalize_int(sign, width, 0u64, 0u64)
+                                            }
                                     },
                                 false ->
                                     match mode {
                                         0u8 -> ArithResult {
                                                 status: ARITH_OK,
-                                                val: normalize_int(sign, w, min_b.lo, min_b.hi)
+                                                val: normalize_int(sign, width, min_b.lo, min_b.hi)
                                             },
                                         1u8 -> {
-                                            let max_b: U128Pair = max_val_for(sign, w);
+                                            let max_b: U128Pair = max_val_for(sign, width);
                                             ArithResult {
                                                 status: ARITH_OK,
-                                                val: normalize_int(sign, w, max_b.lo, max_b.hi)
+                                                val: normalize_int(sign, width, max_b.lo, max_b.hi)
                                             }
                                         },
                                         _ -> ArithResult { status: ARITH_TRAP, val: zero_val() }
                                     }
                             },
                         false -> {
-                            let a_neg: bool8 = is_negative_val(a);
-                            let b_neg: bool8 = is_negative_val(b);
+                            let a_neg: bool8 = is_negative_val(left);
+                            let b_neg: bool8 = is_negative_val(right);
                             let ua: U128Pair = match a_neg {
-                                true -> u128_neg(a.lo, a.hi),
-                                false -> U128Pair { lo: a.lo, hi: a.hi }
+                                true -> u128_neg(left.lo, left.hi),
+                                false -> U128Pair { lo: left.lo, hi: left.hi }
                             };
                             let ub: U128Pair = match b_neg {
-                                true -> u128_neg(b.lo, b.hi),
-                                false -> U128Pair { lo: b.lo, hi: b.hi }
+                                true -> u128_neg(right.lo, right.hi),
+                                false -> U128Pair { lo: right.lo, hi: right.hi }
                             };
                             let dm: U128DivMod = u128_divmod_loop(ua.lo, ua.hi, ub.lo, ub.hi, 0u64, 0u64, 0u64, 0u64, 128u16);
                             let res_pair: U128Pair = match is_rem {
@@ -943,7 +958,7 @@ public machine int_divrem(
                             };
                             ArithResult {
                                 status: ARITH_OK,
-                                val: normalize_int(sign, w, res_pair.lo, res_pair.hi)
+                                val: normalize_int(sign, width, res_pair.lo, res_pair.hi)
                             }
                         }
                     }
@@ -983,20 +998,20 @@ machine shift_count_residue(
 }
 
 public machine int_shift(
-    val: ScalarVal,
+    value: ScalarVal,
     count: ScalarVal,
     sign: u8,
-    w: u16,
+    width: u16,
     is_right: bool8,
     wrapping_mode: bool8
 ) -> ArithResult {
-    transition !is_supported_int_carrier(sign, w) || !is_supported_int_carrier(val.sign, val.width_bits) || !is_supported_int_carrier(
+    transition !is_supported_int_carrier(sign, width) || !is_supported_int_carrier(value.sign, value.width_bits) || !is_supported_int_carrier(
             count.sign,
             count.width_bits
         ) {
         true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
         false -> {
-            let ew: u16 = effective_width(sign, w);
+            let ew: u16 = effective_width(sign, width);
             let ew64: u64 = ew as u64;
             let c_neg: bool8 = is_negative_val(count);
             transition !wrapping_mode && (c_neg || count.hi != 0u64 || count.lo >= ew64) {
@@ -1007,15 +1022,15 @@ public machine int_shift(
                         false -> count.lo
                     };
                     let eff_shift: u16 = eff64 as u16;
-                    let res: U128Pair = match is_right {
-                        false -> u128_shl(val.lo, val.hi, eff_shift),
+                    let outcome: U128Pair = match is_right {
+                        false -> u128_shl(value.lo, value.hi, eff_shift),
                         true ->
                             match is_signed_int(sign) {
-                                true -> u128_shr_arith(val.lo, val.hi, eff_shift),
-                                false -> u128_shr_logical(val.lo, val.hi, eff_shift)
+                                true -> u128_shr_arith(value.lo, value.hi, eff_shift),
+                                false -> u128_shr_logical(value.lo, value.hi, eff_shift)
                             }
                     };
-                    let norm: ScalarVal = normalize_int(sign, ew, res.lo, res.hi);
+                    let norm: ScalarVal = normalize_int(sign, ew, outcome.lo, outcome.hi);
                     transition !is_right && !wrapping_mode {
                         true -> {
                             // An exact left shift must recover the operand after
@@ -1024,7 +1039,7 @@ public machine int_shift(
                                 true -> u128_shr_arith(norm.lo, norm.hi, eff_shift),
                                 false -> u128_shr_logical(norm.lo, norm.hi, eff_shift)
                             };
-                            match restored.lo == val.lo && restored.hi == val.hi {
+                            match restored.lo == value.lo && restored.hi == value.hi {
                                 true -> ArithResult { status: ARITH_OK, val: norm },
                                 false -> ArithResult { status: ARITH_TRAP, val: zero_val() }
                             }
@@ -1038,39 +1053,39 @@ public machine int_shift(
 }
 
 public machine int_bitwise(
-    a: ScalarVal,
-    b: ScalarVal,
+    left: ScalarVal,
+    right: ScalarVal,
     sign: u8,
-    w: u16,
-    op: u8
+    width: u16,
+    operation: u8
 ) -> ScalarVal {
     // op: 0=and, 1=or, 2=xor, 3=not
-    let lo: u64 = match op {
-        0u8 -> a.lo & b.lo,
-        1u8 -> a.lo | b.lo,
-        2u8 -> a.lo ^ b.lo,
-        _ -> ~a.lo
+    let lo: u64 = match operation {
+        0u8 -> left.lo & right.lo,
+        1u8 -> left.lo | right.lo,
+        2u8 -> left.lo ^ right.lo,
+        _ -> ~left.lo
     };
-    let hi: u64 = match op {
-        0u8 -> a.hi & b.hi,
-        1u8 -> a.hi | b.hi,
-        2u8 -> a.hi ^ b.hi,
-        _ -> ~a.hi
+    let hi: u64 = match operation {
+        0u8 -> left.hi & right.hi,
+        1u8 -> left.hi | right.hi,
+        2u8 -> left.hi ^ right.hi,
+        _ -> ~left.hi
     };
-    normalize_int(sign, w, lo, hi)
+    normalize_int(sign, width, lo, hi)
 }
 
 machine ctz64(
-    x: u64
+    first_value: u64
 ) -> u64
     ensures result <= 64u64 {
-    match x == 0u64 {
+    match first_value == 0u64 {
         true -> 64u64,
         false -> {
-            let z32: bool8 = (x & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
-                true -> x >> 32u64,
-                false -> x
+                true -> first_value >> 32u64,
+                false -> first_value
             };
             let b1: u64 = match z32 {
                 true -> 32u64,
@@ -1121,16 +1136,16 @@ machine ctz64(
 }
 
 machine msb64(
-    x: u64
+    first_value: u64
 ) -> u64
     ensures result <= 63u64 {
-    match x == 0u64 {
+    match first_value == 0u64 {
         true -> 0u64,
         false -> {
-            let hi32: bool8 = (x & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (first_value & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
-                true -> x >> 32u64,
-                false -> x
+                true -> first_value >> 32u64,
+                false -> first_value
             };
             let b1: u64 = match hi32 {
                 true -> 32u64,
@@ -1187,24 +1202,24 @@ machine ctz128(
 ) -> u64
     requires limit <= 128u16
     ensures result <= 128u64 {
-    let lim: u64 = limit as u64;
-    match lim <= 64u64 {
+    let upper_limit: u64 = limit as u64;
+    match upper_limit <= 64u64 {
         true -> {
             let tz: u64 = ctz64(v_lo);
-            match tz < lim {
+            match tz < upper_limit {
                 true -> tz,
-                false -> lim
+                false -> upper_limit
             }
         },
         false ->
             match v_lo != 0u64 {
                 true -> ctz64(v_lo),
                 false -> {
-                    let hi_lim: u64 = lim - 64u64;
+                    let hi_lim: u64 = upper_limit - 64u64;
                     let tz_hi: u64 = ctz64(v_hi);
                     match tz_hi < hi_lim {
                         true -> 64u64 + tz_hi,
-                        false -> lim
+                        false -> upper_limit
                     }
                 }
             }
@@ -1262,21 +1277,21 @@ machine bswap_bytes(
     v_lo: u64,
     v_hi: u64,
     byte_count: u16,
-    idx: u16,
+    index: u16,
     acc_lo: u64,
     acc_hi: u64
 ) -> U128Pair
-    requires idx <= byte_count, byte_count <= 16u16
-    terminates by byte_count - idx {
-    transition idx >= byte_count {
+    requires index <= byte_count, byte_count <= 16u16
+    terminates by byte_count - index {
+    transition index >= byte_count {
         true -> U128Pair { lo: acc_lo, hi: acc_hi },
         false -> {
-            let src_bit: u16 = idx * 8u16;
+            let src_bit: u16 = index * 8u16;
             let byte: u64 = match src_bit >= 64u16 {
                 true -> wshr64(v_hi, (src_bit - 64u16) as u8) & 255u64,
                 false -> wshr64(v_lo, src_bit as u8) & 255u64
             };
-            let dst_byte: u16 = (byte_count - 1u16) - idx;
+            let dst_byte: u16 = (byte_count - 1u16) - index;
             let dst_bit: u16 = dst_byte * 8u16;
             let next_lo: u64 = match dst_bit < 64u16 {
                 true -> acc_lo | wshl64(byte, dst_bit as u8),
@@ -1286,7 +1301,7 @@ machine bswap_bytes(
                 true -> acc_hi | wshl64(byte, (dst_bit - 64u16) as u8),
                 false -> acc_hi
             };
-            bswap_bytes(v_lo, v_hi, byte_count, idx + 1u16, next_lo, next_hi)
+            bswap_bytes(v_lo, v_hi, byte_count, index + 1u16, next_lo, next_hi)
         }
     }
 }
@@ -1317,36 +1332,36 @@ machine popcount128(
 }
 
 public machine int_bit_op(
-    op: u8,
-    v: ScalarVal,
+    operation: u8,
+    value: ScalarVal,
     res_ty: |places|::ScalarTypeWire
 ) -> ArithResult {
-    transition !is_supported_int_carrier(v.sign, v.width_bits) || !is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) {
+    transition !is_supported_int_carrier(value.sign, value.width_bits) || !is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) {
         true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
         false -> {
-            let w: u16 = effective_width(v.sign, v.width_bits);
+            let width: u16 = effective_width(value.sign, value.width_bits);
             let rw: u16 = effective_width(res_ty.sub_tag, res_ty.width_bits);
-            match op {
+            match operation {
                 0u8 -> {
-                    let c: u64 = ctz128(v.lo, v.hi, w);
+                    let count: u64 = ctz128(value.lo, value.hi, width);
                     ArithResult {
                         status: ARITH_OK,
-                        val: normalize_int(res_ty.sub_tag, rw, c, 0u64)
+                        val: normalize_int(res_ty.sub_tag, rw, count, 0u64)
                     }
                 },
                 1u8 -> {
-                    let c: u64 = clz128(v.lo, v.hi, w);
+                    let third: u64 = clz128(value.lo, value.hi, width);
                     ArithResult {
                         status: ARITH_OK,
-                        val: normalize_int(res_ty.sub_tag, rw, c, 0u64)
+                        val: normalize_int(res_ty.sub_tag, rw, third, 0u64)
                     }
                 },
                 2u8 -> {
-                    let bc: u16 = w / 8u16;
-                    transition w >= 8u16 && (w % 8u16) == 0u16 && bc <= 16u16 {
+                    let bc: u16 = width / 8u16;
+                    transition width >= 8u16 && (width % 8u16) == 0u16 && bc <= 16u16 {
                         false -> ArithResult { status: ARITH_ERR, val: zero_val() },
                         true -> {
-                            let sw: U128Pair = bswap_bytes(v.lo, v.hi, bc, 0u16, 0u64, 0u64);
+                            let sw: U128Pair = bswap_bytes(value.lo, value.hi, bc, 0u16, 0u64, 0u64);
                             ArithResult {
                                 status: ARITH_OK,
                                 val: normalize_int(res_ty.sub_tag, rw, sw.lo, sw.hi)
@@ -1355,10 +1370,10 @@ public machine int_bit_op(
                     }
                 },
                 3u8 -> {
-                    let c: u64 = popcount128(v.lo, v.hi, w);
+                    let case_value: u64 = popcount128(value.lo, value.hi, width);
                     ArithResult {
                         status: ARITH_OK,
-                        val: normalize_int(res_ty.sub_tag, rw, c, 0u64)
+                        val: normalize_int(res_ty.sub_tag, rw, case_value, 0u64)
                     }
                 },
                 _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
@@ -1368,23 +1383,26 @@ public machine int_bit_op(
 }
 
 public machine scalar_rep_view(
-    v: ScalarVal,
+    value: ScalarVal,
     res_ty: |places|::ScalarTypeWire
 ) -> ArithResult {
     match res_ty.tag {
-        1u8 -> ArithResult { status: ARITH_OK, val: bool_val((v.lo & 1u64) != 0u64) },
+        1u8 -> ArithResult { status: ARITH_OK, val: bool_val((value.lo & 1u64) != 0u64) },
         2u8 ->
             match is_supported_int_carrier(res_ty.sub_tag, res_ty.width_bits) {
                 false -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
-                true -> ArithResult { status: ARITH_OK, val: int_val_from_type(res_ty, v.lo, v.hi) }
+                true -> ArithResult {
+                        status: ARITH_OK,
+                        val: int_val_from_type(res_ty, value.lo, value.hi)
+                    }
             },
         3u8 ->
             match res_ty.sub_tag {
                 1u8 -> ArithResult {
                         status: ARITH_OK,
-                        val: float32_val((v.lo & 4294967295u64) as u32)
+                        val: float32_val((value.lo & 4294967295u64) as u32)
                     },
-                2u8 -> ArithResult { status: ARITH_OK, val: float64_val(v.lo) },
+                2u8 -> ArithResult { status: ARITH_OK, val: float64_val(value.lo) },
                 _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
             },
         _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
@@ -1393,13 +1411,13 @@ public machine scalar_rep_view(
 
 // Convert low 32 bits of a scalar to a host `i32` (for ProcessExit).
 public machine scalar_to_i32(
-    v: ScalarVal
+    value: ScalarVal
 ) -> i32 {
-    let u: u32 = (v.lo & 4294967295u64) as u32;
-    transition u < 2147483648u32 {
-        true -> u as i32,
+    let unit_value: u32 = (value.lo & 4294967295u64) as u32;
+    transition unit_value < 2147483648u32 {
+        true -> unit_value as i32,
         false -> {
-            let neg_mag: u32 = 4294967295u32 - u;
+            let neg_mag: u32 = 4294967295u32 - unit_value;
             transition neg_mag <= 2147483647u32 {
                 true -> {
                     let neg_i: i32 = neg_mag as i32;

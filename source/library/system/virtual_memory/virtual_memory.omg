@@ -131,46 +131,46 @@ public machine page_round_up_4k(
     }
 
     machine align_valid(
-        n: u64
+        count: u64
     ) -> u64
-        requires n <= 18446744073709547520u64
-        ensures result >= n, result >= 4096u64 {
-        transition n <= 4096u64 {
+        requires count <= 18446744073709547520u64
+        ensures result >= count, result >= 4096u64 {
+        transition count <= 4096u64 {
             true -> 4096u64,
-            false -> align_above_4k(n)
+            false -> align_above_4k(count)
         }
 
         machine align_above_4k(
-            n: u64
+            count: u64
         ) -> u64
-            requires n > 4096u64, n <= 18446744073709547520u64
-            ensures result >= n, result >= 4096u64 {
-            let rem: u64 = n & 4095u64;
-            transition rem == 0u64 {
-                true -> n,
-                false -> check_rem(n, rem)
+            requires count > 4096u64, count <= 18446744073709547520u64
+            ensures result >= count, result >= 4096u64 {
+            let remaining: u64 = count & 4095u64;
+            transition remaining == 0u64 {
+                true -> count,
+                false -> check_rem(count, remaining)
             }
 
             machine check_rem(
-                n: u64,
-                rem: u64
+                count: u64,
+                remaining: u64
             ) -> u64
-                requires n > 4096u64, n <= 18446744073709547520u64
-                ensures result >= n, result >= 4096u64 {
-                transition rem > 0u64 && rem < 4096u64 {
-                    true -> plus_bump(n, rem),
-                    false -> n
+                requires count > 4096u64, count <= 18446744073709547520u64
+                ensures result >= count, result >= 4096u64 {
+                transition remaining > 0u64 && remaining < 4096u64 {
+                    true -> plus_bump(count, remaining),
+                    false -> count
                 }
             }
 
             machine plus_bump(
-                n: u64,
-                rem: u64
+                count: u64,
+                remaining: u64
             ) -> u64
-                requires n > 4096u64, n <= 18446744073709547520u64, rem > 0u64, rem < 4096u64
-                ensures result >= n, result >= 4096u64 {
-                let bump: u64 = 4096u64 - rem;
-                n + bump
+                requires count > 4096u64, count <= 18446744073709547520u64, remaining > 0u64, remaining < 4096u64
+                ensures result >= count, result >= 4096u64 {
+                let bump: u64 = 4096u64 - remaining;
+                count + bump
             }
         }
     }

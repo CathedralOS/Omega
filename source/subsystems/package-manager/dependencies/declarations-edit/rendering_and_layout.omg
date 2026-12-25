@@ -56,96 +56,96 @@ public data DependencyImportChoice [copy] {
 }
 
 machine hex_nibble(
-    n: u8
+    count: u8
 ) -> u8
-    requires n < 16u8 {
-    match n < 10u8 {
-        true -> 48u8 + n,
-        false -> 87u8 + n
+    requires count < 16u8 {
+    match count < 10u8 {
+        true -> 48u8 + count,
+        false -> 87u8 + count
     }
 }
 
 machine append_byte(
     out: @mutable [u8],
-    pos: u64,
-    b: u8
+    position: u64,
+    byte: u8
 ) -> WriteResult
-    requires pos <= out.length {
-    match pos < out.length {
+    requires position <= out.length {
+    match position < out.length {
         true -> {
-            out[pos] = b;
-            WriteResult { ok: true, len: pos + 1u64 }
+            out[position] = byte;
+            WriteResult { ok: true, len: position + 1u64 }
         },
-        false -> WriteResult { ok: false, len: pos }
+        false -> WriteResult { ok: false, len: position }
     }
 }
 
 machine copy_bytes_loop(
     out: @mutable [u8],
     base: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 ) -> u64
     requires base <= out.length
-    requires src.length <= out.length - base
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx >= src.length {
+    requires source.length <= out.length - base
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index >= source.length {
         true -> {
-            base + src.length
+            base + source.length
         },
         false -> {
-            out[base + idx] = src[idx];
-            copy_bytes_loop(out, base, src, idx + 1u64)
+            out[base + index] = source[index];
+            copy_bytes_loop(out, base, source, index + 1u64)
         }
     }
 }
 
 public machine append_bytes(
     out: @mutable [u8],
-    pos: u64,
-    src: @[u8]
+    position: u64,
+    source: @[u8]
 ) -> WriteResult
-    requires pos <= out.length {
-    match src.length <= out.length - pos {
-        true -> WriteResult { ok: true, len: copy_bytes_loop(out, pos, src, 0u64) },
-        false -> WriteResult { ok: false, len: pos }
+    requires position <= out.length {
+    match source.length <= out.length - position {
+        true -> WriteResult { ok: true, len: copy_bytes_loop(out, position, source, 0u64) },
+        false -> WriteResult { ok: false, len: position }
     }
 }
 
 machine append_u32_digits_rev(
-    val: u32,
+    value: u32,
     digits: @mutable [u8; 10],
     count: u64
 ) -> u64
     requires count <= 10u64
-    terminates by val {
-    transition val == 0u32 || count >= 10u64 {
+    terminates by value {
+    transition value == 0u32 || count >= 10u64 {
         true -> count,
         false -> {
-            let rem: u32 = val % 10u32;
-            digits[count] = (48u32 + rem) as u8;
-            append_u32_digits_rev(val / 10u32, digits, count + 1u64)
+            let remaining: u32 = value % 10u32;
+            digits[count] = (48u32 + remaining) as u8;
+            append_u32_digits_rev(value / 10u32, digits, count + 1u64)
         }
     }
 }
 
 machine emit_rev_digits(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     digits: @[u8; 10],
     remaining: u64
 ) -> WriteResult
-    requires pos <= out.length
+    requires position <= out.length
     requires remaining <= 10u64
     terminates by remaining {
     transition remaining == 0u64 {
-        true -> WriteResult { ok: true, len: pos },
+        true -> WriteResult { ok: true, len: position },
         false -> {
-            let r: WriteResult = append_byte(out, pos, digits[remaining - 1u64]);
-            match r.ok && r.len <= out.length {
-                true -> emit_rev_digits(out, r.len, digits, remaining - 1u64),
-                false -> WriteResult { ok: false, len: pos }
+            let range_value: WriteResult = append_byte(out, position, digits[remaining - 1u64]);
+            match range_value.ok && range_value.len <= out.length {
+                true -> emit_rev_digits(out, range_value.len, digits, remaining - 1u64),
+                false -> WriteResult { ok: false, len: position }
             }
         }
     }
@@ -157,31 +157,31 @@ data FitResult [copy] {
 }
 
 machine u32_decimal_len(
-    val: u32
+    value: u32
 ) -> u64 {
-    match val == 0u32 {
+    match value == 0u32 {
         true -> 1u64,
         false -> {
             mutable digits: [u8; 10];
-            append_u32_digits_rev(val, @mutable digits, 0u64)
+            append_u32_digits_rev(value, @mutable digits, 0u64)
         }
     }
 }
 
 public machine append_u32_decimal(
     out: @mutable [u8],
-    pos: u64,
-    val: u32
+    position: u64,
+    value: u32
 ) -> WriteResult
-    requires pos <= out.length {
-    match val == 0u32 {
-        true -> append_byte(out, pos, 48u8),
+    requires position <= out.length {
+    match value == 0u32 {
+        true -> append_byte(out, position, 48u8),
         false -> {
             mutable digits: [u8; 10];
-            let cnt: u64 = append_u32_digits_rev(val, @mutable digits, 0u64);
-            match cnt <= 10u64 && cnt <= out.length - pos {
-                true -> emit_rev_digits(out, pos, @digits, cnt),
-                false -> WriteResult { ok: false, len: pos }
+            let count: u64 = append_u32_digits_rev(value, @mutable digits, 0u64);
+            match count <= 10u64 && count <= out.length - position {
+                true -> emit_rev_digits(out, position, @digits, count),
+                false -> WriteResult { ok: false, len: position }
             }
         }
     }
@@ -189,29 +189,29 @@ public machine append_u32_decimal(
 
 machine display_literal_fits_loop(
     raw: @[u8],
-    idx: u64,
-    rem: u64
+    index: u64,
+    remaining: u64
 ) -> FitResult
-    requires idx <= raw.length
-    terminates by raw.length - idx {
-    transition idx >= raw.length {
+    requires index <= raw.length
+    terminates by raw.length - index {
+    transition index >= raw.length {
         true ->
-            match rem >= 1u64 {
-                true -> FitResult { ok: true, rem: rem - 1u64 },
+            match remaining >= 1u64 {
+                true -> FitResult { ok: true, rem: remaining - 1u64 },
                 false -> FitResult { ok: false, rem: 0u64 }
             },
         false -> {
-            let b: u8 = raw[idx];
-            let need: u64 = match b >= 32u8 && b <= 126u8 && b != 92u8 && b != 34u8 {
+            let byte: u8 = raw[index];
+            let need: u64 = match byte >= 32u8 && byte <= 126u8 && byte != 92u8 && byte != 34u8 {
                 true -> 1u64,
                 false ->
-                    match b == 92u8 || b == 34u8 || b == 10u8 || b == 13u8 || b == 9u8 {
+                    match byte == 92u8 || byte == 34u8 || byte == 10u8 || byte == 13u8 || byte == 9u8 {
                         true -> 2u64,
                         false -> 4u64
                     }
             };
-            match need <= rem {
-                true -> display_literal_fits_loop(raw, idx + 1u64, rem - need),
+            match need <= remaining {
+                true -> display_literal_fits_loop(raw, index + 1u64, remaining - need),
                 false -> FitResult { ok: false, rem: 0u64 }
             }
         }
@@ -220,10 +220,10 @@ machine display_literal_fits_loop(
 
 machine display_literal_fits(
     raw: @[u8],
-    rem: u64
+    remaining: u64
 ) -> FitResult {
-    match rem >= 1u64 {
-        true -> display_literal_fits_loop(raw, 0u64, rem - 1u64),
+    match remaining >= 1u64 {
+        true -> display_literal_fits_loop(raw, 0u64, remaining - 1u64),
         false -> FitResult { ok: false, rem: 0u64 }
     }
 }
@@ -231,42 +231,42 @@ machine display_literal_fits(
 // 1:1 port of `source_text::display_literal_bytes`.
 machine display_literal_loop(
     raw: @[u8],
-    idx: u64,
+    index: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> WriteResult
-    requires idx <= raw.length
-    requires pos <= out.length
-    terminates by raw.length - idx {
-    transition idx >= raw.length {
-        true -> append_byte(out, pos, 34u8),
+    requires index <= raw.length
+    requires position <= out.length
+    terminates by raw.length - index {
+    transition index >= raw.length {
+        true -> append_byte(out, position, 34u8),
         false -> {
-            let b: u8 = raw[idx];
-            let next: WriteResult = match b >= 32u8 && b <= 126u8 && b != 92u8 && b != 34u8 {
-                true -> append_byte(out, pos, b),
+            let byte: u8 = raw[index];
+            let next: WriteResult = match byte >= 32u8 && byte <= 126u8 && byte != 92u8 && byte != 34u8 {
+                true -> append_byte(out, position, byte),
                 false ->
-                    match b == 92u8 {
-                        true -> append_bytes(out, pos, @"\\\\" [..]),
+                    match byte == 92u8 {
+                        true -> append_bytes(out, position, @"\\\\" [..]),
                         false ->
-                            match b == 34u8 {
-                                true -> append_bytes(out, pos, @"\\\"" [..]),
+                            match byte == 34u8 {
+                                true -> append_bytes(out, position, @"\\\"" [..]),
                                 false ->
-                                    match b == 10u8 {
-                                        true -> append_bytes(out, pos, @"\\n" [..]),
+                                    match byte == 10u8 {
+                                        true -> append_bytes(out, position, @"\\n" [..]),
                                         false ->
-                                            match b == 13u8 {
-                                                true -> append_bytes(out, pos, @"\\r" [..]),
+                                            match byte == 13u8 {
+                                                true -> append_bytes(out, position, @"\\r" [..]),
                                                 false ->
-                                                    match b == 9u8 {
-                                                        true -> append_bytes(out, pos, @"\\t" [..]),
+                                                    match byte == 9u8 {
+                                                        true -> append_bytes(out, position, @"\\t" [..]),
                                                         false -> {
                                                             let esc: [u8; 4] = [
                                                                 92u8,
                                                                 120u8,
-                                                                hex_nibble((b >> 4u8) & 15u8),
-                                                                hex_nibble(b & 15u8)
+                                                                hex_nibble((byte >> 4u8) & 15u8),
+                                                                hex_nibble(byte & 15u8)
                                                             ];
-                                                            append_bytes(out, pos, @esc[..])
+                                                            append_bytes(out, position, @esc[..])
                                                         }
                                                     }
                                             }
@@ -275,8 +275,8 @@ machine display_literal_loop(
                     }
             };
             match next.ok && next.len <= out.length {
-                true -> display_literal_loop(raw, idx + 1u64, out, next.len),
-                false -> WriteResult { ok: false, len: pos }
+                true -> display_literal_loop(raw, index + 1u64, out, next.len),
+                false -> WriteResult { ok: false, len: position }
             }
         }
     }
@@ -284,24 +284,24 @@ machine display_literal_loop(
 
 public machine append_display_literal_bytes(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     raw: @[u8]
 ) -> WriteResult
-    requires pos <= out.length {
-    let fit: FitResult = display_literal_fits(raw, out.length - pos);
+    requires position <= out.length {
+    let fit: FitResult = display_literal_fits(raw, out.length - position);
     match !fit.ok {
-        true -> WriteResult { ok: false, len: pos },
+        true -> WriteResult { ok: false, len: position },
         false -> {
-            let open: WriteResult = append_byte(out, pos, 34u8);
+            let open: WriteResult = append_byte(out, position, 34u8);
             match open.ok && open.len <= out.length {
                 true -> {
-                    let res: WriteResult = display_literal_loop(raw, 0u64, out, open.len);
-                    match res.ok {
-                        true -> res,
-                        false -> WriteResult { ok: false, len: pos }
+                    let outcome: WriteResult = display_literal_loop(raw, 0u64, out, open.len);
+                    match outcome.ok {
+                        true -> outcome,
+                        false -> WriteResult { ok: false, len: position }
                     }
                 },
-                false -> WriteResult { ok: false, len: pos }
+                false -> WriteResult { ok: false, len: position }
             }
         }
     }
@@ -309,149 +309,149 @@ public machine append_display_literal_bytes(
 
 // 1:1 port of `rendering.rs::local_base`.
 machine trim_trailing_slashes(
-    s: @[u8],
+    slice: @[u8],
     end: u64
 ) -> u64
-    requires end <= s.length
+    requires end <= slice.length
     ensures result <= end
     terminates by end {
     transition end == 0u64 {
         true -> 0u64,
         false ->
-            match s[end - 1u64] == 47u8 {
-                true -> trim_trailing_slashes(s, end - 1u64),
+            match slice[end - 1u64] == 47u8 {
+                true -> trim_trailing_slashes(slice, end - 1u64),
                 false -> end
             }
     }
 }
 
 machine find_last_slash_after(
-    s: @[u8],
-    pos: u64
+    slice: @[u8],
+    position: u64
 ) -> u64
-    requires pos <= s.length
-    ensures result <= pos
-    terminates by pos {
-    transition pos == 0u64 {
+    requires position <= slice.length
+    ensures result <= position
+    terminates by position {
+    transition position == 0u64 {
         true -> 0u64,
         false ->
-            match s[pos - 1u64] == 47u8 {
-                true -> pos,
-                false -> find_last_slash_after(s, pos - 1u64)
+            match slice[position - 1u64] == 47u8 {
+                true -> position,
+                false -> find_last_slash_after(slice, position - 1u64)
             }
     }
 }
 
 machine trim_trailing_dot_git(
-    s: @[u8],
+    slice: @[u8],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= s.length
+    requires start <= end && end <= slice.length
     ensures result >= start && result <= end
     terminates by end - start {
-    transition end - start >= 4u64 && s[end - 4u64] == 46u8 && s[end - 3u64] == 103u8 && s[end - 2u64] == 105u8 && s[end - 1u64] == 116u8 {
-        true -> trim_trailing_dot_git(s, start, end - 4u64),
+    transition end - start >= 4u64 && slice[end - 4u64] == 46u8 && slice[end - 3u64] == 103u8 && slice[end - 2u64] == 105u8 && slice[end - 1u64] == 116u8 {
+        true -> trim_trailing_dot_git(slice, start, end - 4u64),
         false -> end
     }
 }
 
 machine ascii_lower(
-    b: u8
+    byte: u8
 ) -> u8 {
-    match b >= 65u8 && b <= 90u8 {
-        true -> b + 32u8,
-        false -> b
+    match byte >= 65u8 && byte <= 90u8 {
+        true -> byte + 32u8,
+        false -> byte
     }
 }
 
 machine sanitized_starts_with_lower(
-    s: @[u8],
-    idx: u64,
+    slice: @[u8],
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end && end <= s.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= slice.length
+    terminates by end - index {
+    transition index >= end {
         true -> false,
         false -> {
-            let c: u8 = ascii_lower(s[idx]);
-            let is_alnum: bool8 = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
+            let byte: u8 = ascii_lower(slice[index]);
+            let is_alnum: bool8 = (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8);
             match is_alnum {
-                true -> c >= 97u8 && c <= 122u8,
-                false -> sanitized_starts_with_lower(s, idx + 1u64, end)
+                true -> byte >= 97u8 && byte <= 122u8,
+                false -> sanitized_starts_with_lower(slice, index + 1u64, end)
             }
         }
     }
 }
 
 machine sanitized_fits_loop(
-    s: @[u8],
-    idx: u64,
+    slice: @[u8],
+    index: u64,
     end: u64,
     has_any: bool8,
     pending_sep: bool8,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    requires idx <= end && end <= s.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= slice.length
+    terminates by end - index {
+    transition index >= end {
         true -> true,
         false -> {
-            let c: u8 = ascii_lower(s[idx]);
-            let is_alnum: bool8 = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
+            let byte: u8 = ascii_lower(slice[index]);
+            let is_alnum: bool8 = (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8);
             match is_alnum {
                 true -> {
                     let need: u64 = match has_any && pending_sep {
                         true -> 2u64,
                         false -> 1u64
                     };
-                    match need <= rem {
-                        true -> sanitized_fits_loop(s, idx + 1u64, end, true, false, rem - need),
+                    match need <= remaining {
+                        true -> sanitized_fits_loop(slice, index + 1u64, end, true, false, remaining - need),
                         false -> false
                     }
                 },
-                false -> sanitized_fits_loop(s, idx + 1u64, end, has_any, has_any, rem)
+                false -> sanitized_fits_loop(slice, index + 1u64, end, has_any, has_any, remaining)
             }
         }
     }
 }
 
 machine sanitize_segment_loop(
-    s: @[u8],
-    idx: u64,
+    slice: @[u8],
+    index: u64,
     end: u64,
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     start_pos: u64,
     pending_sep: bool8
 ) -> WriteResult
-    requires idx <= end && end <= s.length
-    requires start_pos <= pos && pos <= out.length
-    terminates by end - idx {
-    transition idx >= end {
-        true -> WriteResult { ok: true, len: pos },
+    requires index <= end && end <= slice.length
+    requires start_pos <= position && position <= out.length
+    terminates by end - index {
+    transition index >= end {
+        true -> WriteResult { ok: true, len: position },
         false -> {
-            let c: u8 = ascii_lower(s[idx]);
-            let is_alnum: bool8 = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
+            let byte: u8 = ascii_lower(slice[index]);
+            let is_alnum: bool8 = (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8);
             match is_alnum {
                 true -> {
-                    let sep_res: WriteResult = match pos > start_pos && pending_sep {
-                        true -> append_byte(out, pos, 95u8),
-                        false -> WriteResult { ok: true, len: pos }
+                    let sep_res: WriteResult = match position > start_pos && pending_sep {
+                        true -> append_byte(out, position, 95u8),
+                        false -> WriteResult { ok: true, len: position }
                     };
                     match sep_res.ok && sep_res.len <= out.length && sep_res.len >= start_pos {
-                        false -> WriteResult { ok: false, len: pos },
+                        false -> WriteResult { ok: false, len: position },
                         true -> {
-                            let r: WriteResult = append_byte(out, sep_res.len, c);
-                            match r.ok && r.len <= out.length && r.len >= start_pos {
-                                true -> sanitize_segment_loop(s, idx + 1u64, end, out, r.len, start_pos, false),
-                                false -> WriteResult { ok: false, len: pos }
+                            let range_value: WriteResult = append_byte(out, sep_res.len, byte);
+                            match range_value.ok && range_value.len <= out.length && range_value.len >= start_pos {
+                                true -> sanitize_segment_loop(slice, index + 1u64, end, out, range_value.len, start_pos, false),
+                                false -> WriteResult { ok: false, len: position }
                             }
                         }
                     }
                 },
-                false -> sanitize_segment_loop(s, idx + 1u64, end, out, pos, start_pos, pos > start_pos)
+                false -> sanitize_segment_loop(slice, index + 1u64, end, out, position, start_pos, position > start_pos)
             }
         }
     }
@@ -470,10 +470,10 @@ public machine local_base(
             match !sanitized_fits_loop(location, seg_start, seg_end, false, false, out.length) {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let res: WriteResult = sanitize_segment_loop(location, seg_start, seg_end, out, 0u64, 0u64, false);
-                    match !res.ok || res.len > out.length {
+                    let outcome: WriteResult = sanitize_segment_loop(location, seg_start, seg_end, out, 0u64, 0u64, false);
+                    match !outcome.ok || outcome.len > out.length {
                         true -> WriteResult { ok: false, len: 0u64 },
-                        false -> WriteResult { ok: true, len: res.len }
+                        false -> WriteResult { ok: true, len: outcome.len }
                     }
                 }
             }
@@ -482,45 +482,45 @@ public machine local_base(
 
 // 1:1 port of `rendering.rs::fresh_local` using single-pass word scan + suffix bitmask.
 machine is_word_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+    (byte >= 97u8 && byte <= 122u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8
 }
 
 machine bytes_eq_loop(
-    a: @[u8],
+    left_slice: @[u8],
     a_start: u64,
-    b: @[u8],
-    idx: u64,
-    len: u64
+    bytes: @[u8],
+    index: u64,
+    byte_length: u64
 ) -> bool8
-    requires a_start <= a.length && len <= a.length - a_start
-    requires len <= b.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires a_start <= left_slice.length && byte_length <= left_slice.length - a_start
+    requires byte_length <= bytes.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false ->
-            match a[a_start + idx] == b[idx] {
-                true -> bytes_eq_loop(a, a_start, b, idx + 1u64, len),
+            match left_slice[a_start + index] == bytes[index] {
+                true -> bytes_eq_loop(left_slice, a_start, bytes, index + 1u64, byte_length),
                 false -> false
             }
     }
 }
 
 machine parse_suffix_u32_loop(
-    s: @[u8],
-    idx: u64,
+    slice: @[u8],
+    index: u64,
     end: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= end && end <= s.length
-    terminates by end - idx {
-    transition idx >= end {
-        true -> acc,
+    requires index <= end && end <= slice.length
+    terminates by end - index {
+    transition index >= end {
+        true -> accumulator,
         false -> {
-            let b: u8 = s[idx];
-            match b >= 48u8 && b <= 57u8 && acc <= 1000000u64 {
-                true -> parse_suffix_u32_loop(s, idx + 1u64, end, acc * 10u64 + ((b - 48u8) as u64)),
+            let byte: u8 = slice[index];
+            match byte >= 48u8 && byte <= 57u8 && accumulator <= 1000000u64 {
+                true -> parse_suffix_u32_loop(slice, index + 1u64, end, accumulator * 10u64 + ((byte - 48u8) as u64)),
                 false -> 0u64
             }
         }
@@ -528,30 +528,30 @@ machine parse_suffix_u32_loop(
 }
 
 machine parse_canonical_suffix(
-    s: @[u8],
+    slice: @[u8],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= s.length {
-    match start < end && s[start] != 48u8 {
-        true -> parse_suffix_u32_loop(s, start, end, 0u64),
+    requires start <= end && end <= slice.length {
+    match start < end && slice[start] != 48u8 {
+        true -> parse_suffix_u32_loop(slice, start, end, 0u64),
         false -> 0u64
     }
 }
 
 machine scan_word_end(
-    s: @[u8],
-    pos: u64
+    slice: @[u8],
+    position: u64
 ) -> u64
-    requires pos <= s.length
-    ensures result >= pos && result <= s.length
-    terminates by s.length - pos {
-    transition pos >= s.length {
-        true -> pos,
+    requires position <= slice.length
+    ensures result >= position && result <= slice.length
+    terminates by slice.length - position {
+    transition position >= slice.length {
+        true -> position,
         false ->
-            match is_word_byte(s[pos]) {
-                true -> scan_word_end(s, pos + 1u64),
-                false -> pos
+            match is_word_byte(slice[position]) {
+                true -> scan_word_end(slice, position + 1u64),
+                false -> position
             }
     }
 }
@@ -563,49 +563,52 @@ data SuffixScan [copy] {
 
 machine scan_fresh_local_loop(
     source: @[u8],
-    pos: u64,
+    position: u64,
     name: @[u8],
-    acc: SuffixScan
+    accumulator: SuffixScan
 ) -> SuffixScan
-    requires pos <= source.length
-    terminates by source.length - pos {
-    transition pos >= source.length {
-        true -> acc,
+    requires position <= source.length
+    terminates by source.length - position {
+    transition position >= source.length {
+        true -> accumulator,
         false ->
-            match !is_word_byte(source[pos]) {
-                true -> scan_fresh_local_loop(source, pos + 1u64, name, acc),
+            match !is_word_byte(source[position]) {
+                true -> scan_fresh_local_loop(source, position + 1u64, name, accumulator),
                 false -> {
-                    let wend: u64 = scan_word_end(source, pos);
-                    match wend > pos && wend <= source.length {
-                        false -> acc,
+                    let wend: u64 = scan_word_end(source, position);
+                    match wend > position && wend <= source.length {
+                        false -> accumulator,
                         true -> {
-                            let wlen: u64 = wend - pos;
+                            let wlen: u64 = wend - position;
                             let nlen: u64 = name.length;
-                            let next_acc: SuffixScan = match wlen == nlen && nlen <= source.length - pos {
+                            let next_acc: SuffixScan = match wlen == nlen && nlen <= source.length - position {
                                 true ->
-                                    match bytes_eq_loop(source, pos, name, 0u64, nlen) {
-                                        true -> SuffixScan { base_taken: true, used_mask: acc.used_mask },
-                                        false -> acc
+                                    match bytes_eq_loop(source, position, name, 0u64, nlen) {
+                                        true -> SuffixScan { base_taken: true, used_mask: accumulator.used_mask },
+                                        false -> accumulator
                                     },
                                 false ->
-                                    match nlen < wlen && wlen - nlen >= 2u64 && nlen <= source.length - pos {
+                                    match nlen < wlen && wlen - nlen >= 2u64 && nlen <= source.length - position {
                                         true -> {
-                                            let sep_pos: u64 = pos + nlen;
-                                            match sep_pos < wend && bytes_eq_loop(source, pos, name, 0u64, nlen) && source[sep_pos] == 95u8 {
+                                            let sep_pos: u64 = position + nlen;
+                                            match sep_pos < wend && bytes_eq_loop(source, position, name, 0u64, nlen) && source[sep_pos] == 95u8 {
                                                 true -> {
                                                     let suf: u64 = parse_canonical_suffix(source, sep_pos + 1u64, wend);
                                                     match suf >= 2u64 && suf <= 65u64 {
                                                         true -> {
                                                             let bit: u64 = 1u64 << (suf - 2u64);
-                                                            SuffixScan { base_taken: acc.base_taken, used_mask: acc.used_mask | bit }
+                                                            SuffixScan {
+                                                                base_taken: accumulator.base_taken,
+                                                                used_mask: accumulator.used_mask | bit
+                                                            }
                                                         },
-                                                        false -> acc
+                                                        false -> accumulator
                                                     }
                                                 },
-                                                false -> acc
+                                                false -> accumulator
                                             }
                                         },
-                                        false -> acc
+                                        false -> accumulator
                                     }
                             };
                             scan_fresh_local_loop(source, wend, name, next_acc)
@@ -640,9 +643,9 @@ public machine fresh_local(
     let scan: SuffixScan = scan_fresh_local_loop(source, 0u64, name, SuffixScan { base_taken: false, used_mask: 0u64 });
     match !scan.base_taken {
         true -> {
-            let r0: WriteResult = append_bytes(out, 0u64, name);
-            match r0.ok && r0.len <= out.length {
-                true -> r0,
+            let first_value: WriteResult = append_bytes(out, 0u64, name);
+            match first_value.ok && first_value.len <= out.length {
+                true -> first_value,
                 false -> WriteResult { ok: false, len: 0u64 }
             }
         },
@@ -655,15 +658,15 @@ public machine fresh_local(
                     match name.length <= out.length && 1u64 <= out.length - name.length && dlen <= out.length - name.length - 1u64 {
                         false -> WriteResult { ok: false, len: 0u64 },
                         true -> {
-                            let r0: WriteResult = append_bytes(out, 0u64, name);
-                            match !r0.ok || r0.len > out.length {
+                            let low_word: WriteResult = append_bytes(out, 0u64, name);
+                            match !low_word.ok || low_word.len > out.length {
                                 true -> WriteResult { ok: false, len: 0u64 },
                                 false -> {
-                                    let r1: WriteResult = append_byte(out, r0.len, 95u8);
-                                    match !r1.ok || r1.len > out.length {
+                                    let second_value: WriteResult = append_byte(out, low_word.len, 95u8);
+                                    match !second_value.ok || second_value.len > out.length {
                                         true -> WriteResult { ok: false, len: 0u64 },
                                         false -> {
-                                            let r2: WriteResult = append_u32_decimal(out, r1.len, next_num);
+                                            let r2: WriteResult = append_u32_decimal(out, second_value.len, next_num);
                                             match r2.ok {
                                                 true -> r2,
                                                 false -> WriteResult { ok: false, len: 0u64 }
@@ -680,11 +683,11 @@ public machine fresh_local(
 }
 
 machine fit_fixed_bytes(
-    rem: u64,
+    remaining: u64,
     need: u64
 ) -> FitResult {
-    match need <= rem {
-        true -> FitResult { ok: true, rem: rem - need },
+    match need <= remaining {
+        true -> FitResult { ok: true, rem: remaining - need },
         false -> FitResult { ok: false, rem: 0u64 }
     }
 }
@@ -700,7 +703,7 @@ machine fit_chain(
 }
 
 machine source_literal_fit_rem(
-    rem: u64,
+    remaining: u64,
     src_kind: u8,
     primary: @[u8],
     revision: @[u8],
@@ -709,7 +712,7 @@ machine source_literal_fit_rem(
 ) -> FitResult {
     match src_kind == SRC_BUNDLED {
         true -> {
-            let f1: FitResult = fit_fixed_bytes(rem, 24u64);
+            let f1: FitResult = fit_fixed_bytes(remaining, 24u64);
             match !f1.ok {
                 true -> f1,
                 false -> fit_chain(display_literal_fits(primary, f1.rem), 2u64)
@@ -718,7 +721,7 @@ machine source_literal_fit_rem(
         false ->
             match src_kind == SRC_PATH {
                 true -> {
-                    let f1: FitResult = fit_fixed_bytes(rem, 25u64);
+                    let f1: FitResult = fit_fixed_bytes(remaining, 25u64);
                     match !f1.ok {
                         true -> f1,
                         false -> fit_chain(display_literal_fits(primary, f1.rem), 2u64)
@@ -727,7 +730,7 @@ machine source_literal_fit_rem(
                 false ->
                     match src_kind == SRC_GIT {
                         true -> {
-                            let f1: FitResult = fit_fixed_bytes(rem, 26u64);
+                            let f1: FitResult = fit_fixed_bytes(remaining, 26u64);
                             match !f1.ok {
                                 true -> f1,
                                 false -> {
@@ -766,44 +769,44 @@ machine source_literal_fit_rem(
 }
 
 machine source_literal_fits(
-    rem: u64,
+    remaining: u64,
     src_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
 ) -> bool8 {
-    source_literal_fit_rem(rem, src_kind, primary, revision, sel_kind, sel_package).ok
+    source_literal_fit_rem(remaining, src_kind, primary, revision, sel_kind, sel_package).ok
 }
 
 // Append `Source::Bundled` / `Source::Path` / `Source::Git` literal.
 public machine append_source_literal(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     src_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
 ) -> WriteResult
-    requires pos <= out.length {
-    match !source_literal_fits(out.length - pos, src_kind, primary, revision, sel_kind, sel_package) {
-        true -> WriteResult { ok: false, len: pos },
+    requires position <= out.length {
+    match !source_literal_fits(out.length - position, src_kind, primary, revision, sel_kind, sel_package) {
+        true -> WriteResult { ok: false, len: position },
         false ->
             match src_kind == SRC_BUNDLED {
                 true -> {
-                    let r1: WriteResult = append_bytes(out, pos, @"Source::Bundled { name: " [..]);
-                    match !r1.ok || r1.len > out.length {
-                        true -> WriteResult { ok: false, len: pos },
+                    let second_value: WriteResult = append_bytes(out, position, @"Source::Bundled { name: " [..]);
+                    match !second_value.ok || second_value.len > out.length {
+                        true -> WriteResult { ok: false, len: position },
                         false -> {
-                            let r2: WriteResult = append_display_literal_bytes(out, r1.len, primary);
+                            let r2: WriteResult = append_display_literal_bytes(out, second_value.len, primary);
                             match !r2.ok || r2.len > out.length {
-                                true -> WriteResult { ok: false, len: pos },
+                                true -> WriteResult { ok: false, len: position },
                                 false -> {
                                     let r3: WriteResult = append_bytes(out, r2.len, @" }" [..]);
                                     match r3.ok {
                                         true -> r3,
-                                        false -> WriteResult { ok: false, len: pos }
+                                        false -> WriteResult { ok: false, len: position }
                                     }
                                 }
                             }
@@ -813,18 +816,18 @@ public machine append_source_literal(
                 false ->
                     match src_kind == SRC_PATH {
                         true -> {
-                            let r1: WriteResult = append_bytes(out, pos, @"Source::Path { location: " [..]);
-                            match !r1.ok || r1.len > out.length {
-                                true -> WriteResult { ok: false, len: pos },
+                            let high_word: WriteResult = append_bytes(out, position, @"Source::Path { location: " [..]);
+                            match !high_word.ok || high_word.len > out.length {
+                                true -> WriteResult { ok: false, len: position },
                                 false -> {
-                                    let r2: WriteResult = append_display_literal_bytes(out, r1.len, primary);
+                                    let r2: WriteResult = append_display_literal_bytes(out, high_word.len, primary);
                                     match !r2.ok || r2.len > out.length {
-                                        true -> WriteResult { ok: false, len: pos },
+                                        true -> WriteResult { ok: false, len: position },
                                         false -> {
                                             let r3: WriteResult = append_bytes(out, r2.len, @" }" [..]);
                                             match r3.ok {
                                                 true -> r3,
-                                                false -> WriteResult { ok: false, len: pos }
+                                                false -> WriteResult { ok: false, len: position }
                                             }
                                         }
                                     }
@@ -834,21 +837,21 @@ public machine append_source_literal(
                         false ->
                             match src_kind == SRC_GIT {
                                 true -> {
-                                    let r1: WriteResult = append_bytes(out, pos, @"Source::Git { repository: " [..]);
-                                    match !r1.ok || r1.len > out.length {
-                                        true -> WriteResult { ok: false, len: pos },
+                                    let right_value: WriteResult = append_bytes(out, position, @"Source::Git { repository: " [..]);
+                                    match !right_value.ok || right_value.len > out.length {
+                                        true -> WriteResult { ok: false, len: position },
                                         false -> {
-                                            let r2: WriteResult = append_display_literal_bytes(out, r1.len, primary);
+                                            let r2: WriteResult = append_display_literal_bytes(out, right_value.len, primary);
                                             match !r2.ok || r2.len > out.length {
-                                                true -> WriteResult { ok: false, len: pos },
+                                                true -> WriteResult { ok: false, len: position },
                                                 false -> {
                                                     let r3: WriteResult = append_bytes(out, r2.len, @", revision: " [..]);
                                                     match !r3.ok || r3.len > out.length {
-                                                        true -> WriteResult { ok: false, len: pos },
+                                                        true -> WriteResult { ok: false, len: position },
                                                         false -> {
                                                             let r4: WriteResult = append_display_literal_bytes(out, r3.len, revision);
                                                             match !r4.ok || r4.len > out.length {
-                                                                true -> WriteResult { ok: false, len: pos },
+                                                                true -> WriteResult { ok: false, len: position },
                                                                 false ->
                                                                     match sel_kind == SEL_NAMED {
                                                                         true -> {
@@ -858,16 +861,16 @@ public machine append_source_literal(
                                                                                 @", selection: PackageSelection::Named { package: " [..]
                                                                             );
                                                                             match !r5.ok || r5.len > out.length {
-                                                                                true -> WriteResult { ok: false, len: pos },
+                                                                                true -> WriteResult { ok: false, len: position },
                                                                                 false -> {
                                                                                     let r6: WriteResult = append_display_literal_bytes(out, r5.len, sel_package);
                                                                                     match !r6.ok || r6.len > out.length {
-                                                                                        true -> WriteResult { ok: false, len: pos },
+                                                                                        true -> WriteResult { ok: false, len: position },
                                                                                         false -> {
                                                                                             let r7: WriteResult = append_bytes(out, r6.len, @" } }" [..]);
                                                                                             match r7.ok {
                                                                                                 true -> r7,
-                                                                                                false -> WriteResult { ok: false, len: pos }
+                                                                                                false -> WriteResult { ok: false, len: position }
                                                                                             }
                                                                                         }
                                                                                     }
@@ -880,10 +883,10 @@ public machine append_source_literal(
                                                                                     let r5: WriteResult = append_bytes(out, r4.len, @" }" [..]);
                                                                                     match r5.ok {
                                                                                         true -> r5,
-                                                                                        false -> WriteResult { ok: false, len: pos }
+                                                                                        false -> WriteResult { ok: false, len: position }
                                                                                     }
                                                                                 },
-                                                                                false -> WriteResult { ok: false, len: pos }
+                                                                                false -> WriteResult { ok: false, len: position }
                                                                             }
                                                                     }
                                                             }
@@ -894,7 +897,7 @@ public machine append_source_literal(
                                         }
                                     }
                                 },
-                                false -> WriteResult { ok: false, len: pos }
+                                false -> WriteResult { ok: false, len: position }
                             }
                     }
             }
@@ -902,7 +905,7 @@ public machine append_source_literal(
 }
 
 machine unaliased_statement_fits(
-    rem: u64,
+    remaining: u64,
     reg_len: u64,
     receiver_len: u64,
     src_kind: u8,
@@ -911,7 +914,7 @@ machine unaliased_statement_fits(
     sel_kind: u8,
     sel_package: @[u8]
 ) -> bool8 {
-    let f0: FitResult = fit_fixed_bytes(rem, 53u64); // "let "(4) + ": DependencyRegistration = Build::dependency("(45) + ", "(2) + ");"(2)
+    let f0: FitResult = fit_fixed_bytes(remaining, 53u64); // "let "(4) + ": DependencyRegistration = Build::dependency("(45) + ", "(2) + ");"(2)
     let f1: FitResult = fit_chain(f0, reg_len);
     let f2: FitResult = fit_chain(f1, receiver_len);
     match !f2.ok {
@@ -921,7 +924,7 @@ machine unaliased_statement_fits(
 }
 
 machine aliased_statement_fits(
-    rem: u64,
+    remaining: u64,
     dep_len: u64,
     reg_len: u64,
     import_alias_len: u64,
@@ -936,7 +939,7 @@ machine aliased_statement_fits(
     // Fixed bytes: "mutable "(8) + ": DependencyDescription = |"(27) + "|::from_source("(15) + ");\n|"(4)
     // + "|::with_alias(@mutable "(23) + ", "(2) + ");\nlet "(7) + ": DependencyRegistration = Build::dependency("(45)
     // + ", "(2) + ");"(2) = 135 bytes.
-    let f0: FitResult = fit_fixed_bytes(rem, 135u64);
+    let f0: FitResult = fit_fixed_bytes(remaining, 135u64);
     let f1: FitResult = fit_chain(f0, dep_len);
     let f2: FitResult = fit_chain(f1, dep_len);
     let f3: FitResult = fit_chain(f2, dep_len);
@@ -1004,11 +1007,11 @@ public machine canonical_dependency_statement(
                                         true -> WriteResult { ok: false, len: 0u64 },
                                         false -> {
                                             // `let {registration}: DependencyRegistration = Build::dependency({receiver}, {source});`
-                                            let p1: WriteResult = append_bytes(out, 0u64, @"let " [..]);
-                                            match !p1.ok || p1.len > out.length {
+                                            let second_param: WriteResult = append_bytes(out, 0u64, @"let " [..]);
+                                            match !second_param.ok || second_param.len > out.length {
                                                 true -> WriteResult { ok: false, len: 0u64 },
                                                 false -> {
-                                                    let p2: WriteResult = append_bytes(out, p1.len, @scratch_reg[0u64..reg_res.len]);
+                                                    let p2: WriteResult = append_bytes(out, second_param.len, @scratch_reg[0u64..reg_res.len]);
                                                     match !p2.ok || p2.len > out.length {
                                                         true -> WriteResult { ok: false, len: 0u64 },
                                                         false -> {
@@ -1084,9 +1087,9 @@ public machine canonical_dependency_statement(
                                                         ) {
                                                         true -> WriteResult { ok: false, len: 0u64 },
                                                         false -> {
-                                                            let p1: WriteResult = append_bytes(out, 0u64, @"mutable " [..]);
-                                                            let p2: WriteResult = match p1.ok && p1.len <= out.length {
-                                                                true -> append_bytes(out, p1.len, @scratch_dep[0u64..dep_res.len]),
+                                                            let second_point: WriteResult = append_bytes(out, 0u64, @"mutable " [..]);
+                                                            let p2: WriteResult = match second_point.ok && second_point.len <= out.length {
+                                                                true -> append_bytes(out, second_point.len, @scratch_dep[0u64..dep_res.len]),
                                                                 false -> WriteResult { ok: false, len: 0u64 }
                                                             };
                                                             let p3: WriteResult = match p2.ok && p2.len <= out.length {
@@ -1179,95 +1182,95 @@ public machine canonical_dependency_statement(
 
 // 1:1 port of `layout.rs::BuildLayout::insert_statement`.
 machine is_ascii_ws(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
 machine contains_crlf_loop(
-    s: @[u8],
-    idx: u64
+    slice: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= s.length
-    terminates by s.length - idx {
-    transition s.length < 2u64 || idx >= s.length - 1u64 {
+    requires index <= slice.length
+    terminates by slice.length - index {
+    transition slice.length < 2u64 || index >= slice.length - 1u64 {
         true -> false,
         false ->
-            match s[idx] == 13u8 && s[idx + 1u64] == 10u8 {
+            match slice[index] == 13u8 && slice[index + 1u64] == 10u8 {
                 true -> true,
-                false -> contains_crlf_loop(s, idx + 1u64)
+                false -> contains_crlf_loop(slice, index + 1u64)
             }
     }
 }
 
 machine all_ws_loop(
-    s: @[u8],
-    idx: u64,
+    slice: @[u8],
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end && end <= s.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= slice.length
+    terminates by end - index {
+    transition index >= end {
         true -> true,
         false ->
-            match is_ascii_ws(s[idx]) {
-                true -> all_ws_loop(s, idx + 1u64, end),
+            match is_ascii_ws(slice[index]) {
+                true -> all_ws_loop(slice, index + 1u64, end),
                 false -> false
             }
     }
 }
 
 machine rfind_lf_after(
-    s: @[u8],
-    pos: u64
+    slice: @[u8],
+    position: u64
 ) -> u64
-    requires pos <= s.length
-    ensures result <= pos
-    terminates by pos {
-    transition pos == 0u64 {
+    requires position <= slice.length
+    ensures result <= position
+    terminates by position {
+    transition position == 0u64 {
         true -> 0u64,
         false ->
-            match s[pos - 1u64] == 10u8 {
-                true -> pos,
-                false -> rfind_lf_after(s, pos - 1u64)
+            match slice[position - 1u64] == 10u8 {
+                true -> position,
+                false -> rfind_lf_after(slice, position - 1u64)
             }
     }
 }
 
 machine emit_newline(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     use_crlf: bool8
 ) -> WriteResult
-    requires pos <= out.length {
+    requires position <= out.length {
     match use_crlf {
-        true -> append_bytes(out, pos, @"\r\n" [..]),
-        false -> append_byte(out, pos, 10u8)
+        true -> append_bytes(out, position, @"\r\n" [..]),
+        false -> append_byte(out, position, 10u8)
     }
 }
 
 machine emit_indented_statement_loop(
     stmt: @[u8],
-    idx: u64,
+    index: u64,
     prefix: @[u8],
     extra_indent: bool8,
     use_crlf: bool8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> WriteResult
-    requires idx <= stmt.length
-    requires pos <= out.length
-    terminates by stmt.length - idx {
-    transition idx >= stmt.length {
-        true -> WriteResult { ok: true, len: pos },
+    requires index <= stmt.length
+    requires position <= out.length
+    terminates by stmt.length - index {
+    transition index >= stmt.length {
+        true -> WriteResult { ok: true, len: position },
         false -> {
-            let b: u8 = stmt[idx];
-            match b == 10u8 {
+            let byte: u8 = stmt[index];
+            match byte == 10u8 {
                 true -> {
-                    let r1: WriteResult = emit_newline(out, pos, use_crlf);
-                    let r2: WriteResult = match r1.ok && r1.len <= out.length {
-                        true -> append_bytes(out, r1.len, prefix),
-                        false -> WriteResult { ok: false, len: pos }
+                    let second_value: WriteResult = emit_newline(out, position, use_crlf);
+                    let r2: WriteResult = match second_value.ok && second_value.len <= out.length {
+                        true -> append_bytes(out, second_value.len, prefix),
+                        false -> WriteResult { ok: false, len: position }
                     };
                     let r3: WriteResult = match r2.ok && r2.len <= out.length {
                         true ->
@@ -1275,18 +1278,18 @@ machine emit_indented_statement_loop(
                                 true -> append_bytes(out, r2.len, @"    " [..]),
                                 false -> r2
                             },
-                        false -> WriteResult { ok: false, len: pos }
+                        false -> WriteResult { ok: false, len: position }
                     };
                     match r3.ok && r3.len <= out.length {
-                        true -> emit_indented_statement_loop(stmt, idx + 1u64, prefix, extra_indent, use_crlf, out, r3.len),
-                        false -> WriteResult { ok: false, len: pos }
+                        true -> emit_indented_statement_loop(stmt, index + 1u64, prefix, extra_indent, use_crlf, out, r3.len),
+                        false -> WriteResult { ok: false, len: position }
                     }
                 },
                 false -> {
-                    let r1: WriteResult = append_byte(out, pos, b);
-                    match r1.ok && r1.len <= out.length {
-                        true -> emit_indented_statement_loop(stmt, idx + 1u64, prefix, extra_indent, use_crlf, out, r1.len),
-                        false -> WriteResult { ok: false, len: pos }
+                    let high_word: WriteResult = append_byte(out, position, byte);
+                    match high_word.ok && high_word.len <= out.length {
+                        true -> emit_indented_statement_loop(stmt, index + 1u64, prefix, extra_indent, use_crlf, out, high_word.len),
+                        false -> WriteResult { ok: false, len: position }
                     }
                 }
             }
@@ -1296,25 +1299,25 @@ machine emit_indented_statement_loop(
 
 machine indented_statement_fits_loop(
     stmt: @[u8],
-    idx: u64,
+    index: u64,
     prefix_len: u64,
     extra_len: u64,
     nl_len: u64,
     fit: FitResult
 ) -> FitResult
-    requires idx <= stmt.length
-    terminates by stmt.length - idx {
-    transition idx >= stmt.length || !fit.ok {
+    requires index <= stmt.length
+    terminates by stmt.length - index {
+    transition index >= stmt.length || !fit.ok {
         true -> fit,
         false ->
-            match stmt[idx] == 10u8 {
+            match stmt[index] == 10u8 {
                 true -> {
                     let f1: FitResult = fit_chain(fit, nl_len);
                     let f2: FitResult = fit_chain(f1, prefix_len);
                     let f3: FitResult = fit_chain(f2, extra_len);
-                    indented_statement_fits_loop(stmt, idx + 1u64, prefix_len, extra_len, nl_len, f3)
+                    indented_statement_fits_loop(stmt, index + 1u64, prefix_len, extra_len, nl_len, f3)
                 },
-                false -> indented_statement_fits_loop(stmt, idx + 1u64, prefix_len, extra_len, nl_len, fit_chain(fit, 1u64))
+                false -> indented_statement_fits_loop(stmt, index + 1u64, prefix_len, extra_len, nl_len, fit_chain(fit, 1u64))
             }
     }
 }
@@ -1349,9 +1352,9 @@ public machine layout_insert_statement(
                     match !f7.ok {
                         true -> WriteResult { ok: false, len: 0u64 },
                         false -> {
-                            let p1: WriteResult = append_bytes(out, 0u64, @source[0u64..layout.body_open_end]);
-                            let p2: WriteResult = match p1.ok && p1.len <= out.length {
-                                true -> emit_newline(out, p1.len, use_crlf),
+                            let second_param: WriteResult = append_bytes(out, 0u64, @source[0u64..layout.body_open_end]);
+                            let p2: WriteResult = match second_param.ok && second_param.len <= out.length {
+                                true -> emit_newline(out, second_param.len, use_crlf),
                                 false -> WriteResult { ok: false, len: 0u64 }
                             };
                             let p3: WriteResult = match p2.ok && p2.len <= out.length {
@@ -1407,9 +1410,9 @@ public machine layout_insert_statement(
                             match !f5.ok {
                                 true -> WriteResult { ok: false, len: 0u64 },
                                 false -> {
-                                    let p1: WriteResult = append_bytes(out, 0u64, @source[0u64..line_start]);
-                                    let p2: WriteResult = match p1.ok && p1.len <= out.length {
-                                        true -> append_bytes(out, p1.len, prefix),
+                                    let second_point: WriteResult = append_bytes(out, 0u64, @source[0u64..line_start]);
+                                    let p2: WriteResult = match second_point.ok && second_point.len <= out.length {
+                                        true -> append_bytes(out, second_point.len, prefix),
                                         false -> WriteResult { ok: false, len: 0u64 }
                                     };
                                     let p3: WriteResult = match p2.ok && p2.len <= out.length {
@@ -1460,19 +1463,19 @@ data ImportScan [copy] {
 
 machine scan_imports_loop(
     aliases: @[AliasSpan],
-    idx: u64,
+    index: u64,
     pool: @[u8],
-    acc: ImportScan
+    accumulator: ImportScan
 ) -> ImportScan
-    requires idx <= aliases.length
-    terminates by aliases.length - idx {
-    transition idx >= aliases.length {
-        true -> acc,
+    requires index <= aliases.length
+    terminates by aliases.length - index {
+    transition index >= aliases.length {
+        true -> accumulator,
         false -> {
-            let a: AliasSpan = aliases[idx];
-            let s: u64 = a.start;
-            let l: u64 = a.len;
-            match s <= pool.length && l <= pool.length - s {
+            let left: AliasSpan = aliases[index];
+            let slice: u64 = left.start;
+            let left_bound: u64 = left.len;
+            match slice <= pool.length && left_bound <= pool.length - slice {
                 false -> ImportScan {
                         invalid: true,
                         found_installed: false,
@@ -1482,9 +1485,9 @@ machine scan_imports_loop(
                         used_mask: 0u64
                     },
                 true ->
-                    match a.is_dependency_import {
+                    match left.is_dependency_import {
                         true ->
-                            match l == 0u64 {
+                            match left_bound == 0u64 {
                                 true ->
                                     ImportScan {
                                         invalid: true,
@@ -1498,17 +1501,17 @@ machine scan_imports_loop(
                                     ImportScan {
                                         invalid: false,
                                         found_installed: true,
-                                        installed_start: s,
-                                        installed_len: l,
-                                        base_taken: acc.base_taken,
-                                        used_mask: acc.used_mask
+                                        installed_start: slice,
+                                        installed_len: left_bound,
+                                        base_taken: accumulator.base_taken,
+                                        used_mask: accumulator.used_mask
                                     }
                             },
                         false -> {
                             let dep_lit: [u8; 10] = "dependency";
-                            let next_acc: ImportScan = match l == 10u64 && 10u64 <= pool.length - s {
+                            let next_acc: ImportScan = match left_bound == 10u64 && 10u64 <= pool.length - slice {
                                 true ->
-                                    match bytes_eq_loop(pool, s, @dep_lit[..], 0u64, 10u64) {
+                                    match bytes_eq_loop(pool, slice, @dep_lit[..], 0u64, 10u64) {
                                         true ->
                                             ImportScan {
                                                 invalid: false,
@@ -1516,19 +1519,19 @@ machine scan_imports_loop(
                                                 installed_start: 0u64,
                                                 installed_len: 0u64,
                                                 base_taken: true,
-                                                used_mask: acc.used_mask
+                                                used_mask: accumulator.used_mask
                                             },
-                                        false -> acc
+                                        false -> accumulator
                                     },
                                 false ->
-                                    match l > 11u64 && 11u64 <= pool.length - s && l <= pool.length - s {
+                                    match left_bound > 11u64 && 11u64 <= pool.length - slice && left_bound <= pool.length - slice {
                                         true -> {
-                                            let suf_i: u64 = s + 11u64;
+                                            let suf_i: u64 = slice + 11u64;
                                             let sep_i: u64 = suf_i - 1u64;
-                                            let end_i: u64 = s + l;
+                                            let end_i: u64 = slice + left_bound;
                                             match sep_i < pool.length && suf_i <= end_i && end_i <= pool.length && bytes_eq_loop(
                                                     pool,
-                                                    s,
+                                                    slice,
                                                     @dep_lit[..],
                                                     0u64,
                                                     10u64
@@ -1542,19 +1545,19 @@ machine scan_imports_loop(
                                                                 found_installed: false,
                                                                 installed_start: 0u64,
                                                                 installed_len: 0u64,
-                                                                base_taken: acc.base_taken,
-                                                                used_mask: acc.used_mask | (1u64 << (suf - 2u64))
+                                                                base_taken: accumulator.base_taken,
+                                                                used_mask: accumulator.used_mask | (1u64 << (suf - 2u64))
                                                             },
-                                                        false -> acc
+                                                        false -> accumulator
                                                     }
                                                 },
-                                                false -> acc
+                                                false -> accumulator
                                             }
                                         },
-                                        false -> acc
+                                        false -> accumulator
                                     }
                             };
-                            scan_imports_loop(aliases, idx + 1u64, pool, next_acc)
+                            scan_imports_loop(aliases, index + 1u64, pool, next_acc)
                         }
                     }
             }
@@ -1588,9 +1591,13 @@ public machine dependency_import_for_edit(
                 true ->
                     match scan.installed_len > 0u64 && scan.installed_start <= pool.length && scan.installed_len <= pool.length - scan.installed_start {
                         true -> {
-                            let r: WriteResult = append_bytes(out_alias, 0u64, @pool[scan.installed_start..(scan.installed_start + scan.installed_len)]);
-                            match r.ok {
-                                true -> DependencyImportChoice { ok: true, alias_len: r.len, insert: false },
+                            let range_value: WriteResult = append_bytes(
+                                out_alias,
+                                0u64,
+                                @pool[scan.installed_start..(scan.installed_start + scan.installed_len)]
+                            );
+                            match range_value.ok {
+                                true -> DependencyImportChoice { ok: true, alias_len: range_value.len, insert: false },
                                 false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
                             }
                         },
@@ -1599,9 +1606,9 @@ public machine dependency_import_for_edit(
                 false ->
                     match !scan.base_taken {
                         true -> {
-                            let r: WriteResult = append_bytes(out_alias, 0u64, @"dependency" [..]);
-                            match r.ok {
-                                true -> DependencyImportChoice { ok: true, alias_len: r.len, insert: required },
+                            let right_value: WriteResult = append_bytes(out_alias, 0u64, @"dependency" [..]);
+                            match right_value.ok {
+                                true -> DependencyImportChoice { ok: true, alias_len: right_value.len, insert: required },
                                 false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
                             }
                         },
@@ -1609,15 +1616,15 @@ public machine dependency_import_for_edit(
                             match scan.used_mask == 0xffffffffffffffffu64 {
                                 true -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
                                 false -> {
-                                    let n: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
-                                    let dlen: u64 = u32_decimal_len(n);
+                                    let count: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
+                                    let dlen: u64 = u32_decimal_len(count);
                                     match 11u64 <= out_alias.length && dlen <= out_alias.length - 11u64 {
                                         false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
                                         true -> {
-                                            let r1: WriteResult = append_bytes(out_alias, 0u64, @"dependency_" [..]);
-                                            match r1.ok && r1.len <= out_alias.length {
+                                            let second_value: WriteResult = append_bytes(out_alias, 0u64, @"dependency_" [..]);
+                                            match second_value.ok && second_value.len <= out_alias.length {
                                                 true -> {
-                                                    let r2: WriteResult = append_u32_decimal(out_alias, r1.len, n);
+                                                    let r2: WriteResult = append_u32_decimal(out_alias, second_value.len, count);
                                                     match r2.ok {
                                                         true -> DependencyImportChoice { ok: true, alias_len: r2.len, insert: required },
                                                         false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
@@ -1659,13 +1666,13 @@ public machine dependency_import_include_in(
             match !f2.ok {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let p1: WriteResult = append_bytes(out, 0u64, @"use {omega}/build/dependency.omg" [..]);
-                    let p2: WriteResult = match p1.ok && p1.len <= out.length {
+                    let second_param: WriteResult = append_bytes(out, 0u64, @"use {omega}/build/dependency.omg" [..]);
+                    let p2: WriteResult = match second_param.ok && second_param.len <= out.length {
                         true ->
                             match is_default {
-                                true -> p1,
+                                true -> second_param,
                                 false -> {
-                                    let pa: WriteResult = append_bytes(out, p1.len, @" as " [..]);
+                                    let pa: WriteResult = append_bytes(out, second_param.len, @" as " [..]);
                                     match pa.ok && pa.len <= out.length {
                                         true -> append_bytes(out, pa.len, alias),
                                         false -> WriteResult { ok: false, len: 0u64 }

@@ -47,20 +47,20 @@ public data TreeIngestResult [copy] {
 }
 
 machine to_upper(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition (b >= 97u8 && b <= 122u8) {
+    transition (byte >= 97u8 && byte <= 122u8) {
         true -> {
-            b - 32u8
+            byte - 32u8
         },
-        false -> b
+        false -> byte
     }
 }
 
 machine is_forbidden_win_char(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b < 32u8 || b == 60u8 || b == 62u8 || b == 58u8 || b == 34u8 || b == 124u8 || b == 63u8 || b == 42u8
+    byte < 32u8 || byte == 60u8 || byte == 62u8 || byte == 58u8 || byte == 34u8 || byte == 124u8 || byte == 63u8 || byte == 42u8
 }
 
 machine is_dot_git_slice(
@@ -85,22 +85,22 @@ public machine is_dot_gitmodules_slice(
 }
 
 machine has_dot_gitmodules_component_loop(
-    src: @[u8],
+    source: @[u8],
     cursor: u64
 ) -> bool8
-    requires cursor <= src.length
-    terminates by src.length - cursor {
-    transition cursor >= src.length {
+    requires cursor <= source.length
+    terminates by source.length - cursor {
+    transition cursor >= source.length {
         true -> false,
         false -> {
-            let seg_end: u64 = find_slash_slice_loop(src, cursor);
-            let seg: @[u8] = @src[cursor..seg_end];
+            let seg_end: u64 = find_slash_slice_loop(source, cursor);
+            let seg: @[u8] = @source[cursor..seg_end];
             transition (is_dot_gitmodules_slice(seg)) {
                 true -> true,
                 false -> {
-                    let next_cur: u64 = advance_cursor_slice(seg_end, src.length);
-                    transition (src.length - next_cur < src.length - cursor) {
-                        true -> has_dot_gitmodules_component_loop(src, next_cur),
+                    let next_cur: u64 = advance_cursor_slice(seg_end, source.length);
+                    transition (source.length - next_cur < source.length - cursor) {
+                        true -> has_dot_gitmodules_component_loop(source, next_cur),
                         false -> false
                     }
                 }
@@ -116,20 +116,20 @@ public machine has_dot_gitmodules_component_slice(
 }
 
 machine find_dot_slice_loop(
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 ) -> u64
-    requires idx <= src.length
-    ensures result >= idx && result <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length
+    ensures result >= index && result <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            transition (src[idx] == 46u8) {
-                true -> idx,
-                false -> find_dot_slice_loop(src, idx + 1u64)
+            transition (source[index] == 46u8) {
+                true -> index,
+                false -> find_dot_slice_loop(source, index + 1u64)
             }
         },
-        false -> src.length
+        false -> source.length
     }
 }
 
@@ -196,16 +196,16 @@ machine is_reserved_device_stem_slice(
 }
 
 machine check_forbidden_slice_loop(
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            transition (is_forbidden_win_char(src[idx])) {
+            transition (is_forbidden_win_char(source[index])) {
                 true -> true,
-                false -> check_forbidden_slice_loop(src, idx + 1u64)
+                false -> check_forbidden_slice_loop(source, index + 1u64)
             }
         },
         false -> false
@@ -239,17 +239,17 @@ public machine validate_portable_component_slice(
 }
 
 machine has_byte_slice_loop(
-    src: @[u8],
+    source: @[u8],
     needle: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            transition (src[idx] == needle) {
+            transition (source[index] == needle) {
                 true -> true,
-                false -> has_byte_slice_loop(src, needle, idx + 1u64)
+                false -> has_byte_slice_loop(source, needle, index + 1u64)
             }
         },
         false -> false
@@ -257,20 +257,20 @@ machine has_byte_slice_loop(
 }
 
 machine find_slash_slice_loop(
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 ) -> u64
-    requires idx <= src.length
-    ensures result >= idx && result <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length
+    ensures result >= index && result <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            transition (src[idx] == 47u8) {
-                true -> idx,
-                false -> find_slash_slice_loop(src, idx + 1u64)
+            transition (source[index] == 47u8) {
+                true -> index,
+                false -> find_slash_slice_loop(source, index + 1u64)
             }
         },
-        false -> src.length
+        false -> source.length
     }
 }
 
@@ -289,11 +289,11 @@ machine is_dot_or_dotdot_slice(
 }
 
 machine sat_sub1(
-    v: u64
+    value: u64
 ) -> u64 {
-    transition (v > 0u64) {
+    transition (value > 0u64) {
         true -> {
-            v - 1u64
+            value - 1u64
         },
         false -> 0u64
     }
@@ -333,14 +333,14 @@ machine blob_add_size(
 }
 
 machine validate_git_path_slice_loop(
-    src: @[u8],
+    source: @[u8],
     cursor: u64,
     components: u64,
     max_depth: u64
 ) -> u64
-    requires cursor <= src.length
-    terminates by src.length - cursor {
-    transition cursor >= src.length {
+    requires cursor <= source.length
+    terminates by source.length - cursor {
+    transition cursor >= source.length {
         true -> {
             let depth: u64 = sat_sub1(components);
             transition (depth > max_depth) {
@@ -349,11 +349,11 @@ machine validate_git_path_slice_loop(
             }
         },
         false -> {
-            let seg_end: u64 = find_slash_slice_loop(src, cursor);
+            let seg_end: u64 = find_slash_slice_loop(source, cursor);
             transition (seg_end <= cursor) {
                 true -> ERR_TRAVERSAL_COMPONENT,
                 false -> {
-                    let seg: @[u8] = @src[cursor..seg_end];
+                    let seg: @[u8] = @source[cursor..seg_end];
                     transition (is_dot_or_dotdot_slice(seg)) {
                         true -> ERR_TRAVERSAL_COMPONENT,
                         false -> {
@@ -367,9 +367,9 @@ machine validate_git_path_slice_loop(
                                             transition (components == 18446744073709551615u64) {
                                                 true -> ERR_TOO_DEEP,
                                                 false -> {
-                                                    let next_cur: u64 = advance_cursor_slice(seg_end, src.length);
-                                                    transition (src.length - next_cur < src.length - cursor) {
-                                                        true -> validate_git_path_slice_loop(src, next_cur, components + 1u64, max_depth),
+                                                    let next_cur: u64 = advance_cursor_slice(seg_end, source.length);
+                                                    transition (source.length - next_cur < source.length - cursor) {
+                                                        true -> validate_git_path_slice_loop(source, next_cur, components + 1u64, max_depth),
                                                         false -> ERR_TRAVERSAL_COMPONENT
                                                     }
                                                 }
@@ -402,54 +402,54 @@ public machine validate_git_path_slice(
 }
 
 machine count_slashes_slice_loop(
-    src: @[u8],
-    idx: u64,
-    acc: u64
+    source: @[u8],
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= src.length
-    requires acc <= idx
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length
+    requires accumulator <= index
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            transition (src[idx] == 47u8) {
-                true -> count_slashes_slice_loop(src, idx + 1u64, acc + 1u64),
-                false -> count_slashes_slice_loop(src, idx + 1u64, acc)
+            transition (source[index] == 47u8) {
+                true -> count_slashes_slice_loop(source, index + 1u64, accumulator + 1u64),
+                false -> count_slashes_slice_loop(source, index + 1u64, accumulator)
             }
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
 public machine count_slashes_slice(
-    src: @[u8]
+    source: @[u8]
 ) -> u64 {
-    count_slashes_slice_loop(src, 0u64, 0u64)
+    count_slashes_slice_loop(source, 0u64, 0u64)
 }
 
 machine validate_symlink_slice_loop(
-    src: @[u8],
+    source: @[u8],
     cursor: u64,
     depth: u64
 ) -> u64
-    requires cursor <= src.length
-    terminates by src.length - cursor {
-    transition cursor >= src.length {
+    requires cursor <= source.length
+    terminates by source.length - cursor {
+    transition cursor >= source.length {
         true -> GIT_OK,
         false -> {
-            let seg_end: u64 = find_slash_slice_loop(src, cursor);
-            let seg: @[u8] = @src[cursor..seg_end];
-            let next_cur: u64 = advance_cursor_slice(seg_end, src.length);
-            transition (src.length - next_cur < src.length - cursor) {
+            let seg_end: u64 = find_slash_slice_loop(source, cursor);
+            let seg: @[u8] = @source[cursor..seg_end];
+            let next_cur: u64 = advance_cursor_slice(seg_end, source.length);
+            transition (source.length - next_cur < source.length - cursor) {
                 false -> GIT_OK,
                 true -> {
                     transition (seg.length == 0u64 || (seg.length == 1u64 && seg[0u64] == 46u8)) {
-                        true -> validate_symlink_slice_loop(src, next_cur, depth),
+                        true -> validate_symlink_slice_loop(source, next_cur, depth),
                         false -> {
                             transition (seg.length == 2u64 && seg[0u64] == 46u8 && seg[1u64] == 46u8) {
                                 true -> {
                                     transition (depth == 0u64) {
                                         true -> ERR_SYMLINK_ESCAPE,
-                                        false -> validate_symlink_slice_loop(src, next_cur, depth - 1u64)
+                                        false -> validate_symlink_slice_loop(source, next_cur, depth - 1u64)
                                     }
                                 },
                                 false -> {
@@ -462,7 +462,7 @@ machine validate_symlink_slice_loop(
                                                 false -> {
                                                     transition (depth == 18446744073709551615u64) {
                                                         true -> ERR_TOO_DEEP,
-                                                        false -> validate_symlink_slice_loop(src, next_cur, depth + 1u64)
+                                                        false -> validate_symlink_slice_loop(source, next_cur, depth + 1u64)
                                                     }
                                                 }
                                             }
@@ -503,19 +503,19 @@ public machine validate_git_symlink_target_slice(
 }
 
 machine cmp_git_path_slice_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> u64
-    requires idx <= a.length && idx <= b.length
+    requires index <= left_slice.length && index <= bytes.length
     reaches none
-    terminates by a.length - idx {
-    transition (idx >= a.length || idx >= b.length) {
+    terminates by left_slice.length - index {
+    transition (index >= left_slice.length || index >= bytes.length) {
         true -> {
-            transition (a.length < b.length) {
+            transition (left_slice.length < bytes.length) {
                 true -> 0u64,
                 false -> {
-                    transition (a.length == b.length) {
+                    transition (left_slice.length == bytes.length) {
                         true -> 1u64,
                         false -> 2u64
                     }
@@ -523,14 +523,14 @@ machine cmp_git_path_slice_loop(
             }
         },
         false -> {
-            let ba: u8 = a[idx];
-            let bb: u8 = b[idx];
+            let ba: u8 = left_slice[index];
+            let bb: u8 = bytes[index];
             transition (ba < bb) {
                 true -> 0u64,
                 false -> {
                     transition (ba > bb) {
                         true -> 2u64,
-                        false -> cmp_git_path_slice_loop(a, b, idx + 1u64)
+                        false -> cmp_git_path_slice_loop(left_slice, bytes, index + 1u64)
                     }
                 }
             }
@@ -539,11 +539,11 @@ machine cmp_git_path_slice_loop(
 }
 
 public machine cmp_git_path_slice(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> u64
     reaches none {
-    cmp_git_path_slice_loop(a, b, 0u64)
+    cmp_git_path_slice_loop(left_slice, bytes, 0u64)
 }
 
 public const UNIQUE_PATH_INLINE_LIMIT: u64 = 16u64;
@@ -594,16 +594,16 @@ public machine unique_path_slice_header_empty(
 
 machine clear_u64_slots_loop(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
+    requires index <= slots.length
     reaches none
-    terminates by slots.length - idx {
-    match idx >= slots.length {
+    terminates by slots.length - index {
+    match index >= slots.length {
         true -> {},
         false -> {
-            slots[idx] = 0u64;
-            clear_u64_slots_loop(slots, idx + 1u64)
+            slots[index] = 0u64;
+            clear_u64_slots_loop(slots, index + 1u64)
         }
     }
 }
@@ -621,13 +621,13 @@ public machine unique_path_slice_reset(
 machine span_equals_path_slice(
     path_pool: @[u8],
     offset: u64,
-    len: u64,
+    byte_length: u64,
     target: @[u8]
 ) -> bool8
     reaches none {
-    transition (offset <= path_pool.length && len <= path_pool.length - offset && offset <= 18446744073709551615u64 - len) {
+    transition (offset <= path_pool.length && byte_length <= path_pool.length - offset && offset <= 18446744073709551615u64 - byte_length) {
         false -> false,
-        true -> cmp_git_path_slice(@path_pool[offset..offset + len], target) == 1u64
+        true -> cmp_git_path_slice(@path_pool[offset..offset + byte_length], target) == 1u64
     }
 }
 
@@ -674,10 +674,10 @@ machine unique_path_slice_probe_contains(
     match probe >= slots.length {
         true -> false,
         false -> {
-            let rem: u64 = slots.length - start_slot;
-            let slot_pos: u64 = match probe < rem {
+            let remaining: u64 = slots.length - start_slot;
+            let slot_pos: u64 = match probe < remaining {
                 true -> start_slot + probe,
-                false -> probe - rem
+                false -> probe - remaining
             };
             let encoded: u64 = slots[slot_pos];
             match encoded == 0u64 {
@@ -737,10 +737,10 @@ machine unique_path_slice_place_slot(
     match probe >= slots.length {
         true -> false,
         false -> {
-            let rem: u64 = slots.length - start_slot;
-            let slot_pos: u64 = match probe < rem {
+            let remaining: u64 = slots.length - start_slot;
+            let slot_pos: u64 = match probe < remaining {
                 true -> start_slot + probe,
-                false -> probe - rem
+                false -> probe - remaining
             };
             match slots[slot_pos] == 0u64 {
                 true -> {
@@ -848,18 +848,18 @@ public machine unique_path_slice_insert(
 machine check_next_span_sorted(
     path_pool: @[u8],
     rows: @[GitEntrySpanRow],
-    idx: u64,
+    index: u64,
     sorted: bool8,
     cur_path: @[u8]
 ) -> bool8
-    requires idx < rows.length {
-    transition (idx == 0u64) {
+    requires index < rows.length {
+    transition (index == 0u64) {
         true -> true,
         false -> {
             transition (!sorted) {
                 true -> false,
                 false -> {
-                    let prev: GitEntrySpanRow = rows[idx - 1u64];
+                    let prev: GitEntrySpanRow = rows[index - 1u64];
                     let po: u64 = prev.path_offset;
                     let pl: u64 = prev.path_len;
                     transition (po <= path_pool.length && pl <= path_pool.length - po && po <= 18446744073709551615u64 - pl) {
@@ -875,7 +875,7 @@ machine check_next_span_sorted(
 machine ingest_entries_span_loop(
     path_pool: @[u8],
     rows: @[GitEntrySpanRow],
-    idx: u64,
+    index: u64,
     max_entries: u64,
     max_bytes: u64,
     max_depth: u64,
@@ -886,26 +886,26 @@ machine ingest_entries_span_loop(
     unique_entries: @mutable [UniquePathSpanEntry],
     unique_slots: @mutable [u64]
 ) -> TreeIngestResult
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index >= rows.length {
         true ->
             TreeIngestResult {
                 err: GIT_OK,
-                entry_count: idx,
+                entry_count: index,
                 total_blob_bytes: blob_bytes,
                 already_sorted: sorted,
-                sort_calls: sort_calls_for(sorted, idx),
+                sort_calls: sort_calls_for(sorted, index),
                 header_vec_allocs: 0u64,
                 empty_arc_allocs: 0u64
             },
         false -> {
-            let row: GitEntrySpanRow = rows[idx];
+            let row: GitEntrySpanRow = rows[index];
             transition (row.kind < KIND_TREE || row.kind > KIND_GITLINK) {
                 true ->
                     TreeIngestResult {
                         err: ERR_UNSUPPORTED_ENTRY,
-                        entry_count: idx,
+                        entry_count: index,
                         total_blob_bytes: blob_bytes,
                         already_sorted: sorted,
                         sort_calls: 0u64,
@@ -917,7 +917,7 @@ machine ingest_entries_span_loop(
                         true ->
                             TreeIngestResult {
                                 err: ERR_SUBMODULE_UNSUPPORTED,
-                                entry_count: idx,
+                                entry_count: index,
                                 total_blob_bytes: blob_bytes,
                                 already_sorted: sorted,
                                 sort_calls: 0u64,
@@ -931,7 +931,7 @@ machine ingest_entries_span_loop(
                                 false ->
                                     TreeIngestResult {
                                         err: ERR_EMPTY_OR_EDGE_SLASH,
-                                        entry_count: idx,
+                                        entry_count: index,
                                         total_blob_bytes: blob_bytes,
                                         already_sorted: sorted,
                                         sort_calls: 0u64,
@@ -945,7 +945,7 @@ machine ingest_entries_span_loop(
                                         true ->
                                             TreeIngestResult {
                                                 err: perr,
-                                                entry_count: idx,
+                                                entry_count: index,
                                                 total_blob_bytes: blob_bytes,
                                                 already_sorted: sorted,
                                                 sort_calls: 0u64,
@@ -957,7 +957,7 @@ machine ingest_entries_span_loop(
                                                 true ->
                                                     TreeIngestResult {
                                                         err: ERR_SUBMODULE_UNSUPPORTED,
-                                                        entry_count: idx,
+                                                        entry_count: index,
                                                         total_blob_bytes: blob_bytes,
                                                         already_sorted: sorted,
                                                         sort_calls: 0u64,
@@ -976,7 +976,7 @@ machine ingest_entries_span_loop(
                                                         true ->
                                                             TreeIngestResult {
                                                                 err: ERR_DUPLICATE_PATH,
-                                                                entry_count: idx,
+                                                                entry_count: index,
                                                                 total_blob_bytes: blob_bytes,
                                                                 already_sorted: sorted,
                                                                 sort_calls: 0u64,
@@ -984,11 +984,11 @@ machine ingest_entries_span_loop(
                                                                 empty_arc_allocs: 0u64
                                                             },
                                                         false -> {
-                                                            transition (idx + 1u64 > max_entries || unique_header.entry_count >= unique_entries.length) {
+                                                            transition (index + 1u64 > max_entries || unique_header.entry_count >= unique_entries.length) {
                                                                 true ->
                                                                     TreeIngestResult {
                                                                         err: ERR_TOO_MANY_FILES,
-                                                                        entry_count: idx,
+                                                                        entry_count: index,
                                                                         total_blob_bytes: blob_bytes,
                                                                         already_sorted: sorted,
                                                                         sort_calls: 0u64,
@@ -1001,7 +1001,7 @@ machine ingest_entries_span_loop(
                                                                         true ->
                                                                             TreeIngestResult {
                                                                                 err: ERR_TOO_MANY_BYTES,
-                                                                                entry_count: idx,
+                                                                                entry_count: index,
                                                                                 total_blob_bytes: blob_bytes,
                                                                                 already_sorted: sorted,
                                                                                 sort_calls: 0u64,
@@ -1021,7 +1021,7 @@ machine ingest_entries_span_loop(
                                                                                 true ->
                                                                                     TreeIngestResult {
                                                                                         err: ERR_TOO_MANY_FILES,
-                                                                                        entry_count: idx,
+                                                                                        entry_count: index,
                                                                                         total_blob_bytes: blob_bytes,
                                                                                         already_sorted: sorted,
                                                                                         sort_calls: 0u64,
@@ -1032,14 +1032,14 @@ machine ingest_entries_span_loop(
                                                                                     let next_sorted: bool8 = check_next_span_sorted(
                                                                                         path_pool,
                                                                                         rows,
-                                                                                        idx,
+                                                                                        index,
                                                                                         sorted,
                                                                                         cur_path
                                                                                     );
                                                                                     ingest_entries_span_loop(
                                                                                         path_pool,
                                                                                         rows,
-                                                                                        idx + 1u64,
+                                                                                        index + 1u64,
                                                                                         max_entries,
                                                                                         max_bytes,
                                                                                         max_depth,

@@ -132,24 +132,24 @@ public data CheckedU64 [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match a <= U64_MAX_VAL - b {
-        true -> CheckedU64 { ok: true, val: a + b },
+    match left <= U64_MAX_VAL - right {
+        true -> CheckedU64 { ok: true, val: left + right },
         false -> CheckedU64 { ok: false, val: 0u64 }
     }
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match b == 0u64 {
+    match right == 0u64 {
         true -> CheckedU64 { ok: true, val: 0u64 },
         false ->
-            match a <= U64_MAX_VAL / b {
-                true -> CheckedU64 { ok: true, val: a *% b },
+            match left <= U64_MAX_VAL / right {
+                true -> CheckedU64 { ok: true, val: left *% right },
                 false -> CheckedU64 { ok: false, val: 0u64 }
             }
     }
@@ -207,8 +207,8 @@ public machine resolve_byte_endpoint(
                         scalar_type_id: 0u32
                     },
                 true -> {
-                    let idx: CheckedU64 = checked_add_u64(view.start_byte, element);
-                    match !idx.ok {
+                    let index: CheckedU64 = checked_add_u64(view.start_byte, element);
+                    match !index.ok {
                         true -> ByteEndpointOutcome {
                                 status: EVR_ERR_MALFORMED,
                                 endpoint_kind: 0u8,
@@ -218,7 +218,7 @@ public machine resolve_byte_endpoint(
                         false ->
                             match {
                                 view.storage_kind == STORAGE_ARRAY -> {
-                                    let abs: CheckedU64 = checked_add_u64(view.storage_offset, idx.val);
+                                    let abs: CheckedU64 = checked_add_u64(view.storage_offset, index.val);
                                     match abs.ok {
                                         true ->
                                             ByteEndpointOutcome {
@@ -240,7 +240,7 @@ public machine resolve_byte_endpoint(
                                     ByteEndpointOutcome {
                                         status: EVR_OK,
                                         endpoint_kind: ENDPOINT_VIEW_BYTE,
-                                        resolved_index: idx.val,
+                                        resolved_index: index.val,
                                         scalar_type_id: leaf.scalar_type_id
                                     },
                                 _ -> ByteEndpointOutcome {
@@ -362,13 +362,17 @@ public machine resolve_leaf_byte_position(
                                 byte_position: 0u64
                             },
                         false -> {
-                            let pos: CheckedU64 = checked_add_u64(base.val, leaf.byte_offset);
-                            let end_pos: CheckedU64 = match pos.ok {
-                                true -> checked_add_u64(pos.val, width),
+                            let position: CheckedU64 = checked_add_u64(base.val, leaf.byte_offset);
+                            let end_pos: CheckedU64 = match position.ok {
+                                true -> checked_add_u64(position.val, width),
                                 false -> CheckedU64 { ok: false, val: 0u64 }
                             };
-                            match pos.ok && end_pos.ok {
-                                true -> LeafLookupOutcome { status: EVR_OK, leaf_index: 0u64, byte_position: pos.val },
+                            match position.ok && end_pos.ok {
+                                true -> LeafLookupOutcome {
+                                        status: EVR_OK,
+                                        leaf_index: 0u64,
+                                        byte_position: position.val
+                                    },
                                 false -> LeafLookupOutcome {
                                         status: EVR_ERR_MALFORMED,
                                         leaf_index: 0u64,
@@ -386,33 +390,33 @@ public machine resolve_leaf_byte_position(
 machine find_scalar_position_step(
     view: RepViewDesc,
     leaves: @[RepScalarLeafRow],
-    idx: u64,
+    entry_index: u64,
     win_start: u64,
     win_len: u64,
     index: u64,
     expected_type: u32,
     expected_steps_tag: u64
 ) -> LeafLookupOutcome
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    match idx < leaves.length {
+    requires entry_index <= leaves.length
+    terminates by leaves.length - entry_index {
+    match entry_index < leaves.length {
         false -> LeafLookupOutcome {
                 status: EVR_ERR_MALFORMED,
                 leaf_index: 0u64,
                 byte_position: 0u64
             },
         true -> {
-            let leaf: RepScalarLeafRow = leaves[idx];
+            let leaf: RepScalarLeafRow = leaves[entry_index];
             match leaf.scalar_type_id == expected_type && leaf.steps_tag == expected_steps_tag {
                 true -> {
-                    let r: LeafLookupOutcome = resolve_leaf_byte_position(view, win_start, win_len, index, leaf);
+                    let range_value: LeafLookupOutcome = resolve_leaf_byte_position(view, win_start, win_len, index, leaf);
                     LeafLookupOutcome {
-                        status: r.status,
-                        leaf_index: idx,
-                        byte_position: r.byte_position
+                        status: range_value.status,
+                        leaf_index: entry_index,
+                        byte_position: range_value.byte_position
                     }
                 },
-                false -> find_scalar_position_step(view, leaves, idx + 1u64, win_start, win_len, index, expected_type, expected_steps_tag)
+                false -> find_scalar_position_step(view, leaves, entry_index + 1u64, win_start, win_len, index, expected_type, expected_steps_tag)
             }
         }
     }
@@ -435,23 +439,23 @@ public machine scalar_position_in_view(
 // codec is unsupported here is skipped without failing the search.
 machine search_rep_scalar_leaf(
     leaves: @[RepScalarLeafRow],
-    idx: u64,
+    index: u64,
     offset: u64
 ) -> LeafLookupOutcome
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    match idx < leaves.length {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    match index < leaves.length {
         false -> LeafLookupOutcome {
                 status: EVR_ERR_MALFORMED,
                 leaf_index: 0u64,
                 byte_position: 0u64
             },
         true -> {
-            let leaf: RepScalarLeafRow = leaves[idx];
+            let leaf: RepScalarLeafRow = leaves[index];
             match !leaf.descriptor_retained {
                 true -> LeafLookupOutcome {
                         status: EVR_ERR_DESCRIPTOR_NOT_RETAINED,
-                        leaf_index: idx,
+                        leaf_index: index,
                         byte_position: 0u64
                     },
                 false -> {
@@ -459,10 +463,10 @@ machine search_rep_scalar_leaf(
                     match width > 0u64 && offset >= leaf.byte_offset && offset - leaf.byte_offset < width {
                         true -> LeafLookupOutcome {
                                 status: EVR_OK,
-                                leaf_index: idx,
+                                leaf_index: index,
                                 byte_position: leaf.byte_offset
                             },
-                        false -> search_rep_scalar_leaf(leaves, idx + 1u64, offset)
+                        false -> search_rep_scalar_leaf(leaves, index + 1u64, offset)
                     }
                 }
             }
@@ -526,20 +530,20 @@ machine read_le_step(
     bytes: @[u8],
     base: u64,
     width: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
     requires width <= 8u64
     requires base <= bytes.length
     requires width <= bytes.length - base
-    requires idx <= width
-    terminates by width - idx {
-    match idx < width {
-        false -> acc,
+    requires index <= width
+    terminates by width - index {
+    match index < width {
+        false -> accumulator,
         true -> {
-            let b: u64 = bytes[base + idx] as u64;
-            let shift: u64 = idx * 8u64;
-            read_le_step(bytes, base, width, idx + 1u64, acc | (b << shift))
+            let right: u64 = bytes[base + index] as u64;
+            let shift: u64 = index * 8u64;
+            read_le_step(bytes, base, width, index + 1u64, accumulator | (right << shift))
         }
     }
 }
@@ -559,20 +563,20 @@ machine write_le_step(
     bytes: @mutable [u8],
     base: u64,
     width: u64,
-    idx: u64,
+    index: u64,
     bits: u64
 )
     requires width <= 8u64
     requires base <= bytes.length
     requires width <= bytes.length - base
-    requires idx <= width
-    terminates by width - idx {
-    match idx < width {
+    requires index <= width
+    terminates by width - index {
+    match index < width {
         false -> {},
         true -> {
-            let shift: u64 = idx * 8u64;
-            bytes[base + idx] = ((bits >> shift) & 255u64) as u8;
-            write_le_step(bytes, base, width, idx + 1u64, bits)
+            let shift: u64 = index * 8u64;
+            bytes[base + index] = ((bits >> shift) & 255u64) as u8;
+            write_le_step(bytes, base, width, index + 1u64, bits)
         }
     }
 }
@@ -603,27 +607,27 @@ data TypedMatchHit [copy] {
 
 machine find_unique_typed_target_leaf(
     target_leaves: @[TypedLeafSpec],
-    idx: u64,
+    entry_index: u64,
     expected_type: u32,
     steps_tag: u64,
     count: u64,
     found_idx: u64
 ) -> TypedMatchHit
-    requires idx <= target_leaves.length
+    requires entry_index <= target_leaves.length
     requires count == 0u64 || found_idx < target_leaves.length
     ensures result.count != 1u64 || result.index < target_leaves.length
-    terminates by target_leaves.length - idx {
-    match idx < target_leaves.length {
+    terminates by target_leaves.length - entry_index {
+    match entry_index < target_leaves.length {
         false -> TypedMatchHit { count: count, index: found_idx },
         true -> {
-            let t: TypedLeafSpec = target_leaves[idx];
-            match t.scalar_type_id == expected_type && t.steps_tag == steps_tag {
+            let type_entry: TypedLeafSpec = target_leaves[entry_index];
+            match type_entry.scalar_type_id == expected_type && type_entry.steps_tag == steps_tag {
                 true ->
                     match count == 0u64 {
-                        true -> find_unique_typed_target_leaf(target_leaves, idx + 1u64, expected_type, steps_tag, 1u64, idx),
+                        true -> find_unique_typed_target_leaf(target_leaves, entry_index + 1u64, expected_type, steps_tag, 1u64, entry_index),
                         false -> TypedMatchHit { count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_typed_target_leaf(target_leaves, idx + 1u64, expected_type, steps_tag, count, found_idx)
+                false -> find_unique_typed_target_leaf(target_leaves, entry_index + 1u64, expected_type, steps_tag, count, found_idx)
             }
         }
     }
@@ -645,8 +649,8 @@ public machine select_typed_element_leaf(
                 leaf_index: 0u64
             },
         false -> {
-            let pos: CheckedU64 = checked_add_u64(win_start, index);
-            match !pos.ok {
+            let position: CheckedU64 = checked_add_u64(win_start, index);
+            match !position.ok {
                 true -> TypedSelectOutcome {
                         status: EVR_ERR_MALFORMED,
                         element_position: 0u64,
@@ -657,7 +661,7 @@ public machine select_typed_element_leaf(
                     match hit.count == 1u64 {
                         true -> TypedSelectOutcome {
                                 status: EVR_OK,
-                                element_position: pos.val,
+                                element_position: position.val,
                                 leaf_index: hit.index
                             },
                         false -> TypedSelectOutcome {

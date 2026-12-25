@@ -94,23 +94,23 @@ machine matches_pattern_at_loop(
 machine find_pattern_loop(
     haystack: @[u8],
     needle: @[u8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= haystack.length
+    requires index <= haystack.length
     ensures result <= haystack.length
-    terminates by haystack.length - idx {
+    terminates by haystack.length - index {
     match needle.length == 0u64 {
-        true -> idx,
+        true -> index,
         false ->
-            match idx < haystack.length {
+            match index < haystack.length {
                 false -> haystack.length,
                 true ->
-                    match needle.length <= haystack.length - idx {
+                    match needle.length <= haystack.length - index {
                         false -> haystack.length,
                         true ->
-                            match matches_pattern_at_loop(haystack, needle, idx, 0u64) {
-                                true -> idx,
-                                false -> find_pattern_loop(haystack, needle, idx + 1u64)
+                            match matches_pattern_at_loop(haystack, needle, index, 0u64) {
+                                true -> index,
+                                false -> find_pattern_loop(haystack, needle, index + 1u64)
                             }
                     }
             }
@@ -123,21 +123,7 @@ public machine find_cause_cutoff(
     ensures result <= message.length {
     // Markers: " while reading " (15 bytes) and "; " (2 bytes).
     let while_reading: [u8; 15] = [
-        32u8,
-        119u8,
-        104u8,
-        105u8,
-        108u8,
-        101u8,
-        32u8,
-        114u8,
-        101u8,
-        97u8,
-        100u8,
-        105u8,
-        110u8,
-        103u8,
-        32u8
+        32u8, 119u8, 104u8, 105u8, 108u8, 101u8, 32u8, 114u8, 101u8, 97u8, 100u8, 105u8, 110u8, 103u8, 32u8
     ];
     let semi_space: [u8; 2] = [59u8, 32u8];
     let pos_while: u64 = find_pattern_loop(message, @while_reading[..], 0u64);
@@ -151,7 +137,7 @@ public machine find_cause_cutoff(
 machine normalize_cause_loop(
     message: @[u8],
     limit: u64,
-    idx: u64,
+    index: u64,
     in_quotes: bool8,
     in_digits: bool8,
     emitted: u64,
@@ -159,12 +145,12 @@ machine normalize_cause_loop(
     runs: u64
 ) -> CauseNormalizeSummary
     requires limit <= message.length
-    requires idx <= limit
-    requires emitted <= idx
-    requires quotes <= idx
-    requires runs <= idx
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    requires emitted <= index
+    requires quotes <= index
+    requires runs <= index
+    terminates by limit - index {
+    match index < limit {
         false -> CauseNormalizeSummary {
                 truncated_len: limit,
                 emitted_len: emitted,
@@ -172,24 +158,24 @@ machine normalize_cause_loop(
                 collapsed_number_runs: runs
             },
         true -> {
-            let b: u8 = message[idx];
-            match b == 96u8 {
+            let byte: u8 = message[index];
+            match byte == 96u8 {
                 true ->
                     match in_quotes {
-                        false -> normalize_cause_loop(message, limit, idx + 1u64, true, false, emitted + 1u64, quotes + 1u64, runs),
-                        true -> normalize_cause_loop(message, limit, idx + 1u64, false, false, emitted, quotes, runs)
+                        false -> normalize_cause_loop(message, limit, index + 1u64, true, false, emitted + 1u64, quotes + 1u64, runs),
+                        true -> normalize_cause_loop(message, limit, index + 1u64, false, false, emitted, quotes, runs)
                     },
                 false ->
                     match in_quotes {
-                        true -> normalize_cause_loop(message, limit, idx + 1u64, true, in_digits, emitted, quotes, runs),
+                        true -> normalize_cause_loop(message, limit, index + 1u64, true, in_digits, emitted, quotes, runs),
                         false ->
-                            match is_ascii_digit(b) {
+                            match is_ascii_digit(byte) {
                                 true ->
                                     match in_digits {
-                                        false -> normalize_cause_loop(message, limit, idx + 1u64, false, true, emitted + 1u64, quotes, runs + 1u64),
-                                        true -> normalize_cause_loop(message, limit, idx + 1u64, false, true, emitted, quotes, runs)
+                                        false -> normalize_cause_loop(message, limit, index + 1u64, false, true, emitted + 1u64, quotes, runs + 1u64),
+                                        true -> normalize_cause_loop(message, limit, index + 1u64, false, true, emitted, quotes, runs)
                                     },
-                                false -> normalize_cause_loop(message, limit, idx + 1u64, false, false, emitted + 1u64, quotes, runs)
+                                false -> normalize_cause_loop(message, limit, index + 1u64, false, false, emitted + 1u64, quotes, runs)
                             }
                     }
             }

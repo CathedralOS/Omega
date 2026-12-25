@@ -68,8 +68,8 @@ public machine review_rendering_buf_new(
 }
 
 public machine review_rendering_push_byte(
-    buf: @mutable |rend|::RenderBuf,
-    b: u8
+    buffer: @mutable |rend|::RenderBuf,
+    byte: u8
 ) {
-    |rend|::push_byte(buf, b);
+    |rend|::push_byte(buffer, byte);
 }

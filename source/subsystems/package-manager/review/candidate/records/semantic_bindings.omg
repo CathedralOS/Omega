@@ -51,13 +51,13 @@ data SearchSlot [copy] {
 }
 
 machine cmp_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> i8 {
-    match a < b {
+    match left < right {
         true -> -1i8,
         _ ->
-            match a > b {
+            match left > right {
                 true -> 1i8,
                 _ -> 0i8
             }
@@ -65,13 +65,13 @@ machine cmp_u32(
 }
 
 machine cmp_u8(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> i8 {
-    match a < b {
+    match first_byte < byte {
         true -> -1i8,
         _ ->
-            match a > b {
+            match first_byte > byte {
                 true -> 1i8,
                 _ -> 0i8
             }
@@ -102,15 +102,15 @@ machine roster_contains(
         roster: @[OccurrenceRosterEntry],
         package_id: u32,
         purpose: u8,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= roster.length
-        terminates by roster.length - i {
-        transition i < roster.length {
+        requires index <= roster.length
+        terminates by roster.length - index {
+        transition index < roster.length {
             true ->
-                match roster[i].package_id == package_id && roster[i].purpose == purpose {
+                match roster[index].package_id == package_id && roster[index].purpose == purpose {
                     true -> true,
-                    _ -> scan(roster, package_id, purpose, i + 1u64)
+                    _ -> scan(roster, package_id, purpose, index + 1u64)
                 },
             _ -> false
         }
@@ -130,15 +130,15 @@ machine group_has_role(
         group: @ConsumerBindingGroup,
         role: u8,
         limit: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires limit <= MAX_BINDINGS_PER_CONSUMER && i <= limit
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= MAX_BINDINGS_PER_CONSUMER && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             true ->
-                match group.bindings[i].role == role {
+                match group.bindings[index].role == role {
                     true -> true,
-                    _ -> scan(group, role, limit, i + 1u64)
+                    _ -> scan(group, role, limit, index + 1u64)
                 },
             _ -> false
         }
@@ -164,10 +164,10 @@ machine bsearch_consumer_group(
                     match last_cmp == 0i8 {
                         true -> SearchSlot { found: true, slot: last_slot },
                         _ -> {
-                            let pos: u64 = lower_bound(groups, last_slot, consumer, purpose, 0u64, last_slot);
-                            match pos < last_slot && consumer_key_cmp(groups[pos].consumer, groups[pos].purpose, consumer, purpose) == 0i8 {
-                                true -> SearchSlot { found: true, slot: pos },
-                                _ -> SearchSlot { found: false, slot: pos }
+                            let position: u64 = lower_bound(groups, last_slot, consumer, purpose, 0u64, last_slot);
+                            match position < last_slot && consumer_key_cmp(groups[position].consumer, groups[position].purpose, consumer, purpose) == 0i8 {
+                                true -> SearchSlot { found: true, slot: position },
+                                _ -> SearchSlot { found: false, slot: position }
                             }
                         }
                     }
@@ -189,12 +189,12 @@ machine bsearch_consumer_group(
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
-                let rem: u64 = span - half;
-                match half < span && half <= count - lo && rem >= 1u64 {
+                let remaining: u64 = span - half;
+                match half < span && half <= count - lo && remaining >= 1u64 {
                     true -> {
                         let mid: u64 = lo + half;
                         match consumer_key_cmp(groups[mid].consumer, groups[mid].purpose, consumer, purpose) < 0i8 {
-                            true -> lower_bound(groups, count, consumer, purpose, mid + 1u64, rem - 1u64),
+                            true -> lower_bound(groups, count, consumer, purpose, mid + 1u64, remaining - 1u64),
                             _ -> lower_bound(groups, count, consumer, purpose, lo, half)
                         }
                     },
@@ -219,14 +219,14 @@ machine insert_consumer_group_slice(
     machine shift_up(
         groups: @mutable [ConsumerBindingGroup],
         slot: u64,
-        k: u64
+        key: u64
     )
-        requires slot <= k && k < groups.length
-        terminates by k - slot {
-        transition k > slot {
+        requires slot <= key && key < groups.length
+        terminates by key - slot {
+        transition key > slot {
             true -> {
-                groups[k] = groups[k - 1u64];
-                shift_up(groups, slot, k - 1u64)
+                groups[key] = groups[key - 1u64];
+                shift_up(groups, slot, key - 1u64)
             },
             _ -> {}
         }
@@ -288,13 +288,13 @@ public machine semantic_bindings_by_consumer_into(
         inputs: @[ConsumerScopedSemanticBindingReviewInput],
         out_groups: @mutable [ConsumerBindingGroup],
         group_count: u64,
-        i: u64
+        index: u64
     ) -> SemanticBindingsSliceResult
-        requires custody_count <= custody_entries.length && group_count <= out_groups.length && i <= inputs.length
-        terminates by inputs.length - i {
-        transition i < inputs.length {
+        requires custody_count <= custody_entries.length && group_count <= out_groups.length && index <= inputs.length
+        terminates by inputs.length - index {
+        transition index < inputs.length {
             true -> {
-                let inp: ConsumerScopedSemanticBindingReviewInput = inputs[i];
+                let inp: ConsumerScopedSemanticBindingReviewInput = inputs[index];
                 let consumer: u32 = inp.consumer;
                 let role: u8 = inp.binding.role;
                 match role > |rs|::ROLE_TIME_HOST_SERVICE {
@@ -314,15 +314,16 @@ public machine semantic_bindings_by_consumer_into(
                                     group_count: 0u64
                                 },
                             _ -> {
-                                let ctx: |rs|::PackageCheckedContext = inp.checked_context;
-                                let valid_purpose: bool8 = ctx.purpose == |rs|::PURPOSE_PRODUCT || ctx.purpose == |rs|::PURPOSE_BUILD;
-                                let target_matches: bool8 = match ctx.purpose == |rs|::PURPOSE_PRODUCT {
-                                    true -> ctx.target_id == target_profile_id,
-                                    _ -> ctx.purpose == |rs|::PURPOSE_BUILD && has_execution_profile && ctx.target_id == execution_profile_id
+                                let context: |rs|::PackageCheckedContext = inp.checked_context;
+                                let valid_purpose: bool8 = context.purpose == |rs|::PURPOSE_PRODUCT || context.purpose == |rs|::PURPOSE_BUILD;
+                                let target_matches: bool8 = match context.purpose == |rs|::PURPOSE_PRODUCT {
+                                    true -> context.target_id == target_profile_id,
+                                    _ -> context.purpose == |rs|::PURPOSE_BUILD && has_execution_profile && context.target_id == execution_profile_id
                                 };
-                                let exec_matches: bool8 = ctx.has_build_execution_profile == has_execution_profile && (!has_execution_profile
-                                    || ctx.build_execution_profile_id == execution_profile_id);
-                                let context_ok: bool8 = valid_purpose && roster_contains(roster, consumer, ctx.purpose) && target_matches && exec_matches;
+                                let exec_matches: bool8 = context.has_build_execution_profile == has_execution_profile && (!has_execution_profile
+                                    || context.build_execution_profile_id == execution_profile_id);
+                                let context_ok: bool8 = valid_purpose && roster_contains(roster, consumer, context.purpose) && target_matches
+                                    && exec_matches;
                                 match context_ok {
                                     false ->
                                         SemanticBindingsSliceResult {
@@ -332,7 +333,7 @@ public machine semantic_bindings_by_consumer_into(
                                             group_count: 0u64
                                         },
                                     _ -> {
-                                        let grp_slot: SearchSlot = bsearch_consumer_group(@out_groups[..], group_count, consumer, ctx.purpose);
+                                        let grp_slot: SearchSlot = bsearch_consumer_group(@out_groups[..], group_count, consumer, context.purpose);
                                         match grp_slot.found && grp_slot.slot < group_count {
                                             true -> {
                                                 let has_role: bool8 = group_has_role(@out_groups[grp_slot.slot], role);
@@ -369,7 +370,7 @@ public machine semantic_bindings_by_consumer_into(
                                                                     inputs,
                                                                     out_groups,
                                                                     group_count,
-                                                                    i + 1u64
+                                                                    index + 1u64
                                                                 )
                                                             }
                                                         }
@@ -388,7 +389,7 @@ public machine semantic_bindings_by_consumer_into(
                                                     _ -> {
                                                         mutable new_grp: ConsumerBindingGroup = ConsumerBindingGroup {
                                                             consumer: consumer,
-                                                            purpose: ctx.purpose,
+                                                            purpose: context.purpose,
                                                             binding_count: 1u64,
                                                             ..
                                                         };
@@ -404,7 +405,7 @@ public machine semantic_bindings_by_consumer_into(
                                                             inputs,
                                                             out_groups,
                                                             group_count + 1u64,
-                                                            i + 1u64
+                                                            index + 1u64
                                                         )
                                                     }
                                                 }

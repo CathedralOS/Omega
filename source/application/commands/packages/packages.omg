@@ -1284,27 +1284,27 @@ machine write_u64_decimal_console(
 
     machine format_u64_digits(
         remaining: u64,
-        buf: @mutable [u8; 20],
-        pos: u64
+        buffer: @mutable [u8; 20],
+        position: u64
     ) -> u64
-        requires pos <= 20u64
+        requires position <= 20u64
         ensures result <= 20u64
-        terminates by pos {
+        terminates by position {
         transition remaining == 0u64 {
             true ->
-                match pos == 20u64 {
+                match position == 20u64 {
                     true -> {
-                        buf[19u64] = 48u8;
+                        buffer[19u64] = 48u8;
                         19u64
                     },
-                    false -> pos
+                    false -> position
                 },
             false -> {
-                transition pos > 0u64 {
-                    false -> pos,
+                transition position > 0u64 {
+                    false -> position,
                     true -> {
-                        buf[pos - 1u64] = 48u8 + ((remaining % 10u64) as u8);
-                        format_u64_digits(remaining / 10u64, buf, pos - 1u64)
+                        buffer[position - 1u64] = 48u8 + ((remaining % 10u64) as u8);
+                        format_u64_digits(remaining / 10u64, buffer, position - 1u64)
                     }
                 }
             }

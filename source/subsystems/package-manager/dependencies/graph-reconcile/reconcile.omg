@@ -111,19 +111,19 @@ machine resolve_alias_id(
 machine find_prior_alias_loop(
     inputs: @[AliasInput],
     selected_names: @[u32],
-    idx: u64,
+    index: u64,
     limit: u64,
     target_alias: u32
 ) -> u64
     requires limit <= inputs.length && limit <= selected_names.length
-    requires idx <= limit
-    terminates by limit - idx {
-    transition idx >= limit {
+    requires index <= limit
+    terminates by limit - index {
+    transition index >= limit {
         true -> NONE_IDX,
         false ->
-            match resolve_alias_id(inputs[idx], selected_names[idx]) == target_alias {
-                true -> idx,
-                false -> find_prior_alias_loop(inputs, selected_names, idx + 1u64, limit, target_alias)
+            match resolve_alias_id(inputs[index], selected_names[index]) == target_alias {
+                true -> index,
+                false -> find_prior_alias_loop(inputs, selected_names, index + 1u64, limit, target_alias)
             }
     }
 }
@@ -131,13 +131,13 @@ machine find_prior_alias_loop(
 machine validate_aliases_loop(
     inputs: @[AliasInput],
     selected_names: @[u32],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> AliasValidationResult
     requires count <= inputs.length && count <= selected_names.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> AliasValidationResult {
                 status: ALIAS_OK,
                 first_occurrence: 0u64,
@@ -145,16 +145,16 @@ machine validate_aliases_loop(
                 dup_alias_id: 0u32
             },
         false -> {
-            let alias_id: u32 = resolve_alias_id(inputs[idx], selected_names[idx]);
-            let prior: u64 = find_prior_alias_loop(inputs, selected_names, 0u64, idx, alias_id);
+            let alias_id: u32 = resolve_alias_id(inputs[index], selected_names[index]);
+            let prior: u64 = find_prior_alias_loop(inputs, selected_names, 0u64, index, alias_id);
             match prior != NONE_IDX {
                 true -> AliasValidationResult {
                         status: ALIAS_ERR_DUPLICATE,
                         first_occurrence: prior,
-                        conflicting_occurrence: idx,
+                        conflicting_occurrence: index,
                         dup_alias_id: alias_id
                     },
-                false -> validate_aliases_loop(inputs, selected_names, idx + 1u64, count)
+                false -> validate_aliases_loop(inputs, selected_names, index + 1u64, count)
             }
         }
     }
@@ -178,14 +178,14 @@ machine alias_slot_hash(
 machine alias_probe_insert(
     inputs: @[AliasInput],
     selected_names: @[u32],
-    idx: u64,
+    index: u64,
     count: u64,
     alias_id: u32,
     slots: @mutable [u16; ALIAS_PROBE_SLOTS],
     slot: u64,
     steps_left: u64
 ) -> u64
-    requires count <= inputs.length && count <= selected_names.length && count <= 256u64 && idx < count
+    requires count <= inputs.length && count <= selected_names.length && count <= 256u64 && index < count
     requires slot < ALIAS_PROBE_SLOTS
     terminates by steps_left {
     transition steps_left == 0u64 {
@@ -194,7 +194,7 @@ machine alias_probe_insert(
             let entry: u16 = slots[slot];
             match entry == 0u16 {
                 true -> {
-                    let stored: u64 = idx + 1u64;
+                    let stored: u64 = index + 1u64;
                     slots[slot] = stored as u16;
                     NONE_IDX
                 },
@@ -202,7 +202,7 @@ machine alias_probe_insert(
                     let prior: u64 = (entry - 1u16) as u64;
                     match prior < count && resolve_alias_id(inputs[prior], selected_names[prior]) == alias_id {
                         true -> prior,
-                        false -> alias_probe_insert(inputs, selected_names, idx, count, alias_id, slots, (slot + 1u64) & ALIAS_PROBE_MASK, steps_left - 1u64)
+                        false -> alias_probe_insert(inputs, selected_names, index, count, alias_id, slots, (slot + 1u64) & ALIAS_PROBE_MASK, steps_left - 1u64)
                     }
                 }
             }
@@ -213,14 +213,14 @@ machine alias_probe_insert(
 machine validate_aliases_indexed_loop(
     inputs: @[AliasInput],
     selected_names: @[u32],
-    idx: u64,
+    index: u64,
     count: u64,
     slots: @mutable [u16; ALIAS_PROBE_SLOTS]
 ) -> AliasValidationResult
     requires count <= inputs.length && count <= selected_names.length && count <= 256u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> AliasValidationResult {
                 status: ALIAS_OK,
                 first_occurrence: 0u64,
@@ -228,16 +228,16 @@ machine validate_aliases_indexed_loop(
                 dup_alias_id: 0u32
             },
         false -> {
-            let alias_id: u32 = resolve_alias_id(inputs[idx], selected_names[idx]);
-            let prior: u64 = alias_probe_insert(inputs, selected_names, idx, count, alias_id, slots, alias_slot_hash(alias_id), ALIAS_PROBE_SLOTS);
+            let alias_id: u32 = resolve_alias_id(inputs[index], selected_names[index]);
+            let prior: u64 = alias_probe_insert(inputs, selected_names, index, count, alias_id, slots, alias_slot_hash(alias_id), ALIAS_PROBE_SLOTS);
             match prior != NONE_IDX {
                 true -> AliasValidationResult {
                         status: ALIAS_ERR_DUPLICATE,
                         first_occurrence: prior,
-                        conflicting_occurrence: idx,
+                        conflicting_occurrence: index,
                         dup_alias_id: alias_id
                     },
-                false -> validate_aliases_indexed_loop(inputs, selected_names, idx + 1u64, count, slots)
+                false -> validate_aliases_indexed_loop(inputs, selected_names, index + 1u64, count, slots)
             }
         }
     }
@@ -298,7 +298,7 @@ public machine validate_alias_uniqueness_with_slots(
     machine insert_slot_slice(
         inputs: @[AliasInput],
         selected_names: @[u32],
-        idx: u64,
+        index: u64,
         count: u64,
         alias_id: u32,
         slots: @mutable [u16],
@@ -306,7 +306,7 @@ public machine validate_alias_uniqueness_with_slots(
         slot: u64,
         steps_left: u64
     ) -> u64
-        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && idx < count
+        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && index < count
         requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
         terminates by steps_left {
         transition steps_left == 0u64 {
@@ -315,14 +315,14 @@ public machine validate_alias_uniqueness_with_slots(
                 let entry: u16 = slots[slot];
                 match entry == 0u16 {
                     true -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                         NONE_IDX
                     },
                     false -> {
                         let prior: u64 = (entry - 1u16) as u64;
                         match prior < count && resolve_alias_id(inputs[prior], selected_names[prior]) == alias_id {
                             true -> prior,
-                            false -> insert_slot_slice(inputs, selected_names, idx, count, alias_id, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
+                            false -> insert_slot_slice(inputs, selected_names, index, count, alias_id, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
                         }
                     }
                 }
@@ -333,15 +333,15 @@ public machine validate_alias_uniqueness_with_slots(
     machine probe_all_slices(
         inputs: @[AliasInput],
         selected_names: @[u32],
-        idx: u64,
+        index: u64,
         count: u64,
         slots: @mutable [u16],
         mask: u64
     ) -> AliasValidationResult
-        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && idx <= count
+        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && index <= count
         requires slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - index {
+        transition index >= count {
             true -> AliasValidationResult {
                     status: ALIAS_OK,
                     first_occurrence: 0u64,
@@ -349,17 +349,18 @@ public machine validate_alias_uniqueness_with_slots(
                     dup_alias_id: 0u32
                 },
             false -> {
-                let alias_id: u32 = resolve_alias_id(inputs[idx], selected_names[idx]);
+                let alias_id: u32 = resolve_alias_id(inputs[index], selected_names[index]);
                 let start: u64 = (((alias_id as u64) * 2654435761u64) >> 4u64) & mask;
-                let prior: u64 = insert_slot_slice(inputs, selected_names, idx, count, alias_id, slots, mask, start, slots.length);
+                let prior: u64 = insert_slot_slice(inputs, selected_names, index, count, alias_id, slots, mask, start, slots.length);
                 match prior != NONE_IDX {
-                    true -> AliasValidationResult {
+                    true ->
+                        AliasValidationResult {
                             status: ALIAS_ERR_DUPLICATE,
                             first_occurrence: prior,
-                            conflicting_occurrence: idx,
+                            conflicting_occurrence: index,
                             dup_alias_id: alias_id
                         },
-                    false -> probe_all_slices(inputs, selected_names, idx + 1u64, count, slots, mask)
+                    false -> probe_all_slices(inputs, selected_names, index + 1u64, count, slots, mask)
                 }
             }
         }
@@ -513,18 +514,18 @@ machine insert_package_order_shift_loop(
 
 machine find_node_by_key_loop(
     nodes: @[AcceptedNode],
-    idx: u64,
+    index: u64,
     count: u64,
     key_id: u32
 ) -> u64
-    requires count <= nodes.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= nodes.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> NONE_IDX,
         false ->
-            match nodes[idx].key_id == key_id {
-                true -> idx,
-                false -> find_node_by_key_loop(nodes, idx + 1u64, count, key_id)
+            match nodes[index].key_id == key_id {
+                true -> index,
+                false -> find_node_by_key_loop(nodes, index + 1u64, count, key_id)
             }
     }
 }
@@ -560,8 +561,8 @@ machine node_edge_slices_in_bounds_loop(
     transition node_index >= pkg_count {
         true -> true,
         false -> {
-            let n: AcceptedNode = nodes[node_index];
-            match n.edges_start <= edge_count && n.edges_len <= edge_count - n.edges_start {
+            let count: AcceptedNode = nodes[node_index];
+            match count.edges_start <= edge_count && count.edges_len <= edge_count - count.edges_start {
                 false -> false,
                 true -> node_edge_slices_in_bounds_loop(nodes, node_index + 1u64, pkg_count, edge_count)
             }
@@ -573,20 +574,20 @@ machine node_edge_slices_in_bounds_loop(
 machine find_dup_edge_alias_prior_loop(
     edges: @[ResolvedEdge],
     start: u64,
-    idx: u64,
+    index: u64,
     limit: u64,
     purpose: u8,
     alias_id: u32
 ) -> u64
-    requires start <= edges.length && limit <= edges.length - start && idx <= limit
-    terminates by limit - idx {
-    transition idx >= limit {
+    requires start <= edges.length && limit <= edges.length - start && index <= limit
+    terminates by limit - index {
+    transition index >= limit {
         true -> NONE_IDX,
         false -> {
-            let e: ResolvedEdge = edges[start + idx];
-            match e.purpose == purpose && e.alias_id == alias_id {
-                true -> e.dependency_index,
-                false -> find_dup_edge_alias_prior_loop(edges, start, idx + 1u64, limit, purpose, alias_id)
+            let edge: ResolvedEdge = edges[start + index];
+            match edge.purpose == purpose && edge.alias_id == alias_id {
+                true -> edge.dependency_index,
+                false -> find_dup_edge_alias_prior_loop(edges, start, index + 1u64, limit, purpose, alias_id)
             }
         }
     }
@@ -595,12 +596,12 @@ machine find_dup_edge_alias_prior_loop(
 machine check_requester_aliases_loop(
     edges: @[ResolvedEdge],
     start: u64,
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> AliasValidationResult
-    requires start <= edges.length && len <= edges.length - start && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires start <= edges.length && byte_length <= edges.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> AliasValidationResult {
                 status: ALIAS_OK,
                 first_occurrence: 0u64,
@@ -608,9 +609,9 @@ machine check_requester_aliases_loop(
                 dup_alias_id: 0u32
             },
         false -> {
-            let e: ResolvedEdge = edges[start + idx];
-            let prior: u64 = match idx <= edges.length - start {
-                true -> find_dup_edge_alias_prior_loop(edges, start, 0u64, idx, e.purpose, e.alias_id),
+            let edge: ResolvedEdge = edges[start + index];
+            let prior: u64 = match index <= edges.length - start {
+                true -> find_dup_edge_alias_prior_loop(edges, start, 0u64, index, edge.purpose, edge.alias_id),
                 false -> NONE_IDX
             };
             match prior != NONE_IDX {
@@ -618,10 +619,10 @@ machine check_requester_aliases_loop(
                     AliasValidationResult {
                         status: ALIAS_ERR_DUPLICATE,
                         first_occurrence: prior,
-                        conflicting_occurrence: e.dependency_index,
-                        dup_alias_id: e.alias_id
+                        conflicting_occurrence: edge.dependency_index,
+                        dup_alias_id: edge.alias_id
                     },
-                false -> check_requester_aliases_loop(edges, start, idx + 1u64, len)
+                false -> check_requester_aliases_loop(edges, start, index + 1u64, byte_length)
             }
         }
     }
@@ -1159,17 +1160,17 @@ public machine reconcile_source_closure_slices(
 // =========================================================================
 
 machine zero_u32_slice_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = 0u32;
-            zero_u32_slice_loop(buf, count, idx + 1u64)
+            buffer[index] = 0u32;
+            zero_u32_slice_loop(buffer, count, index + 1u64)
         }
     }
 }
@@ -1502,18 +1503,18 @@ data CompactBfsState [copy] {
 machine clear_compact_preds_loop(
     preds: @mutable [CompactPredecessor],
     pkg_count: u64,
-    idx: u64
+    index: u64
 )
-    requires pkg_count <= preds.length && idx <= pkg_count
-    terminates by pkg_count - idx {
-    transition idx >= pkg_count {
+    requires pkg_count <= preds.length && index <= pkg_count
+    terminates by pkg_count - index {
+    transition index >= pkg_count {
         true -> {},
         false -> {
-            preds[idx] = CompactPredecessor {
+            preds[index] = CompactPredecessor {
                 requester_pos: NO_PREDECESSOR_U32,
                 edge_idx: NO_PREDECESSOR_U32
             };
-            clear_compact_preds_loop(preds, pkg_count, idx + 1u64)
+            clear_compact_preds_loop(preds, pkg_count, index + 1u64)
         }
     }
 }
@@ -1628,8 +1629,8 @@ machine build_preds_bfs_u32_loop(
                         false -> false,
                         true -> {
                             let es: u64 = nodes[req_pos].edges_start;
-                            let el: u64 = nodes[req_pos].edges_len;
-                            transition es <= edges.length && el <= edges.length - es {
+                            let element: u64 = nodes[req_pos].edges_len;
+                            transition es <= edges.length && element <= edges.length - es {
                                 false -> false,
                                 true -> {
                                     let next_st: CompactBfsState = expand_node_edges_u32_loop(
@@ -1642,7 +1643,7 @@ machine build_preds_bfs_u32_loop(
                                         stop_pos,
                                         es,
                                         0u64,
-                                        el,
+                                        element,
                                         preds,
                                         pending,
                                         st
@@ -1714,7 +1715,7 @@ machine walk_pred_chain_u32_loop(
     pkg_count: u64,
     edge_count: u64,
     root_pos: u64,
-    cur: u64,
+    current: u64,
     rev_edge_indices: @mutable [u32],
     step_count: u64
 ) -> PathExtractResult
@@ -1722,13 +1723,13 @@ machine walk_pred_chain_u32_loop(
     requires step_count <= pkg_count
     ensures result.step_count <= pkg_count
     terminates by pkg_count - step_count {
-    transition cur == root_pos {
+    transition current == root_pos {
         true -> PathExtractResult { found: true, step_count: step_count },
         false -> {
-            transition cur < pkg_count && step_count < pkg_count {
+            transition current < pkg_count && step_count < pkg_count {
                 false -> PathExtractResult { found: false, step_count: 0u64 },
                 true -> {
-                    let pe: CompactPredecessor = preds[cur];
+                    let pe: CompactPredecessor = preds[current];
                     transition pe.requester_pos == NO_PREDECESSOR_U32 || (pe.edge_idx as u64) >= edge_count {
                         true -> PathExtractResult { found: false, step_count: 0u64 },
                         false -> {
@@ -1745,21 +1746,21 @@ machine walk_pred_chain_u32_loop(
 machine reverse_path_steps_u32_loop(
     edges: @[ResolvedEdge],
     rev_edge_indices: @[u32],
-    idx: u64,
+    index: u64,
     count: u64,
     out_steps: @mutable [ResolvedEdge]
 ) -> bool8
-    requires count <= rev_edge_indices.length && count <= out_steps.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= rev_edge_indices.length && count <= out_steps.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            let e_idx: u64 = rev_edge_indices[count - 1u64 - idx] as u64;
+            let e_idx: u64 = rev_edge_indices[count - 1u64 - index] as u64;
             transition e_idx < edges.length {
                 false -> false,
                 true -> {
-                    out_steps[idx] = edges[e_idx];
-                    reverse_path_steps_u32_loop(edges, rev_edge_indices, idx + 1u64, count, out_steps)
+                    out_steps[index] = edges[e_idx];
+                    reverse_path_steps_u32_loop(edges, rev_edge_indices, index + 1u64, count, out_steps)
                 }
             }
         }
@@ -1778,12 +1779,12 @@ public machine extract_dependency_path_at_csr(
     transition pkg_count <= preds.length && pkg_count <= rev_edge_indices.length && root_position < pkg_count && target_position < pkg_count {
         false -> PathExtractResult { found: false, step_count: 0u64 },
         true -> {
-            let res: PathExtractResult = walk_pred_chain_u32_loop(preds, pkg_count, edges.length, root_position, target_position, rev_edge_indices, 0u64);
-            transition res.found && res.step_count <= out_steps.length {
+            let outcome: PathExtractResult = walk_pred_chain_u32_loop(preds, pkg_count, edges.length, root_position, target_position, rev_edge_indices, 0u64);
+            transition outcome.found && outcome.step_count <= out_steps.length {
                 false -> PathExtractResult { found: false, step_count: 0u64 },
                 true -> {
-                    transition reverse_path_steps_u32_loop(edges, @rev_edge_indices[..], 0u64, res.step_count, out_steps) {
-                        true -> res,
+                    transition reverse_path_steps_u32_loop(edges, @rev_edge_indices[..], 0u64, outcome.step_count, out_steps) {
+                        true -> outcome,
                         false -> PathExtractResult { found: false, step_count: 0u64 }
                     }
                 }

@@ -185,10 +185,10 @@ machine u32_in_slice_loop(
     match remaining == 0u64 {
         true -> false,
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            match values[idx] == needle {
+            let index: u64 = remaining - 1u64;
+            match values[index] == needle {
                 true -> true,
-                _ -> u32_in_slice_loop(values, idx, needle)
+                _ -> u32_in_slice_loop(values, index, needle)
             }
         }
     }
@@ -267,16 +267,16 @@ public data InitialFileLookupResult [copy] {
 
 machine validate_private_rel_path_loop(
     path: @[u8],
-    idx: u64,
+    index: u64,
     seg_len: u64,
     all_dots: bool8
 ) -> bool8
-    requires idx <= path.length
-    terminates by path.length - idx {
-    match idx >= path.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    match index >= path.length {
         true -> seg_len > 0u64 && seg_len <= PRIVATE_SEGMENT_MAX_BYTES && !(all_dots && seg_len <= 2u64),
         false -> {
-            let byte: u8 = path[idx];
+            let byte: u8 = path[index];
             match byte == 0u8 {
                 true -> false,
                 false ->
@@ -284,13 +284,13 @@ machine validate_private_rel_path_loop(
                         true ->
                             match seg_len == 0u64 || seg_len > PRIVATE_SEGMENT_MAX_BYTES || (all_dots && seg_len <= 2u64) {
                                 true -> false,
-                                false -> validate_private_rel_path_loop(path, idx + 1u64, 0u64, true)
+                                false -> validate_private_rel_path_loop(path, index + 1u64, 0u64, true)
                             },
                         false -> {
                             let is_dot: bool8 = byte == 46u8;
                             match seg_len >= PRIVATE_SEGMENT_MAX_BYTES {
                                 true -> false,
-                                false -> validate_private_rel_path_loop(path, idx + 1u64, seg_len + 1u64, all_dots && is_dot)
+                                false -> validate_private_rel_path_loop(path, index + 1u64, seg_len + 1u64, all_dots && is_dot)
                             }
                         }
                     }
@@ -327,20 +327,20 @@ machine compare_pool_spans(
     cmp_loop(pool, a_start, a_len, b_start, b_len, 0u64, common)
 
     machine cmp_loop(
-        p: @[u8],
+        position: @[u8],
         as_: u64,
         al: u64,
         bs: u64,
         bl: u64,
-        idx: u64,
+        index: u64,
         limit: u64
     ) -> u8
-        requires as_ <= p.length && al <= p.length - as_
-        requires bs <= p.length && bl <= p.length - bs
+        requires as_ <= position.length && al <= position.length - as_
+        requires bs <= position.length && bl <= position.length - bs
         requires limit <= al && limit <= bl
-        requires idx <= limit
-        terminates by limit - idx {
-        match idx >= limit {
+        requires index <= limit
+        terminates by limit - index {
+        match index >= limit {
             true ->
                 match al < bl {
                     true -> 0u8,
@@ -351,14 +351,14 @@ machine compare_pool_spans(
                         }
                 },
             false -> {
-                let left: u8 = p[as_ + idx];
-                let right: u8 = p[bs + idx];
+                let left: u8 = position[as_ + index];
+                let right: u8 = position[bs + index];
                 match left < right {
                     true -> 0u8,
                     false ->
                         match left > right {
                             true -> 2u8,
-                            false -> cmp_loop(p, as_, al, bs, bl, idx + 1u64, limit)
+                            false -> cmp_loop(position, as_, al, bs, bl, index + 1u64, limit)
                         }
                 }
             }
@@ -442,18 +442,18 @@ public machine lookup_sorted_initial_file(
     }
 
     machine bsearch_loop(
-        p: @[u8],
-        f: @[PrivateFileSlice],
+        position: @[u8],
+        field_value: @[PrivateFileSlice],
         limit_idx: u64,
         low_idx: u64,
         span: u64,
         t_start: u64,
         t_len: u64
     ) -> InitialFileLookupResult
-        requires limit_idx <= f.length
+        requires limit_idx <= field_value.length
         requires low_idx <= limit_idx
         requires span <= limit_idx - low_idx
-        requires t_start <= p.length && t_len <= p.length - t_start
+        requires t_start <= position.length && t_len <= position.length - t_start
         terminates by span {
         match span == 0u64 {
             true -> InitialFileLookupResult { found: false, index: 0u64 },
@@ -464,22 +464,22 @@ public machine lookup_sorted_initial_file(
                     false -> InitialFileLookupResult { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = low_idx + half;
-                        let entry: PrivateFileSlice = f[mid];
+                        let entry: PrivateFileSlice = field_value[mid];
                         let entry_start: u64 = entry.start;
                         let entry_len: u64 = entry.len;
-                        match entry_start <= p.length {
+                        match entry_start <= position.length {
                             false -> InitialFileLookupResult { found: false, index: 0u64 },
                             true ->
-                                match entry_len <= p.length - entry_start {
+                                match entry_len <= position.length - entry_start {
                                     false -> InitialFileLookupResult { found: false, index: 0u64 },
                                     true -> {
-                                        let cmp: u8 = compare_pool_spans(p, entry_start, entry_len, t_start, t_len);
+                                        let cmp: u8 = compare_pool_spans(position, entry_start, entry_len, t_start, t_len);
                                         match cmp == 1u8 {
                                             true -> InitialFileLookupResult { found: true, index: mid },
                                             false ->
                                                 match cmp == 0u8 {
-                                                    true -> bsearch_loop(p, f, limit_idx, mid + 1u64, span_m1 - half, t_start, t_len),
-                                                    false -> bsearch_loop(p, f, limit_idx, low_idx, half, t_start, t_len)
+                                                    true -> bsearch_loop(position, field_value, limit_idx, mid + 1u64, span_m1 - half, t_start, t_len),
+                                                    false -> bsearch_loop(position, field_value, limit_idx, low_idx, half, t_start, t_len)
                                                 }
                                         }
                                     }
@@ -528,21 +528,21 @@ machine validate_initial_files_loop(
     pool: @[u8],
     sorted_files: @[PrivateFileSlice],
     file_byte_lengths: @[u64],
-    idx: u64,
+    index: u64,
     running_total: u64,
     has_previous: bool8,
     previous_start: u64,
     previous_len: u64
 ) -> u8
     requires sorted_files.length == file_byte_lengths.length
-    requires idx <= sorted_files.length
+    requires index <= sorted_files.length
     requires running_total <= PRIVATE_FS_MAX_INITIAL_BYTES
     requires !has_previous || (previous_start <= pool.length && previous_len <= pool.length - previous_start)
-    terminates by sorted_files.length - idx {
-    match idx >= sorted_files.length {
+    terminates by sorted_files.length - index {
+    match index >= sorted_files.length {
         true -> OBSERVATION_SETUP_OK,
         false -> {
-            let entry: PrivateFileSlice = sorted_files[idx];
+            let entry: PrivateFileSlice = sorted_files[index];
             let entry_start: u64 = entry.start;
             let entry_len: u64 = entry.len;
             match entry_start > pool.length || entry_len > pool.length - entry_start {
@@ -559,18 +559,18 @@ machine validate_initial_files_loop(
                             match !path_ok {
                                 true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
                                 false -> {
-                                    let byte_len: u64 = file_byte_lengths[idx];
+                                    let byte_len: u64 = file_byte_lengths[index];
                                     match byte_len > PRIVATE_FS_MAX_INITIAL_BYTES - running_total {
                                         true -> OBSERVATION_SETUP_ERR_CAPACITY_EXCEEDED,
                                         false ->
-                                            match check_parent_collisions_loop(pool, sorted_files, idx, entry_start, entry_len, 0u64) {
+                                            match check_parent_collisions_loop(pool, sorted_files, index, entry_start, entry_len, 0u64) {
                                                 true -> OBSERVATION_SETUP_ERR_FILE_IS_PARENT_DIR,
                                                 false ->
                                                     validate_initial_files_loop(
                                                         pool,
                                                         sorted_files,
                                                         file_byte_lengths,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         running_total + byte_len,
                                                         true,
                                                         entry_start,
@@ -609,7 +609,7 @@ machine pool_slices_are_bounded_and_non_decreasing(
     check_loop(pool, slices, 0u64, false, 0u64, 0u64)
 
     machine check_loop(
-        p: @[u8],
+        position: @[u8],
         items: @[PrivateFileSlice],
         current_index: u64,
         has_previous: bool8,
@@ -617,7 +617,7 @@ machine pool_slices_are_bounded_and_non_decreasing(
         previous_len: u64
     ) -> bool8
         requires current_index <= items.length
-        requires !has_previous || (previous_start <= p.length && previous_len <= p.length - previous_start)
+        requires !has_previous || (previous_start <= position.length && previous_len <= position.length - previous_start)
         terminates by items.length - current_index {
         match current_index >= items.length {
             true -> true,
@@ -625,16 +625,16 @@ machine pool_slices_are_bounded_and_non_decreasing(
                 let entry: PrivateFileSlice = items[current_index];
                 let entry_start: u64 = entry.start;
                 let entry_len: u64 = entry.len;
-                match entry_start > p.length || entry_len > p.length - entry_start {
+                match entry_start > position.length || entry_len > position.length - entry_start {
                     true -> false,
                     false -> {
                         let order_ok: bool8 = match has_previous {
                             false -> true,
-                            true -> compare_pool_spans(p, previous_start, previous_len, entry_start, entry_len) <= 1u8
+                            true -> compare_pool_spans(position, previous_start, previous_len, entry_start, entry_len) <= 1u8
                         };
                         match order_ok {
                             false -> false,
-                            true -> check_loop(p, items, current_index + 1u64, true, entry_start, entry_len)
+                            true -> check_loop(position, items, current_index + 1u64, true, entry_start, entry_len)
                         }
                     }
                 }
@@ -692,9 +692,9 @@ machine mark_read_only_merge_loop(
                     mark_read_only_merge_loop(pool, sorted_files, sorted_outputs, false, file_idx + 1u64, out_cursor, out_read_only)
                 },
                 false -> {
-                    let f: PrivateFileSlice = sorted_files[file_idx];
-                    let f_start: u64 = f.start;
-                    let f_len: u64 = f.len;
+                    let field_value: PrivateFileSlice = sorted_files[file_idx];
+                    let f_start: u64 = field_value.start;
+                    let f_len: u64 = field_value.len;
                     match f_start <= pool.length {
                         false -> false,
                         true ->
@@ -705,9 +705,9 @@ machine mark_read_only_merge_loop(
                                     let is_output: bool8 = match next_cursor < sorted_outputs.length {
                                         false -> false,
                                         true -> {
-                                            let o: PrivateFileSlice = sorted_outputs[next_cursor];
-                                            let o_start: u64 = o.start;
-                                            let o_len: u64 = o.len;
+                                            let offset: PrivateFileSlice = sorted_outputs[next_cursor];
+                                            let o_start: u64 = offset.start;
+                                            let o_len: u64 = offset.len;
                                             match o_start <= pool.length {
                                                 false -> false,
                                                 true ->
@@ -826,28 +826,28 @@ public data FlatOutputPathSliceResult [copy] {
 }
 
 machine copy_flat_bytes(
-    src: @[u8],
-    dst: @mutable [u8],
-    idx: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    index: u64
 )
-    requires src.length == dst.length
-    requires idx <= src.length
-    terminates by src.length - idx {
+    requires source.length == destination.length
+    requires index <= source.length
+    terminates by source.length - index {
     transition {
-        src.length >= 32u64 && idx <= src.length - 32u64 -> {
-            |byte_obs|::store_u64_le(dst, idx, |byte_obs|::load_u64_le(src, idx));
-            |byte_obs|::store_u64_le(dst, idx + 8u64, |byte_obs|::load_u64_le(src, idx + 8u64));
-            |byte_obs|::store_u64_le(dst, idx + 16u64, |byte_obs|::load_u64_le(src, idx + 16u64));
-            |byte_obs|::store_u64_le(dst, idx + 24u64, |byte_obs|::load_u64_le(src, idx + 24u64));
-            copy_flat_bytes(src, dst, idx + 32u64)
+        source.length >= 32u64 && index <= source.length - 32u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+            |byte_obs|::store_u64_le(destination, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+            |byte_obs|::store_u64_le(destination, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+            copy_flat_bytes(source, destination, index + 32u64)
         },
-        src.length >= 8u64 && idx <= src.length - 8u64 -> {
-            |byte_obs|::store_u64_le(dst, idx, |byte_obs|::load_u64_le(src, idx));
-            copy_flat_bytes(src, dst, idx + 8u64)
+        source.length >= 8u64 && index <= source.length - 8u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            copy_flat_bytes(source, destination, index + 8u64)
         },
-        idx < src.length -> {
-            dst[idx] = src[idx];
-            copy_flat_bytes(src, dst, idx + 1u64)
+        index < source.length -> {
+            destination[index] = source[index];
+            copy_flat_bytes(source, destination, index + 1u64)
         },
         _ -> {}
     }
@@ -864,26 +864,26 @@ machine compare_two_byte_slices(
     cmp_loop(left, right, 0u64, common)
 
     machine cmp_loop(
-        a: @[u8],
-        b: @[u8],
-        idx: u64,
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64,
         limit: u64
     ) -> u8
-        requires limit <= a.length && limit <= b.length
-        requires idx <= limit
-        terminates by limit - idx {
+        requires limit <= left_slice.length && limit <= bytes.length
+        requires index <= limit
+        terminates by limit - index {
         transition {
-            limit >= 8u64 && idx <= limit - 8u64 ->
-                match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) {
-                    true -> cmp_loop(a, b, idx + 8u64, limit),
-                    false -> cmp_byte_loop(a, b, idx, idx + 8u64)
+            limit >= 8u64 && index <= limit - 8u64 ->
+                match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) {
+                    true -> cmp_loop(left_slice, bytes, index + 8u64, limit),
+                    false -> cmp_byte_loop(left_slice, bytes, index, index + 8u64)
                 },
-            idx < limit -> cmp_byte_loop(a, b, idx, limit),
+            index < limit -> cmp_byte_loop(left_slice, bytes, index, limit),
             _ ->
-                match a.length < b.length {
+                match left_slice.length < bytes.length {
                     true -> 0u8,
                     false ->
-                        match a.length > b.length {
+                        match left_slice.length > bytes.length {
                             true -> 2u8,
                             false -> 1u8
                         }
@@ -892,33 +892,33 @@ machine compare_two_byte_slices(
     }
 
     machine cmp_byte_loop(
-        a: @[u8],
-        b: @[u8],
-        idx: u64,
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64,
         limit: u64
     ) -> u8
-        requires limit <= a.length && limit <= b.length
-        requires idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= left_slice.length && limit <= bytes.length
+        requires index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false ->
-                match a.length < b.length {
+                match left_slice.length < bytes.length {
                     true -> 0u8,
                     false ->
-                        match a.length > b.length {
+                        match left_slice.length > bytes.length {
                             true -> 2u8,
                             false -> 1u8
                         }
                 },
             true -> {
-                let x: u8 = a[idx];
-                let y: u8 = b[idx];
-                match x < y {
+                let first_value: u8 = left_slice[index];
+                let second_value: u8 = bytes[index];
+                match first_value < second_value {
                     true -> 0u8,
                     false ->
-                        match x > y {
+                        match first_value > second_value {
                             true -> 2u8,
-                            false -> cmp_byte_loop(a, b, idx + 1u64, limit)
+                            false -> cmp_byte_loop(left_slice, bytes, index + 1u64, limit)
                         }
                 }
             }
@@ -945,50 +945,50 @@ public machine build_flat_output_paths(
     }
 
     machine validate_slices_fit(
-        src: @[u8],
+        source: @[u8],
         items: @[PrivateFileSlice],
         out_capacity: u64,
-        idx: u64,
+        index: u64,
         cursor: u64
     ) -> bool8
-        requires idx <= items.length
+        requires index <= items.length
         requires cursor <= out_capacity
-        terminates by items.length - idx {
-        transition idx < items.length {
+        terminates by items.length - index {
+        transition index < items.length {
             false -> true,
             true -> {
-                let item: PrivateFileSlice = items[idx];
-                transition item.start <= src.length && item.len <= src.length - item.start && item.len <= out_capacity - cursor {
+                let item: PrivateFileSlice = items[index];
+                transition item.start <= source.length && item.len <= source.length - item.start && item.len <= out_capacity - cursor {
                     false -> false,
-                    true -> validate_slices_fit(src, items, out_capacity, idx + 1u64, cursor + item.len)
+                    true -> validate_slices_fit(source, items, out_capacity, index + 1u64, cursor + item.len)
                 }
             }
         }
     }
 
     machine pack_loop(
-        src: @[u8],
+        source: @[u8],
         items: @[PrivateFileSlice],
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         ends: @mutable [u64],
-        idx: u64,
+        index: u64,
         cursor: u64
     ) -> FlatOutputPathsSummary
         requires items.length <= ends.length
-        requires idx <= items.length
-        requires cursor <= dst.length
-        terminates by items.length - idx {
-        transition idx < items.length {
+        requires index <= items.length
+        requires cursor <= destination.length
+        terminates by items.length - index {
+        transition index < items.length {
             false -> FlatOutputPathsSummary { ok: true, path_count: items.length, byte_len: cursor },
             true -> {
-                let item: PrivateFileSlice = items[idx];
-                transition item.start <= src.length && item.len <= src.length - item.start && item.len <= dst.length - cursor {
+                let item: PrivateFileSlice = items[index];
+                transition item.start <= source.length && item.len <= source.length - item.start && item.len <= destination.length - cursor {
                     false -> FlatOutputPathsSummary { ok: false, path_count: 0u64, byte_len: 0u64 },
                     true -> {
-                        copy_flat_bytes(@src[item.start..item.start + item.len], @mutable dst[cursor..cursor + item.len], 0u64);
+                        copy_flat_bytes(@source[item.start..item.start + item.len], @mutable destination[cursor..cursor + item.len], 0u64);
                         let next_cursor: u64 = cursor + item.len;
-                        ends[idx] = next_cursor;
-                        pack_loop(src, items, dst, ends, idx + 1u64, next_cursor)
+                        ends[index] = next_cursor;
+                        pack_loop(source, items, destination, ends, index + 1u64, next_cursor)
                     }
                 }
             }
@@ -1160,11 +1160,11 @@ public machine mark_protected_input_read_only_flat(
                         merge_loop(f_pool, files, o_bytes, o_ends, o_count, false, file_idx + 1u64, out_cursor, ro)
                     },
                     false -> {
-                        let f: PrivateFileSlice = files[file_idx];
-                        transition f.start <= f_pool.length && f.len <= f_pool.length - f.start {
+                        let field_value: PrivateFileSlice = files[file_idx];
+                        transition field_value.start <= f_pool.length && field_value.len <= f_pool.length - field_value.start {
                             false -> false,
                             true -> {
-                                let file_slice: @[u8] = @f_pool[f.start..f.start + f.len];
+                                let file_slice: @[u8] = @f_pool[field_value.start..field_value.start + field_value.len];
                                 let next_cursor: u64 = advance_flat_cursor(o_bytes, o_ends, o_count, out_cursor, file_slice);
                                 let is_output: bool8 = match next_cursor < o_count {
                                     false -> false,

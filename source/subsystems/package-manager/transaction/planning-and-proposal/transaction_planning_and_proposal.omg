@@ -87,28 +87,28 @@ machine to_ascii_lower(
 }
 
 machine starts_with_file_scheme(
-    s: @[u8]
+    slice: @[u8]
 ) -> bool8 {
-    transition s.length >= 7 {
+    transition slice.length >= 7 {
         true -> {
-            to_ascii_lower(s[0]) == 102 && to_ascii_lower(s[1]) == 105 && to_ascii_lower(s[2]) == 108 && to_ascii_lower(s[3]) == 101 && s[4] == 58
-                && s[5] == 47 && s[6] == 47
+            to_ascii_lower(slice[0]) == 102 && to_ascii_lower(slice[1]) == 105 && to_ascii_lower(slice[2]) == 108 && to_ascii_lower(slice[3]) == 101
+                && slice[4] == 58 && slice[5] == 47 && slice[6] == 47
         },
         false -> false
     }
 }
 
 machine contains_scheme_sep_loop(
-    s: @[u8],
-    idx: u64
+    slice: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= s.length
-    terminates by s.length - idx {
-    transition s.length >= 3 && idx <= s.length - 3 {
+    requires index <= slice.length
+    terminates by slice.length - index {
+    transition slice.length >= 3 && index <= slice.length - 3 {
         true -> {
-            match s[idx] == 58 && s[idx + 1] == 47 && s[idx + 2] == 47 {
+            match slice[index] == 58 && slice[index + 1] == 47 && slice[index + 2] == 47 {
                 true -> true,
-                false -> contains_scheme_sep_loop(s, idx + 1)
+                false -> contains_scheme_sep_loop(slice, index + 1)
             }
         },
         false -> false
@@ -116,17 +116,17 @@ machine contains_scheme_sep_loop(
 }
 
 machine contains_byte_from(
-    s: @[u8],
+    slice: @[u8],
     needle: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= s.length
-    terminates by s.length - idx {
-    transition idx < s.length {
+    requires index <= slice.length
+    terminates by slice.length - index {
+    transition index < slice.length {
         true -> {
-            match s[idx] == needle {
+            match slice[index] == needle {
                 true -> true,
-                false -> contains_byte_from(s, needle, idx + 1)
+                false -> contains_byte_from(slice, needle, index + 1)
             }
         },
         false -> false
@@ -134,16 +134,16 @@ machine contains_byte_from(
 }
 
 machine has_at_then_colon_loop(
-    s: @[u8],
-    idx: u64
+    slice: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= s.length
-    terminates by s.length - idx {
-    transition idx < s.length {
+    requires index <= slice.length
+    terminates by slice.length - index {
+    transition index < slice.length {
         true -> {
-            match s[idx] == 64 {
-                true -> contains_byte_from(s, 58, idx + 1),
-                false -> has_at_then_colon_loop(s, idx + 1)
+            match slice[index] == 64 {
+                true -> contains_byte_from(slice, 58, index + 1),
+                false -> has_at_then_colon_loop(slice, index + 1)
             }
         },
         false -> false
@@ -163,17 +163,17 @@ public machine is_network_source(
 
 machine contains_u64_prefix(
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= items.length, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= items.length, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> contains_u64_prefix(items, len, target, idx + 1)
+                false -> contains_u64_prefix(items, byte_length, target, index + 1)
             }
         },
         false -> false
@@ -193,12 +193,12 @@ machine lower_bound_u64(
     transition span > 0 {
         true -> {
             let half: u64 = span / 2;
-            let rem: u64 = span - half;
-            transition half < span && half <= count - low && rem >= 1 {
+            let remaining: u64 = span - half;
+            transition half < span && half <= count - low && remaining >= 1 {
                 true -> {
                     let mid: u64 = low + half;
                     match items[mid] < target {
-                        true -> lower_bound_u64(items, count, target, mid + 1, rem - 1),
+                        true -> lower_bound_u64(items, count, target, mid + 1, remaining - 1),
                         false -> lower_bound_u64(items, count, target, low, half)
                     }
                 },
@@ -230,14 +230,14 @@ machine shift_u64_right(
 // does not fit in `items`.
 machine insert_sorted_unique_u64(
     items: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> SelectResult
-    requires len <= items.length
+    requires byte_length <= items.length
     ensures result.selected_len <= items.length {
-    transition len == 0 {
+    transition byte_length == 0 {
         true -> {
-            transition len < items.length {
+            transition byte_length < items.length {
                 true -> {
                     items[0] = target;
                     SelectResult { status: SELECT_OK, selected_len: 1 }
@@ -246,31 +246,31 @@ machine insert_sorted_unique_u64(
             }
         },
         false -> {
-            let last_index: u64 = len - 1;
+            let last_index: u64 = byte_length - 1;
             let last_val: u64 = items[last_index];
             match last_val < target {
                 true -> {
-                    transition len < items.length {
+                    transition byte_length < items.length {
                         true -> {
-                            items[len] = target;
-                            SelectResult { status: SELECT_OK, selected_len: len + 1 }
+                            items[byte_length] = target;
+                            SelectResult { status: SELECT_OK, selected_len: byte_length + 1 }
                         },
                         false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
                     }
                 },
                 false ->
                     match last_val == target {
-                        true -> SelectResult { status: SELECT_OK, selected_len: len },
+                        true -> SelectResult { status: SELECT_OK, selected_len: byte_length },
                         false -> {
-                            let pos: u64 = lower_bound_u64(items, last_index, target, 0, last_index);
-                            match pos < last_index && items[pos] == target {
-                                true -> SelectResult { status: SELECT_OK, selected_len: len },
+                            let position: u64 = lower_bound_u64(items, last_index, target, 0, last_index);
+                            match position < last_index && items[position] == target {
+                                true -> SelectResult { status: SELECT_OK, selected_len: byte_length },
                                 false -> {
-                                    transition len < items.length && pos <= len {
+                                    transition byte_length < items.length && position <= byte_length {
                                         true -> {
-                                            shift_u64_right(items, pos, len);
-                                            items[pos] = target;
-                                            SelectResult { status: SELECT_OK, selected_len: len + 1 }
+                                            shift_u64_right(items, position, byte_length);
+                                            items[position] = target;
+                                            SelectResult { status: SELECT_OK, selected_len: byte_length + 1 }
                                         },
                                         false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
                                     }
@@ -288,25 +288,25 @@ machine insert_sorted_unique_u64(
 machine collect_aliased_edges(
     root_edges: @[RootDepEdge],
     alias_id: u64,
-    idx: u64,
+    index: u64,
     scratch: @mutable [u64],
     count: u64
 ) -> SelectResult
-    requires idx <= root_edges.length, count <= scratch.length
+    requires index <= root_edges.length, count <= scratch.length
     ensures result.selected_len <= scratch.length
-    terminates by root_edges.length - idx {
-    transition idx < root_edges.length {
+    terminates by root_edges.length - index {
+    transition index < root_edges.length {
         true -> {
-            let e: RootDepEdge = root_edges[idx];
-            match e.alias_id == alias_id {
+            let edge: RootDepEdge = root_edges[index];
+            match edge.alias_id == alias_id {
                 true -> {
-                    let ins: SelectResult = insert_sorted_unique_u64(scratch, count, e.selected_pkg_id);
+                    let ins: SelectResult = insert_sorted_unique_u64(scratch, count, edge.selected_pkg_id);
                     match ins.status == SELECT_OK {
-                        true -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, ins.selected_len),
+                        true -> collect_aliased_edges(root_edges, alias_id, index + 1, scratch, ins.selected_len),
                         false -> ins
                     }
                 },
-                false -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count)
+                false -> collect_aliased_edges(root_edges, alias_id, index + 1, scratch, count)
             }
         },
         false -> SelectResult { status: SELECT_OK, selected_len: count }
@@ -314,25 +314,25 @@ machine collect_aliased_edges(
 }
 
 machine append_unique_selected(
-    src: @[u64],
+    source: @[u64],
     src_len: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [u64],
     out_len: u64
 ) -> SelectResult
-    requires src_len <= src.length, idx <= src_len, out_len <= out.length
+    requires src_len <= source.length, index <= src_len, out_len <= out.length
     ensures result.selected_len <= out.length
-    terminates by src_len - idx {
-    transition idx < src_len {
+    terminates by src_len - index {
+    transition index < src_len {
         true -> {
-            let pkg: u64 = src[idx];
+            let pkg: u64 = source[index];
             match contains_u64_prefix(out, out_len, pkg, 0) {
                 true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
                 false -> {
                     transition out_len < out.length {
                         true -> {
                             out[out_len] = pkg;
-                            append_unique_selected(src, src_len, idx + 1, out, out_len + 1)
+                            append_unique_selected(source, src_len, index + 1, out, out_len + 1)
                         },
                         false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
                     }
@@ -415,17 +415,17 @@ machine scan_matching_package_name_run(
 
 machine packages_sorted_by_name_step(
     packages: @[ClosurePackage],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1
-    requires idx <= packages.length
-    terminates by packages.length - idx {
-    transition idx == packages.length {
+    requires index >= 1
+    requires index <= packages.length
+    terminates by packages.length - index {
+    transition index == packages.length {
         true -> true,
         false -> {
-            transition packages[idx - 1].name_id <= packages[idx].name_id {
+            transition packages[index - 1].name_id <= packages[index].name_id {
                 false -> false,
-                true -> packages_sorted_by_name_step(packages, idx + 1)
+                true -> packages_sorted_by_name_step(packages, index + 1)
             }
         }
     }
@@ -486,15 +486,15 @@ machine find_non_root_by_name(
 machine has_root_edge_for_alias(
     root_edges: @[RootDepEdge],
     alias_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= root_edges.length
-    terminates by root_edges.length - idx {
-    transition idx < root_edges.length {
+    requires index <= root_edges.length
+    terminates by root_edges.length - index {
+    transition index < root_edges.length {
         true ->
-            match root_edges[idx].alias_id == alias_id {
+            match root_edges[index].alias_id == alias_id {
                 true -> true,
-                false -> has_root_edge_for_alias(root_edges, alias_id, idx + 1)
+                false -> has_root_edge_for_alias(root_edges, alias_id, index + 1)
             },
         false -> false
     }
@@ -504,15 +504,15 @@ machine has_root_edge_for_alias_and_pkg(
     root_edges: @[RootDepEdge],
     alias_id: u64,
     target_pkg: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= root_edges.length
-    terminates by root_edges.length - idx {
-    transition idx < root_edges.length {
+    requires index <= root_edges.length
+    terminates by root_edges.length - index {
+    transition index < root_edges.length {
         true ->
-            match root_edges[idx].alias_id == alias_id && root_edges[idx].selected_pkg_id == target_pkg {
+            match root_edges[index].alias_id == alias_id && root_edges[index].selected_pkg_id == target_pkg {
                 true -> true,
-                false -> has_root_edge_for_alias_and_pkg(root_edges, alias_id, target_pkg, idx + 1)
+                false -> has_root_edge_for_alias_and_pkg(root_edges, alias_id, target_pkg, index + 1)
             },
         false -> false
     }
@@ -579,16 +579,16 @@ machine validate_select_update_packages_loop(
     packages: @[ClosurePackage],
     packages_sorted: bool8,
     names: @[u64],
-    idx: u64,
+    index: u64,
     scratch: @mutable [u64],
     out_cap: u64,
     out_len: u64
 ) -> SelectResult
-    requires idx <= names.length, out_len <= out_cap
-    terminates by names.length - idx {
-    transition idx < names.length {
+    requires index <= names.length, out_len <= out_cap
+    terminates by names.length - index {
+    transition index < names.length {
         true -> {
-            let name_id: u64 = names[idx];
+            let name_id: u64 = names[index];
             let aliased: SelectResult = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
             match aliased.status != SELECT_OK {
                 true -> aliased,
@@ -602,7 +602,7 @@ machine validate_select_update_packages_loop(
                                     match nm.match_count > 1 {
                                         true -> SelectResult { status: SELECT_ERR_AMBIGUOUS_NAME, selected_len: 0 },
                                         false ->
-                                            match prior_names_select_pkg(root_pkg_id, root_edges, packages, packages_sorted, names, 0, idx, nm.matched_pkg_id) {
+                                            match prior_names_select_pkg(root_pkg_id, root_edges, packages, packages_sorted, names, 0, index, nm.matched_pkg_id) {
                                                 true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
                                                 false -> {
                                                     transition out_len < out_cap {
@@ -613,7 +613,7 @@ machine validate_select_update_packages_loop(
                                                                 packages,
                                                                 packages_sorted,
                                                                 names,
-                                                                idx + 1,
+                                                                index + 1,
                                                                 scratch,
                                                                 out_cap,
                                                                 out_len + 1
@@ -632,7 +632,7 @@ machine validate_select_update_packages_loop(
                                     packages,
                                     packages_sorted,
                                     names,
-                                    idx,
+                                    index,
                                     @scratch[..],
                                     0,
                                     aliased.selected_len
@@ -647,7 +647,7 @@ machine validate_select_update_packages_loop(
                                                 packages,
                                                 packages_sorted,
                                                 names,
-                                                idx + 1,
+                                                index + 1,
                                                 scratch,
                                                 out_cap,
                                                 out_len + aliased.selected_len
@@ -669,16 +669,16 @@ machine select_update_packages_loop(
     packages: @[ClosurePackage],
     packages_sorted: bool8,
     names: @[u64],
-    idx: u64,
+    index: u64,
     scratch: @mutable [u64],
     out: @mutable [u64],
     out_len: u64
 ) -> SelectResult
-    requires idx <= names.length, out_len <= out.length
-    terminates by names.length - idx {
-    transition idx < names.length {
+    requires index <= names.length, out_len <= out.length
+    terminates by names.length - index {
+    transition index < names.length {
         true -> {
-            let name_id: u64 = names[idx];
+            let name_id: u64 = names[index];
             let aliased: SelectResult = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
             match aliased.status != SELECT_OK {
                 true -> aliased,
@@ -704,7 +704,7 @@ machine select_update_packages_loop(
                                                                 packages,
                                                                 packages_sorted,
                                                                 names,
-                                                                idx + 1,
+                                                                index + 1,
                                                                 scratch,
                                                                 out,
                                                                 out_len + 1
@@ -727,7 +727,7 @@ machine select_update_packages_loop(
                                         packages,
                                         packages_sorted,
                                         names,
-                                        idx + 1,
+                                        index + 1,
                                         scratch,
                                         out,
                                         app.selected_len
@@ -784,14 +784,14 @@ public machine validate_update_revision_request(
 
 machine strictly_ascending_u64(
     items: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    transition items.length > 0 && idx < items.length - 1 {
+    requires index <= items.length
+    terminates by items.length - index {
+    transition items.length > 0 && index < items.length - 1 {
         true -> {
-            match items[idx] < items[idx + 1] {
-                true -> strictly_ascending_u64(items, idx + 1),
+            match items[index] < items[index + 1] {
+                true -> strictly_ascending_u64(items, index + 1),
                 false -> false
             }
         },
@@ -857,11 +857,11 @@ machine u64_bsearch(
             match half <= span_minus_one && half < sorted.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: u64 = sorted[mid];
-                    match v == target {
+                    let value: u64 = sorted[mid];
+                    match value == target {
                         true -> LookupResult { found: true, index: mid },
                         false ->
-                            match v < target {
+                            match value < target {
                                 true -> u64_bsearch(sorted, target, mid + 1, span_minus_one - half),
                                 false -> u64_bsearch(sorted, target, lo, half)
                             }
@@ -877,27 +877,27 @@ machine u64_bsearch(
 machine validate_resume_loop(
     accepted_digests: @[u64],
     requested_sorted: @[u64],
-    idx: u64,
+    index: u64,
     matched: u64
 ) -> bool8
-    requires idx <= accepted_digests.length, matched <= requested_sorted.length
-    terminates by accepted_digests.length - idx {
-    transition idx < accepted_digests.length {
+    requires index <= accepted_digests.length, matched <= requested_sorted.length
+    terminates by accepted_digests.length - index {
+    transition index < accepted_digests.length {
         true -> {
-            let digest: u64 = accepted_digests[idx];
+            let digest: u64 = accepted_digests[index];
             let lk: LookupResult = u64_bsearch(requested_sorted, digest, 0, requested_sorted.length);
             match lk.found {
                 true ->
-                    match contains_u64_prefix(accepted_digests, idx, digest, 0) {
+                    match contains_u64_prefix(accepted_digests, index, digest, 0) {
                         true -> false,
                         false -> {
                             transition matched < requested_sorted.length {
-                                true -> validate_resume_loop(accepted_digests, requested_sorted, idx + 1, matched + 1),
+                                true -> validate_resume_loop(accepted_digests, requested_sorted, index + 1, matched + 1),
                                 false -> false
                             }
                         }
                     },
-                false -> validate_resume_loop(accepted_digests, requested_sorted, idx + 1, matched)
+                false -> validate_resume_loop(accepted_digests, requested_sorted, index + 1, matched)
             }
         },
         false -> matched == requested_sorted.length
@@ -907,27 +907,27 @@ machine validate_resume_loop(
 machine write_resume_indices_loop(
     accepted_digests: @[u64],
     requested_sorted: @[u64],
-    idx: u64,
+    index: u64,
     out_indices: @mutable [u64],
     matched: u64
 ) -> u64
-    requires idx <= accepted_digests.length, matched <= out_indices.length, matched <= requested_sorted.length
-    terminates by accepted_digests.length - idx {
-    transition idx < accepted_digests.length && matched < requested_sorted.length {
+    requires index <= accepted_digests.length, matched <= out_indices.length, matched <= requested_sorted.length
+    terminates by accepted_digests.length - index {
+    transition index < accepted_digests.length && matched < requested_sorted.length {
         true -> {
-            let digest: u64 = accepted_digests[idx];
+            let digest: u64 = accepted_digests[index];
             let lk: LookupResult = u64_bsearch(requested_sorted, digest, 0, requested_sorted.length);
             match lk.found {
                 true -> {
                     transition matched < out_indices.length {
                         true -> {
-                            out_indices[matched] = idx;
-                            write_resume_indices_loop(accepted_digests, requested_sorted, idx + 1, out_indices, matched + 1)
+                            out_indices[matched] = index;
+                            write_resume_indices_loop(accepted_digests, requested_sorted, index + 1, out_indices, matched + 1)
                         },
                         false -> matched
                     }
                 },
-                false -> write_resume_indices_loop(accepted_digests, requested_sorted, idx + 1, out_indices, matched)
+                false -> write_resume_indices_loop(accepted_digests, requested_sorted, index + 1, out_indices, matched)
             }
         },
         false -> matched

@@ -92,9 +92,9 @@ public machine issue_descriptor(
     match native_fd < 0i32 || !is_valid_access(access) {
         true -> IssueFdResult { status: FD_ERR_INVALID_ARGUMENT, guest_fd: -1i32 },
         false -> {
-            let cap: u64 = slots.length;
+            let capacity: u64 = slots.length;
             let free_idx: u64 = find_lowest_free_fd(modeled_std, @slots[..], 0u64);
-            match free_idx < cap {
+            match free_idx < capacity {
                 true -> {
                     slots[free_idx] = DescriptorSlot { state: SLOT_OPEN, native_fd: native_fd, access: access };
                     IssueFdResult { status: FD_OK, guest_fd: free_idx as i32 }
@@ -119,10 +119,10 @@ public machine lookup_descriptor(
         false ->
             match guest >= 0i32 {
                 true -> {
-                    let idx: u64 = guest as u64;
-                    match idx < slots.length {
+                    let index: u64 = guest as u64;
+                    match index < slots.length {
                         true -> {
-                            let slot: DescriptorSlot = slots[idx];
+                            let slot: DescriptorSlot = slots[index];
                             match slot.state == SLOT_OPEN && slot.native_fd >= 0i32 && is_valid_access(slot.access) {
                                 true -> LookupFdResult {
                                         status: FD_OK,
@@ -202,19 +202,19 @@ public machine close_descriptor(
                         false ->
                             match guest >= 0i32 {
                                 true -> {
-                                    let idx: u64 = guest as u64;
-                                    match idx < slots.length {
+                                    let index: u64 = guest as u64;
+                                    match index < slots.length {
                                         true -> {
-                                            let cur: u8 = slots[idx].state;
-                                            match cur == SLOT_OPEN {
+                                            let current: u8 = slots[index].state;
+                                            match current == SLOT_OPEN {
                                                 true ->
                                                     match os_close_succeeded {
                                                         true -> {
-                                                            slots[idx] = DescriptorSlot { state: SLOT_FREE, native_fd: -1i32, access: ACCESS_READ_ONLY };
+                                                            slots[index] = DescriptorSlot { state: SLOT_FREE, native_fd: -1i32, access: ACCESS_READ_ONLY };
                                                             FD_OK
                                                         },
                                                         false -> {
-                                                            slots[idx] = DescriptorSlot {
+                                                            slots[index] = DescriptorSlot {
                                                                 state: SLOT_UNCERTAIN,
                                                                 native_fd: -1i32,
                                                                 access: ACCESS_READ_ONLY
@@ -223,7 +223,7 @@ public machine close_descriptor(
                                                         }
                                                     },
                                                 false ->
-                                                    match cur == SLOT_UNCERTAIN {
+                                                    match current == SLOT_UNCERTAIN {
                                                         true -> FD_ERR_UNCERTAIN,
                                                         false -> FD_ERR_BAD_FD
                                                     }

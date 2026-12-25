@@ -318,18 +318,18 @@ public machine provision_exceeded(
 
 // Validate retained-record consistency (`provision.rs::ExceededProvision::read`).
 public machine provision_validate_retained(
-    p: ExceededProvision
+    position: ExceededProvision
 ) -> bool8 {
-    match p.form >= 1u8 && p.form <= 10u8 {
+    match position.form >= 1u8 && position.form <= 10u8 {
         true ->
-            match p.form == COV_PROOF_INDEX_EXPANSION_TERMS {
-                true -> p.limit > 0 && (p.requested > p.limit || p.requested == 18446744073709551615u64),
+            match position.form == COV_PROOF_INDEX_EXPANSION_TERMS {
+                true -> position.limit > 0 && (position.requested > position.limit || position.requested == 18446744073709551615u64),
                 _ -> {
-                    let expected_req: u64 = match p.limit < 18446744073709551615u64 {
-                        true -> p.limit + 1,
+                    let expected_req: u64 = match position.limit < 18446744073709551615u64 {
+                        true -> position.limit + 1,
                         _ -> 18446744073709551615u64
                     };
-                    p.limit <= coverage_form_limit(p.form) && p.requested == expected_req
+                    position.limit <= coverage_form_limit(position.form) && position.requested == expected_req
                 }
             },
         _ -> false

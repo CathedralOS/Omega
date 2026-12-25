@@ -16,13 +16,13 @@ data OutBuf {
 }
 
 machine out_byte(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
-    b: u8
+    byte: u8
 ) {
-    match st.pos < buf.length {
+    match st.pos < buffer.length {
         true -> {
-            buf[st.pos] = b;
+            buffer[st.pos] = byte;
             st.pos = st.pos + 1u64;
         },
         false -> {
@@ -32,40 +32,40 @@ machine out_byte(
 }
 
 machine out_bytes_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length
-    terminates by src.length - idx {
-    match idx < src.length {
+    requires index <= source.length
+    terminates by source.length - index {
+    match index < source.length {
         false -> {},
         true -> {
-            out_byte(buf, st, src[idx]);
-            out_bytes_loop(buf, st, src, idx + 1u64)
+            out_byte(buffer, st, source[index]);
+            out_bytes_loop(buffer, st, source, index + 1u64)
         }
     }
 }
 
 machine out_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
-    src: @[u8]
+    source: @[u8]
 ) {
-    out_bytes_loop(buf, st, src, 0u64)
+    out_bytes_loop(buffer, st, source, 0u64)
 }
 
 machine out_slice(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     pool: @[u8],
     sl: |model|::TextSlice
 ) {
-    let off: u64 = sl.offset as u64;
-    let len: u64 = sl.length as u64;
-    match off <= pool.length && len <= pool.length - off {
-        true -> out_bytes(buf, st, @pool[off..off + len]),
+    let byte_offset: u64 = sl.offset as u64;
+    let byte_length: u64 = sl.length as u64;
+    match byte_offset <= pool.length && byte_length <= pool.length - byte_offset {
+        true -> out_bytes(buffer, st, @pool[byte_offset..byte_offset + byte_length]),
         false -> {}
     }
 }
@@ -83,159 +83,159 @@ machine out_u64(
 // Formats `100.0 * part / total` to 2 decimal places using exact round-half-to-even
 // matching Rust `format!("{:.2}", 100.0 * f64::from(part) / f64::from(total))`.
 machine out_percent_2dp(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     part: u32,
     total: u32
 )
     terminates? {
     transition total == 0u32 {
-        true -> out_bytes(buf, st, "0.00"),
+        true -> out_bytes(buffer, st, "0.00"),
         false -> {
-            let num: u64 = (part as u64) * 10000u64;
+            let number: u64 = (part as u64) * 10000u64;
             let den: u64 = total as u64;
-            let q: u64 = num / den;
-            let rem: u64 = num % den;
-            let twice_rem: u64 = rem * 2u64;
-            let rounded: u64 = match twice_rem > den || (twice_rem == den && (q & 1u64) == 1u64) {
-                true -> q + 1u64,
-                false -> q
+            let quotient: u64 = number / den;
+            let remaining: u64 = number % den;
+            let twice_rem: u64 = remaining * 2u64;
+            let rounded: u64 = match twice_rem > den || (twice_rem == den && (quotient & 1u64) == 1u64) {
+                true -> quotient + 1u64,
+                false -> quotient
             };
             let whole: u64 = rounded / 100u64;
             let frac: u64 = rounded % 100u64;
-            out_u64(buf, st, whole);
-            out_byte(buf, st, 46u8);
-            out_byte(buf, st, 48u8 + ((frac / 10u64) as u8));
-            out_byte(buf, st, 48u8 + ((frac % 10u64) as u8));
+            out_u64(buffer, st, whole);
+            out_byte(buffer, st, 46u8);
+            out_byte(buffer, st, 48u8 + ((frac / 10u64) as u8));
+            out_byte(buffer, st, 48u8 + ((frac % 10u64) as u8));
         }
     }
 }
 
 machine out_confidence(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     conf: u8
 ) {
     match conf {
-        1u8 -> out_bytes(buf, st, "Established"),
-        2u8 -> out_bytes(buf, st, "Opportunity"),
-        _ -> out_bytes(buf, st, "Heuristic")
+        1u8 -> out_bytes(buffer, st, "Established"),
+        2u8 -> out_bytes(buffer, st, "Opportunity"),
+        _ -> out_bytes(buffer, st, "Heuristic")
     }
 }
 
 machine out_alloc_kind(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     kind: u8
 ) {
     match kind {
-        1u8 -> out_bytes(buf, st, "Activation"),
-        2u8 -> out_bytes(buf, st, "Bump"),
-        3u8 -> out_bytes(buf, st, "CollectionGrowth"),
-        _ -> out_bytes(buf, st, "VirtualMemory")
+        1u8 -> out_bytes(buffer, st, "Activation"),
+        2u8 -> out_bytes(buffer, st, "Bump"),
+        3u8 -> out_bytes(buffer, st, "CollectionGrowth"),
+        _ -> out_bytes(buffer, st, "VirtualMemory")
     }
 }
 
 machine out_alloc_storage_desc(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     kind: u8
 ) {
     match kind {
-        1u8 -> out_bytes(buf, st, "activation-local stack storage"),
-        2u8 -> out_bytes(buf, st, "arena storage"),
-        3u8 -> out_bytes(buf, st, "possible collection growth"),
-        _ -> out_bytes(buf, st, "virtual memory request")
+        1u8 -> out_bytes(buffer, st, "activation-local stack storage"),
+        2u8 -> out_bytes(buffer, st, "arena storage"),
+        3u8 -> out_bytes(buffer, st, "possible collection growth"),
+        _ -> out_bytes(buffer, st, "virtual memory request")
     }
 }
 
 machine out_lifetime_name(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     lt: u8
 ) {
     match lt {
-        0u8 -> out_bytes(buf, st, "Iteration"),
-        1u8 -> out_bytes(buf, st, "Carried"),
-        2u8 -> out_bytes(buf, st, "Call"),
-        3u8 -> out_bytes(buf, st, "Activation"),
-        _ -> out_bytes(buf, st, "Unknown")
+        0u8 -> out_bytes(buffer, st, "Iteration"),
+        1u8 -> out_bytes(buffer, st, "Carried"),
+        2u8 -> out_bytes(buffer, st, "Call"),
+        3u8 -> out_bytes(buffer, st, "Activation"),
+        _ -> out_bytes(buffer, st, "Unknown")
     }
 }
 
 machine out_lifetime_advice(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     lt: u8
 ) {
     match lt {
-        0u8 -> out_bytes(buf, st, "Released on the success path. Check whether the backing is already reused."),
-        1u8 -> out_bytes(buf, st, "Storage may leave this region. Preserve escaping values and their ownership."),
-        2u8 -> out_bytes(buf, st, "Confined to the callee. Check whether call-local storage is already reused."),
-        3u8 -> out_bytes(buf, st, "Cannot escape this activation. Check live loans and release points before considering reuse."),
-        _ -> out_bytes(buf, st, "Escape and reuse are unknown. Check ownership and measure actual allocations.")
+        0u8 -> out_bytes(buffer, st, "Released on the success path. Check whether the backing is already reused."),
+        1u8 -> out_bytes(buffer, st, "Storage may leave this region. Preserve escaping values and their ownership."),
+        2u8 -> out_bytes(buffer, st, "Confined to the callee. Check whether call-local storage is already reused."),
+        3u8 -> out_bytes(buffer, st, "Cannot escape this activation. Check live loans and release points before considering reuse."),
+        _ -> out_bytes(buffer, st, "Escape and reuse are unknown. Check ownership and measure actual allocations.")
     }
 }
 
 machine out_opt_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     has_val: bool8,
-    val: u64
+    value: u64
 )
     terminates? {
     match has_val {
-        false -> out_bytes(buf, st, "unknown size"),
+        false -> out_bytes(buffer, st, "unknown size"),
         true -> {
-            out_u64(buf, st, val);
-            out_bytes(buf, st, " bytes");
+            out_u64(buffer, st, value);
+            out_bytes(buffer, st, " bytes");
         }
     }
 }
 
 machine out_rule_id(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     rule: u8
 ) {
     match rule {
-        1u8 -> out_bytes(buf, st, "layout.padding"),
-        2u8 -> out_bytes(buf, st, "access.sparse_fields"),
-        _ -> out_bytes(buf, st, "allocation.in_loop")
+        1u8 -> out_bytes(buffer, st, "layout.padding"),
+        2u8 -> out_bytes(buffer, st, "access.sparse_fields"),
+        _ -> out_bytes(buffer, st, "allocation.in_loop")
     }
 }
 
 machine out_padding_fields_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     pool: @[u8],
     pfields: @[|model|::Field],
     start: u64,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires start <= pfields.length, count <= pfields.length - start, idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires start <= pfields.length, count <= pfields.length - start, index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            let f: |model|::Field = pfields[start + idx];
-            out_bytes(buf, st, "        ");
-            out_slice(buf, st, pool, f.name);
-            out_bytes(buf, st, "  offset ");
-            out_u64(buf, st, f.offset as u64);
-            out_bytes(buf, st, "  size ");
-            out_u64(buf, st, f.size as u64);
-            out_bytes(buf, st, "  alignment ");
-            out_u64(buf, st, f.alignment as u64);
-            out_byte(buf, st, 10u8);
-            out_padding_fields_loop(buf, st, pool, pfields, start, idx + 1u64, count)
+            let field: |model|::Field = pfields[start + index];
+            out_bytes(buffer, st, "        ");
+            out_slice(buffer, st, pool, field.name);
+            out_bytes(buffer, st, "  offset ");
+            out_u64(buffer, st, field.offset as u64);
+            out_bytes(buffer, st, "  size ");
+            out_u64(buffer, st, field.size as u64);
+            out_bytes(buffer, st, "  alignment ");
+            out_u64(buffer, st, field.alignment as u64);
+            out_byte(buffer, st, 10u8);
+            out_padding_fields_loop(buffer, st, pool, pfields, start, index + 1u64, count)
         }
     }
 }
 
 machine out_padding_order_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     pool: @[u8],
     pfields: @[|model|::Field],
@@ -243,58 +243,58 @@ machine out_padding_order_loop(
     fcount: u64,
     porders: @[u32],
     ostart: u64,
-    idx: u64,
+    index: u64,
     ocount: u64
 )
     requires fstart <= pfields.length, fcount <= pfields.length - fstart
-    requires ostart <= porders.length, ocount <= porders.length - ostart, idx <= ocount
-    terminates by ocount - idx {
-    match idx < ocount {
+    requires ostart <= porders.length, ocount <= porders.length - ostart, index <= ocount
+    terminates by ocount - index {
+    match index < ocount {
         false -> {},
         true -> {
-            match idx > 0u64 {
-                true -> out_bytes(buf, st, ", "),
+            match index > 0u64 {
+                true -> out_bytes(buffer, st, ", "),
                 false -> {}
             };
-            let fi: u64 = porders[ostart + idx] as u64;
+            let fi: u64 = porders[ostart + index] as u64;
             let pslice: @[|model|::Field] = @pfields[fstart..fstart + fcount];
             transition fi < pslice.length {
                 true -> {
-                    out_slice(buf, st, pool, pslice[fi].name);
-                    out_padding_order_loop(buf, st, pool, pfields, fstart, fcount, porders, ostart, idx + 1u64, ocount)
+                    out_slice(buffer, st, pool, pslice[fi].name);
+                    out_padding_order_loop(buffer, st, pool, pfields, fstart, fcount, porders, ostart, index + 1u64, ocount)
                 },
-                false -> out_padding_order_loop(buf, st, pool, pfields, fstart, fcount, porders, ostart, idx + 1u64, ocount)
+                false -> out_padding_order_loop(buffer, st, pool, pfields, fstart, fcount, porders, ostart, index + 1u64, ocount)
             }
         }
     }
 }
 
 machine out_sparse_fields_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     pool: @[u8],
     sfields: @[|model|::TextSlice],
     start: u64,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires start <= sfields.length, count <= sfields.length - start, idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires start <= sfields.length, count <= sfields.length - start, index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            match idx > 0u64 {
-                true -> out_bytes(buf, st, ", "),
+            match index > 0u64 {
+                true -> out_bytes(buffer, st, ", "),
                 false -> {}
             };
-            out_slice(buf, st, pool, sfields[start + idx]);
-            out_sparse_fields_loop(buf, st, pool, sfields, start, idx + 1u64, count)
+            out_slice(buffer, st, pool, sfields[start + index]);
+            out_sparse_fields_loop(buffer, st, pool, sfields, start, index + 1u64, count)
         }
     }
 }
 
 machine render_finding(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     pool: @[u8],
     pfields: @[|model|::Field],
@@ -305,20 +305,20 @@ machine render_finding(
     details: bool8
 )
     terminates? {
-    out_bytes(buf, st, "    #");
-    out_u64(buf, st, number);
-    out_byte(buf, st, 32u8);
-    out_rule_id(buf, st, row.rule);
-    out_bytes(buf, st, "  ");
-    out_slice(buf, st, pool, row.subject);
+    out_bytes(buffer, st, "    #");
+    out_u64(buffer, st, number);
+    out_byte(buffer, st, 32u8);
+    out_rule_id(buffer, st, row.rule);
+    out_bytes(buffer, st, "  ");
+    out_slice(buffer, st, pool, row.subject);
     match row.has_location {
         true -> {
-            out_bytes(buf, st, "  ");
-            out_slice(buf, st, pool, row.location.path);
-            out_byte(buf, st, 58u8);
-            out_u64(buf, st, row.location.line as u64);
-            out_byte(buf, st, 58u8);
-            out_u64(buf, st, row.location.column as u64);
+            out_bytes(buffer, st, "  ");
+            out_slice(buffer, st, pool, row.location.path);
+            out_byte(buffer, st, 58u8);
+            out_u64(buffer, st, row.location.line as u64);
+            out_byte(buffer, st, 58u8);
+            out_u64(buffer, st, row.location.column as u64);
         },
         false -> {}
     };
@@ -326,156 +326,156 @@ machine render_finding(
         true -> {
             match row.rule {
                 1u8 -> {
-                    out_bytes(buf, st, "  ");
-                    out_u64(buf, st, row.padding.size as u64);
+                    out_bytes(buffer, st, "  ");
+                    out_u64(buffer, st, row.padding.size as u64);
                     // UTF-8 " → "
-                    out_byte(buf, st, 32u8);
-                    out_byte(buf, st, 226u8);
-                    out_byte(buf, st, 134u8);
-                    out_byte(buf, st, 146u8);
-                    out_byte(buf, st, 32u8);
-                    out_u64(buf, st, row.padding.alternative as u64);
-                    out_bytes(buf, st, " bytes if reordered\n");
+                    out_byte(buffer, st, 32u8);
+                    out_byte(buffer, st, 226u8);
+                    out_byte(buffer, st, 134u8);
+                    out_byte(buffer, st, 146u8);
+                    out_byte(buffer, st, 32u8);
+                    out_u64(buffer, st, row.padding.alternative as u64);
+                    out_bytes(buffer, st, " bytes if reordered\n");
                 },
                 2u8 -> {
-                    out_bytes(buf, st, "  ");
-                    out_u64(buf, st, row.sparse.accessed_bytes as u64);
-                    out_bytes(buf, st, " / ");
-                    out_u64(buf, st, row.sparse.element_size as u64);
-                    out_bytes(buf, st, " bytes of direct fields in ");
-                    out_slice(buf, st, pool, row.sparse.name);
-                    out_byte(buf, st, 10u8);
+                    out_bytes(buffer, st, "  ");
+                    out_u64(buffer, st, row.sparse.accessed_bytes as u64);
+                    out_bytes(buffer, st, " / ");
+                    out_u64(buffer, st, row.sparse.element_size as u64);
+                    out_bytes(buffer, st, " bytes of direct fields in ");
+                    out_slice(buffer, st, pool, row.sparse.name);
+                    out_byte(buffer, st, 10u8);
                 },
                 _ -> {
-                    out_bytes(buf, st, "  ");
-                    out_alloc_kind(buf, st, row.allocation.kind);
-                    out_bytes(buf, st, " request, ");
-                    out_opt_bytes(buf, st, row.allocation.has_requested, row.allocation.requested);
-                    out_bytes(buf, st, " in cycle #");
-                    out_u64(buf, st, row.allocation.cycle);
-                    out_byte(buf, st, 10u8);
+                    out_bytes(buffer, st, "  ");
+                    out_alloc_kind(buffer, st, row.allocation.kind);
+                    out_bytes(buffer, st, " request, ");
+                    out_opt_bytes(buffer, st, row.allocation.has_requested, row.allocation.requested);
+                    out_bytes(buffer, st, " in cycle #");
+                    out_u64(buffer, st, row.allocation.cycle);
+                    out_byte(buffer, st, 10u8);
                 }
             };
         },
         false -> {
-            out_bytes(buf, st, "  [id ");
-            out_u64(buf, st, row.subject_id);
-            out_bytes(buf, st, "]\n      Observation  ");
-            out_confidence(buf, st, row.observation);
-            out_bytes(buf, st, "    Advice  ");
-            out_confidence(buf, st, row.advice);
-            out_byte(buf, st, 10u8);
+            out_bytes(buffer, st, "  [id ");
+            out_u64(buffer, st, row.subject_id);
+            out_bytes(buffer, st, "]\n      Observation  ");
+            out_confidence(buffer, st, row.observation);
+            out_bytes(buffer, st, "    Advice  ");
+            out_confidence(buffer, st, row.advice);
+            out_byte(buffer, st, 10u8);
             match row.rule {
                 1u8 -> {
-                    let p: |model|::PaddingEvidence = row.padding;
-                    out_bytes(buf, st, "      Size  ");
-                    out_u64(buf, st, p.size as u64);
-                    out_bytes(buf, st, " bytes    Alignment  ");
-                    out_u64(buf, st, p.alignment as u64);
-                    out_bytes(buf, st, " bytes    Fields  ");
-                    out_u64(buf, st, p.storage as u64);
-                    out_bytes(buf, st, " bytes\n      Interior padding  ");
-                    out_u64(buf, st, p.interior as u64);
-                    out_bytes(buf, st, " bytes    Trailing padding  ");
-                    out_u64(buf, st, p.trailing as u64);
-                    out_bytes(buf, st, " bytes\n");
-                    let fs: u64 = p.fields_start as u64;
-                    let fc: u64 = p.fields_count as u64;
-                    let os: u64 = p.order_start as u64;
-                    let oc: u64 = p.order_count as u64;
+                    let position: |model|::PaddingEvidence = row.padding;
+                    out_bytes(buffer, st, "      Size  ");
+                    out_u64(buffer, st, position.size as u64);
+                    out_bytes(buffer, st, " bytes    Alignment  ");
+                    out_u64(buffer, st, position.alignment as u64);
+                    out_bytes(buffer, st, " bytes    Fields  ");
+                    out_u64(buffer, st, position.storage as u64);
+                    out_bytes(buffer, st, " bytes\n      Interior padding  ");
+                    out_u64(buffer, st, position.interior as u64);
+                    out_bytes(buffer, st, " bytes    Trailing padding  ");
+                    out_u64(buffer, st, position.trailing as u64);
+                    out_bytes(buffer, st, " bytes\n");
+                    let fs: u64 = position.fields_start as u64;
+                    let fc: u64 = position.fields_count as u64;
+                    let os: u64 = position.order_start as u64;
+                    let oc: u64 = position.order_count as u64;
                     match fs <= pfields.length && fc <= pfields.length - fs {
-                        true -> out_padding_fields_loop(buf, st, pool, pfields, fs, 0u64, fc),
+                        true -> out_padding_fields_loop(buffer, st, pool, pfields, fs, 0u64, fc),
                         false -> {}
                     };
-                    out_bytes(buf, st, "      Candidate order  ");
+                    out_bytes(buffer, st, "      Candidate order  ");
                     match fs <= pfields.length && fc <= pfields.length - fs && os <= porders.length && oc <= porders.length - os {
-                        true -> out_padding_order_loop(buf, st, pool, pfields, fs, fc, porders, os, 0u64, oc),
+                        true -> out_padding_order_loop(buffer, st, pool, pfields, fs, fc, porders, os, 0u64, oc),
                         false -> {}
                     };
-                    let savings: u32 = match p.size >= p.alternative {
-                        true -> p.size - p.alternative,
+                    let savings: u32 = match position.size >= position.alternative {
+                        true -> position.size - position.alternative,
                         false -> 0u32
                     };
-                    out_bytes(buf, st, "\n      Alternative  ");
-                    out_u64(buf, st, p.alternative as u64);
-                    out_bytes(buf, st, " bytes    Savings  ");
-                    out_u64(buf, st, savings as u64);
-                    out_bytes(buf, st, " bytes per instance (");
-                    out_percent_2dp(buf, st, savings, p.size);
-                    out_bytes(buf, st, "%)\n      Review ABI, serialization, reflection and cleanup order before reordering.\n");
+                    out_bytes(buffer, st, "\n      Alternative  ");
+                    out_u64(buffer, st, position.alternative as u64);
+                    out_bytes(buffer, st, " bytes    Savings  ");
+                    out_u64(buffer, st, savings as u64);
+                    out_bytes(buffer, st, " bytes per instance (");
+                    out_percent_2dp(buffer, st, savings, position.size);
+                    out_bytes(buffer, st, "%)\n      Review ABI, serialization, reflection and cleanup order before reordering.\n");
                 },
                 2u8 -> {
-                    let s: |model|::SparseEvidence = row.sparse;
-                    out_bytes(buf, st, "      Cycle  #");
-                    out_u64(buf, st, s.cycle);
-                    out_bytes(buf, st, "    Element  ");
-                    out_slice(buf, st, pool, s.name);
-                    out_bytes(buf, st, " [id ");
-                    out_u64(buf, st, s.element);
-                    out_bytes(buf, st, "]\n      Possible direct fields  ");
-                    let ss: u64 = s.fields_start as u64;
-                    let sc: u64 = s.fields_count as u64;
+                    let slice: |model|::SparseEvidence = row.sparse;
+                    out_bytes(buffer, st, "      Cycle  #");
+                    out_u64(buffer, st, slice.cycle);
+                    out_bytes(buffer, st, "    Element  ");
+                    out_slice(buffer, st, pool, slice.name);
+                    out_bytes(buffer, st, " [id ");
+                    out_u64(buffer, st, slice.element);
+                    out_bytes(buffer, st, "]\n      Possible direct fields  ");
+                    let ss: u64 = slice.fields_start as u64;
+                    let sc: u64 = slice.fields_count as u64;
                     match ss <= sfields.length && sc <= sfields.length - ss {
-                        true -> out_sparse_fields_loop(buf, st, pool, sfields, ss, 0u64, sc),
+                        true -> out_sparse_fields_loop(buffer, st, pool, sfields, ss, 0u64, sc),
                         false -> {}
                     };
-                    out_bytes(buf, st, "\n      Accessed storage  ");
-                    out_u64(buf, st, s.accessed_bytes as u64);
-                    out_bytes(buf, st, " / ");
-                    out_u64(buf, st, s.element_size as u64);
-                    out_bytes(buf, st, " bytes (");
-                    out_percent_2dp(buf, st, s.accessed_bytes, s.element_size);
+                    out_bytes(buffer, st, "\n      Accessed storage  ");
+                    out_u64(buffer, st, slice.accessed_bytes as u64);
+                    out_bytes(buffer, st, " / ");
+                    out_u64(buffer, st, slice.element_size as u64);
+                    out_bytes(buffer, st, " bytes (");
+                    out_percent_2dp(buffer, st, slice.accessed_bytes, slice.element_size);
                     out_bytes(
-                        buf,
+                        buffer,
                         st,
                         "%)\n      This union covers direct projections. Indirect effects and cache traffic are unknown.\n      Measure a separate collection for these fields against the full workload.\n"
                     );
                 },
                 _ -> {
-                    let a: |model|::AllocationEvidence = row.allocation;
-                    out_bytes(buf, st, "      Cycle  #");
-                    out_u64(buf, st, a.cycle);
-                    out_bytes(buf, st, "    Block  #");
-                    out_u64(buf, st, a.block);
-                    out_bytes(buf, st, "    Operation  #");
-                    out_u64(buf, st, a.operation);
-                    out_byte(buf, st, 10u8);
-                    match a.has_max_visits {
+                    let left: |model|::AllocationEvidence = row.allocation;
+                    out_bytes(buffer, st, "      Cycle  #");
+                    out_u64(buffer, st, left.cycle);
+                    out_bytes(buffer, st, "    Block  #");
+                    out_u64(buffer, st, left.block);
+                    out_bytes(buffer, st, "    Operation  #");
+                    out_u64(buffer, st, left.operation);
+                    out_byte(buffer, st, 10u8);
+                    match left.has_max_visits {
                         true -> {
-                            out_bytes(buf, st, "      Site visits  at most ");
-                            out_u64(buf, st, a.max_visits);
-                            out_bytes(buf, st, " per machine invocation\n");
+                            out_bytes(buffer, st, "      Site visits  at most ");
+                            out_u64(buffer, st, left.max_visits);
+                            out_bytes(buffer, st, " per machine invocation\n");
                         },
-                        false -> out_bytes(buf, st, "      Site visits  unknown\n")
+                        false -> out_bytes(buffer, st, "      Site visits  unknown\n")
                     };
-                    out_bytes(buf, st, "      Kind  ");
-                    out_alloc_kind(buf, st, a.kind);
-                    out_bytes(buf, st, " (");
-                    out_alloc_storage_desc(buf, st, a.kind);
-                    out_bytes(buf, st, ")    Requested  ");
-                    out_opt_bytes(buf, st, a.has_requested, a.requested);
-                    out_byte(buf, st, 10u8);
-                    match a.has_bound {
+                    out_bytes(buffer, st, "      Kind  ");
+                    out_alloc_kind(buffer, st, left.kind);
+                    out_bytes(buffer, st, " (");
+                    out_alloc_storage_desc(buffer, st, left.kind);
+                    out_bytes(buffer, st, ")    Requested  ");
+                    out_opt_bytes(buffer, st, left.has_requested, left.requested);
+                    out_byte(buffer, st, 10u8);
+                    match left.has_bound {
                         true -> {
-                            out_bytes(buf, st, "      Bound  ");
-                            out_u64(buf, st, a.bound);
-                            out_bytes(buf, st, " bytes\n");
-                        },
-                        false -> {}
-                    };
-                    match a.has_via {
-                        true -> {
-                            out_bytes(buf, st, "      Via  ");
-                            out_slice(buf, st, pool, a.via);
-                            out_byte(buf, st, 10u8);
+                            out_bytes(buffer, st, "      Bound  ");
+                            out_u64(buffer, st, left.bound);
+                            out_bytes(buffer, st, " bytes\n");
                         },
                         false -> {}
                     };
-                    out_bytes(buf, st, "      Lifetime  ");
-                    out_lifetime_name(buf, st, a.lifetime);
-                    out_bytes(buf, st, "    ");
-                    out_lifetime_advice(buf, st, a.lifetime);
-                    out_byte(buf, st, 10u8);
+                    match left.has_via {
+                        true -> {
+                            out_bytes(buffer, st, "      Via  ");
+                            out_slice(buffer, st, pool, left.via);
+                            out_byte(buffer, st, 10u8);
+                        },
+                        false -> {}
+                    };
+                    out_bytes(buffer, st, "      Lifetime  ");
+                    out_lifetime_name(buffer, st, left.lifetime);
+                    out_bytes(buffer, st, "    ");
+                    out_lifetime_advice(buffer, st, left.lifetime);
+                    out_byte(buffer, st, 10u8);
                 }
             };
         }
@@ -484,22 +484,22 @@ machine render_finding(
 
 machine count_rule_findings_loop(
     findings: @[|model|::Finding],
-    idx: u64,
+    index: u64,
     total: u64,
     rule: u8,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires total <= findings.length, idx <= total, acc <= idx
+    requires total <= findings.length, index <= total, accumulator <= index
     ensures result <= total
-    terminates by total - idx {
-    match idx < total && findings[idx].rule == rule {
-        true -> count_rule_findings_loop(findings, idx + 1u64, total, rule, acc + 1u64),
-        false -> acc
+    terminates by total - index {
+    match index < total && findings[index].rule == rule {
+        true -> count_rule_findings_loop(findings, index + 1u64, total, rule, accumulator + 1u64),
+        false -> accumulator
     }
 }
 
 machine render_findings_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     pool: @[u8],
     findings: @[|model|::Finding],
@@ -507,18 +507,18 @@ machine render_findings_slice_loop(
     porders: @[u32],
     sfields: @[|model|::TextSlice],
     start: u64,
-    idx: u64,
+    index: u64,
     shown: u64,
     details: bool8
 )
-    requires start <= findings.length, shown <= findings.length - start, idx <= shown
+    requires start <= findings.length, shown <= findings.length - start, index <= shown
     terminates? {
-    match idx < shown {
+    match index < shown {
         false -> {},
         true -> {
-            let pos: u64 = start + idx;
-            render_finding(buf, st, pool, pfields, porders, sfields, pos + 1u64, @findings[pos], details);
-            render_findings_slice_loop(buf, st, pool, findings, pfields, porders, sfields, start, idx + 1u64, shown, details)
+            let position: u64 = start + index;
+            render_finding(buffer, st, pool, pfields, porders, sfields, position + 1u64, @findings[position], details);
+            render_findings_slice_loop(buffer, st, pool, findings, pfields, porders, sfields, start, index + 1u64, shown, details)
         }
     }
 }
@@ -529,7 +529,7 @@ data RuleSectionResult [copy] {
 }
 
 machine render_rule_section(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     st: @mutable OutBuf,
     pool: @[u8],
     findings: @[|model|::Finding],
@@ -549,10 +549,10 @@ machine render_rule_section(
         true -> raw_count,
         false -> total - start
     };
-    out_bytes(buf, st, "  ");
-    out_bytes(buf, st, label_padded);
-    out_u64(buf, st, count);
-    out_byte(buf, st, 10u8);
+    out_bytes(buffer, st, "  ");
+    out_bytes(buffer, st, label_padded);
+    out_u64(buffer, st, count);
+    out_byte(buffer, st, 10u8);
     let shown: u64 = match view_kind {
         0u8 ->
             match count < 3u64 {
@@ -564,38 +564,38 @@ machine render_rule_section(
     };
     let details: bool8 = view_kind == VIEW_DETAILS;
     match shown <= findings.length - start {
-        true -> render_findings_slice_loop(buf, st, pool, findings, pfields, porders, sfields, start, 0u64, shown, details),
+        true -> render_findings_slice_loop(buffer, st, pool, findings, pfields, porders, sfields, start, 0u64, shown, details),
         false -> {}
     };
     let omitted: bool8 = shown < count && view_kind == VIEW_BRIEF;
     match omitted {
         true -> {
-            let rem: u64 = count - shown;
+            let remaining: u64 = count - shown;
             let last: u64 = start + count;
-            out_bytes(buf, st, "    ");
+            out_bytes(buffer, st, "    ");
             // UTF-8 "…"
-            out_byte(buf, st, 226u8);
-            out_byte(buf, st, 128u8);
-            out_byte(buf, st, 166u8);
-            out_byte(buf, st, 32u8);
-            match rem == 1u64 {
+            out_byte(buffer, st, 226u8);
+            out_byte(buffer, st, 128u8);
+            out_byte(buffer, st, 166u8);
+            out_byte(buffer, st, 32u8);
+            match remaining == 1u64 {
                 true -> {
-                    out_bytes(buf, st, "1 more (#");
-                    out_u64(buf, st, last);
-                    out_bytes(buf, st, ")\n");
+                    out_bytes(buffer, st, "1 more (#");
+                    out_u64(buffer, st, last);
+                    out_bytes(buffer, st, ")\n");
                 },
                 false -> {
                     let first: u64 = start + shown + 1u64;
-                    out_u64(buf, st, rem);
-                    out_bytes(buf, st, " more (#");
-                    out_u64(buf, st, first);
+                    out_u64(buffer, st, remaining);
+                    out_bytes(buffer, st, " more (#");
+                    out_u64(buffer, st, first);
                     // UTF-8 "–"
-                    out_byte(buf, st, 226u8);
-                    out_byte(buf, st, 128u8);
-                    out_byte(buf, st, 147u8);
-                    out_byte(buf, st, 35u8);
-                    out_u64(buf, st, last);
-                    out_bytes(buf, st, ")\n");
+                    out_byte(buffer, st, 226u8);
+                    out_byte(buffer, st, 128u8);
+                    out_byte(buffer, st, 147u8);
+                    out_byte(buffer, st, 35u8);
+                    out_u64(buffer, st, last);
+                    out_bytes(buffer, st, ")\n");
                 }
             };
         },
@@ -660,7 +660,7 @@ public machine render_report(
             mutable omitted: bool8 = false;
             match report.config.padding && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
-                    let r1: RuleSectionResult = render_rule_section(
+                    let second_value: RuleSectionResult = render_rule_section(
                         out_buf,
                         @mutable st,
                         pool,
@@ -674,8 +674,8 @@ public machine render_report(
                         start,
                         view_kind
                     );
-                    start = r1.next_start;
-                    omitted = omitted || r1.omitted;
+                    start = second_value.next_start;
+                    omitted = omitted || second_value.omitted;
                 },
                 false -> {}
             };

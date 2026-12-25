@@ -71,16 +71,16 @@ machine init_scope_scratch_loop(
     head_scratch: @mutable [u64],
     node_count: u64,
     edge_count: u64,
-    idx: u64
+    index: u64
 )
-    requires node_count <= visited_out.length && node_count <= head_scratch.length && idx <= node_count
-    terminates by node_count - idx {
-    transition (idx >= node_count) {
+    requires node_count <= visited_out.length && node_count <= head_scratch.length && index <= node_count
+    terminates by node_count - index {
+    transition (index >= node_count) {
         true -> {},
         false -> {
-            visited_out[idx] = false;
-            head_scratch[idx] = edge_count;
-            init_scope_scratch_loop(visited_out, head_scratch, node_count, edge_count, idx + 1u64)
+            visited_out[index] = false;
+            head_scratch[index] = edge_count;
+            init_scope_scratch_loop(visited_out, head_scratch, node_count, edge_count, index + 1u64)
         }
     }
 }
@@ -92,26 +92,26 @@ machine build_visible_adj_loop(
     scope_root_id: u64,
     head_scratch: @mutable [u64],
     next_scratch: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= head_scratch.length && idx <= edge_count
-    terminates by edge_count - idx {
-    transition (idx >= edge_count) {
+    requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= head_scratch.length && index <= edge_count
+    terminates by edge_count - index {
+    transition (index >= edge_count) {
         true -> true,
         false -> {
-            let e: ScopeEdge = edges[idx];
-            transition (e.requester < node_count && e.target < node_count) {
+            let edge: ScopeEdge = edges[index];
+            transition (edge.requester < node_count && edge.target < node_count) {
                 false -> false,
                 true -> {
-                    transition (edge_visible_in_scope(e.is_product, e.requester, scope_root_id)) {
+                    transition (edge_visible_in_scope(edge.is_product, edge.requester, scope_root_id)) {
                         true -> {
-                            next_scratch[idx] = head_scratch[e.requester];
-                            head_scratch[e.requester] = idx;
-                            build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, idx + 1u64)
+                            next_scratch[index] = head_scratch[edge.requester];
+                            head_scratch[edge.requester] = index;
+                            build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, index + 1u64)
                         },
                         false -> {
-                            next_scratch[idx] = edge_count;
-                            build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, idx + 1u64)
+                            next_scratch[index] = edge_count;
+                            build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, index + 1u64)
                         }
                     }
                 }
@@ -169,10 +169,10 @@ machine bfs_scope_loop(
     transition (q_head >= q_tail) {
         true -> q_tail,
         false -> {
-            let u: u64 = queue_scratch[q_head];
-            let next_tail: u64 = match (u < node_count) {
+            let unit_value: u64 = queue_scratch[q_head];
+            let next_tail: u64 = match (unit_value < node_count) {
                 true -> {
-                    let first_edge: u64 = head_scratch[u];
+                    let first_edge: u64 = head_scratch[unit_value];
                     match (first_edge < edge_count) {
                         true -> visit_neighbors_loop(edges, edge_count, node_count, next_scratch, visited_out, queue_scratch, first_edge, q_tail),
                         false -> q_tail

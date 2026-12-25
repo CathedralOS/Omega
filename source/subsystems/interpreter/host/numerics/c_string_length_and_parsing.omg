@@ -552,9 +552,9 @@ machine path_segments_equal_loop(
     match offset < length {
         false -> true,
         true -> {
-            let a: PathSegment = segments[left_start + offset];
-            let b: PathSegment = segments[right_start + offset];
-            match a.kind == b.kind && a.value == b.value {
+            let left: PathSegment = segments[left_start + offset];
+            let right: PathSegment = segments[right_start + offset];
+            match left.kind == right.kind && left.value == right.value {
                 false -> false,
                 true -> path_segments_equal_loop(segments, left_start, right_start, length, offset + 1u64)
             }
@@ -642,8 +642,8 @@ machine fast_scan_terminated_length_loop(
                                 nul_offset
                             ),
                         false -> {
-                            let idx: u64 = last_seg.value;
-                            match has_previous && idx <= previous_index {
+                            let index: u64 = last_seg.value;
+                            match has_previous && index <= previous_index {
                                 true -> FastScanOutcome {
                                         strictly_ordered_and_contiguous: false,
                                         unreadable_byte: false,
@@ -662,13 +662,13 @@ machine fast_scan_terminated_length_loop(
                                                 cell_count,
                                                 cell_cursor + 1u64,
                                                 true,
-                                                idx,
+                                                index,
                                                 contiguous_offset,
                                                 true,
                                                 nul_offset
                                             ),
                                         false ->
-                                            match first_index > U64_MAX_VALUE - contiguous_offset || first_index + contiguous_offset != idx {
+                                            match first_index > U64_MAX_VALUE - contiguous_offset || first_index + contiguous_offset != index {
                                                 true ->
                                                     FastScanOutcome {
                                                         strictly_ordered_and_contiguous: false,
@@ -697,7 +697,7 @@ machine fast_scan_terminated_length_loop(
                                                                         cell_count,
                                                                         cell_cursor + 1u64,
                                                                         true,
-                                                                        idx,
+                                                                        index,
                                                                         contiguous_offset,
                                                                         true,
                                                                         contiguous_offset
@@ -712,7 +712,7 @@ machine fast_scan_terminated_length_loop(
                                                                         cell_count,
                                                                         cell_cursor + 1u64,
                                                                         true,
-                                                                        idx,
+                                                                        index,
                                                                         contiguous_offset + 1u64,
                                                                         false,
                                                                         0u64
@@ -875,9 +875,9 @@ machine sift_down_cells_loop(
             transition best != root && best < end && end - best < end - root {
                 false -> {},
                 true -> {
-                    let tmp: IndexedByteCell = scratch[root];
+                    let temporary: IndexedByteCell = scratch[root];
                     scratch[root] = scratch[best];
-                    scratch[best] = tmp;
+                    scratch[best] = temporary;
                     sift_down_cells_loop(scratch, best, end)
                 }
             }
@@ -1185,10 +1185,10 @@ public machine handle_c_string_length_effect(
                     match !import_state.has_original_length {
                         true -> CStringLengthEffectOutcome { status: CSTR_ERR_MISSING_ORIGINAL_LENGTH, length: 0u64 },
                         false -> {
-                            let len: u64 = import_state.original_length;
+                            let byte_length: u64 = import_state.original_length;
                             import_state.has_original_length = false;
                             import_state.original_length = 0u64;
-                            CStringLengthEffectOutcome { status: CSTR_STATUS_OK, length: len }
+                            CStringLengthEffectOutcome { status: CSTR_STATUS_OK, length: byte_length }
                         }
                     },
                 false -> {

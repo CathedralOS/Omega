@@ -182,13 +182,13 @@ machine arguments(
 ) -> bool8
     requires offset <= range.count
     terminates by range.count - offset {
-    let pos: u64 = offset as u64;
-    let at: u64 = ((range.start.arena_index as u64) -| 1) + pos;
-    let arg: u64 = (first as u64) + pos;
+    let position: u64 = offset as u64;
+    let at: u64 = ((range.start.arena_index as u64) -| 1) + position;
+    let arg: u64 = (first as u64) + position;
     transition {
         offset == range.count -> writer.ok,
         at >= parameters.items.length || at >= (parameters.used as u64) || arg >= typed.pool.args.length || arg >= (typed.pool.args_count as u64) -> false,
-        pos >= schema.parameters.length || pos >= schema.qualified_parameters.length -> false,
+        position >= schema.parameters.length || position >= schema.qualified_parameters.length -> false,
         _ -> {
             let parameter: |machines|::StateParameterNode = parameters.items[at];
             let reference: |syntax|::PageHandle = parameter.type_reference;
@@ -197,9 +197,9 @@ machine arguments(
             transition {
                 parameter.is_erased || parameter.is_const || parameter.is_mutable -> false,
                 _ -> {
-                    schema.parameters[pos] = scalar(reference, generation, false, product, typed, tables, expected, output, writer);
-                    schema.qualified_parameters[pos] = scalar(reference, generation, true, product, typed, tables, expected, output, writer);
-                    transition schema.parameters[pos].len != 0 && schema.qualified_parameters[pos].len != 0 {
+                    schema.parameters[position] = scalar(reference, generation, false, product, typed, tables, expected, output, writer);
+                    schema.qualified_parameters[position] = scalar(reference, generation, true, product, typed, tables, expected, output, writer);
+                    transition schema.parameters[position].len != 0 && schema.qualified_parameters[position].len != 0 {
                         false -> false,
                         true -> arguments(parameters, range, product, typed, tables, first, output, writer, schema, offset + 1)
                     }
@@ -250,24 +250,25 @@ machine paths(
         @mutable starts[..],
         @mutable lengths[..]
     );
-    let n: u64 = filename.written;
+    let total_count: u64 = filename.written;
     transition {
-        filename.status != |custody|::CUSTODY_OK || n == 0 || n > path.length || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS -> false,
+        filename.status != |custody|::CUSTODY_OK || total_count == 0 || total_count > path.length || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS ->
+            false,
         _ -> {
-            let components: |custody|::ComponentListResult = |custody|::directory_namespace(@path[..n], "", @mutable starts[..], @mutable lengths[..]);
+            let components: |custody|::ComponentListResult = |custody|::directory_namespace(@path[..total_count], "", @mutable starts[..], @mutable lengths[..]);
             mutable prefix: [u8; 4096];
             mutable directory: |encoding|::Writer = |encoding|::start();
             let owner: @[u8] = |executed|::path(@product.names, product.symbol_name[outer]);
             let name: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
             transition {
                 components.status != |custody|::CUSTODY_OK || owner.length == 0 || name.length == 0 -> false,
-                !directories(@path[..n], @starts[..], @lengths[..], @mutable prefix[..], @mutable directory, 0, components.count) -> false,
+                !directories(@path[..total_count], @starts[..], @lengths[..], @mutable prefix[..], @mutable directory, 0, components.count) -> false,
                 directory.length > prefix.length -> false,
                 _ -> {
                     let scope: @[u8] = @prefix[..directory.length];
                     schema.service_path = display(scope, owner, output, writer);
                     schema.name = display("", name, output, writer);
-                    mutable local: |encoding|::Writer = |encoding|::Writer { ok: true, length: n };
+                    mutable local: |encoding|::Writer = |encoding|::Writer { ok: true, length: total_count };
                     |encoding|::append(@mutable path[..], @mutable local, "::");
                     |encoding|::append(@mutable path[..], @mutable local, owner);
                     transition {

@@ -264,15 +264,15 @@ machine native_name_seen_before(
 machine zero_counts_loop(
     counts: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= counts.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= counts.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            counts[idx] = 0u64;
-            zero_counts_loop(counts, limit, idx + 1u64)
+            counts[index] = 0u64;
+            zero_counts_loop(counts, limit, index + 1u64)
         }
     }
 }

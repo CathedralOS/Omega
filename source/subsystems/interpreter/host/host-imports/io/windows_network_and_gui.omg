@@ -404,15 +404,15 @@ public machine windows_gui_layout_requirement(
 machine verify_network_scalars_loop(
     operation: u8,
     scalars: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= scalars.length
-    terminates by scalars.length - idx {
-    match idx >= scalars.length {
+    requires index <= scalars.length
+    terminates by scalars.length - index {
+    match index >= scalars.length {
         true -> true,
         false ->
-            match scalars[idx] == windows_network_expected_scalar_param(operation, idx) {
-                true -> verify_network_scalars_loop(operation, scalars, idx + 1u64),
+            match scalars[index] == windows_network_expected_scalar_param(operation, index) {
+                true -> verify_network_scalars_loop(operation, scalars, index + 1u64),
                 false -> false
             }
     }
@@ -421,16 +421,16 @@ machine verify_network_scalars_loop(
 machine verify_network_layouts_loop(
     operation: u8,
     observations: @[StructuralArgumentObservation],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= observations.length
-    terminates by observations.length - idx {
-    match idx >= observations.length {
+    requires index <= observations.length
+    terminates by observations.length - index {
+    match index >= observations.length {
         true -> true,
         false -> {
-            let req: StructuralLayoutRequirement = windows_network_layout_requirement(operation, idx);
-            match req.access != 0u8 && satisfies_structural_layout_requirement(req, observations[idx]) {
-                true -> verify_network_layouts_loop(operation, observations, idx + 1u64),
+            let req: StructuralLayoutRequirement = windows_network_layout_requirement(operation, index);
+            match req.access != 0u8 && satisfies_structural_layout_requirement(req, observations[index]) {
+                true -> verify_network_layouts_loop(operation, observations, index + 1u64),
                 false -> false
             }
         }
@@ -440,15 +440,15 @@ machine verify_network_layouts_loop(
 machine verify_gui_scalars_loop(
     operation: u8,
     scalars: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= scalars.length
-    terminates by scalars.length - idx {
-    match idx >= scalars.length {
+    requires index <= scalars.length
+    terminates by scalars.length - index {
+    match index >= scalars.length {
         true -> true,
         false ->
-            match scalars[idx] == windows_gui_expected_scalar_param(operation, idx) {
-                true -> verify_gui_scalars_loop(operation, scalars, idx + 1u64),
+            match scalars[index] == windows_gui_expected_scalar_param(operation, index) {
+                true -> verify_gui_scalars_loop(operation, scalars, index + 1u64),
                 false -> false
             }
     }
@@ -457,16 +457,16 @@ machine verify_gui_scalars_loop(
 machine verify_gui_layouts_loop(
     operation: u8,
     observations: @[StructuralArgumentObservation],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= observations.length
-    terminates by observations.length - idx {
-    match idx >= observations.length {
+    requires index <= observations.length
+    terminates by observations.length - index {
+    match index >= observations.length {
         true -> true,
         false -> {
-            let req: StructuralLayoutRequirement = windows_gui_layout_requirement(operation, idx);
-            match req.access != 0u8 && satisfies_structural_layout_requirement(req, observations[idx]) {
-                true -> verify_gui_layouts_loop(operation, observations, idx + 1u64),
+            let req: StructuralLayoutRequirement = windows_gui_layout_requirement(operation, index);
+            match req.access != 0u8 && satisfies_structural_layout_requirement(req, observations[index]) {
+                true -> verify_gui_layouts_loop(operation, observations, index + 1u64),
                 false -> false
             }
         }
@@ -482,11 +482,11 @@ public machine admit_windows_network_import(
     structural_observations: @[StructuralArgumentObservation]
 ) -> WindowsImportAdmitResult {
     let is_win_target: bool8 = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
-    let op: u8 = match input.is_pe_by_name {
+    let op_entry: u8 = match input.is_pe_by_name {
         true -> select_windows_network_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_NET_OP_NONE
     };
-    match op == WINDOWS_NET_OP_NONE {
+    match op_entry == WINDOWS_NET_OP_NONE {
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_NET_OP_NONE,
@@ -496,34 +496,34 @@ public machine admit_windows_network_import(
             match input.target_profile != input.host_profile {
                 true -> WindowsImportAdmitResult {
                         status: WINDOWS_ADMIT_ERR_NON_MATCHING_HOST,
-                        operation: op,
+                        operation: op_entry,
                         storage_argument_count: 0u64
                     },
                 false ->
                     match !input.is_normal_return || input.has_root_introductions || !input.has_valid_entry_mechanism {
                         true -> WindowsImportAdmitResult {
                                 status: WINDOWS_ADMIT_ERR_COMPLETION_OR_ROOTS,
-                                operation: op,
+                                operation: op_entry,
                                 storage_argument_count: 0u64
                             },
                         false -> {
-                            let shape: WindowsContractShape = windows_network_contract_shape(op);
+                            let shape: WindowsContractShape = windows_network_contract_shape(op_entry);
                             let matches_shape: bool8 = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
                                 && input.result_scalar_kind == shape.result_scalar_kind;
-                            match matches_shape && verify_network_scalars_loop(op, scalar_params, 0u64) && verify_network_layouts_loop(
-                                    op,
+                            match matches_shape && verify_network_scalars_loop(op_entry, scalar_params, 0u64) && verify_network_layouts_loop(
+                                    op_entry,
                                     structural_observations,
                                     0u64
                                 ) {
                                 true ->
                                     WindowsImportAdmitResult {
                                         status: WINDOWS_ADMIT_OK,
-                                        operation: op,
+                                        operation: op_entry,
                                         storage_argument_count: shape.structural_parameter_count
                                     },
                                 false -> WindowsImportAdmitResult {
                                         status: WINDOWS_ADMIT_ERR_CONTRACT,
-                                        operation: op,
+                                        operation: op_entry,
                                         storage_argument_count: 0u64
                                     }
                             }
@@ -542,11 +542,11 @@ public machine admit_windows_gui_import(
     structural_observations: @[StructuralArgumentObservation]
 ) -> WindowsImportAdmitResult {
     let is_win_target: bool8 = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
-    let op: u8 = match input.is_pe_by_name {
+    let op_entry: u8 = match input.is_pe_by_name {
         true -> select_windows_gui_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_GUI_OP_NONE
     };
-    match op == WINDOWS_GUI_OP_NONE {
+    match op_entry == WINDOWS_GUI_OP_NONE {
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_GUI_OP_NONE,
@@ -556,34 +556,34 @@ public machine admit_windows_gui_import(
             match input.target_profile != input.host_profile {
                 true -> WindowsImportAdmitResult {
                         status: WINDOWS_ADMIT_ERR_NON_MATCHING_HOST,
-                        operation: op,
+                        operation: op_entry,
                         storage_argument_count: 0u64
                     },
                 false ->
                     match !input.is_normal_return || input.has_root_introductions || !input.has_valid_entry_mechanism {
                         true -> WindowsImportAdmitResult {
                                 status: WINDOWS_ADMIT_ERR_COMPLETION_OR_ROOTS,
-                                operation: op,
+                                operation: op_entry,
                                 storage_argument_count: 0u64
                             },
                         false -> {
-                            let shape: WindowsContractShape = windows_gui_contract_shape(op);
+                            let shape: WindowsContractShape = windows_gui_contract_shape(op_entry);
                             let matches_shape: bool8 = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
                                 && input.result_scalar_kind == shape.result_scalar_kind;
-                            match matches_shape && verify_gui_scalars_loop(op, scalar_params, 0u64) && verify_gui_layouts_loop(
-                                    op,
+                            match matches_shape && verify_gui_scalars_loop(op_entry, scalar_params, 0u64) && verify_gui_layouts_loop(
+                                    op_entry,
                                     structural_observations,
                                     0u64
                                 ) {
                                 true ->
                                     WindowsImportAdmitResult {
                                         status: WINDOWS_ADMIT_OK,
-                                        operation: op,
+                                        operation: op_entry,
                                         storage_argument_count: shape.structural_parameter_count
                                     },
                                 false -> WindowsImportAdmitResult {
                                         status: WINDOWS_ADMIT_ERR_CONTRACT,
-                                        operation: op,
+                                        operation: op_entry,
                                         storage_argument_count: 0u64
                                     }
                             }
@@ -596,26 +596,26 @@ public machine admit_windows_gui_import(
 machine find_unique_storage_slot_loop(
     argument_indices: @[u64],
     target_argument: u64,
-    idx: u64,
+    index: u64,
     found: bool8,
     found_slot: u64
 ) -> StorageSlotLookupResult
-    requires idx <= argument_indices.length
-    terminates by argument_indices.length - idx {
-    match idx >= argument_indices.length {
+    requires index <= argument_indices.length
+    terminates by argument_indices.length - index {
+    match index >= argument_indices.length {
         true ->
             match found {
                 true -> StorageSlotLookupResult { status: STORAGE_SLOT_OK, slot: found_slot },
                 false -> StorageSlotLookupResult { status: STORAGE_SLOT_MISSING, slot: 0u64 }
             },
         false ->
-            match argument_indices[idx] == target_argument {
+            match argument_indices[index] == target_argument {
                 true ->
                     match found {
                         true -> StorageSlotLookupResult { status: STORAGE_SLOT_DUPLICATE, slot: 0u64 },
-                        false -> find_unique_storage_slot_loop(argument_indices, target_argument, idx + 1u64, true, idx)
+                        false -> find_unique_storage_slot_loop(argument_indices, target_argument, index + 1u64, true, index)
                     },
-                false -> find_unique_storage_slot_loop(argument_indices, target_argument, idx + 1u64, found, found_slot)
+                false -> find_unique_storage_slot_loop(argument_indices, target_argument, index + 1u64, found, found_slot)
             }
     }
 }

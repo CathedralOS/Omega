@@ -154,16 +154,16 @@ public machine is_tsv_control_byte(
 
 machine contains_tsv_control_loop(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    match idx < bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    match index < bytes.length {
         false -> false,
         true ->
-            match is_tsv_control_byte(bytes[idx]) {
+            match is_tsv_control_byte(bytes[index]) {
                 true -> true,
-                false -> contains_tsv_control_loop(bytes, idx + 1u64)
+                false -> contains_tsv_control_loop(bytes, index + 1u64)
             }
     }
 }

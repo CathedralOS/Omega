@@ -50,22 +50,22 @@ use validation/public_and_callable_validation.omg as dir_pcv;
 public machine ev_keys_unique_u64(
     keys: @[u64]
 ) -> bool8 {
-    let res: |ev_call|::UniqueKeyScanResult = |ev_call|::keys_are_unique_u64(keys);
-    res.unique
+    let outcome: |ev_call|::UniqueKeyScanResult = |ev_call|::keys_are_unique_u64(keys);
+    outcome.unique
 }
 
 public machine ev_parse_canonical_u32_ordinal(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> bool8 {
-    |ev_mem|::parse_canonical_u32_ordinal(buf)
+    |ev_mem|::parse_canonical_u32_ordinal(buffer)
 }
 
 public machine ev_bound_max_depth(
     requested_depth: u64
 ) -> u64 {
-    mutable lim: |ev_rec|::RecoveryLimits = |ev_rec|::default_limits();
-    lim.maximum_depth = requested_depth;
-    let bounded: |ev_rec|::RecoveryLimits = |ev_rec|::bound_limits(lim);
+    mutable limit: |ev_rec|::RecoveryLimits = |ev_rec|::default_limits();
+    limit.maximum_depth = requested_depth;
+    let bounded: |ev_rec|::RecoveryLimits = |ev_rec|::bound_limits(limit);
     bounded.maximum_depth
 }
 
@@ -118,26 +118,26 @@ public machine ev_enc_policy_row_kind_valid(
 }
 
 public machine ev_enc_policy_row_slice_builder_finish(
-    b: @mutable |enc_rows|::RowSliceBuilder,
+    builder: @mutable |enc_rows|::RowSliceBuilder,
     rows: @mutable [|enc_rows|::ProjectedRow]
 ) -> u8
-    requires b.row_count <= rows.length
-    ensures b.row_count <= rows.length {
-    |enc_rows|::row_slice_builder_finish(b, rows)
+    requires builder.row_count <= rows.length
+    ensures builder.row_count <= rows.length {
+    |enc_rows|::row_slice_builder_finish(builder, rows)
 }
 
 public machine ev_rec_clauses_slice_cursor_finish_ok(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> bool8 {
-    |rec_cl|::slice_cursor_finish(bytes, pos) == |rec_cl|::REC_OK
+    |rec_cl|::slice_cursor_finish(bytes, position) == |rec_cl|::REC_OK
 }
 
 public machine ev_rec_terminal_slice_cursor_finish_ok(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> bool8 {
-    |rec_term|::slice_cursor_finish(bytes, pos) == |rec_term|::REC_OK
+    |rec_term|::slice_cursor_finish(bytes, position) == |rec_term|::REC_OK
 }
 
 public machine ev_rec_text_hex_nibble(
@@ -171,8 +171,8 @@ public machine ev_val_inventory_omitted_callback_count(
     ordinals: @[u32],
     out: @mutable [u64]
 ) -> u64 {
-    let res: |val_inv|::OmittedOrdinalsSliceResult = |val_inv|::collect_omitted_callback_ordinals_into(ordinals, out);
-    res.count
+    let outcome: |val_inv|::OmittedOrdinalsSliceResult = |val_inv|::collect_omitted_callback_ordinals_into(ordinals, out);
+    outcome.count
 }
 
 public machine ev_val_provider_normalized_lifetime_partition(
@@ -407,10 +407,10 @@ public machine ev_dir_recovery_limits_default(
 public machine ev_dir_binary_search_u64_slice(
     pool: @[u64],
     start: u64,
-    len: u64,
+    length: u64,
     needle: u64
 ) -> bool8 {
-    |dir_bv|::binary_search_u64_slice(pool, start, len, needle)
+    |dir_bv|::binary_search_u64_slice(pool, start, length, needle)
 }
 
 public machine ev_dir_policy_row_accepted_entry(
@@ -432,7 +432,7 @@ public machine ev_dir_matches_owner(
 public machine ev_dir_crash_guards_contain_truth(
     guards: @[|dir_pcv|::CrashGuardSummary],
     start: u64,
-    len: u64
+    length: u64
 ) -> bool8 {
-    |dir_pcv|::crash_guards_contain_truth(guards, start, len)
+    |dir_pcv|::crash_guards_contain_truth(guards, start, length)
 }

@@ -144,48 +144,48 @@ machine error_result(
 machine extract_package_digests(
     pkgs: @[ComparePackageInput],
     out: @mutable [[u8; 32]],
-    idx: u64
+    index: u64
 )
-    requires pkgs.length <= out.length && idx <= pkgs.length
+    requires pkgs.length <= out.length && index <= pkgs.length
     reaches none
-    terminates by pkgs.length - idx {
-    transition idx < pkgs.length {
+    terminates by pkgs.length - index {
+    transition index < pkgs.length {
         true -> {
-            out[idx] = pkgs[idx].key_digest;
-            extract_package_digests(pkgs, out, idx + 1u64)
+            out[index] = pkgs[index].key_digest;
+            extract_package_digests(pkgs, out, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine path_steps_equal(
-    a: @[|pth|::DependencyPathStep],
-    b: @[|pth|::DependencyPathStep]
+    left_slice: @[|pth|::DependencyPathStep],
+    bytes: @[|pth|::DependencyPathStep]
 ) -> bool8
     reaches none {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        false -> scan(a, b, 0u64)
+        false -> scan(left_slice, bytes, 0u64)
     }
 
     machine scan(
         lhs: @[|pth|::DependencyPathStep],
         rhs: @[|pth|::DependencyPathStep],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires lhs.length == rhs.length && idx <= lhs.length
+        requires lhs.length == rhs.length && index <= lhs.length
         reaches none
-        terminates by lhs.length - idx {
-        transition idx < lhs.length {
+        terminates by lhs.length - index {
+        transition index < lhs.length {
             true -> {
-                let s0: |pth|::DependencyPathStep = lhs[idx];
-                let s1: |pth|::DependencyPathStep = rhs[idx];
+                let s0: |pth|::DependencyPathStep = lhs[index];
+                let s1: |pth|::DependencyPathStep = rhs[index];
                 let same_step: bool8 = |rep|::digest32_cmp(@s0.requester_digest, @s1.requester_digest) == 0i8 && s0.purpose == s1.purpose && s0.dependency_index == s1.dependency_index
                     && s0.alias_len == s1.alias_len && |mrg|::bytes_cmp_bounded(@s0.alias[..], s0.alias_len, @s1.alias[..], s1.alias_len) == 0i8
                     && |rep|::digest32_cmp(@s0.target_digest, @s1.target_digest) == 0i8;
                 match !same_step {
                     true -> false,
-                    false -> scan(lhs, rhs, idx + 1u64)
+                    false -> scan(lhs, rhs, index + 1u64)
                 }
             },
             false -> true
@@ -195,16 +195,16 @@ machine path_steps_equal(
 
 machine any_row_audit_present(
     rows: @[|mrg|::AcceptanceRowRecord],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
+    requires index <= rows.length
     reaches none
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    terminates by rows.length - index {
+    transition index < rows.length {
         true ->
-            match rows[idx].audit_recommended_when_present {
+            match rows[index].audit_recommended_when_present {
                 true -> true,
-                false -> any_row_audit_present(rows, idx + 1u64)
+                false -> any_row_audit_present(rows, index + 1u64)
             },
         false -> false
     }
@@ -231,7 +231,7 @@ machine reconstruct_pair_paths(
 ) -> PairPathsResult
     requires path_cursor <= path_steps_out.length
     ensures result.next_cursor <= path_steps_out.length {
-    let cap: u64 = path_steps_out.length;
+    let capacity: u64 = path_steps_out.length;
     let base_res: |pth|::ReconstructPathResult = match has_old {
         true ->
             |pth|::reconstruct_path_csr(
@@ -242,12 +242,12 @@ machine reconstruct_pair_paths(
                 old_edges,
                 old_idx,
                 budget,
-                @mutable path_steps_out[path_cursor..cap]
+                @mutable path_steps_out[path_cursor..capacity]
             ),
         false -> |pth|::ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 }
     };
     let base_steps: u64 = base_res.step_count;
-    match base_res.status != |lim|::CMP_OK || base_steps > cap - path_cursor {
+    match base_res.status != |lim|::CMP_OK || base_steps > capacity - path_cursor {
         true -> {
             let err_st: u8 = match base_res.status != |lim|::CMP_OK {
                 true -> base_res.status,
@@ -275,12 +275,12 @@ machine reconstruct_pair_paths(
                         new_edges,
                         new_idx,
                         budget,
-                        @mutable path_steps_out[after_base..cap]
+                        @mutable path_steps_out[after_base..capacity]
                     ),
                 false -> |pth|::ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 }
             };
             let cand_steps: u64 = cand_res.step_count;
-            match cand_res.status == |lim|::CMP_OK && after_base <= cap && cand_steps <= cap - after_base && cand_steps <= |lim|::U64_MAX - after_base {
+            match cand_res.status == |lim|::CMP_OK && after_base <= capacity && cand_steps <= capacity - after_base && cand_steps <= |lim|::U64_MAX - after_base {
                 true -> {
                     let next_cursor: u64 = after_base + cand_steps;
                     let assoc_changed: bool8 = match has_old && has_new {
@@ -351,7 +351,7 @@ machine merge_one_purpose(
                         cand_audit_present: cand_audit
                     },
                 false -> {
-                    let res: |mrg|::MergeRowsResult = |mrg|::append_rows(
+                    let outcome: |mrg|::MergeRowsResult = |mrg|::append_rows(
                         old_slice,
                         new_slice,
                         existing_package,
@@ -361,10 +361,10 @@ machine merge_one_purpose(
                         row_changes_out,
                         row_cursor
                     );
-                    match res.status != |lim|::CMP_OK || res.written > row_changes_out.length - row_cursor {
+                    match outcome.status != |lim|::CMP_OK || outcome.written > row_changes_out.length - row_cursor {
                         true -> {
-                            let err_st: u8 = match res.status != |lim|::CMP_OK {
-                                true -> res.status,
+                            let err_st: u8 = match outcome.status != |lim|::CMP_OK {
+                                true -> outcome.status,
                                 false -> |lim|::CMP_ERR_CAPACITY
                             };
                             PurposeMergeOut {
@@ -375,7 +375,7 @@ machine merge_one_purpose(
                         },
                         false -> PurposeMergeOut {
                                 status: |lim|::CMP_OK,
-                                next_cursor: row_cursor + res.written,
+                                next_cursor: row_cursor + outcome.written,
                                 cand_audit_present: cand_audit
                             }
                     }
@@ -1051,13 +1051,13 @@ public machine rc_render_push_byte(
     start_len: u64,
     byte_val: u8
 ) -> RenderPushSummary {
-    mutable buf: |rc_rend|::RenderBuf = |rc_rend|::buf_new();
-    buf.len = start_len;
-    |rc_rend|::push_byte(@mutable buf, byte_val);
+    mutable buffer: |rc_rend|::RenderBuf = |rc_rend|::buf_new();
+    buffer.len = start_len;
+    |rc_rend|::push_byte(@mutable buffer, byte_val);
     RenderPushSummary {
-        len: buf.len,
-        first_byte: buf.bytes[0u64],
-        overflow: buf.overflow
+        len: buffer.len,
+        first_byte: buffer.bytes[0u64],
+        overflow: buffer.overflow
     }
 }
 
@@ -1100,9 +1100,9 @@ public machine rc_reconstruct_path_csr(
     edges: @[|pth|::DependencyEdgeRecord],
     target_idx: u64,
     budget: @mutable |lim|::Budget,
-    dst: @mutable [|pth|::DependencyPathStep]
+    destination: @mutable [|pth|::DependencyPathStep]
 ) -> |pth|::ReconstructPathResult {
-    |pth|::reconstruct_path_csr(pkg_count, root_idx, parents, pkg_digests, edges, target_idx, budget, dst)
+    |pth|::reconstruct_path_csr(pkg_count, root_idx, parents, pkg_digests, edges, target_idx, budget, destination)
 }
 
 public machine rc_validate_candidate_reviews_unbounded(

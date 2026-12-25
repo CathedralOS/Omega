@@ -366,8 +366,9 @@ machine family_entries_nondecreasing(
                 true -> family_entries_nondecreasing(entries, entry_count, 1u64),
                 false -> {
                     let prev: FamilyPlanIndexEntry = entries[index - 1u64];
-                    let cur: FamilyPlanIndexEntry = entries[index];
-                    let ordered: bool8 = prev.schema_identifier < cur.schema_identifier || (prev.schema_identifier == cur.schema_identifier && prev.provider_identifier <= cur.provider_identifier);
+                    let current: FamilyPlanIndexEntry = entries[index];
+                    let ordered: bool8 = prev.schema_identifier < current.schema_identifier || (prev.schema_identifier == current.schema_identifier
+                        && prev.provider_identifier <= current.provider_identifier);
                     transition ordered {
                         false -> false,
                         true -> family_entries_nondecreasing(entries, entry_count, index + 1u64)

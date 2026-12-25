@@ -277,16 +277,16 @@ public machine sab_retains_retired(
 machine u64_slice_contains_step(
     items: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx == items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index == items.length {
         true -> false,
         false ->
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> u64_slice_contains_step(items, target, idx + 1u64)
+                false -> u64_slice_contains_step(items, target, index + 1u64)
             }
     }
 }
@@ -377,18 +377,18 @@ machine prefix_chain(
 machine find_exact_init_row_step(
     rows: @[ArrayInitRow],
     target: |sstor|::RefHome,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
+    requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx {
-    match idx == rows.length {
+    terminates by rows.length - index {
+    match index == rows.length {
         true -> rows.length,
         false -> {
-            let r: ArrayInitRow = rows[idx];
-            match r.alive && r.home.opaque_identity == target.opaque_identity && |sstor|::seg_chain_eq(r.home.seg, target.seg) {
-                true -> idx,
-                false -> find_exact_init_row_step(rows, target, idx + 1u64)
+            let row: ArrayInitRow = rows[index];
+            match row.alive && row.home.opaque_identity == target.opaque_identity && |sstor|::seg_chain_eq(row.home.seg, target.seg) {
+                true -> index,
+                false -> find_exact_init_row_step(rows, target, index + 1u64)
             }
         }
     }
@@ -433,26 +433,26 @@ public machine array_init_containing(
 machine prune_init_rows_step(
     rows: @mutable [ArrayInitRow],
     root: |sstor|::RefHome,
-    idx: u64
+    index: u64
 )
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx == rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index == rows.length {
         true -> {},
         false -> {
-            let r: ArrayInitRow = rows[idx];
-            match r.alive && |sstor|::subtree_contains_home(root, r.home) {
+            let row: ArrayInitRow = rows[index];
+            match row.alive && |sstor|::subtree_contains_home(root, row.home) {
                 true -> {
-                    rows[idx] = ArrayInitRow {
+                    rows[index] = ArrayInitRow {
                         alive: false,
-                        home: r.home,
-                        structural_type: r.structural_type,
+                        home: row.home,
+                        structural_type: row.structural_type,
                         initialized: false,
-                        init_kind: r.init_kind
+                        init_kind: row.init_kind
                     };
-                    prune_init_rows_step(rows, root, idx + 1u64)
+                    prune_init_rows_step(rows, root, index + 1u64)
                 },
-                false -> prune_init_rows_step(rows, root, idx + 1u64)
+                false -> prune_init_rows_step(rows, root, index + 1u64)
             }
         }
     }
@@ -460,17 +460,17 @@ machine prune_init_rows_step(
 
 machine find_dead_init_slot_step(
     rows: @[ArrayInitRow],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
+    requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx {
-    match idx == rows.length {
+    terminates by rows.length - index {
+    match index == rows.length {
         true -> rows.length,
         false ->
-            match !rows[idx].alive {
-                true -> idx,
-                false -> find_dead_init_slot_step(rows, idx + 1u64)
+            match !rows[index].alive {
+                true -> index,
+                false -> find_dead_init_slot_step(rows, index + 1u64)
             }
     }
 }
@@ -555,22 +555,22 @@ machine expected_u64_mask(
 machine build_u64_coverage_mask_step(
     child_indices: @[u64],
     literal_length: u64,
-    idx: u64,
+    index: u64,
     mask: u64
 ) -> u32
-    requires literal_length <= 64u64 && idx <= child_indices.length
-    terminates by child_indices.length - idx {
-    match idx == child_indices.length {
+    requires literal_length <= 64u64 && index <= child_indices.length
+    terminates by child_indices.length - index {
+    match index == child_indices.length {
         true ->
             match mask == expected_u64_mask(literal_length) {
                 true -> SAB_OK,
                 false -> SAB_ERR_NOT_COVERED
             },
         false -> {
-            let elem_idx: u64 = child_indices[idx];
+            let elem_idx: u64 = child_indices[index];
             match elem_idx < literal_length && elem_idx < 64u64 {
                 false -> SAB_ERR_MALFORMED,
-                true -> build_u64_coverage_mask_step(child_indices, literal_length, idx + 1u64, mask | (1u64 << elem_idx))
+                true -> build_u64_coverage_mask_step(child_indices, literal_length, index + 1u64, mask | (1u64 << elem_idx))
             }
         }
     }
@@ -591,15 +591,15 @@ machine array_init_children_covered_u64(
 machine clear_coverage_words_step(
     words: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= words.length && idx <= limit
-    terminates by limit - idx {
-    transition idx == limit {
+    requires limit <= words.length && index <= limit
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            words[idx] = 0u64;
-            clear_coverage_words_step(words, limit, idx + 1u64)
+            words[index] = 0u64;
+            clear_coverage_words_step(words, limit, index + 1u64)
         }
     }
 }
@@ -607,23 +607,23 @@ machine clear_coverage_words_step(
 machine mark_coverage_words_step(
     child_indices: @[u64],
     literal_length: u64,
-    idx: u64,
+    index: u64,
     words: @mutable [u64],
     needed_words: u64
 ) -> u32
-    requires needed_words <= words.length && idx <= child_indices.length
-    terminates by child_indices.length - idx {
-    match idx == child_indices.length {
+    requires needed_words <= words.length && index <= child_indices.length
+    terminates by child_indices.length - index {
+    match index == child_indices.length {
         true -> SAB_OK,
         false -> {
-            let elem_idx: u64 = child_indices[idx];
+            let elem_idx: u64 = child_indices[index];
             let word_idx: u64 = elem_idx >> 6u64;
             let bit: u64 = elem_idx & 63u64;
             match elem_idx < literal_length && word_idx < needed_words {
                 false -> SAB_ERR_MALFORMED,
                 true -> {
                     words[word_idx] = words[word_idx] | (1u64 << bit);
-                    mark_coverage_words_step(child_indices, literal_length, idx + 1u64, words, needed_words)
+                    mark_coverage_words_step(child_indices, literal_length, index + 1u64, words, needed_words)
                 }
             }
         }
@@ -633,16 +633,16 @@ machine mark_coverage_words_step(
 machine verify_full_coverage_words_step(
     words: @[u64],
     full_words: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires full_words <= words.length && idx <= full_words
-    terminates by full_words - idx {
-    match idx == full_words {
+    requires full_words <= words.length && index <= full_words
+    terminates by full_words - index {
+    match index == full_words {
         true -> true,
         false ->
-            match words[idx] == |bsb|::BSB_U64_MAX {
+            match words[index] == |bsb|::BSB_U64_MAX {
                 false -> false,
-                true -> verify_full_coverage_words_step(words, full_words, idx + 1u64)
+                true -> verify_full_coverage_words_step(words, full_words, index + 1u64)
             }
     }
 }
@@ -722,15 +722,15 @@ public machine array_init_zero_field_admit(
 machine all_in_slice_step(
     needles: @[u64],
     haystack: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= needles.length
-    terminates by needles.length - idx {
-    match idx == needles.length {
+    requires index <= needles.length
+    terminates by needles.length - index {
+    match index == needles.length {
         true -> true,
         false ->
-            match u64_slice_contains_step(haystack, needles[idx], 0u64) {
-                true -> all_in_slice_step(needles, haystack, idx + 1u64),
+            match u64_slice_contains_step(haystack, needles[index], 0u64) {
+                true -> all_in_slice_step(needles, haystack, index + 1u64),
                 false -> false
             }
     }

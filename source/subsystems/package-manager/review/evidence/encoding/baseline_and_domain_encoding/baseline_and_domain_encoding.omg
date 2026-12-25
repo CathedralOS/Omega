@@ -179,7 +179,7 @@ machine wire_slice_set_invalid(
 public machine wire_slice_push_u8(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    v: u8
+    value: u8
 ) {
     transition st.status != ENC_OK {
         true -> {},
@@ -189,9 +189,9 @@ public machine wire_slice_push_u8(
                     st.status = ENC_OVERFLOW;
                 },
                 false -> {
-                    let pos: u64 = st.len;
-                    out[pos] = v;
-                    st.len = pos + 1u64;
+                    let position: u64 = st.len;
+                    out[position] = value;
+                    st.len = position + 1u64;
                 }
             }
         }
@@ -201,9 +201,9 @@ public machine wire_slice_push_u8(
 public machine wire_slice_push_bool(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    v: bool8
+    value: bool8
 ) {
-    match v {
+    match value {
         true -> wire_slice_push_u8(st, out, 1u8),
         false -> wire_slice_push_u8(st, out, 0u8)
     }
@@ -212,14 +212,14 @@ public machine wire_slice_push_bool(
 public machine wire_slice_push_u16_le(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    v: u16
+    value: u16
 ) {
     match st.status != ENC_OK {
         true -> {},
         false -> {
             let start_len: u64 = st.len;
-            wire_slice_push_u8(st, out, (v & 0xffu16) as u8);
-            wire_slice_push_u8(st, out, ((v >> 8u16) & 0xffu16) as u8);
+            wire_slice_push_u8(st, out, (value & 0xffu16) as u8);
+            wire_slice_push_u8(st, out, ((value >> 8u16) & 0xffu16) as u8);
             match st.status != ENC_OK {
                 true -> {
                     st.len = start_len;
@@ -233,16 +233,16 @@ public machine wire_slice_push_u16_le(
 public machine wire_slice_push_u32_le(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    v: u32
+    value: u32
 ) {
     match st.status != ENC_OK {
         true -> {},
         false -> {
             let start_len: u64 = st.len;
-            wire_slice_push_u8(st, out, (v & 0xffu32) as u8);
-            wire_slice_push_u8(st, out, ((v >> 8u32) & 0xffu32) as u8);
-            wire_slice_push_u8(st, out, ((v >> 16u32) & 0xffu32) as u8);
-            wire_slice_push_u8(st, out, ((v >> 24u32) & 0xffu32) as u8);
+            wire_slice_push_u8(st, out, (value & 0xffu32) as u8);
+            wire_slice_push_u8(st, out, ((value >> 8u32) & 0xffu32) as u8);
+            wire_slice_push_u8(st, out, ((value >> 16u32) & 0xffu32) as u8);
+            wire_slice_push_u8(st, out, ((value >> 24u32) & 0xffu32) as u8);
             match st.status != ENC_OK {
                 true -> {
                     st.len = start_len;
@@ -256,14 +256,14 @@ public machine wire_slice_push_u32_le(
 public machine wire_slice_push_u64_le(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    v: u64
+    value: u64
 ) {
     match st.status != ENC_OK {
         true -> {},
         false -> {
             let start_len: u64 = st.len;
-            wire_slice_push_u32_le(st, out, (v & 0xffffffffu64) as u32);
-            wire_slice_push_u32_le(st, out, ((v >> 32u64) & 0xffffffffu64) as u32);
+            wire_slice_push_u32_le(st, out, (value & 0xffffffffu64) as u32);
+            wire_slice_push_u32_le(st, out, ((value >> 32u64) & 0xffffffffu64) as u32);
             match st.status != ENC_OK {
                 true -> {
                     st.len = start_len;
@@ -277,16 +277,16 @@ public machine wire_slice_push_u64_le(
 machine wire_slice_push_bytes_loop(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx >= src.length || st.status != ENC_OK {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index >= source.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            wire_slice_push_u8(st, out, src[idx]);
-            wire_slice_push_bytes_loop(st, out, src, idx + 1u64)
+            wire_slice_push_u8(st, out, source[index]);
+            wire_slice_push_bytes_loop(st, out, source, index + 1u64)
         }
     }
 }
@@ -321,34 +321,34 @@ machine push_octet_digits(
     match out.len > 13u64 {
         true -> {},
         false -> {
-            let v: u16 = octet as u16;
-            let hundreds: u16 = v / 100u16;
-            let rem: u16 = v % 100u16;
-            let tens: u16 = rem / 10u16;
-            let ones: u16 = rem % 10u16;
+            let value: u16 = octet as u16;
+            let hundreds: u16 = value / 100u16;
+            let remaining: u16 = value % 100u16;
+            let tens: u16 = remaining / 10u16;
+            let ones: u16 = remaining % 10u16;
             let d0: u8 = (48u16 + hundreds) as u8;
             let d1: u8 = (48u16 + tens) as u8;
             let d2: u8 = (48u16 + ones) as u8;
             match hundreds > 0u16 {
                 true -> {
-                    let p0: u64 = out.len;
-                    out.bytes[p0] = d0;
-                    out.bytes[p0 + 1u64] = d1;
-                    out.bytes[p0 + 2u64] = d2;
-                    out.len = p0 + 3u64;
+                    let first_param: u64 = out.len;
+                    out.bytes[first_param] = d0;
+                    out.bytes[first_param + 1u64] = d1;
+                    out.bytes[first_param + 2u64] = d2;
+                    out.len = first_param + 3u64;
                 },
                 false ->
                     match tens > 0u16 {
                         true -> {
-                            let p0: u64 = out.len;
-                            out.bytes[p0] = d1;
-                            out.bytes[p0 + 1u64] = d2;
-                            out.len = p0 + 2u64;
+                            let first_point: u64 = out.len;
+                            out.bytes[first_point] = d1;
+                            out.bytes[first_point + 1u64] = d2;
+                            out.len = first_point + 2u64;
                         },
                         false -> {
-                            let p0: u64 = out.len;
-                            out.bytes[p0] = d2;
-                            out.len = p0 + 1u64;
+                            let first_value: u64 = out.len;
+                            out.bytes[first_value] = d2;
+                            out.len = first_value + 1u64;
                         }
                     }
             }
@@ -364,9 +364,9 @@ machine push_ip_dot(
     match out.len >= 16u64 {
         true -> {},
         false -> {
-            let p0: u64 = out.len;
-            out.bytes[p0] = 46u8;
-            out.len = p0 + 1u64;
+            let first_param: u64 = out.len;
+            out.bytes[first_param] = 46u8;
+            out.len = first_param + 1u64;
         }
     }
 }
@@ -392,23 +392,23 @@ machine encode_physical_classes_slice_loop(
     st: @mutable WireSliceState,
     out: @mutable [u8],
     classes: @[u8],
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev: u8
 )
-    requires idx <= classes.length
-    terminates by classes.length - idx {
-    transition idx >= classes.length || st.status != ENC_OK {
+    requires index <= classes.length
+    terminates by classes.length - index {
+    transition index >= classes.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            let tag: u8 = classes[idx];
+            let tag: u8 = classes[index];
             match tag >= AUTH_CLASS_COUNT || (has_prev && prev >= tag) {
                 true -> {
                     wire_slice_set_invalid(st);
                 },
                 false -> {
                     wire_slice_push_u8(st, out, tag);
-                    encode_physical_classes_slice_loop(st, out, classes, idx + 1u64, true, tag)
+                    encode_physical_classes_slice_loop(st, out, classes, index + 1u64, true, tag)
                 }
             }
         }
@@ -473,15 +473,15 @@ machine encode_grants_slice_loop(
     st: @mutable WireSliceState,
     out: @mutable [u8],
     grants: @[RestrictedBuildGrant],
-    idx: u64
+    index: u64
 )
-    requires idx <= grants.length
-    terminates by grants.length - idx {
-    transition idx >= grants.length || st.status != ENC_OK {
+    requires index <= grants.length
+    terminates by grants.length - index {
+    transition index >= grants.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            encode_grant_slice(st, out, grants[idx]);
-            encode_grants_slice_loop(st, out, grants, idx + 1u64)
+            encode_grant_slice(st, out, grants[index]);
+            encode_grants_slice_loop(st, out, grants, index + 1u64)
         }
     }
 }
@@ -649,15 +649,15 @@ machine encode_routes_slice_loop(
     st: @mutable WireSliceState,
     out: @mutable [u8],
     routes: @[u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= routes.length
-    terminates by routes.length - idx {
-    transition idx >= routes.length || st.status != ENC_OK {
+    requires index <= routes.length
+    terminates by routes.length - index {
+    transition index >= routes.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            wire_slice_push_u64_le(st, out, routes[idx]);
-            encode_routes_slice_loop(st, out, routes, idx + 1u64)
+            wire_slice_push_u64_le(st, out, routes[index]);
+            encode_routes_slice_loop(st, out, routes, index + 1u64)
         }
     }
 }
@@ -680,20 +680,20 @@ machine encode_domain_issuance_slice(
 
 machine count_restricted_atoms_slice_loop(
     atoms: @[DomainRequirementAtomSlice],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= atoms.length && acc <= idx
+    requires index <= atoms.length && accumulator <= index
     ensures result <= atoms.length
-    terminates by atoms.length - idx {
-    transition idx >= atoms.length {
-        true -> acc,
+    terminates by atoms.length - index {
+    transition index >= atoms.length {
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = match atoms[idx].has_issuance {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match atoms[index].has_issuance {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_restricted_atoms_slice_loop(atoms, idx + 1u64, next_acc)
+            count_restricted_atoms_slice_loop(atoms, index + 1u64, next_acc)
         }
     }
 }
@@ -703,16 +703,16 @@ machine stream_restricted_atoms_slice_loop(
     out: @mutable [u8],
     atoms: @[DomainRequirementAtomSlice],
     atom_routes: @[u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= atoms.length
-    terminates by atoms.length - idx {
-    transition idx >= atoms.length || st.status != ENC_OK {
+    requires index <= atoms.length
+    terminates by atoms.length - index {
+    transition index >= atoms.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            let atom: DomainRequirementAtomSlice = atoms[idx];
+            let atom: DomainRequirementAtomSlice = atoms[index];
             transition atom.has_issuance {
-                false -> stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, idx + 1u64),
+                false -> stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, index + 1u64),
                 true -> {
                     transition atom.route_start <= atom_routes.length && atom.route_count <= atom_routes.length - atom.route_start {
                         false -> {
@@ -722,7 +722,7 @@ machine stream_restricted_atoms_slice_loop(
                             let route_end: u64 = atom.route_start + atom.route_count;
                             wire_slice_push_u64_le(st, out, atom.declaration_nominal_id);
                             encode_domain_issuance_slice(st, out, true, @atom_routes[atom.route_start..route_end]);
-                            stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, idx + 1u64)
+                            stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, index + 1u64)
                         }
                     }
                 }
@@ -775,25 +775,25 @@ machine encode_domain_uses_slice_loop(
     st: @mutable WireSliceState,
     out: @mutable [u8],
     uses: @[DomainUse],
-    idx: u64
+    index: u64
 )
-    requires idx <= uses.length
-    terminates by uses.length - idx {
-    transition idx >= uses.length || st.status != ENC_OK {
+    requires index <= uses.length
+    terminates by uses.length - index {
+    transition index >= uses.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            let u: DomainUse = uses[idx];
-            wire_slice_push_u64_le(st, out, u.owner_nominal_id);
-            match u.position_tag > DOMAIN_USE_PREDICATE {
+            let unit_value: DomainUse = uses[index];
+            wire_slice_push_u64_le(st, out, unit_value.owner_nominal_id);
+            match unit_value.position_tag > DOMAIN_USE_PREDICATE {
                 true -> {
                     wire_slice_set_invalid(st);
                 },
                 false -> {
-                    wire_slice_push_u8(st, out, u.position_tag);
-                    wire_slice_push_bool(st, out, u.at_boundary_or_service);
+                    wire_slice_push_u8(st, out, unit_value.position_tag);
+                    wire_slice_push_bool(st, out, unit_value.at_boundary_or_service);
                 }
             };
-            encode_domain_uses_slice_loop(st, out, uses, idx + 1u64)
+            encode_domain_uses_slice_loop(st, out, uses, index + 1u64)
         }
     }
 }
@@ -830,19 +830,19 @@ public machine required_outputs_new(
 }
 
 machine copy_bytes_into_flat(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_start: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
+    requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
     reaches none
-    terminates by src.length - idx {
-    transition idx < src.length {
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            dst[dst_start + idx] = src[idx];
-            copy_bytes_into_flat(dst, dst_start, src, idx + 1u64)
+            destination[dst_start + index] = source[index];
+            copy_bytes_into_flat(destination, dst_start, source, index + 1u64)
         }
     }
 }
@@ -893,19 +893,19 @@ public machine required_outputs_validate(
         byte_len: u64,
         ends: @[u64],
         count: u64,
-        idx: u64,
+        index: u64,
         prev_end: u64
     ) -> bool8
-        requires count <= ends.length && idx <= count && prev_end <= byte_len
+        requires count <= ends.length && index <= count && prev_end <= byte_len
         reaches none
-        terminates by count - idx {
-        transition idx < count {
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true -> {
-                let end_pos: u64 = ends[idx];
+                let end_pos: u64 = ends[index];
                 transition end_pos >= prev_end && end_pos <= byte_len {
                     false -> false,
-                    true -> check_ends(byte_len, ends, count, idx + 1u64, end_pos)
+                    true -> check_ends(byte_len, ends, count, index + 1u64, end_pos)
                 }
             }
         }
@@ -976,23 +976,23 @@ public machine encode_required_outputs_slice(
         bytes: @[u8],
         ends: @[u64],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= ends.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count || st.status != ENC_OK {
+        requires count <= ends.length && index <= count
+        terminates by count - index {
+        transition index >= count || st.status != ENC_OK {
             true -> {},
             false -> {
-                let r: RequiredOutputRange = required_outputs_range(bytes, ends, count, idx);
-                transition r.valid && r.start <= r.end && r.end <= bytes.length {
+                let range_value: RequiredOutputRange = required_outputs_range(bytes, ends, count, index);
+                transition range_value.valid && range_value.start <= range_value.end && range_value.end <= bytes.length {
                     false -> {
                         wire_slice_set_invalid(st);
                     },
                     true -> {
-                        let item_len: u64 = r.end - r.start;
+                        let item_len: u64 = range_value.end - range_value.start;
                         wire_slice_push_u64_le(st, out, item_len);
-                        wire_slice_push_bytes_loop(st, out, @bytes[r.start..r.end], 0u64);
-                        encode_items(st, out, bytes, ends, count, idx + 1u64)
+                        wire_slice_push_bytes_loop(st, out, @bytes[range_value.start..range_value.end], 0u64);
+                        encode_items(st, out, bytes, ends, count, index + 1u64)
                     }
                 }
             }
@@ -1051,18 +1051,18 @@ public machine encode_bounds_with_required_outputs_slice(
 
 machine read_u64_le_checked(
     wire: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires wire.length >= 8u64 && pos <= wire.length - 8u64
+    requires wire.length >= 8u64 && position <= wire.length - 8u64
     reaches none {
-    let b0: u64 = wire[pos] as u64;
-    let b1: u64 = (wire[pos + 1u64] as u64) << 8u64;
-    let b2: u64 = (wire[pos + 2u64] as u64) << 16u64;
-    let b3: u64 = (wire[pos + 3u64] as u64) << 24u64;
-    let b4: u64 = (wire[pos + 4u64] as u64) << 32u64;
-    let b5: u64 = (wire[pos + 5u64] as u64) << 40u64;
-    let b6: u64 = (wire[pos + 6u64] as u64) << 48u64;
-    let b7: u64 = (wire[pos + 7u64] as u64) << 56u64;
+    let b0: u64 = wire[position] as u64;
+    let b1: u64 = (wire[position + 1u64] as u64) << 8u64;
+    let b2: u64 = (wire[position + 2u64] as u64) << 16u64;
+    let b3: u64 = (wire[position + 3u64] as u64) << 24u64;
+    let b4: u64 = (wire[position + 4u64] as u64) << 32u64;
+    let b5: u64 = (wire[position + 5u64] as u64) << 40u64;
+    let b6: u64 = (wire[position + 6u64] as u64) << 48u64;
+    let b7: u64 = (wire[position + 7u64] as u64) << 56u64;
     b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7
 }
 
@@ -1099,55 +1099,55 @@ public machine decode_required_outputs_slice(
 
     machine decode_loop(
         wire: @[u8],
-        pos: u64,
+        position: u64,
         out_bytes: @mutable [u8],
         out_ends: @mutable [u64],
         count: u64,
-        idx: u64,
+        index: u64,
         byte_len: u64
     ) -> RequiredOutputsDecodeResult
-        requires pos <= wire.length && count <= out_ends.length && idx <= count && byte_len <= out_bytes.length
+        requires position <= wire.length && count <= out_ends.length && index <= count && byte_len <= out_bytes.length
         reaches none
-        terminates by count - idx {
-        transition idx < count {
+        terminates by count - index {
+        transition index < count {
             false -> RequiredOutputsDecodeResult {
                     status: ENC_OK,
                     count: count,
                     byte_len: byte_len,
-                    next_pos: pos
+                    next_pos: position
                 },
             true -> {
-                transition wire.length >= 8u64 && pos <= wire.length - 8u64 {
+                transition wire.length >= 8u64 && position <= wire.length - 8u64 {
                     false -> RequiredOutputsDecodeResult {
                             status: ENC_INVALID,
-                            count: idx,
+                            count: index,
                             byte_len: byte_len,
-                            next_pos: pos
+                            next_pos: position
                         },
                     true -> {
-                        let item_len: u64 = read_u64_le_checked(wire, pos);
-                        let payload_pos: u64 = pos + 8u64;
+                        let item_len: u64 = read_u64_le_checked(wire, position);
+                        let payload_pos: u64 = position + 8u64;
                         transition payload_pos <= wire.length && item_len <= wire.length - payload_pos && item_len <= 18446744073709551615u64 - payload_pos {
                             false -> RequiredOutputsDecodeResult {
                                     status: ENC_INVALID,
-                                    count: idx,
+                                    count: index,
                                     byte_len: byte_len,
-                                    next_pos: pos
+                                    next_pos: position
                                 },
                             true -> {
                                 let payload_end: u64 = payload_pos + item_len;
                                 transition item_len <= out_bytes.length - byte_len {
                                     false -> RequiredOutputsDecodeResult {
                                             status: ENC_OVERFLOW,
-                                            count: idx,
+                                            count: index,
                                             byte_len: byte_len,
-                                            next_pos: pos
+                                            next_pos: position
                                         },
                                     true -> {
                                         let next_byte_len: u64 = byte_len + item_len;
                                         copy_bytes_into_flat(out_bytes, byte_len, @wire[payload_pos..payload_end], 0u64);
-                                        out_ends[idx] = next_byte_len;
-                                        decode_loop(wire, payload_end, out_bytes, out_ends, count, idx + 1u64, next_byte_len)
+                                        out_ends[index] = next_byte_len;
+                                        decode_loop(wire, payload_end, out_bytes, out_ends, count, index + 1u64, next_byte_len)
                                     }
                                 }
                             }

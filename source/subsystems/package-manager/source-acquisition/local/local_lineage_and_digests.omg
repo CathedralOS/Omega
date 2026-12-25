@@ -52,9 +52,9 @@ machine zero32(
 }
 
 machine is_portable_path_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 45u8 || byte == 95u8 || byte == 46u8
 }
 
 // A portable relative path has nonempty components, excluding "." and "..".
@@ -105,16 +105,16 @@ public machine parse_source_relative_path(
 }
 
 machine has_nul_slice_loop(
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition (idx < src.length) {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition (index < source.length) {
         true -> {
-            transition (src[idx] == 0u8) {
+            transition (source[index] == 0u8) {
                 true -> true,
-                false -> has_nul_slice_loop(src, idx + 1u64)
+                false -> has_nul_slice_loop(source, index + 1u64)
             }
         },
         false -> false
@@ -124,32 +124,32 @@ machine has_nul_slice_loop(
 // Single-pass lexical normalization check after leading '/': rejects duplicate '//',
 // trailing '/' (for len > 1), '.', and '..'.
 machine validate_canonical_abs_slice_loop(
-    src: @[u8],
-    idx: u64,
+    source: @[u8],
+    index: u64,
     seg_len: u64,
     seg_dots: u64
 ) -> bool8
-    requires idx <= src.length
-    requires seg_len <= idx
+    requires index <= source.length
+    requires seg_len <= index
     requires seg_dots <= seg_len
-    terminates by src.length - idx {
-    transition (idx >= src.length) {
+    terminates by source.length - index {
+    transition (index >= source.length) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
         },
         false -> {
-            let b: u8 = src[idx];
-            transition (b == 47u8) {
+            let byte: u8 = source[index];
+            transition (byte == 47u8) {
                 true -> {
                     transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
                         true -> false,
-                        false -> validate_canonical_abs_slice_loop(src, idx + 1u64, 0u64, 0u64)
+                        false -> validate_canonical_abs_slice_loop(source, index + 1u64, 0u64, 0u64)
                     }
                 },
                 false -> {
-                    transition (b == 46u8) {
-                        true -> validate_canonical_abs_slice_loop(src, idx + 1u64, seg_len + 1u64, seg_dots + 1u64),
-                        false -> validate_canonical_abs_slice_loop(src, idx + 1u64, seg_len + 1u64, seg_dots)
+                    transition (byte == 46u8) {
+                        true -> validate_canonical_abs_slice_loop(source, index + 1u64, seg_len + 1u64, seg_dots + 1u64),
+                        false -> validate_canonical_abs_slice_loop(source, index + 1u64, seg_len + 1u64, seg_dots)
                     }
                 }
             }
@@ -223,21 +223,21 @@ public machine workspace_identity_from_root(
 }
 
 machine hex_val(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition (b >= 48u8 && b <= 57u8) {
+    transition (byte >= 48u8 && byte <= 57u8) {
         true -> {
-            b - 48u8
+            byte - 48u8
         },
         false -> {
-            transition (b >= 97u8 && b <= 102u8) {
+            transition (byte >= 97u8 && byte <= 102u8) {
                 true -> {
-                    (b - 97u8) + 10u8
+                    (byte - 97u8) + 10u8
                 },
                 false -> {
-                    transition (b >= 65u8 && b <= 70u8) {
+                    transition (byte >= 65u8 && byte <= 70u8) {
                         true -> {
-                            (b - 65u8) + 10u8
+                            (byte - 65u8) + 10u8
                         },
                         false -> 255u8
                     }
@@ -304,33 +304,33 @@ public machine parse_domain_digest_hex_slice(
 }
 
 machine encode_hex32_slice_loop(
-    src: @[u8],
+    source: @[u8],
     out: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires src.length == 32u64
+    requires source.length == 32u64
     requires out.length >= 64u64
-    requires idx <= 32u64
-    terminates by 32 - idx {
-    transition (idx < 32u64) {
+    requires index <= 32u64
+    terminates by 32 - index {
+    transition (index < 32u64) {
         true -> {
-            let b: u8 = src[idx];
-            let hi_pos: u64 = idx * 2u64;
-            out[hi_pos] = lower_hex_digit(b >> 4u8);
-            out[hi_pos + 1u64] = lower_hex_digit(b);
-            encode_hex32_slice_loop(src, out, idx + 1u64)
+            let byte: u8 = source[index];
+            let hi_pos: u64 = index * 2u64;
+            out[hi_pos] = lower_hex_digit(byte >> 4u8);
+            out[hi_pos + 1u64] = lower_hex_digit(byte);
+            encode_hex32_slice_loop(source, out, index + 1u64)
         },
         false -> {}
     }
 }
 
 public machine encode_domain_digest_hex_into(
-    src: @[u8],
+    source: @[u8],
     out: @mutable [u8]
 ) -> bool8 {
-    transition (src.length == 32u64 && out.length >= 64u64) {
+    transition (source.length == 32u64 && out.length >= 64u64) {
         true -> {
-            encode_hex32_slice_loop(src, out, 0u64);
+            encode_hex32_slice_loop(source, out, 0u64);
             true
         },
         false -> false
@@ -338,9 +338,9 @@ public machine encode_domain_digest_hex_into(
 }
 
 public machine encode_domain_digest_hex(
-    src: @[u8; 32]
+    source: @[u8; 32]
 ) -> [u8; 64] {
     mutable out: [u8; 64];
-    encode_hex32_slice_loop(@src[..], @mutable out[..], 0u64);
+    encode_hex32_slice_loop(@source[..], @mutable out[..], 0u64);
     out
 }

@@ -271,8 +271,8 @@ public machine mapped_loan_mut(
                     transition (state.source_mode == SOURCE_BORROWED_SHARED) {
                         true -> MAP_ERR_SHARED_MUTABLE,
                         false -> {
-                            let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_EXCLUSIVE);
-                            transition (res.status == |ext|::EXT_OK) {
+                            let outcome: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_EXCLUSIVE);
+                            transition (outcome.status == |ext|::EXT_OK) {
                                 true -> MAP_OK,
                                 false -> MAP_ERR_LENGTH
                             }
@@ -299,8 +299,8 @@ public machine mapped_stable_loan(
                     transition (state.source_mode == SOURCE_BORROWED_SHARED && !state.peer_write_revoked) {
                         true -> MAP_ERR_STABLE_UNREVOKED,
                         false -> {
-                            let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_SHARED);
-                            transition (res.status == |ext|::EXT_OK) {
+                            let outcome: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_SHARED);
+                            transition (outcome.status == |ext|::EXT_OK) {
                                 true -> MAP_OK,
                                 false -> MAP_ERR_LENGTH
                             }

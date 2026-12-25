@@ -56,10 +56,10 @@ machine argument_entry(
             transition entry <= 4294967288u64 {
                 false -> ArgumentEntry::Invalid,
                 true -> {
-                    let ptr: u32 = Wasm32WasiP2ArgumentsIo::read_u32(entry as u32);
-                    let len: u32 = Wasm32WasiP2ArgumentsIo::read_u32((entry + 4u64) as u32);
-                    transition (ptr as u64) + (len as u64) <= 4294967296u64 {
-                        true -> ArgumentEntry::String { ptr: ptr, len: len },
+                    let pointer: u32 = Wasm32WasiP2ArgumentsIo::read_u32(entry as u32);
+                    let length: u32 = Wasm32WasiP2ArgumentsIo::read_u32((entry + 4u64) as u32);
+                    transition (pointer as u64) + (length as u64) <= 4294967296u64 {
+                        true -> ArgumentEntry::String { ptr: pointer, len: length },
                         false -> ArgumentEntry::Invalid
                     }
                 }
@@ -72,20 +72,20 @@ machine argument_entry(
 // preserve the bytes of the entire canonical string, including an empty one.
 machine copy_argument(
     output: @mutable [u8],
-    ptr: u32,
-    len: u64,
-    pos: u64,
+    pointer: u32,
+    byte_length: u64,
+    position: u64,
     stop_at_nul: bool8
 ) -> u64
-    requires pos <= output.length, pos <= len, len <= 4294967295u64
+    requires position <= output.length, position <= byte_length, byte_length <= 4294967295u64
     ensures result <= output.length
-    terminates by len - pos
+    terminates by byte_length - position
     reaches |process|::ProcessArguments {
-    transition pos < len && pos < output.length {
-        false -> pos,
+    transition position < byte_length && position < output.length {
+        false -> position,
         true -> {
-            let remaining: u64 = len - pos;
-            let space: u64 = output.length - pos;
+            let remaining: u64 = byte_length - position;
+            let space: u64 = output.length - position;
             let limit: u64 = match remaining < space {
                 true -> remaining,
                 false -> space
@@ -94,26 +94,26 @@ machine copy_argument(
                 true -> limit,
                 false -> 4096u64
             };
-            let src: u64 = (ptr as u64) + pos;
+            let source: u64 = (pointer as u64) + position;
             mutable scratch: [u8; 4096];
             let dest: u64 = address_of(@mutable scratch) as u64;
-            transition count > 0u64 && count <= 4096u64 && count <= remaining && count <= space && src <= 4294967295u64 && dest != 0u64 && dest <= 4294963200u64 {
-                false -> pos,
+            transition count > 0u64 && count <= 4096u64 && count <= remaining && count <= space && source <= 4294967295u64 && dest != 0u64 && dest <= 4294963200u64 {
+                false -> position,
                 true -> {
-                    Wasm32WasiP2ArgumentsIo::copy_bytes(dest as u32, src as u32, count as u32);
-                    let copied: u64 = copy_prefix(@scratch, @mutable output[pos..output.length], count, 0u64, stop_at_nul);
+                    Wasm32WasiP2ArgumentsIo::copy_bytes(dest as u32, source as u32, count as u32);
+                    let copied: u64 = copy_prefix(@scratch, @mutable output[position..output.length], count, 0u64, stop_at_nul);
                     transition copied == count {
                         true -> {
-                            let next: u64 = pos + count;
-                            transition next <= len && len - next < len - pos {
-                                true -> copy_argument(output, ptr, len, next, stop_at_nul),
-                                false -> pos
+                            let next: u64 = position + count;
+                            transition next <= byte_length && byte_length - next < byte_length - position {
+                                true -> copy_argument(output, pointer, byte_length, next, stop_at_nul),
+                                false -> position
                             }
                         },
                         false -> {
                             transition copied <= space {
-                                true -> (pos + copied),
-                                false -> pos
+                                true -> (position + copied),
+                                false -> position
                             }
                         }
                     }
@@ -127,21 +127,21 @@ machine copy_prefix(
     scratch: @[u8; 4096],
     output: @mutable [u8],
     count: u64,
-    i: u64,
+    index: u64,
     stop_at_nul: bool8
 ) -> u64
-    requires count <= 4096u64, count <= output.length, i <= count
+    requires count <= 4096u64, count <= output.length, index <= count
     ensures result <= count
-    terminates by count - i {
-    transition i < count {
-        false -> i,
+    terminates by count - index {
+    transition index < count {
+        false -> index,
         true -> {
-            let byte: u8 = scratch[i];
+            let byte: u8 = scratch[index];
             transition stop_at_nul && byte == 0u8 {
-                true -> i,
+                true -> index,
                 false -> {
-                    output[i] = byte;
-                    copy_prefix(scratch, output, count, i + 1u64, stop_at_nul)
+                    output[index] = byte;
+                    copy_prefix(scratch, output, count, index + 1u64, stop_at_nul)
                 }
             }
         }
@@ -168,23 +168,23 @@ machine wasi_p2_read_command_line_slice(
         list_ptr: u32,
         argc: u64,
         index: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires index <= argc, pos <= out_line.length
+        requires index <= argc, position <= out_line.length
         ensures result <= out_line.length
         terminates by argc - index
         reaches |process|::ProcessArguments {
-        transition index < argc && pos < out_line.length {
-            false -> pos,
+        transition index < argc && position < out_line.length {
+            false -> position,
             true -> {
                 transition argument_entry(list_ptr, index) {
-                    ArgumentEntry::Invalid -> pos,
+                    ArgumentEntry::Invalid -> position,
                     ArgumentEntry::String { ptr, len } -> {
                         let start: u64 = match index == 0u64 {
-                            true -> pos,
+                            true -> position,
                             false -> {
-                                out_line[pos] = 32u8;
-                                pos + 1u64
+                                out_line[position] = 32u8;
+                                position + 1u64
                             }
                         };
                         let count: u64 = copy_argument(@mutable out_line[start..out_line.length], ptr, len as u64, 0u64, true);

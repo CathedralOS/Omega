@@ -318,18 +318,18 @@ machine transfers_have_duplicate_inner(
     transfers: @[ClaimTransferSpec],
     count: u64,
     claim_id: u64,
-    j: u64
+    inner_index: u64
 ) -> bool8
     requires count <= transfers.length
-    requires j <= count
-    terminates by count - j
+    requires inner_index <= count
+    terminates by count - inner_index
     reaches none {
-    match j < count {
+    match inner_index < count {
         false -> false,
         true ->
-            match transfers[j].claim_id == claim_id {
+            match transfers[inner_index].claim_id == claim_id {
                 true -> true,
-                false -> transfers_have_duplicate_inner(transfers, count, claim_id, j + 1u64)
+                false -> transfers_have_duplicate_inner(transfers, count, claim_id, inner_index + 1u64)
             }
     }
 }
@@ -337,18 +337,18 @@ machine transfers_have_duplicate_inner(
 machine transfers_have_duplicate_outer(
     transfers: @[ClaimTransferSpec],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
     requires count <= transfers.length
-    requires i <= count
-    terminates by count - i
+    requires index <= count
+    terminates by count - index
     reaches none {
-    match i < count {
+    match index < count {
         false -> false,
         true ->
-            match transfers_have_duplicate_inner(transfers, count, transfers[i].claim_id, i + 1u64) {
+            match transfers_have_duplicate_inner(transfers, count, transfers[index].claim_id, index + 1u64) {
                 true -> true,
-                false -> transfers_have_duplicate_outer(transfers, count, i + 1u64)
+                false -> transfers_have_duplicate_outer(transfers, count, index + 1u64)
             }
     }
 }
@@ -381,18 +381,18 @@ machine returned_claims_have_dup_inner(
     returned: @[ResultClaimBindingSpec],
     count: u64,
     claim_id: u64,
-    j: u64
+    inner_index: u64
 ) -> bool8
     requires count <= returned.length
-    requires j <= count
-    terminates by count - j
+    requires inner_index <= count
+    terminates by count - inner_index
     reaches none {
-    match j < count {
+    match inner_index < count {
         false -> false,
         true ->
-            match returned[j].claim_id == claim_id {
+            match returned[inner_index].claim_id == claim_id {
                 true -> true,
-                false -> returned_claims_have_dup_inner(returned, count, claim_id, j + 1u64)
+                false -> returned_claims_have_dup_inner(returned, count, claim_id, inner_index + 1u64)
             }
     }
 }
@@ -400,18 +400,18 @@ machine returned_claims_have_dup_inner(
 machine returned_claims_have_dup_outer(
     returned: @[ResultClaimBindingSpec],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
     requires count <= returned.length
-    requires i <= count
-    terminates by count - i
+    requires index <= count
+    terminates by count - index
     reaches none {
-    match i < count {
+    match index < count {
         false -> false,
         true ->
-            match returned_claims_have_dup_inner(returned, count, returned[i].claim_id, i + 1u64) {
+            match returned_claims_have_dup_inner(returned, count, returned[index].claim_id, index + 1u64) {
                 true -> true,
-                false -> returned_claims_have_dup_outer(returned, count, i + 1u64)
+                false -> returned_claims_have_dup_outer(returned, count, index + 1u64)
             }
     }
 }
@@ -547,8 +547,8 @@ machine has_live_loan_loop(
     match index < referent_count {
         false -> false,
         true -> {
-            let r: ReferentViewEntry = referents[index];
-            match r.opaque_identity == opaque_identity && |sp|::structural_paths_may_overlap(path_steps, r.path, value_path) {
+            let range_value: ReferentViewEntry = referents[index];
+            match range_value.opaque_identity == opaque_identity && |sp|::structural_paths_may_overlap(path_steps, range_value.path, value_path) {
                 true -> true,
                 false -> has_live_loan_loop(path_steps, referents, referent_count, opaque_identity, value_path, index + 1u64)
             }
@@ -644,29 +644,29 @@ public machine find_claim(
     transition count == 0u64 {
         true -> ClaimLookup { found: false, index: 0u64 },
         false -> {
-            let pos: u64 = claim_lower_bound_loop(entries, 0u64, count, claim_id);
-            transition pos < count && entries[pos].claim_id == claim_id {
-                true -> ClaimLookup { found: true, index: pos },
-                false -> ClaimLookup { found: false, index: pos }
+            let position: u64 = claim_lower_bound_loop(entries, 0u64, count, claim_id);
+            transition position < count && entries[position].claim_id == claim_id {
+                true -> ClaimLookup { found: true, index: position },
+                false -> ClaimLookup { found: false, index: position }
             }
         }
     }
 }
 
 machine fill_bool_custody_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    val: bool8,
-    idx: u64
+    value: bool8,
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx
+    requires count <= buffer.length && index <= count
+    terminates by count - index
     reaches none {
-    transition idx >= count {
+    transition index >= count {
         true -> {},
         false -> {
-            buf[idx] = val;
-            fill_bool_custody_loop(buf, count, val, idx + 1u64)
+            buffer[index] = value;
+            fill_bool_custody_loop(buffer, count, value, index + 1u64)
         }
     }
 }
@@ -803,12 +803,12 @@ machine merge_claim_rows(
     transfer: bool8,
     rows: @mutable [LiveClaimRow],
     publish: bool8,
-    i: u64,
-    j: u64,
+    entry_index: u64,
+    inner_index: u64,
     count: u64,
     remaining: u64
 ) -> ClaimOutcome
-    requires i <= entries.length && j <= contents.length && count <= rows.length
+    requires entry_index <= entries.length && inner_index <= contents.length && count <= rows.length
     ensures result.count <= rows.length
     terminates by remaining
     reaches none {
@@ -816,16 +816,16 @@ machine merge_claim_rows(
     let full: ClaimOutcome = ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: 0 };
     transition {
         remaining == 0 ->
-            match i == entries.length && j == contents.length {
+            match entry_index == entries.length && inner_index == contents.length {
                 true -> ClaimOutcome { status: CUSTODY_OK, count: count },
                 false -> malformed
             },
-        j < contents.length && (i >= entries.length || contents[j].claim_id <= entries[i].claim_id) -> {
-            let content: ContentEntryClaimSpec = contents[j];
+        inner_index < contents.length && (entry_index >= entries.length || contents[inner_index].claim_id <= entries[entry_index].claim_id) -> {
+            let content: ContentEntryClaimSpec = contents[inner_index];
             match {
-                content.claim_id == 0 || (j > 0 && contents[j - 1].claim_id >= content.claim_id) -> malformed,
-                i < entries.length && entries[i].claim_id == content.claim_id ->
-                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i, j + 1, count, remaining - 1),
+                content.claim_id == 0 || (inner_index > 0 && contents[inner_index - 1].claim_id >= content.claim_id) -> malformed,
+                entry_index < entries.length && entries[entry_index].claim_id == content.claim_id ->
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, entry_index, inner_index + 1, count, remaining - 1),
                 count >= rows.length -> full,
                 _ -> {
                     match publish {
@@ -834,20 +834,20 @@ machine merge_claim_rows(
                         },
                         false -> {}
                     };
-                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i, j + 1, count + 1, remaining - 1)
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, entry_index, inner_index + 1, count + 1, remaining - 1)
                 }
             }
         },
-        i < entries.length -> {
-            let entry: EntryClaimSpec = entries[i];
+        entry_index < entries.length -> {
+            let entry: EntryClaimSpec = entries[entry_index];
             let param: ParamLookup = find_param_by_place_loop(parameters, parameters.length, entry.input_place, 0);
             match {
                 !|sp|::valid_runtime_path(path_steps, entry.path, false) -> malformed,
-                entry.claim_id == 0 || (i > 0 && entries[i - 1].claim_id >= entry.claim_id) -> malformed,
+                entry.claim_id == 0 || (entry_index > 0 && entries[entry_index - 1].claim_id >= entry.claim_id) -> malformed,
                 !param.found || param.index >= parameters.length -> malformed,
                 !parameters[param.index].has_value || parameters[param.index].multiplicity == |af|::MULT_UNRESTRICTED -> malformed,
                 transfer && !entry.is_active ->
-                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i + 1, j, count, remaining - 1),
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, entry_index + 1, inner_index, count, remaining - 1),
                 count >= rows.length -> full,
                 _ -> {
                     match publish {
@@ -856,7 +856,7 @@ machine merge_claim_rows(
                         },
                         false -> {}
                     };
-                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i + 1, j, count + 1, remaining - 1)
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, entry_index + 1, inner_index, count + 1, remaining - 1)
                 }
             }
         },

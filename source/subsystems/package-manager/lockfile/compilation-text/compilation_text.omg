@@ -88,13 +88,13 @@ public machine validate_compiler_identity(
 }
 
 public machine comp_budget_owned(
-    b: @mutable CompBudget,
+    right: @mutable CompBudget,
     bytes: u64
 ) -> u64 {
-    let rem: u64 = b.remaining_owned_bytes;
-    transition (bytes <= rem) {
+    let remaining: u64 = right.remaining_owned_bytes;
+    transition (bytes <= remaining) {
         true -> {
-            b.remaining_owned_bytes = rem - bytes;
+            right.remaining_owned_bytes = remaining - bytes;
             COMP_OK
         },
         false -> {
@@ -104,13 +104,13 @@ public machine comp_budget_owned(
 }
 
 public machine comp_budget_elements(
-    b: @mutable CompBudget,
+    right: @mutable CompBudget,
     count: u64
 ) -> u64 {
-    let rem: u64 = b.remaining_elements;
-    transition (count <= rem) {
+    let remaining: u64 = right.remaining_elements;
+    transition (count <= remaining) {
         true -> {
-            b.remaining_elements = rem - count;
+            right.remaining_elements = remaining - count;
             COMP_OK
         },
         false -> {
@@ -120,13 +120,13 @@ public machine comp_budget_elements(
 }
 
 machine comp_budget_entries(
-    b: @mutable CompBudget,
+    right: @mutable CompBudget,
     count: u64,
     elem_size: u64
 ) -> u64 {
     transition (count <= 100000u64 && elem_size <= 4096u64) {
         true -> {
-            comp_budget_owned(b, count * elem_size)
+            comp_budget_owned(right, count * elem_size)
         },
         false -> {
             ERR_ALLOC_LIMIT
@@ -135,22 +135,22 @@ machine comp_budget_entries(
 }
 
 machine is_lower_hex_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 97u8 && byte <= 102u8)
 }
 
 machine lower_hex_nibble(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition (b >= 48u8 && b <= 57u8) {
+    transition (byte >= 48u8 && byte <= 57u8) {
         true -> {
-            b - 48u8
+            byte - 48u8
         },
         false -> {
-            transition (b >= 97u8 && b <= 102u8) {
+            transition (byte >= 97u8 && byte <= 102u8) {
                 true -> {
-                    (b - 97u8) + 10u8
+                    (byte - 97u8) + 10u8
                 },
                 false -> {
                     0u8
@@ -162,14 +162,14 @@ machine lower_hex_nibble(
 
 machine check_lower_hex_slice_loop(
     hex_buf: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= hex_buf.length
-    terminates by hex_buf.length - idx {
-    transition (idx < hex_buf.length) {
+    requires index <= hex_buf.length
+    terminates by hex_buf.length - index {
+    transition (index < hex_buf.length) {
         true -> {
-            transition (is_lower_hex_byte(hex_buf[idx])) {
-                true -> check_lower_hex_slice_loop(hex_buf, idx + 1u64),
+            transition (is_lower_hex_byte(hex_buf[index])) {
+                true -> check_lower_hex_slice_loop(hex_buf, index + 1u64),
                 false -> false
             }
         },
@@ -248,28 +248,28 @@ public machine decode_lower_hex_bytes_into(
 }
 
 machine coords_equal(
-    a: CompCoordinates,
-    b: CompCoordinates
+    left: CompCoordinates,
+    right: CompCoordinates
 ) -> bool8 {
-    a.package_id == b.package_id && a.purpose == b.purpose && a.target_id == b.target_id && a.has_exec_profile == b.has_exec_profile && (!a.has_exec_profile
-        || a.exec_profile_id == b.exec_profile_id)
+    left.package_id == right.package_id && left.purpose == right.purpose && left.target_id == right.target_id && left.has_exec_profile == right.has_exec_profile
+        && (!left.has_exec_profile || left.exec_profile_id == right.exec_profile_id)
 }
 
 machine validate_perm_classes(
-    p: PermissionRow
+    position: PermissionRow
 ) -> bool8 {
-    let cc: u64 = p.class_count;
+    let cc: u64 = position.class_count;
     transition (cc == 0u64) {
         true -> true,
         false -> {
             transition (cc == 1u64) {
-                true -> p.class0 < MAX_AUTHORITY_CLASSES,
+                true -> position.class0 < MAX_AUTHORITY_CLASSES,
                 false -> {
                     transition (cc == 2u64) {
-                        true -> p.class0 < p.class1 && p.class1 < MAX_AUTHORITY_CLASSES,
+                        true -> position.class0 < position.class1 && position.class1 < MAX_AUTHORITY_CLASSES,
                         false -> {
                             transition (cc == 3u64) {
-                                true -> p.class0 < p.class1 && p.class1 < p.class2 && p.class2 < MAX_AUTHORITY_CLASSES,
+                                true -> position.class0 < position.class1 && position.class1 < position.class2 && position.class2 < MAX_AUTHORITY_CLASSES,
                                 false -> false
                             }
                         }
@@ -283,24 +283,24 @@ machine validate_perm_classes(
 machine check_permissions_slice_loop(
     perms: @[PermissionRow],
     offset: u64,
-    idx: u64,
+    index: u64,
     count: u64,
     budget: @mutable CompBudget
 ) -> u64
-    requires offset <= perms.length && count <= perms.length - offset && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires offset <= perms.length && count <= perms.length - offset && index <= count
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            let slot: u64 = offset + idx;
-            let cur: PermissionRow = perms[slot];
-            let ord_ok: bool8 = match (idx > 0u64) {
-                true -> perms[slot - 1u64].requirement_id < cur.requirement_id,
+            let slot: u64 = offset + index;
+            let current: PermissionRow = perms[slot];
+            let ord_ok: bool8 = match (index > 0u64) {
+                true -> perms[slot - 1u64].requirement_id < current.requirement_id,
                 false -> true
             };
             transition (!ord_ok) {
                 true -> ERR_INVALID_FRAMING,
                 false -> {
-                    let cc: u64 = cur.class_count;
+                    let cc: u64 = current.class_count;
                     transition (cc > MAX_AUTHORITY_CLASSES) {
                         true -> ERR_COUNT_LIMIT,
                         false -> {
@@ -312,9 +312,9 @@ machine check_permissions_slice_loop(
                                     transition (ra != COMP_OK) {
                                         true -> ra,
                                         false -> {
-                                            transition (!validate_perm_classes(cur)) {
+                                            transition (!validate_perm_classes(current)) {
                                                 true -> ERR_INVALID_FRAMING,
-                                                false -> check_permissions_slice_loop(perms, offset, idx + 1u64, count, budget)
+                                                false -> check_permissions_slice_loop(perms, offset, index + 1u64, count, budget)
                                             }
                                         }
                                     }

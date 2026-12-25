@@ -183,14 +183,14 @@ machine compute_array_leaf_offset_loop(
     steps: @[FixedArrayStepSpec],
     step_count: u64,
     index: u64,
-    acc: u64
+    accumulator: u64
 ) -> ArrayLeafOffsetOutcome
     requires step_count <= steps.length
     requires index <= step_count
     terminates by step_count - index
     reaches none {
     match index < step_count {
-        false -> ArrayLeafOffsetOutcome { status: PSA_OK, leaf_offset: acc },
+        false -> ArrayLeafOffsetOutcome { status: PSA_OK, leaf_offset: accumulator },
         true -> {
             let st: FixedArrayStepSpec = steps[index];
             match !st.is_fixed_index_segment || !st.is_literal_fixed_array || st.index >= st.length || st.leaf_count == 0u64 {
@@ -205,9 +205,9 @@ machine compute_array_leaf_offset_loop(
                                 true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
                                 false -> {
                                     let delta: u64 = st.index * st.leaf_count;
-                                    match acc > U64_MAX_VALUE - delta {
+                                    match accumulator > U64_MAX_VALUE - delta {
                                         true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
-                                        false -> compute_array_leaf_offset_loop(steps, step_count, index + 1u64, acc + delta)
+                                        false -> compute_array_leaf_offset_loop(steps, step_count, index + 1u64, accumulator + delta)
                                     }
                                 }
                             }

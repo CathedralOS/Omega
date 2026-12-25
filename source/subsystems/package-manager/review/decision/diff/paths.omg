@@ -55,16 +55,16 @@ const MAX_U32_SLOTS: u64 = 4294967295u64;
 
 machine init_parents_slice(
     parents: @mutable [ParentLink],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= parents.length && i <= n
+    requires count <= parents.length && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            parents[i] = ParentLink { requester: PARENT_NONE, edge: PARENT_NONE };
-            init_parents_slice(parents, i + 1u64, n)
+            parents[index] = ParentLink { requester: PARENT_NONE, edge: PARENT_NONE };
+            init_parents_slice(parents, index + 1u64, count)
         },
         _ -> {}
     }
@@ -88,9 +88,9 @@ machine edge_partition_point(
                     let mid: u64 = lo + half;
                     transition edges[mid].requester_idx < requester {
                         true -> {
-                            let rem: u64 = span - half;
-                            transition rem > 0u64 && mid + 1u64 <= edges.length && rem - 1u64 <= edges.length - (mid + 1u64) {
-                                true -> edge_partition_point(edges, mid + 1u64, rem - 1u64, requester),
+                            let remaining: u64 = span - half;
+                            transition remaining > 0u64 && mid + 1u64 <= edges.length && remaining - 1u64 <= edges.length - (mid + 1u64) {
+                                true -> edge_partition_point(edges, mid + 1u64, remaining - 1u64, requester),
                                 _ -> lo
                             }
                         },
@@ -145,21 +145,21 @@ machine expand_requester_edges_slice(
     transition ei < edges.length {
         false -> ExpandResult { status: PATH_OK, queue_len: qlen },
         true -> {
-            let e: DependencyEdge = edges[ei];
-            transition e.requester_idx != requester {
+            let edge_entry: DependencyEdge = edges[ei];
+            transition edge_entry.requester_idx != requester {
                 true -> ExpandResult { status: PATH_OK, queue_len: qlen },
                 _ -> {
-                    let sel: u64 = e.selected_idx as u64;
+                    let sel: u64 = edge_entry.selected_idx as u64;
                     transition sel < pkg_count {
                         false -> ExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, queue_len: qlen },
                         true -> {
-                            transition e.selected_idx != root_idx && e.selected_idx != requester && parents[sel].edge == PARENT_NONE {
+                            transition edge_entry.selected_idx != root_idx && edge_entry.selected_idx != requester && parents[sel].edge == PARENT_NONE {
                                 true -> {
                                     transition qlen < pkg_count {
                                         false -> ExpandResult { status: PATH_ERR_ALLOCATION_FAILED, queue_len: qlen },
                                         true -> {
                                             parents[sel] = ParentLink { requester: requester, edge: ei as u32 };
-                                            queue_items[qlen] = e.selected_idx;
+                                            queue_items[qlen] = edge_entry.selected_idx;
                                             expand_requester_edges_slice(edges, ei + 1u64, requester, root_idx, pkg_count, parents, queue_items, qlen + 1u64)
                                         }
                                     }
@@ -181,15 +181,15 @@ machine bfs_walk_slice(
     parents: @mutable [ParentLink],
     queue_items: @mutable [u32],
     qlen: u64,
-    pos: u64
+    position: u64
 ) -> u8
-    requires edges.length < MAX_U32_SLOTS && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count && pos <= pkg_count
+    requires edges.length < MAX_U32_SLOTS && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count && position <= pkg_count
     reaches none
-    terminates by pkg_count - pos {
-    transition pos < qlen && pos < pkg_count {
+    terminates by pkg_count - position {
+    transition position < qlen && position < pkg_count {
         false -> PATH_OK,
         true -> {
-            let req: u32 = queue_items[pos];
+            let req: u32 = queue_items[position];
             let first: u64 = first_requester_edge(edges, req);
             transition first <= edges.length {
                 false -> PATH_ERR_ALLOCATION_FAILED,
@@ -201,7 +201,7 @@ machine bfs_walk_slice(
                                 true -> exp.status,
                                 false -> PATH_ERR_ALLOCATION_FAILED
                             },
-                        _ -> bfs_walk_slice(edges, root_idx, pkg_count, parents, queue_items, exp.queue_len, pos + 1u64)
+                        _ -> bfs_walk_slice(edges, root_idx, pkg_count, parents, queue_items, exp.queue_len, position + 1u64)
                     }
                 }
             }
@@ -310,8 +310,8 @@ machine collect_reversed_steps_slice(
                                                                 status: PATH_ERR_INVALID_SOURCE_PATH
                                                             },
                                                         _ -> {
-                                                            let e: DependencyEdge = edges[eidx];
-                                                            let b_st: u8 = |cmp|::budget_charge_context(budget, e.alias_bytes);
+                                                            let edge_entry: DependencyEdge = edges[eidx];
+                                                            let b_st: u8 = |cmp|::budget_charge_context(budget, edge_entry.alias_bytes);
                                                             transition b_st != |cmp|::COMPARE_OK {
                                                                 true ->
                                                                     ExtractedPathSliceResult {
@@ -321,11 +321,11 @@ machine collect_reversed_steps_slice(
                                                                     },
                                                                 _ -> {
                                                                     steps_out[count] = DependencyPathStep {
-                                                                        requester_idx: e.requester_idx,
-                                                                        purpose: e.purpose,
-                                                                        dependency_index: e.dependency_index,
-                                                                        alias_id: e.alias_id,
-                                                                        target_idx: e.selected_idx
+                                                                        requester_idx: edge_entry.requester_idx,
+                                                                        purpose: edge_entry.purpose,
+                                                                        dependency_index: edge_entry.dependency_index,
+                                                                        alias_id: edge_entry.alias_id,
+                                                                        target_idx: edge_entry.selected_idx
                                                                     };
                                                                     collect_reversed_steps_slice(
                                                                         root_idx,
@@ -367,9 +367,9 @@ machine reverse_steps_in_place(
     transition hi > 0u64 && lo < hi - 1u64 {
         true -> {
             let right: u64 = hi - 1u64;
-            let tmp: DependencyPathStep = steps[lo];
+            let temporary: DependencyPathStep = steps[lo];
             steps[lo] = steps[right];
-            steps[right] = tmp;
+            steps[right] = temporary;
             reverse_steps_in_place(steps, lo + 1u64, right)
         },
         _ -> {}

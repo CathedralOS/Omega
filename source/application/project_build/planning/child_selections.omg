@@ -1137,7 +1137,7 @@ machine find_loaded_page(
         _ -> {
             let file: |custody|::SourceFile = pages.files[page_index];
             let start: u64 = file.path.start;
-            let len: u64 = file.path.len;
+            let byte_length: u64 = file.path.len;
             let owner_matches: bool8 = match is_toolchain {
                 true -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN,
                 false ->
@@ -1146,8 +1146,8 @@ machine find_loaded_page(
                         false -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_USER
                     }
             };
-            let matches: bool8 = owner_matches && start <= pages_pool.length && len <= pages_pool.length - start && |targets|::bytes_eq(
-                @pages_pool[start..start + len],
+            let matches: bool8 = owner_matches && start <= pages_pool.length && byte_length <= pages_pool.length - start && |targets|::bytes_eq(
+                @pages_pool[start..start + byte_length],
                 file_path
             );
             transition matches {

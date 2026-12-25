@@ -25,15 +25,15 @@ public data WalkFrame [copy] {
 machine zero_states_loop(
     states: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= states.length && idx <= count
+    requires count <= states.length && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            states[idx] = 0u8;
-            zero_states_loop(states, count, idx + 1u64)
+            states[index] = 0u8;
+            zero_states_loop(states, count, index + 1u64)
         },
         false -> {}
     }

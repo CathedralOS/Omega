@@ -74,28 +74,28 @@ public data NativeBindingRenderInput [copy] {
 
 machine push_comma_spans(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     items: @[|ren|::TextSpan],
     pool: @[u8],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    transition idx < items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    transition index < items.length {
         true -> {
             let comma: [u8; 2] = ", ";
-            let sep_ok: bool8 = match idx != 0u64 {
-                true -> |prep|::bounded_push(bo, buf, @comma[..]) == |prep|::REPORT_OK,
+            let sep_ok: bool8 = match index != 0u64 {
+                true -> |prep|::bounded_push(bo, buffer, @comma[..]) == |prep|::REPORT_OK,
                 _ -> true
             };
             match !sep_ok {
                 true -> POLICY_RENDER_ERR_BYTE_LIMIT,
                 _ -> {
-                    let sp: |ren|::TextSpan = items[idx];
+                    let sp: |ren|::TextSpan = items[index];
                     match sp.start <= pool.length && sp.len <= pool.length - sp.start {
                         true ->
-                            match |prep|::bounded_push(bo, buf, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
-                                true -> push_comma_spans(bo, buf, items, pool, idx + 1u64),
+                            match |prep|::bounded_push(bo, buffer, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
+                                true -> push_comma_spans(bo, buffer, items, pool, index + 1u64),
                                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                             },
                         _ -> POLICY_RENDER_ERR_INVALID_SPAN
@@ -109,13 +109,13 @@ machine push_comma_spans(
 
 machine push_span(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     sp: |ren|::TextSpan,
     pool: @[u8]
 ) -> u8 {
     match sp.start <= pool.length && sp.len <= pool.length - sp.start {
         true ->
-            match |prep|::bounded_push(bo, buf, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
+            match |prep|::bounded_push(bo, buffer, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
                 true -> POLICY_RENDER_OK,
                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
             },
@@ -133,14 +133,14 @@ machine span_in_bounds(
 machine all_spans_in_bounds(
     items: @[|ren|::TextSpan],
     pool_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    transition idx < items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    transition index < items.length {
         true ->
-            match span_in_bounds(items[idx], pool_len) {
-                true -> all_spans_in_bounds(items, pool_len, idx + 1u64),
+            match span_in_bounds(items[index], pool_len) {
+                true -> all_spans_in_bounds(items, pool_len, index + 1u64),
                 _ -> false
             },
         _ -> true
@@ -160,22 +160,22 @@ machine hex_nibble(
 // Mirrors Rust `[u8]::escape_ascii()` used by `report/policy/native.rs`.
 machine push_escape_ascii_byte(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     byte: u8
 ) -> u8 {
     let st: u8 = match byte {
-        9u8 -> |prep|::bounded_push(bo, buf, "\\t"),
-        10u8 -> |prep|::bounded_push(bo, buf, "\\n"),
-        13u8 -> |prep|::bounded_push(bo, buf, "\\r"),
-        34u8 -> |prep|::bounded_push(bo, buf, "\\\""),
-        39u8 -> |prep|::bounded_push(bo, buf, "\\'"),
-        92u8 -> |prep|::bounded_push(bo, buf, "\\\\"),
+        9u8 -> |prep|::bounded_push(bo, buffer, "\\t"),
+        10u8 -> |prep|::bounded_push(bo, buffer, "\\n"),
+        13u8 -> |prep|::bounded_push(bo, buffer, "\\r"),
+        34u8 -> |prep|::bounded_push(bo, buffer, "\\\""),
+        39u8 -> |prep|::bounded_push(bo, buffer, "\\'"),
+        92u8 -> |prep|::bounded_push(bo, buffer, "\\\\"),
         _ ->
             match byte >= 32u8 && byte <= 126u8 {
                 true -> {
                     mutable single: [u8; 1];
                     single[0u64] = byte;
-                    |prep|::bounded_push(bo, buf, @single[..])
+                    |prep|::bounded_push(bo, buffer, @single[..])
                 },
                 _ -> {
                     mutable esc: [u8; 4];
@@ -183,7 +183,7 @@ machine push_escape_ascii_byte(
                     esc[1u64] = 120u8;
                     esc[2u64] = hex_nibble(byte >> 4u8);
                     esc[3u64] = hex_nibble(byte & 15u8);
-                    |prep|::bounded_push(bo, buf, @esc[..])
+                    |prep|::bounded_push(bo, buffer, @esc[..])
                 }
             }
     };
@@ -195,19 +195,19 @@ machine push_escape_ascii_byte(
 
 machine push_quoted_escape_ascii_span(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     sp: |ren|::TextSpan,
     pool: @[u8]
 ) -> u8 {
     match sp.start <= pool.length && sp.len <= pool.length - sp.start {
         true ->
-            match |prep|::bounded_push(bo, buf, "\"") == |prep|::REPORT_OK {
+            match |prep|::bounded_push(bo, buffer, "\"") == |prep|::REPORT_OK {
                 true -> {
-                    let body_st: u8 = step(bo, buf, @pool[sp.start..sp.start + sp.len], 0u64);
+                    let body_st: u8 = step(bo, buffer, @pool[sp.start..sp.start + sp.len], 0u64);
                     match body_st != POLICY_RENDER_OK {
                         true -> body_st,
                         _ ->
-                            match |prep|::bounded_push(bo, buf, "\"") == |prep|::REPORT_OK {
+                            match |prep|::bounded_push(bo, buffer, "\"") == |prep|::REPORT_OK {
                                 true -> POLICY_RENDER_OK,
                                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                             }
@@ -221,17 +221,17 @@ machine push_quoted_escape_ascii_span(
     machine step(
         inner_bo: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
-        src: @[u8],
+        source: @[u8],
         byte_index: u64
     ) -> u8
-        requires byte_index <= src.length
-        terminates by src.length - byte_index {
-        transition byte_index < src.length {
+        requires byte_index <= source.length
+        terminates by source.length - byte_index {
+        transition byte_index < source.length {
             true -> {
-                let st: u8 = push_escape_ascii_byte(inner_bo, inner_buf, src[byte_index]);
+                let st: u8 = push_escape_ascii_byte(inner_bo, inner_buf, source[byte_index]);
                 match st != POLICY_RENDER_OK {
                     true -> st,
-                    _ -> step(inner_bo, inner_buf, src, byte_index + 1u64)
+                    _ -> step(inner_bo, inner_buf, source, byte_index + 1u64)
                 }
             },
             _ -> POLICY_RENDER_OK
@@ -288,7 +288,7 @@ machine validate_native_binding_input(
 
 machine emit_native_binding_summary(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     input: @NativeBindingRenderInput,
     angle_items: @[|ren|::TextSpan],
     pool: @[u8]
@@ -314,19 +314,19 @@ machine emit_native_binding_summary(
 
     let head_st: u8 = match input.app_kind == NATIVE_APP_UNUSED_GENERIC {
         true ->
-            match |prep|::bounded_push(bo, buf, @pfx_unused[..]) == |prep|::REPORT_OK {
+            match |prep|::bounded_push(bo, buffer, @pfx_unused[..]) == |prep|::REPORT_OK {
                 true -> {
-                    let s1: u8 = push_span(bo, buf, input.requirement_name, pool);
+                    let s1: u8 = push_span(bo, buffer, input.requirement_name, pool);
                     match s1 != POLICY_RENDER_OK {
                         true -> s1,
                         _ ->
-                            match |prep|::bounded_push(bo, buf, @lt[..]) == |prep|::REPORT_OK {
+                            match |prep|::bounded_push(bo, buffer, @lt[..]) == |prep|::REPORT_OK {
                                 true -> {
-                                    let s2: u8 = push_comma_spans(bo, buf, angle_items, pool, 0u64);
+                                    let s2: u8 = push_comma_spans(bo, buffer, angle_items, pool, 0u64);
                                     match s2 != POLICY_RENDER_OK {
                                         true -> s2,
                                         _ ->
-                                            match |prep|::bounded_push(bo, buf, @gt[..]) == |prep|::REPORT_OK {
+                                            match |prep|::bounded_push(bo, buffer, @gt[..]) == |prep|::REPORT_OK {
                                                 true -> POLICY_RENDER_OK,
                                                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                                             }
@@ -339,21 +339,21 @@ machine emit_native_binding_summary(
                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
             },
         _ ->
-            match |prep|::bounded_push(bo, buf, @pfx_concrete[..]) == |prep|::REPORT_OK {
+            match |prep|::bounded_push(bo, buffer, @pfx_concrete[..]) == |prep|::REPORT_OK {
                 true -> {
-                    let s1: u8 = push_span(bo, buf, input.requirement_name, pool);
+                    let s1: u8 = push_span(bo, buffer, input.requirement_name, pool);
                     match s1 != POLICY_RENDER_OK {
                         true -> s1,
                         _ ->
                             match input.app_kind == NATIVE_APP_CONCRETE_APPLIED {
                                 true ->
-                                    match |prep|::bounded_push(bo, buf, @lt[..]) == |prep|::REPORT_OK {
+                                    match |prep|::bounded_push(bo, buffer, @lt[..]) == |prep|::REPORT_OK {
                                         true -> {
-                                            let s2: u8 = push_comma_spans(bo, buf, angle_items, pool, 0u64);
+                                            let s2: u8 = push_comma_spans(bo, buffer, angle_items, pool, 0u64);
                                             match s2 != POLICY_RENDER_OK {
                                                 true -> s2,
                                                 _ ->
-                                                    match |prep|::bounded_push(bo, buf, @gt[..]) == |prep|::REPORT_OK {
+                                                    match |prep|::bounded_push(bo, buffer, @gt[..]) == |prep|::REPORT_OK {
                                                         true -> POLICY_RENDER_OK,
                                                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                                                     }
@@ -373,75 +373,98 @@ machine emit_native_binding_summary(
         _ -> {
             let bind_st: u8 = match input.binding_kind {
                 1u8 ->
-                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @export_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                    match |prep|::bounded_push(bo, buffer, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
                             bo,
-                            buf,
+                            buffer,
+                            input.primary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @export_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buffer,
                             input.secondary_text,
                             pool
-                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 2u8 ->
-                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @ord_mid[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buffer, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buffer,
+                            input.primary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @ord_mid[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(
+                            bo,
+                            buffer,
+                            input.numeric_value
+                        ) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 3u8 ->
-                    match |prep|::bounded_push(bo, buf, @elf_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                    match |prep|::bounded_push(bo, buffer, @elf_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
                             bo,
-                            buf,
+                            buffer,
+                            input.primary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buffer,
                             input.secondary_text,
                             pool
-                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @ver_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @ver_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
                             bo,
-                            buf,
+                            buffer,
                             input.tertiary_text,
                             pool
-                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 4u8 ->
-                    match |prep|::bounded_push(bo, buf, @dylib_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                    match |prep|::bounded_push(bo, buffer, @dylib_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
                             bo,
-                            buf,
+                            buffer,
+                            input.primary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buffer,
                             input.secondary_text,
                             pool
-                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 5u8 ->
-                    match |prep|::bounded_push(bo, buf, @wasm_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @imp_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                    match |prep|::bounded_push(bo, buffer, @wasm_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
                             bo,
-                            buf,
+                            buffer,
+                            input.primary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @imp_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buffer,
                             input.secondary_text,
                             pool
-                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 6u8 ->
-                    match |prep|::bounded_push(bo, buf, @sys_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buffer, @sys_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buffer, input.numeric_value) == |prep|::REPORT_OK
+                            && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 7u8 ->
-                    match |prep|::bounded_push(bo, buf, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
-                            && |prep|::bounded_push(bo, buf, @field_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                    match |prep|::bounded_push(bo, buffer, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buffer, input.numeric_value) == |prep|::REPORT_OK
+                            && |prep|::bounded_push(bo, buffer, @field_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
                             bo,
-                            buf,
+                            buffer,
                             input.primary_text,
                             pool
-                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
@@ -450,8 +473,8 @@ machine emit_native_binding_summary(
             match bind_st != POLICY_RENDER_OK {
                 true -> bind_st,
                 _ ->
-                    match |prep|::bounded_push(bo, buf, @sup_pfx[..]) == |prep|::REPORT_OK && push_span(bo, buf, input.producer_name, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buffer, @sup_pfx[..]) == |prep|::REPORT_OK && push_span(bo, buffer, input.producer_name, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     }
@@ -465,7 +488,7 @@ machine emit_native_binding_summary(
 // preflight before emitting so failures leave `bo.writer.len` and `buf` untouched.
 public machine render_native_binding_summary(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     input: @NativeBindingRenderInput,
     angle_items: @[|ren|::TextSpan],
     pool: @[u8]
@@ -480,17 +503,17 @@ public machine render_native_binding_summary(
                     match !bo.measure_only {
                         true -> {
                             mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
-                            let probe_st: u8 = emit_native_binding_summary(@mutable probe, buf, input, angle_items, pool);
+                            let probe_st: u8 = emit_native_binding_summary(@mutable probe, buffer, input, angle_items, pool);
                             match probe_st != POLICY_RENDER_OK {
                                 true -> {
                                     bo.failed = true;
                                     bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
                                     probe_st
                                 },
-                                _ -> emit_native_binding_summary(bo, buf, input, angle_items, pool)
+                                _ -> emit_native_binding_summary(bo, buffer, input, angle_items, pool)
                             }
                         },
-                        _ -> emit_native_binding_summary(bo, buf, input, angle_items, pool)
+                        _ -> emit_native_binding_summary(bo, buffer, input, angle_items, pool)
                     }
             }
         }
@@ -516,14 +539,14 @@ public data DomainFindingFlags [copy] {
 machine all_domain_use_spans_valid(
     uses: @[DomainUseSiteRow],
     pool_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= uses.length
-    terminates by uses.length - idx {
-    transition idx < uses.length {
+    requires index <= uses.length
+    terminates by uses.length - index {
+    transition index < uses.length {
         true ->
-            match span_in_bounds(uses[idx].owner_name, pool_len) {
-                true -> all_domain_use_spans_valid(uses, pool_len, idx + 1u64),
+            match span_in_bounds(uses[index].owner_name, pool_len) {
+                true -> all_domain_use_spans_valid(uses, pool_len, index + 1u64),
                 _ -> false
             },
         _ -> true
@@ -532,13 +555,13 @@ machine all_domain_use_spans_valid(
 
 machine emit_domain_uses_and_findings(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     is_restricted: bool8,
     was_restricted: bool8,
     uses: @[DomainUseSiteRow],
     pool: @[u8]
 ) -> DomainFindingFlags {
-    let found_bs: u8 = emit_uses(bo, buf, uses, pool, 0u64, false);
+    let found_bs: u8 = emit_uses(bo, buffer, uses, pool, 0u64, false);
     match found_bs == 2u8 {
         true -> DomainFindingFlags {
                 status: POLICY_RENDER_ERR_BYTE_LIMIT,
@@ -552,11 +575,11 @@ machine emit_domain_uses_and_findings(
             let msg_unrest: [u8; 68] = "    finding: unrestricted issuance at boundary or service interface\n";
             let msg_down: [u8; 62] = "    finding: issuance changed from restricted to unrestricted\n";
             let ok1: bool8 = match f_unrest {
-                true -> |prep|::bounded_push(bo, buf, @msg_unrest[..]) == |prep|::REPORT_OK,
+                true -> |prep|::bounded_push(bo, buffer, @msg_unrest[..]) == |prep|::REPORT_OK,
                 _ -> true
             };
             let ok2: bool8 = match ok1 && f_down {
-                true -> |prep|::bounded_push(bo, buf, @msg_down[..]) == |prep|::REPORT_OK,
+                true -> |prep|::bounded_push(bo, buffer, @msg_down[..]) == |prep|::REPORT_OK,
                 _ -> ok1
             };
             match ok2 {
@@ -576,18 +599,18 @@ machine emit_domain_uses_and_findings(
 
     // Returns 0 (ok, no boundary/service), 1 (ok, saw boundary/service), 2 (error).
     machine emit_uses(
-        b: @mutable |prep|::BoundedOutput,
+        right: @mutable |prep|::BoundedOutput,
         out: @mutable [u8],
         us: @[DomainUseSiteRow],
-        p: @[u8],
-        idx: u64,
+        pointer: @[u8],
+        index: u64,
         saw_bs: bool8
     ) -> u8
-        requires idx <= us.length
-        terminates by us.length - idx {
-        transition idx < us.length {
+        requires index <= us.length
+        terminates by us.length - index {
+        transition index < us.length {
             true -> {
-                let u: DomainUseSiteRow = us[idx];
+                let unit_value: DomainUseSiteRow = us[index];
                 let pfx: [u8; 12] = "    used in ";
                 let pos_param: [u8; 9] = "parameter";
                 let pos_res: [u8; 6] = "result";
@@ -596,17 +619,18 @@ machine emit_domain_uses_and_findings(
                 let mid: [u8; 4] = " of ";
                 let sfx_bs: [u8; 20] = " [boundary/service]\n";
                 let nl: [u8; 1] = "\n";
-                let pos_ok: bool8 = |prep|::bounded_push(b, out, @pfx[..]) == |prep|::REPORT_OK && match u.position {
-                    1u8 -> |prep|::bounded_push(b, out, @pos_param[..]) == |prep|::REPORT_OK,
-                    2u8 -> |prep|::bounded_push(b, out, @pos_res[..]) == |prep|::REPORT_OK,
-                    3u8 -> |prep|::bounded_push(b, out, @pos_fld[..]) == |prep|::REPORT_OK,
-                    _ -> |prep|::bounded_push(b, out, @pos_pred[..]) == |prep|::REPORT_OK
-                } && |prep|::bounded_push(b, out, @mid[..]) == |prep|::REPORT_OK && push_span(b, out, u.owner_name, p) == POLICY_RENDER_OK && match u.at_boundary_or_service {
-                    true -> |prep|::bounded_push(b, out, @sfx_bs[..]) == |prep|::REPORT_OK,
-                    _ -> |prep|::bounded_push(b, out, @nl[..]) == |prep|::REPORT_OK
+                let pos_ok: bool8 = |prep|::bounded_push(right, out, @pfx[..]) == |prep|::REPORT_OK && match unit_value.position {
+                    1u8 -> |prep|::bounded_push(right, out, @pos_param[..]) == |prep|::REPORT_OK,
+                    2u8 -> |prep|::bounded_push(right, out, @pos_res[..]) == |prep|::REPORT_OK,
+                    3u8 -> |prep|::bounded_push(right, out, @pos_fld[..]) == |prep|::REPORT_OK,
+                    _ -> |prep|::bounded_push(right, out, @pos_pred[..]) == |prep|::REPORT_OK
+                } && |prep|::bounded_push(right, out, @mid[..]) == |prep|::REPORT_OK && push_span(right, out, unit_value.owner_name, pointer) == POLICY_RENDER_OK
+                    && match unit_value.at_boundary_or_service {
+                    true -> |prep|::bounded_push(right, out, @sfx_bs[..]) == |prep|::REPORT_OK,
+                    _ -> |prep|::bounded_push(right, out, @nl[..]) == |prep|::REPORT_OK
                 };
                 match pos_ok {
-                    true -> emit_uses(b, out, us, p, idx + 1u64, saw_bs || u.at_boundary_or_service),
+                    true -> emit_uses(right, out, us, pointer, index + 1u64, saw_bs || unit_value.at_boundary_or_service),
                     _ -> 2u8
                 }
             },
@@ -622,7 +646,7 @@ machine emit_domain_uses_and_findings(
 // Mirrors `report/policy/domains.rs::Names::domain` use-site loop & findings.
 public machine render_domain_uses_and_findings(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     is_restricted: bool8,
     was_restricted: bool8,
     uses: @[DomainUseSiteRow],
@@ -645,17 +669,17 @@ public machine render_domain_uses_and_findings(
                     match !bo.measure_only {
                         true -> {
                             mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
-                            let probe_res: DomainFindingFlags = emit_domain_uses_and_findings(@mutable probe, buf, is_restricted, was_restricted, uses, pool);
+                            let probe_res: DomainFindingFlags = emit_domain_uses_and_findings(@mutable probe, buffer, is_restricted, was_restricted, uses, pool);
                             match probe_res.status != POLICY_RENDER_OK {
                                 true -> {
                                     bo.failed = true;
                                     bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
                                     probe_res
                                 },
-                                _ -> emit_domain_uses_and_findings(bo, buf, is_restricted, was_restricted, uses, pool)
+                                _ -> emit_domain_uses_and_findings(bo, buffer, is_restricted, was_restricted, uses, pool)
                             }
                         },
-                        _ -> emit_domain_uses_and_findings(bo, buf, is_restricted, was_restricted, uses, pool)
+                        _ -> emit_domain_uses_and_findings(bo, buffer, is_restricted, was_restricted, uses, pool)
                     }
             }
     }
@@ -674,19 +698,19 @@ public data InvocationRenderRow [copy] {
 machine all_invocation_spans_valid(
     invocations: @[InvocationRenderRow],
     pool_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= invocations.length
-    terminates by invocations.length - idx {
-    transition idx < invocations.length {
+    requires index <= invocations.length
+    terminates by invocations.length - index {
+    transition index < invocations.length {
         true -> {
-            let inv: InvocationRenderRow = invocations[idx];
+            let inv: InvocationRenderRow = invocations[index];
             let ok: bool8 = match inv.kind {
                 1u8 -> true,
                 _ -> span_in_bounds(inv.text, pool_len)
             };
             match ok {
-                true -> all_invocation_spans_valid(invocations, pool_len, idx + 1u64),
+                true -> all_invocation_spans_valid(invocations, pool_len, index + 1u64),
                 _ -> false
             }
         },
@@ -696,7 +720,7 @@ machine all_invocation_spans_valid(
 
 machine emit_reach_line(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     services: @[|ren|::TextSpan],
@@ -707,31 +731,31 @@ machine emit_reach_line(
     let sp: [u8; 1] = " ";
     let empty: [u8; 2] = "[]";
     let nl: [u8; 1] = "\n";
-    let pfx_ok: bool8 = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
-        && |prep|::bounded_push(bo, buf, @sp[..]) == |prep|::REPORT_OK;
+    let pfx_ok: bool8 = |prep|::bounded_push(bo, buffer, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buffer, label) == |prep|::REPORT_OK
+        && |prep|::bounded_push(bo, buffer, @sp[..]) == |prep|::REPORT_OK;
     match !pfx_ok {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
         _ -> {
             let body_st: u8 = match !present {
                 true ->
-                    match |prep|::bounded_push(bo, buf, absent) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buffer, absent) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 _ ->
                     match services.length == 0u64 {
                         true ->
-                            match |prep|::bounded_push(bo, buf, @empty[..]) == |prep|::REPORT_OK {
+                            match |prep|::bounded_push(bo, buffer, @empty[..]) == |prep|::REPORT_OK {
                                 true -> POLICY_RENDER_OK,
                                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                             },
-                        _ -> push_comma_spans(bo, buf, services, pool, 0u64)
+                        _ -> push_comma_spans(bo, buffer, services, pool, 0u64)
                     }
             };
             match body_st != POLICY_RENDER_OK {
                 true -> body_st,
                 _ ->
-                    match |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     }
@@ -743,7 +767,7 @@ machine emit_reach_line(
 // Mirrors `report/policy/callables.rs::Names::reach`.
 public machine render_reach_line(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     services: @[|ren|::TextSpan],
@@ -759,17 +783,17 @@ public machine render_reach_line(
                     match !bo.measure_only {
                         true -> {
                             mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
-                            let probe_st: u8 = emit_reach_line(@mutable probe, buf, label, present, services, absent, pool);
+                            let probe_st: u8 = emit_reach_line(@mutable probe, buffer, label, present, services, absent, pool);
                             match probe_st != POLICY_RENDER_OK {
                                 true -> {
                                     bo.failed = true;
                                     bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
                                     probe_st
                                 },
-                                _ -> emit_reach_line(bo, buf, label, present, services, absent, pool)
+                                _ -> emit_reach_line(bo, buffer, label, present, services, absent, pool)
                             }
                         },
-                        _ -> emit_reach_line(bo, buf, label, present, services, absent, pool)
+                        _ -> emit_reach_line(bo, buffer, label, present, services, absent, pool)
                     }
             }
     }
@@ -777,7 +801,7 @@ public machine render_reach_line(
 
 machine emit_invocations_line(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     invocations: @[InvocationRenderRow],
@@ -788,31 +812,31 @@ machine emit_invocations_line(
     let sp: [u8; 1] = " ";
     let empty: [u8; 2] = "[]";
     let nl: [u8; 1] = "\n";
-    let pfx_ok: bool8 = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
-        && |prep|::bounded_push(bo, buf, @sp[..]) == |prep|::REPORT_OK;
+    let pfx_ok: bool8 = |prep|::bounded_push(bo, buffer, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buffer, label) == |prep|::REPORT_OK
+        && |prep|::bounded_push(bo, buffer, @sp[..]) == |prep|::REPORT_OK;
     match !pfx_ok {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
         _ -> {
             let body_st: u8 = match !present {
                 true ->
-                    match |prep|::bounded_push(bo, buf, absent) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buffer, absent) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 _ ->
                     match invocations.length == 0u64 {
                         true ->
-                            match |prep|::bounded_push(bo, buf, @empty[..]) == |prep|::REPORT_OK {
+                            match |prep|::bounded_push(bo, buffer, @empty[..]) == |prep|::REPORT_OK {
                                 true -> POLICY_RENDER_OK,
                                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                             },
-                        _ -> emit_invocs(bo, buf, invocations, pool, 0u64)
+                        _ -> emit_invocs(bo, buffer, invocations, pool, 0u64)
                     }
             };
             match body_st != POLICY_RENDER_OK {
                 true -> body_st,
                 _ ->
-                    match |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buffer, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     }
@@ -821,36 +845,43 @@ machine emit_invocations_line(
     }
 
     machine emit_invocs(
-        b: @mutable |prep|::BoundedOutput,
+        right: @mutable |prep|::BoundedOutput,
         out: @mutable [u8],
         invs: @[InvocationRenderRow],
-        p: @[u8],
-        idx: u64
+        position: @[u8],
+        index: u64
     ) -> u8
-        requires idx <= invs.length
-        terminates by invs.length - idx {
-        transition idx < invs.length {
+        requires index <= invs.length
+        terminates by invs.length - index {
+        transition index < invs.length {
             true -> {
                 let comma: [u8; 2] = ", ";
                 let param_pfx: [u8; 10] = "parameter ";
-                let sep_ok: bool8 = match idx != 0u64 {
-                    true -> |prep|::bounded_push(b, out, @comma[..]) == |prep|::REPORT_OK,
+                let sep_ok: bool8 = match index != 0u64 {
+                    true -> |prep|::bounded_push(right, out, @comma[..]) == |prep|::REPORT_OK,
                     _ -> true
                 };
                 match !sep_ok {
                     true -> POLICY_RENDER_ERR_BYTE_LIMIT,
                     _ -> {
-                        let inv: InvocationRenderRow = invs[idx];
+                        let inv: InvocationRenderRow = invs[index];
                         let item_ok: bool8 = match inv.kind {
                             1u8 ->
-                                |prep|::bounded_push(b, out, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(b, out, inv.parameter_ordinal) == |prep|::REPORT_OK,
+                                |prep|::bounded_push(right, out, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(
+                                    right,
+                                    out,
+                                    inv.parameter_ordinal
+                                ) == |prep|::REPORT_OK,
                             2u8 ->
-                                |prep|::bounded_push(b, out, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(b, out, inv.parameter_ordinal) == |prep|::REPORT_OK
-                                    && push_span(b, out, inv.text, p) == POLICY_RENDER_OK,
-                            _ -> push_span(b, out, inv.text, p) == POLICY_RENDER_OK
+                                |prep|::bounded_push(right, out, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(
+                                    right,
+                                    out,
+                                    inv.parameter_ordinal
+                                ) == |prep|::REPORT_OK && push_span(right, out, inv.text, position) == POLICY_RENDER_OK,
+                            _ -> push_span(right, out, inv.text, position) == POLICY_RENDER_OK
                         };
                         match item_ok {
-                            true -> emit_invocs(b, out, invs, p, idx + 1u64),
+                            true -> emit_invocs(right, out, invs, position, index + 1u64),
                             _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                         }
                     }
@@ -864,7 +895,7 @@ machine emit_invocations_line(
 // Mirrors `report/policy/callables.rs::Names::invocations`.
 public machine render_invocations_line(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     invocations: @[InvocationRenderRow],
@@ -880,17 +911,17 @@ public machine render_invocations_line(
                     match !bo.measure_only {
                         true -> {
                             mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
-                            let probe_st: u8 = emit_invocations_line(@mutable probe, buf, label, present, invocations, absent, pool);
+                            let probe_st: u8 = emit_invocations_line(@mutable probe, buffer, label, present, invocations, absent, pool);
                             match probe_st != POLICY_RENDER_OK {
                                 true -> {
                                     bo.failed = true;
                                     bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
                                     probe_st
                                 },
-                                _ -> emit_invocations_line(bo, buf, label, present, invocations, absent, pool)
+                                _ -> emit_invocations_line(bo, buffer, label, present, invocations, absent, pool)
                             }
                         },
-                        _ -> emit_invocations_line(bo, buf, label, present, invocations, absent, pool)
+                        _ -> emit_invocations_line(bo, buffer, label, present, invocations, absent, pool)
                     }
             }
     }

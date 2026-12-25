@@ -584,18 +584,18 @@ public machine build_windows_create_file_nt_params(
 machine find_free_win_handle_loop(
     slots: @[WindowsHandleSlot],
     active_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires active_len <= slots.length
-    requires idx <= active_len
+    requires index <= active_len
     ensures result <= active_len
-    terminates by active_len - idx {
-    match idx >= active_len {
+    terminates by active_len - index {
+    match index >= active_len {
         true -> active_len,
         false ->
-            match slots[idx].state == WIN_HANDLE_STATE_FREE {
-                true -> idx,
-                false -> find_free_win_handle_loop(slots, active_len, idx + 1u64)
+            match slots[index].state == WIN_HANDLE_STATE_FREE {
+                true -> index,
+                false -> find_free_win_handle_loop(slots, active_len, index + 1u64)
             }
     }
 }
@@ -839,17 +839,17 @@ public machine validate_windows_set_file_info_request(
 
 machine child_name_has_forbidden_char_loop(
     child_bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= child_bytes.length
-    terminates by child_bytes.length - idx {
-    match idx >= child_bytes.length {
+    requires index <= child_bytes.length
+    terminates by child_bytes.length - index {
+    match index >= child_bytes.length {
         true -> false,
         false -> {
-            let b: u8 = child_bytes[idx];
-            match b == 47u8 || b == 92u8 || b == 58u8 || b == 0u8 {
+            let byte: u8 = child_bytes[index];
+            match byte == 47u8 || byte == 92u8 || byte == 58u8 || byte == 0u8 {
                 true -> true,
-                false -> child_name_has_forbidden_char_loop(child_bytes, idx + 1u64)
+                false -> child_name_has_forbidden_char_loop(child_bytes, index + 1u64)
             }
         }
     }
@@ -919,16 +919,16 @@ public machine verify_windows_opened_object(
 }
 
 machine zero_bytes_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx >= buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index >= buffer.length {
         true -> {},
         false -> {
-            buf[idx] = 0u8;
-            zero_bytes_loop(buf, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_bytes_loop(buffer, index + 1u64)
         }
     }
 }

@@ -165,16 +165,16 @@ machine remember_retained_member(
     }
 
     machine copy_name(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         index: u64
     )
-        requires dst.length == src.length && index <= src.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires destination.length == source.length && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[index] = src[index];
-                copy_name(dst, src, index + 1u64)
+                destination[index] = source[index];
+                copy_name(destination, source, index + 1u64)
             },
             false -> {}
         }

@@ -1146,9 +1146,9 @@ public machine extract_requires_upper_bound_with_scratch(
 public machine source_is_identifier(
     src_bytes: @[u8],
     start: u64,
-    len: u64
+    length: u64
 ) -> bool8 {
-    |kw|::is_identifier(src_bytes, start, len)
+    |kw|::is_identifier(src_bytes, start, length)
 }
 
 public machine source_is_word_token(

@@ -303,15 +303,15 @@ public data Preview2DescriptorAccess [copy] {
 machine p2_bytes_equal_loop(
     left: @[u8],
     right: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
     requires left.length == right.length
-    requires idx <= left.length
-    terminates by left.length - idx {
-    match idx < left.length {
+    requires index <= left.length
+    terminates by left.length - index {
+    match index < left.length {
         true ->
-            match left[idx] == right[idx] {
-                true -> p2_bytes_equal_loop(left, right, idx + 1u64),
+            match left[index] == right[index] {
+                true -> p2_bytes_equal_loop(left, right, index + 1u64),
                 false -> false
             },
         false -> true
@@ -422,15 +422,15 @@ public machine select_wasi_preview2_operation(
 
 // Mirrors `CliGetStdin`/`CliGetStdout`/`CliGetStderr` canonical handle numbers.
 public machine cli_stream_handle_for_preview2_op(
-    op: u8
+    operation: u8
 ) -> Preview2CliHandleResult {
-    match op == WASI_P2_OP_CLI_GET_STDIN {
+    match operation == WASI_P2_OP_CLI_GET_STDIN {
         true -> Preview2CliHandleResult { ok: true, handle: 0u32 },
         false ->
-            match op == WASI_P2_OP_CLI_GET_STDOUT {
+            match operation == WASI_P2_OP_CLI_GET_STDOUT {
                 true -> Preview2CliHandleResult { ok: true, handle: 1u32 },
                 false ->
-                    match op == WASI_P2_OP_CLI_GET_STDERR {
+                    match operation == WASI_P2_OP_CLI_GET_STDERR {
                         true -> Preview2CliHandleResult { ok: true, handle: 2u32 },
                         false -> Preview2CliHandleResult { ok: false, handle: 0u32 }
                     }

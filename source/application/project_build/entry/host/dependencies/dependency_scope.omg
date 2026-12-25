@@ -240,12 +240,12 @@ public machine project(
             let frame: Frame = stack.frames[depth - 1];
             let start: u64 = frame.first +| frame.siblings;
             let count: u64 = frame.registrations.count;
-            let pos: u64 = frame.requests.offset;
+            let position: u64 = frame.requests.offset;
             let size: u64 = frame.requests.length;
             transition {
                 stack.count > stack.rows.length || start > stack.count || count == 0 || count != stack.count - start -> false,
-                stack.used > stack.text.length || pos > stack.used || size > stack.used - pos -> false,
-                !|bytes|::patch_bytes(@mutable issuer.text[..], 0, @stack.text[pos..pos + size]) -> false,
+                stack.used > stack.text.length || position > stack.used || size > stack.used - position -> false,
+                !|bytes|::patch_bytes(@mutable issuer.text[..], 0, @stack.text[position..position + size]) -> false,
                 !restore_requests(@stack.rows[start..stack.count], issuer, count, 0) -> false,
                 _ -> {
                     issuer.used = size;
@@ -305,7 +305,7 @@ public machine leave(
             let frame: Frame = stack.frames[depth - 1];
             let start: u64 = frame.first;
             let prior: u64 = frame.siblings;
-            let pos: u64 = frame.names.offset;
+            let position: u64 = frame.names.offset;
             let size: u64 = frame.names.length;
             let base: u64 = frame.package.offset;
             let length: u64 = frame.package.length;
@@ -348,16 +348,16 @@ public machine leave(
                     |children|::reset(siblings);
                     transition {
                         count != frame.registrations.count || start > stack.rows.length || prior > stack.rows.length - start -> Return::Invalid,
-                        stack.used > stack.text.length || pos > stack.used || size > stack.used - pos || base > stack.used || length != stack.used - base ->
+                        stack.used > stack.text.length || position > stack.used || size > stack.used - position || base > stack.used || length != stack.used - base ->
                             Return::Invalid,
                         !|bytes|::patch_bytes(product, 0, @stack.text[base..stack.used]) -> Return::Invalid,
-                        !|bytes|::patch_bytes(@mutable siblings.names[..], 0, @stack.text[pos..pos + size]) -> Return::Invalid,
+                        !|bytes|::patch_bytes(@mutable siblings.names[..], 0, @stack.text[position..position + size]) -> Return::Invalid,
                         !restore_siblings(@stack.rows[start..start + prior], siblings, prior, 0) -> Return::Invalid,
                         _ -> {
                             siblings.pending = prior;
                             siblings.used = size;
                             stack.count = start;
-                            stack.used = pos;
+                            stack.used = position;
                             stack.depth = depth - 1;
                             Return::Joined { result: frame.result, length: length }
                         }

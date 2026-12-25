@@ -40,34 +40,34 @@ public data ArgLookupResult [copy] {
 }
 
 machine copy_slice_loop(
-    dst: @mutable [u8],
-    src: @[u8],
-    idx: u64
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length && idx < dst.length {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length && index < destination.length {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_slice_loop(dst, src, idx + 1u64)
+            destination[index] = source[index];
+            copy_slice_loop(destination, source, index + 1u64)
         }
     }
 }
 
 machine put_u64_le(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     offset: u64,
     value: u64
 ) {
-    transition 8u64 <= dst.length {
+    transition 8u64 <= destination.length {
         false -> {},
         true -> {
-            transition offset <= dst.length - 8u64 {
+            transition offset <= destination.length - 8u64 {
                 false -> {},
                 true -> {
                     let le: [u8; 8] = |cb|::u64_to_le_bytes(value);
-                    copy_slice_loop(@mutable dst[offset..offset + 8u64], @le[..], 0u64)
+                    copy_slice_loop(@mutable destination[offset..offset + 8u64], @le[..], 0u64)
                 }
             }
         }
@@ -75,17 +75,17 @@ machine put_u64_le(
 }
 
 machine read_u64_le(
-    src: @[u8],
+    source: @[u8],
     offset: u64
 ) -> u64 {
-    transition 8u64 <= src.length {
+    transition 8u64 <= source.length {
         false -> 0u64,
         true -> {
-            transition offset <= src.length - 8u64 {
+            transition offset <= source.length - 8u64 {
                 false -> 0u64,
                 true -> {
-                    let s: @[u8] = @src[offset..offset + 8u64];
-                    |cb|::u64_from_le_bytes(s[0u64], s[1u64], s[2u64], s[3u64], s[4u64], s[5u64], s[6u64], s[7u64])
+                    let slice: @[u8] = @source[offset..offset + 8u64];
+                    |cb|::u64_from_le_bytes(slice[0u64], slice[1u64], slice[2u64], slice[3u64], slice[4u64], slice[5u64], slice[6u64], slice[7u64])
                 }
             }
         }
@@ -94,16 +94,16 @@ machine read_u64_le(
 
 machine slice_contains_nul(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    transition idx < bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    transition index < bytes.length {
         false -> false,
         true -> {
-            transition bytes[idx] == 0u8 {
+            transition bytes[index] == 0u8 {
                 true -> true,
-                false -> slice_contains_nul(bytes, idx + 1u64)
+                false -> slice_contains_nul(bytes, index + 1u64)
             }
         }
     }
@@ -117,15 +117,15 @@ data MeasureArgsResult [copy] {
 machine measure_args(
     spans: @[ArgSpan],
     pool: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> MeasureArgsResult
-    requires idx <= spans.length
-    terminates by spans.length - idx {
-    transition idx < spans.length {
-        false -> MeasureArgsResult { err: ELF_ARGS_OK, strings_bytes: acc },
+    requires index <= spans.length
+    terminates by spans.length - index {
+    transition index < spans.length {
+        false -> MeasureArgsResult { err: ELF_ARGS_OK, strings_bytes: accumulator },
         true -> {
-            let sp: ArgSpan = spans[idx];
+            let sp: ArgSpan = spans[index];
             transition sp.len <= pool.length {
                 false -> MeasureArgsResult { err: ELF_ARGS_ERR_BUFFER_TOO_SMALL, strings_bytes: 0u64 },
                 true -> {
@@ -135,13 +135,13 @@ machine measure_args(
                             transition slice_contains_nul(@pool[sp.start..sp.start + sp.len], 0u64) {
                                 true -> MeasureArgsResult { err: ELF_ARGS_ERR_EMBEDDED_NUL, strings_bytes: 0u64 },
                                 false -> {
-                                    transition sp.len < MAX_ELF_STACK_BYTES && acc <= MAX_ELF_STACK_BYTES {
+                                    transition sp.len < MAX_ELF_STACK_BYTES && accumulator <= MAX_ELF_STACK_BYTES {
                                         false -> MeasureArgsResult { err: ELF_ARGS_ERR_BUFFER_TOO_SMALL, strings_bytes: 0u64 },
                                         true -> {
-                                            let next_acc: u64 = acc + sp.len + 1u64;
+                                            let next_acc: u64 = accumulator + sp.len + 1u64;
                                             transition next_acc <= MAX_ELF_STACK_BYTES {
                                                 false -> MeasureArgsResult { err: ELF_ARGS_ERR_BUFFER_TOO_SMALL, strings_bytes: 0u64 },
-                                                true -> measure_args(spans, pool, idx + 1u64, next_acc)
+                                                true -> measure_args(spans, pool, index + 1u64, next_acc)
                                             }
                                         }
                                     }
@@ -160,21 +160,21 @@ machine write_args_into_stack(
     spans: @[ArgSpan],
     pool: @[u8],
     out_stack: @mutable [u8],
-    idx: u64,
+    index: u64,
     string_offset: u64
 ) -> u8
-    requires idx <= spans.length
-    terminates by spans.length - idx {
-    transition idx < spans.length {
+    requires index <= spans.length
+    terminates by spans.length - index {
+    transition index < spans.length {
         false -> ELF_ARGS_OK,
         true -> {
-            transition idx < MAX_ELF_ARGC && string_offset <= MAX_ELF_STACK_BYTES {
+            transition index < MAX_ELF_ARGC && string_offset <= MAX_ELF_STACK_BYTES {
                 false -> ELF_ARGS_ERR_BUFFER_TOO_SMALL,
                 true -> {
                     transition initial_rsp <= 18446744073709551615u64 - string_offset {
                         false -> ELF_ARGS_ERR_PTR_OUT_OF_RANGE,
                         true -> {
-                            let sp: ArgSpan = spans[idx];
+                            let sp: ArgSpan = spans[index];
                             transition sp.len <= pool.length && sp.len < MAX_ELF_STACK_BYTES {
                                 false -> ELF_ARGS_ERR_BUFFER_TOO_SMALL,
                                 true -> {
@@ -190,16 +190,16 @@ machine write_args_into_stack(
                                                     transition nul_idx < out_stack.length {
                                                         false -> ELF_ARGS_ERR_BUFFER_TOO_SMALL,
                                                         true -> {
-                                                            let slot_off: u64 = 8u64 + idx * 8u64;
-                                                            let ptr: u64 = initial_rsp + string_offset;
-                                                            put_u64_le(out_stack, slot_off, ptr);
+                                                            let slot_off: u64 = 8u64 + index * 8u64;
+                                                            let pointer: u64 = initial_rsp + string_offset;
+                                                            put_u64_le(out_stack, slot_off, pointer);
                                                             copy_slice_loop(
                                                                 @mutable out_stack[string_offset..nul_idx],
                                                                 @pool[sp.start..sp.start + sp.len],
                                                                 0u64
                                                             );
                                                             out_stack[nul_idx] = 0u8;
-                                                            write_args_into_stack(initial_rsp, spans, pool, out_stack, idx + 1u64, next_str)
+                                                            write_args_into_stack(initial_rsp, spans, pool, out_stack, index + 1u64, next_str)
                                                         }
                                                     }
                                                 }
@@ -267,16 +267,16 @@ public machine build_initial_stack(
 
 machine find_nul_from(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= bytes.length
-    terminates by bytes.length - pos {
-    transition pos < bytes.length {
+    requires position <= bytes.length
+    terminates by bytes.length - position {
+    transition position < bytes.length {
         false -> bytes.length,
         true -> {
-            transition bytes[pos] == 0u8 {
-                true -> pos,
-                false -> find_nul_from(bytes, pos + 1u64)
+            transition bytes[position] == 0u8 {
+                true -> position,
+                false -> find_nul_from(bytes, position + 1u64)
             }
         }
     }
@@ -287,32 +287,32 @@ machine validate_all_arguments(
     stack_bytes: @[u8],
     argc: u64,
     out_ranges_len: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= argc
-    terminates by argc - idx {
-    transition idx < argc {
+    requires index <= argc
+    terminates by argc - index {
+    transition index < argc {
         false -> ELF_ARGS_OK,
         true -> {
-            transition idx < MAX_ELF_ARGC && idx < out_ranges_len {
+            transition index < MAX_ELF_ARGC && index < out_ranges_len {
                 false -> ELF_ARGS_ERR_BUFFER_TOO_SMALL,
                 true -> {
-                    let slot_off: u64 = 8u64 + idx * 8u64;
+                    let slot_off: u64 = 8u64 + index * 8u64;
                     transition 8u64 <= stack_bytes.length && slot_off <= stack_bytes.length - 8u64 {
                         false -> ELF_ARGS_ERR_TRUNCATED,
                         true -> {
-                            let ptr: u64 = read_u64_le(stack_bytes, slot_off);
-                            transition ptr < initial_rsp {
+                            let pointer: u64 = read_u64_le(stack_bytes, slot_off);
+                            transition pointer < initial_rsp {
                                 true -> ELF_ARGS_ERR_PTR_PRECEDES_RSP,
                                 false -> {
-                                    let start: u64 = ptr - initial_rsp;
+                                    let start: u64 = pointer - initial_rsp;
                                     transition start >= stack_bytes.length {
                                         true -> ELF_ARGS_ERR_PTR_OUT_OF_RANGE,
                                         false -> {
                                             let nul_pos: u64 = find_nul_from(stack_bytes, start);
                                             transition nul_pos >= stack_bytes.length || nul_pos < start {
                                                 true -> ELF_ARGS_ERR_UNTERMINATED,
-                                                false -> validate_all_arguments(initial_rsp, stack_bytes, argc, out_ranges_len, idx + 1u64)
+                                                false -> validate_all_arguments(initial_rsp, stack_bytes, argc, out_ranges_len, index + 1u64)
                                             }
                                         }
                                     }
@@ -331,25 +331,25 @@ machine scan_all_arguments(
     stack_bytes: @[u8],
     argc: u64,
     out_ranges: @mutable [ArgSpan],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= argc
-    terminates by argc - idx {
-    transition idx < argc {
+    requires index <= argc
+    terminates by argc - index {
+    transition index < argc {
         false -> ELF_ARGS_OK,
         true -> {
-            transition idx < MAX_ELF_ARGC && idx < out_ranges.length {
+            transition index < MAX_ELF_ARGC && index < out_ranges.length {
                 false -> ELF_ARGS_ERR_BUFFER_TOO_SMALL,
                 true -> {
-                    let slot_off: u64 = 8u64 + idx * 8u64;
+                    let slot_off: u64 = 8u64 + index * 8u64;
                     transition 8u64 <= stack_bytes.length && slot_off <= stack_bytes.length - 8u64 {
                         false -> ELF_ARGS_ERR_TRUNCATED,
                         true -> {
-                            let ptr: u64 = read_u64_le(stack_bytes, slot_off);
-                            transition ptr < initial_rsp {
+                            let pointer: u64 = read_u64_le(stack_bytes, slot_off);
+                            transition pointer < initial_rsp {
                                 true -> ELF_ARGS_ERR_PTR_PRECEDES_RSP,
                                 false -> {
-                                    let start: u64 = ptr - initial_rsp;
+                                    let start: u64 = pointer - initial_rsp;
                                     transition start >= stack_bytes.length {
                                         true -> ELF_ARGS_ERR_PTR_OUT_OF_RANGE,
                                         false -> {
@@ -357,8 +357,8 @@ machine scan_all_arguments(
                                             transition nul_pos >= stack_bytes.length || nul_pos < start {
                                                 true -> ELF_ARGS_ERR_UNTERMINATED,
                                                 false -> {
-                                                    out_ranges[idx] = ArgSpan { start: start, len: nul_pos - start };
-                                                    scan_all_arguments(initial_rsp, stack_bytes, argc, out_ranges, idx + 1u64)
+                                                    out_ranges[index] = ArgSpan { start: start, len: nul_pos - start };
+                                                    scan_all_arguments(initial_rsp, stack_bytes, argc, out_ranges, index + 1u64)
                                                 }
                                             }
                                         }

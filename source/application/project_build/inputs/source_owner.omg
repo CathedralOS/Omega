@@ -238,15 +238,15 @@ machine seal(
     revision_rows: @[[u8; 32]],
     revision_count: u64
 ) -> Capture {
-    let n: u64 = workspace.snapshot.count;
+    let total_count: u64 = workspace.snapshot.count;
     mutable edges: [|owner|::ResolvedDependencyEdgeRow; 0];
     transition {
-        n == 0 || n > workspace.snapshot.rows.length || revision_count == 0 || revision_count > revision_rows.length -> Capture::Refused,
+        total_count == 0 || total_count > workspace.snapshot.rows.length || revision_count == 0 || revision_count > revision_rows.length -> Capture::Refused,
         _ -> {
             let sealed: |owner|::OwnerDigestResult = |owner|::derive_anonymous_content_owner(
                 @mutable workspace.encoder,
                 bytes,
-                @workspace.snapshot.rows[..n],
+                @workspace.snapshot.rows[..total_count],
                 @edges[..],
                 @revision_rows[..revision_count]
             );

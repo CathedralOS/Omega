@@ -96,24 +96,24 @@ data CheckedU64 [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    transition b <= 18446744073709551615u64 - a {
-        true -> CheckedU64 { ok: true, value: a + b },
+    transition right <= 18446744073709551615u64 - left {
+        true -> CheckedU64 { ok: true, value: left + right },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    transition a == 0u64 || b == 0u64 {
+    transition left == 0u64 || right == 0u64 {
         true -> CheckedU64 { ok: true, value: 0u64 },
         false -> {
-            transition a <= 18446744073709551615u64 / b {
-                true -> CheckedU64 { ok: true, value: a *% b },
+            transition left <= 18446744073709551615u64 / right {
+                true -> CheckedU64 { ok: true, value: left *% right },
                 false -> CheckedU64 { ok: false, value: 0u64 }
             }
         }
@@ -121,30 +121,30 @@ machine checked_mul_u64(
 }
 
 machine decimal_digits(
-    n: u64
+    count: u64
 ) -> u64 {
-    decimal_digits_step(n, 1u64)
+    decimal_digits_step(count, 1u64)
 }
 
 machine decimal_digits_step(
-    n: u64,
-    acc: u64
+    count: u64,
+    accumulator: u64
 ) -> u64
-    requires acc <= 20u64
-    terminates by n {
-    transition n < 10u64 || acc >= 20u64 {
-        true -> acc,
-        false -> decimal_digits_step(n / 10u64, acc + 1u64)
+    requires accumulator <= 20u64
+    terminates by count {
+    transition count < 10u64 || accumulator >= 20u64 {
+        true -> accumulator,
+        false -> decimal_digits_step(count / 10u64, accumulator + 1u64)
     }
 }
 
 machine mix_tag(
     kind: u64,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let x: u64 = kind ^ (a *% 11400714819323198485u64);
-    x ^ (b *% 14029467366897019727u64)
+    let first_value: u64 = kind ^ (left *% 11400714819323198485u64);
+    first_value ^ (right *% 14029467366897019727u64)
 }
 
 public machine effective_analysis_limit(
@@ -202,30 +202,31 @@ public machine bound_input(
 }
 
 public machine bound_is_constant(
-    b: WorkBound
+    right: WorkBound
 ) -> bool8 {
-    b.term_bytes == 0u64
+    right.term_bytes == 0u64
 }
 
 public machine bound_equal(
-    a: WorkBound,
-    b: WorkBound
+    left: WorkBound,
+    right: WorkBound
 ) -> bool8 {
-    a.term_bytes == b.term_bytes && a.term_tag == b.term_tag && a.offset == b.offset && a.has_maximum == b.has_maximum && (!a.has_maximum || a.maximum == b.maximum)
+    left.term_bytes == right.term_bytes && left.term_tag == right.term_tag && left.offset == right.offset && left.has_maximum == right.has_maximum
+        && (!left.has_maximum || left.maximum == right.maximum)
 }
 
 public machine bound_display_bytes(
-    b: WorkBound
+    right: WorkBound
 ) -> u64 {
-    transition b.term_bytes == 0u64 {
-        true -> decimal_digits(b.offset),
+    transition right.term_bytes == 0u64 {
+        true -> decimal_digits(right.offset),
         false -> {
-            transition b.offset == 0u64 {
-                true -> b.term_bytes,
+            transition right.offset == 0u64 {
+                true -> right.term_bytes,
                 false -> {
-                    let add1: CheckedU64 = checked_add_u64(b.term_bytes, 3u64);
+                    let add1: CheckedU64 = checked_add_u64(right.term_bytes, 3u64);
                     let add2: CheckedU64 = match add1.ok {
-                        true -> checked_add_u64(add1.value, decimal_digits(b.offset)),
+                        true -> checked_add_u64(add1.value, decimal_digits(right.offset)),
                         _ -> CheckedU64 { ok: false, value: 0u64 }
                     };
                     match add2.ok {
@@ -239,10 +240,10 @@ public machine bound_display_bytes(
 }
 
 machine bound_factor_bytes(
-    b: WorkBound
+    right: WorkBound
 ) -> u64 {
-    let disp: u64 = bound_display_bytes(b);
-    transition b.term_bytes != 0u64 && b.offset != 0u64 {
+    let disp: u64 = bound_display_bytes(right);
+    transition right.term_bytes != 0u64 && right.offset != 0u64 {
         true -> {
             let add: CheckedU64 = checked_add_u64(disp, 2u64);
             match add.ok {
@@ -255,16 +256,16 @@ machine bound_factor_bytes(
 }
 
 public machine bound_storage_steps(
-    b: WorkBound
+    right: WorkBound
 ) -> StepsOutcome {
-    transition b.term_bytes > MAX_EXPRESSION_BYTES {
+    transition right.term_bytes > MAX_EXPRESSION_BYTES {
         true -> StepsOutcome { status: STATUS_LIMIT, steps: 0u64 },
         false -> {
-            transition b.term_bytes == 0u64 {
+            transition right.term_bytes == 0u64 {
                 true -> StepsOutcome { status: STATUS_OK, steps: 0u64 },
                 false -> StepsOutcome {
                         status: STATUS_OK,
-                        steps: (b.term_bytes - 1u64) / 16u64 + 1u64
+                        steps: (right.term_bytes - 1u64) / 16u64 + 1u64
                     }
             }
         }
@@ -272,49 +273,49 @@ public machine bound_storage_steps(
 }
 
 public machine bound_reduced(
-    b: WorkBound
+    right: WorkBound
 ) -> WorkBound {
-    transition b.term_bytes == 0u64 {
+    transition right.term_bytes == 0u64 {
         true -> {
-            let sub: u64 = match b.offset > 0u64 {
-                true -> b.offset - 1u64,
+            let sub: u64 = match right.offset > 0u64 {
+                true -> right.offset - 1u64,
                 _ -> 0u64
             };
             bound_units(sub)
         },
         false -> {
             // Mirrors `format!("max(0, {self} - 1)")`: 12 framing bytes + display length.
-            let disp: u64 = bound_display_bytes(b);
+            let disp: u64 = bound_display_bytes(right);
             let added: CheckedU64 = checked_add_u64(disp, 12u64);
             let next_bytes: u64 = match added.ok {
                 true -> added.value,
                 _ -> MAX_EXPRESSION_BYTES + 1u64
             };
-            let next_max: u64 = match b.has_maximum && b.maximum > 0u64 {
-                true -> b.maximum - 1u64,
+            let next_max: u64 = match right.has_maximum && right.maximum > 0u64 {
+                true -> right.maximum - 1u64,
                 _ -> 0u64
             };
-            bound_input(next_bytes, mix_tag(1u64, b.term_tag, b.offset), b.has_maximum, next_max)
+            bound_input(next_bytes, mix_tag(1u64, right.term_tag, right.offset), right.has_maximum, next_max)
         }
     }
 }
 
 public machine bound_plus(
-    a: WorkBound,
-    b: WorkBound
+    left: WorkBound,
+    right: WorkBound
 ) -> BoundOutcome {
-    let next_offset: CheckedU64 = checked_add_u64(a.offset, b.offset);
+    let next_offset: CheckedU64 = checked_add_u64(left.offset, right.offset);
     transition !next_offset.ok {
         true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
         false -> {
-            let term_bytes: u64 = match a.term_bytes == 0u64 {
-                true -> b.term_bytes,
+            let term_bytes: u64 = match left.term_bytes == 0u64 {
+                true -> right.term_bytes,
                 _ ->
-                    match b.term_bytes == 0u64 {
-                        true -> a.term_bytes,
+                    match right.term_bytes == 0u64 {
+                        true -> left.term_bytes,
                         _ -> {
                             // Mirrors `format!("({} + {})", a.term, b.term)`: 5 framing bytes.
-                            let s1: CheckedU64 = checked_add_u64(a.term_bytes, b.term_bytes);
+                            let s1: CheckedU64 = checked_add_u64(left.term_bytes, right.term_bytes);
                             let s2: CheckedU64 = match s1.ok {
                                 true -> checked_add_u64(s1.value, 5u64),
                                 _ -> CheckedU64 { ok: false, value: 0u64 }
@@ -329,17 +330,17 @@ public machine bound_plus(
             transition term_bytes > MAX_EXPRESSION_BYTES {
                 true -> BoundOutcome { status: STATUS_LIMIT, bound: bound_units(0u64) },
                 false -> {
-                    let term_tag: u64 = match a.term_bytes == 0u64 {
-                        true -> b.term_tag,
+                    let term_tag: u64 = match left.term_bytes == 0u64 {
+                        true -> right.term_tag,
                         _ ->
-                            match b.term_bytes == 0u64 {
-                                true -> a.term_tag,
-                                _ -> mix_tag(2u64, a.term_tag, b.term_tag)
+                            match right.term_bytes == 0u64 {
+                                true -> left.term_tag,
+                                _ -> mix_tag(2u64, left.term_tag, right.term_tag)
                             }
                     };
-                    transition a.has_maximum && b.has_maximum {
+                    transition left.has_maximum && right.has_maximum {
                         true -> {
-                            let next_max: CheckedU64 = checked_add_u64(a.maximum, b.maximum);
+                            let next_max: CheckedU64 = checked_add_u64(left.maximum, right.maximum);
                             transition !next_max.ok {
                                 true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
                                 false ->
@@ -374,15 +375,15 @@ public machine bound_plus(
 }
 
 public machine bound_times(
-    a: WorkBound,
-    b: WorkBound
+    left: WorkBound,
+    right: WorkBound
 ) -> BoundOutcome {
-    transition (a.has_maximum && a.maximum == 0u64) || (b.has_maximum && b.maximum == 0u64) {
+    transition (left.has_maximum && left.maximum == 0u64) || (right.has_maximum && right.maximum == 0u64) {
         true -> BoundOutcome { status: STATUS_OK, bound: bound_units(0u64) },
         false -> {
-            transition a.term_bytes == 0u64 && b.term_bytes == 0u64 {
+            transition left.term_bytes == 0u64 && right.term_bytes == 0u64 {
                 true -> {
-                    let prod: CheckedU64 = checked_mul_u64(a.offset, b.offset);
+                    let prod: CheckedU64 = checked_mul_u64(left.offset, right.offset);
                     transition !prod.ok {
                         true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
                         false -> BoundOutcome { status: STATUS_OK, bound: bound_units(prod.value) }
@@ -390,13 +391,13 @@ public machine bound_times(
                 },
                 false -> {
                     // Mirrors `format!("{} × {}", ...)`: ` × ` is 4 UTF-8 bytes (space + 0xC3 0x97 + space).
-                    let lhs_bytes: u64 = match b.term_bytes == 0u64 {
-                        true -> decimal_digits(b.offset),
-                        _ -> bound_factor_bytes(a)
+                    let lhs_bytes: u64 = match right.term_bytes == 0u64 {
+                        true -> decimal_digits(right.offset),
+                        _ -> bound_factor_bytes(left)
                     };
-                    let rhs_bytes: u64 = match b.term_bytes == 0u64 {
-                        true -> bound_factor_bytes(a),
-                        _ -> bound_factor_bytes(b)
+                    let rhs_bytes: u64 = match right.term_bytes == 0u64 {
+                        true -> bound_factor_bytes(left),
+                        _ -> bound_factor_bytes(right)
                     };
                     let s1: CheckedU64 = checked_add_u64(lhs_bytes, rhs_bytes);
                     let s2: CheckedU64 = match s1.ok {
@@ -410,10 +411,10 @@ public machine bound_times(
                     transition term_bytes > MAX_EXPRESSION_BYTES {
                         true -> BoundOutcome { status: STATUS_LIMIT, bound: bound_units(0u64) },
                         false -> {
-                            let tag: u64 = mix_tag(3u64, a.term_tag ^ a.offset, b.term_tag ^ b.offset);
-                            transition a.has_maximum && b.has_maximum {
+                            let tag: u64 = mix_tag(3u64, left.term_tag ^ left.offset, right.term_tag ^ right.offset);
+                            transition left.has_maximum && right.has_maximum {
                                 true -> {
-                                    let prod: CheckedU64 = checked_mul_u64(a.maximum, b.maximum);
+                                    let prod: CheckedU64 = checked_mul_u64(left.maximum, right.maximum);
                                     transition !prod.ok {
                                         true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
                                         false -> BoundOutcome {
@@ -441,9 +442,9 @@ public machine opt_none(
 }
 
 public machine opt_some(
-    b: WorkBound
+    right: WorkBound
 ) -> OptBound {
-    OptBound { present: true, bound: b }
+    OptBound { present: true, bound: right }
 }
 
 public machine bound_alternative(
@@ -535,23 +536,23 @@ public machine channels_back(
 }
 
 public machine channels_choice(
-    a: WorkChannels,
-    b: WorkChannels
+    left: WorkChannels,
+    right: WorkChannels
 ) -> ChannelsOutcome {
-    let n: OptBoundOutcome = bound_alternative(a.normal, b.normal);
-    transition n.status != STATUS_OK {
-        true -> ChannelsOutcome { status: n.status, channels: channels_empty() },
+    let count: OptBoundOutcome = bound_alternative(left.normal, right.normal);
+    transition count.status != STATUS_OK {
+        true -> ChannelsOutcome { status: count.status, channels: channels_empty() },
         false -> {
-            let s: OptBoundOutcome = bound_alternative(a.stopped, b.stopped);
-            transition s.status != STATUS_OK {
-                true -> ChannelsOutcome { status: s.status, channels: channels_empty() },
+            let slice: OptBoundOutcome = bound_alternative(left.stopped, right.stopped);
+            transition slice.status != STATUS_OK {
+                true -> ChannelsOutcome { status: slice.status, channels: channels_empty() },
                 false -> {
-                    let k: OptBoundOutcome = bound_alternative(a.back, b.back);
-                    transition k.status != STATUS_OK {
-                        true -> ChannelsOutcome { status: k.status, channels: channels_empty() },
+                    let key: OptBoundOutcome = bound_alternative(left.back, right.back);
+                    transition key.status != STATUS_OK {
+                        true -> ChannelsOutcome { status: key.status, channels: channels_empty() },
                         false -> ChannelsOutcome {
                                 status: STATUS_OK,
-                                channels: WorkChannels { normal: n.value, stopped: s.value, back: k.value }
+                                channels: WorkChannels { normal: count.value, stopped: slice.value, back: key.value }
                             }
                     }
                 }
@@ -585,18 +586,18 @@ public machine channels_then(
         false -> {
             let prefix: WorkBound = first.normal.bound;
             let base: WorkChannels = WorkChannels { normal: opt_none(), stopped: first.stopped, back: first.back };
-            let n: OptBoundOutcome = opt_plus_prefix(prefix, next.normal);
-            transition n.status != STATUS_OK {
-                true -> ChannelsOutcome { status: n.status, channels: channels_empty() },
+            let count: OptBoundOutcome = opt_plus_prefix(prefix, next.normal);
+            transition count.status != STATUS_OK {
+                true -> ChannelsOutcome { status: count.status, channels: channels_empty() },
                 false -> {
-                    let s: OptBoundOutcome = opt_plus_prefix(prefix, next.stopped);
-                    transition s.status != STATUS_OK {
-                        true -> ChannelsOutcome { status: s.status, channels: channels_empty() },
+                    let slice: OptBoundOutcome = opt_plus_prefix(prefix, next.stopped);
+                    transition slice.status != STATUS_OK {
+                        true -> ChannelsOutcome { status: slice.status, channels: channels_empty() },
                         false -> {
-                            let k: OptBoundOutcome = opt_plus_prefix(prefix, next.back);
-                            transition k.status != STATUS_OK {
-                                true -> ChannelsOutcome { status: k.status, channels: channels_empty() },
-                                false -> channels_choice(base, WorkChannels { normal: n.value, stopped: s.value, back: k.value })
+                            let key: OptBoundOutcome = opt_plus_prefix(prefix, next.back);
+                            transition key.status != STATUS_OK {
+                                true -> ChannelsOutcome { status: key.status, channels: channels_empty() },
+                                false -> channels_choice(base, WorkChannels { normal: count.value, stopped: slice.value, back: key.value })
                             }
                         }
                     }
@@ -647,21 +648,21 @@ public machine channels_total(
 
 // Mirrors `complexity.rs` triangular pair bound `choose(n, 2) = n * (n - 1) / 2`.
 public machine choose_two_pairs(
-    n: u64
+    count: u64
 ) -> PairsOutcome {
-    transition n <= 1u64 {
+    transition count <= 1u64 {
         true -> PairsOutcome { status: STATUS_OK, pairs: 0u64 },
         false -> {
-            let m: u64 = n - 1u64;
-            let a: u64 = match (n & 1u64) == 0u64 {
-                true -> n / 2u64,
-                _ -> n
+            let mask: u64 = count - 1u64;
+            let left: u64 = match (count & 1u64) == 0u64 {
+                true -> count / 2u64,
+                _ -> count
             };
-            let b: u64 = match (n & 1u64) == 0u64 {
-                true -> m,
-                _ -> m / 2u64
+            let right: u64 = match (count & 1u64) == 0u64 {
+                true -> mask,
+                _ -> mask / 2u64
             };
-            let prod: CheckedU64 = checked_mul_u64(a, b);
+            let prod: CheckedU64 = checked_mul_u64(left, right);
             transition !prod.ok {
                 true -> PairsOutcome { status: STATUS_OVERFLOW, pairs: 0u64 },
                 false -> PairsOutcome { status: STATUS_OK, pairs: prod.value }

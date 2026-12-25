@@ -87,42 +87,42 @@ public data DirectoryAuthSummary [copy] {
 }
 
 machine is_ascii_hex(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 97u8 && byte <= 102u8) || (byte >= 65u8 && byte <= 70u8)
 }
 
 machine ascii_lower(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition (b >= 65u8 && b <= 90u8) {
+    transition (byte >= 65u8 && byte <= 90u8) {
         true -> {
-            b + 32u8
+            byte + 32u8
         },
-        false -> b
+        false -> byte
     }
 }
 
 machine inc_counter(
-    v: u64
+    value: u64
 ) -> u64 {
-    transition (v < 18446744073709551615u64) {
-        true -> v + 1u64,
-        false -> v
+    transition (value < 18446744073709551615u64) {
+        true -> value + 1u64,
+        false -> value
     }
 }
 
 machine all_hex_slice_loop(
-    buf: @[u8],
-    idx: u64
+    buffer: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition (idx == buf.length) {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition (index == buffer.length) {
         true -> true,
         false -> {
-            transition (is_ascii_hex(buf[idx])) {
-                true -> all_hex_slice_loop(buf, idx + 1u64),
+            transition (is_ascii_hex(buffer[index])) {
+                true -> all_hex_slice_loop(buffer, index + 1u64),
                 false -> false
             }
         }
@@ -130,19 +130,19 @@ machine all_hex_slice_loop(
 }
 
 public machine classify_oid_slice(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> u64 {
-    transition (buf.length == 40u64) {
+    transition (buffer.length == 40u64) {
         true -> {
-            transition (all_hex_slice_loop(buf, 0u64)) {
+            transition (all_hex_slice_loop(buffer, 0u64)) {
                 true -> ALG_SHA1,
                 false -> ALG_INVALID
             }
         },
         false -> {
-            transition (buf.length == 64u64) {
+            transition (buffer.length == 64u64) {
                 true -> {
-                    transition (all_hex_slice_loop(buf, 0u64)) {
+                    transition (all_hex_slice_loop(buffer, 0u64)) {
                         true -> ALG_SHA256,
                         false -> ALG_INVALID
                     }
@@ -154,17 +154,17 @@ public machine classify_oid_slice(
 }
 
 machine eq_ignore_ascii_case_slice_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition (idx == a.length) {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition (index == left_slice.length) {
         true -> true,
         false -> {
-            transition (ascii_lower(a[idx]) == ascii_lower(b[idx])) {
-                true -> eq_ignore_ascii_case_slice_loop(a, b, idx + 1u64),
+            transition (ascii_lower(left_slice[index]) == ascii_lower(bytes[index])) {
+                true -> eq_ignore_ascii_case_slice_loop(left_slice, bytes, index + 1u64),
                 false -> false
             }
         }
@@ -196,17 +196,17 @@ public machine verify_exact_git_revision_slice(
 
 machine find_newline_slice_loop(
     payload: @[u8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= payload.length
+    requires index <= payload.length
     ensures result <= payload.length
-    terminates by payload.length - idx {
-    transition (idx >= payload.length) {
+    terminates by payload.length - index {
+    transition (index >= payload.length) {
         true -> payload.length,
         false -> {
-            transition (payload[idx] == 10u8) {
-                true -> idx,
-                false -> find_newline_slice_loop(payload, idx + 1u64)
+            transition (payload[index] == 10u8) {
+                true -> index,
+                false -> find_newline_slice_loop(payload, index + 1u64)
             }
         }
     }
@@ -229,17 +229,17 @@ machine has_tree_prefix_slice(
 }
 
 machine eq_exact_slice_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition (idx == a.length) {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition (index == left_slice.length) {
         true -> true,
         false -> {
-            transition (a[idx] == b[idx]) {
-                true -> eq_exact_slice_loop(a, b, idx + 1u64),
+            transition (left_slice[index] == bytes[index]) {
+                true -> eq_exact_slice_loop(left_slice, bytes, index + 1u64),
                 false -> false
             }
         }
@@ -460,16 +460,16 @@ machine lower_bound_slice_loop(
 
 machine shift_right_slice_loop(
     slots: @mutable [DirectorySlot],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < slots.length
-    terminates by cur - pos {
-    transition (cur > pos) {
+    requires position <= current && current < slots.length
+    terminates by current - position {
+    transition (current > position) {
         true -> {
-            let prev: u64 = cur - 1u64;
-            slots[cur] = slots[prev];
-            shift_right_slice_loop(slots, pos, prev)
+            let prev: u64 = current - 1u64;
+            slots[current] = slots[prev];
+            shift_right_slice_loop(slots, position, prev)
         },
         false -> {}
     }
@@ -477,17 +477,17 @@ machine shift_right_slice_loop(
 
 machine directory_slots_valid_slice_step(
     slots: @[DirectorySlot],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= slots.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= slots.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true -> {
-            transition slots[idx - 1u64].key < slots[idx].key {
+            transition slots[index - 1u64].key < slots[index].key {
                 false -> false,
-                true -> directory_slots_valid_slice_step(slots, len, idx + 1u64)
+                true -> directory_slots_valid_slice_step(slots, byte_length, index + 1u64)
             }
         }
     }
@@ -495,17 +495,17 @@ machine directory_slots_valid_slice_step(
 
 machine directory_slots_valid_sorted_slice(
     slots: @[DirectorySlot],
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    transition len > slots.length {
+    transition byte_length > slots.length {
         true -> false,
         false -> {
-            transition len == 0u64 {
+            transition byte_length == 0u64 {
                 true -> true,
                 false -> {
                     transition slots[0u64].key == 0u64 {
                         true -> false,
-                        false -> directory_slots_valid_slice_step(slots, len, 1u64)
+                        false -> directory_slots_valid_slice_step(slots, byte_length, 1u64)
                     }
                 }
             }
@@ -515,16 +515,16 @@ machine directory_slots_valid_sorted_slice(
 
 machine slice_can_fast_append(
     slots: @[DirectorySlot],
-    len: u64,
+    byte_length: u64,
     key: u64
 ) -> bool8 {
-    transition (len > slots.length) {
+    transition (byte_length > slots.length) {
         true -> false,
         false -> {
-            transition (len == 0u64) {
+            transition (byte_length == 0u64) {
                 true -> true,
                 false -> {
-                    let last_idx: u64 = len - 1u64;
+                    let last_idx: u64 = byte_length - 1u64;
                     slots[last_idx].key < key
                 }
             }
@@ -534,24 +534,24 @@ machine slice_can_fast_append(
 
 machine slot_matches_key_slice(
     slots: @[DirectorySlot],
-    len: u64,
-    pos: u64,
+    byte_length: u64,
+    position: u64,
     key: u64
 ) -> bool8 {
-    transition (len <= slots.length && pos < len) {
-        true -> slots[pos].key == key,
+    transition (byte_length <= slots.length && position < byte_length) {
+        true -> slots[position].key == key,
         false -> false
     }
 }
 
 machine slice_last_matches(
     slots: @[DirectorySlot],
-    len: u64,
+    byte_length: u64,
     key: u64
 ) -> bool8 {
-    transition (len > 0u64 && len <= slots.length) {
+    transition (byte_length > 0u64 && byte_length <= slots.length) {
         true -> {
-            let last_idx: u64 = len - 1u64;
+            let last_idx: u64 = byte_length - 1u64;
             slots[last_idx].key == key
         },
         false -> false
@@ -584,19 +584,19 @@ public machine insert_directory_entry_in_slice_trusted(
                     let can_fast_append: bool8 = slice_can_fast_append(@slots[..], header.len, key);
                     transition (can_fast_append) {
                         true -> {
-                            let idx: u64 = header.len;
-                            slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
+                            let index: u64 = header.len;
+                            slots[index] = DirectorySlot { key: key, is_tree: is_tree };
                             let updated: DirectoryTableHeader = DirectoryTableHeader {
                                 len: header.len + 1u64,
                                 fast_append_hits: inc_counter(header.fast_append_hits),
                                 fast_parent_hits: header.fast_parent_hits,
                                 binary_search_hits: header.binary_search_hits
                             };
-                            SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: idx }
+                            SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: index }
                         },
                         false -> {
-                            let pos: u64 = lower_bound_slice_loop(@slots[..], key, 0u64, header.len);
-                            let is_dup: bool8 = slot_matches_key_slice(@slots[..], header.len, pos, key);
+                            let position: u64 = lower_bound_slice_loop(@slots[..], key, 0u64, header.len);
+                            let is_dup: bool8 = slot_matches_key_slice(@slots[..], header.len, position, key);
                             transition (is_dup) {
                                 true ->
                                     SliceInsertOutcome {
@@ -607,18 +607,18 @@ public machine insert_directory_entry_in_slice_trusted(
                                             fast_parent_hits: header.fast_parent_hits,
                                             binary_search_hits: inc_counter(header.binary_search_hits)
                                         },
-                                        found_index: pos
+                                        found_index: position
                                     },
                                 false -> {
-                                    shift_right_slice_loop(slots, pos, header.len);
-                                    slots[pos] = DirectorySlot { key: key, is_tree: is_tree };
+                                    shift_right_slice_loop(slots, position, header.len);
+                                    slots[position] = DirectorySlot { key: key, is_tree: is_tree };
                                     let updated: DirectoryTableHeader = DirectoryTableHeader {
                                         len: header.len + 1u64,
                                         fast_append_hits: header.fast_append_hits,
                                         fast_parent_hits: header.fast_parent_hits,
                                         binary_search_hits: inc_counter(header.binary_search_hits)
                                     };
-                                    SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos }
+                                    SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: position }
                                 }
                             }
                         }
@@ -718,34 +718,34 @@ public machine build_directory_entries_sorted_in_slice(
     }
 
     machine has_empty_key(
-        arr: @[DirectorySlot],
-        n: u64,
-        idx: u64
+        array: @[DirectorySlot],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= arr.length && idx <= n
-        terminates by n - idx {
-        transition (idx < n) {
+        requires count <= array.length && index <= count
+        terminates by count - index {
+        transition (index < count) {
             false -> false,
             true ->
-                match arr[idx].key == 0u64 {
+                match array[index].key == 0u64 {
                     true -> true,
-                    false -> has_empty_key(arr, n, idx + 1u64)
+                    false -> has_empty_key(array, count, index + 1u64)
                 }
         }
     }
 
     machine is_strictly_ascending_slots(
-        arr: @[DirectorySlot],
-        n: u64,
-        idx: u64
+        array: @[DirectorySlot],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= arr.length && idx >= 1u64 && idx <= n
-        terminates by n - idx {
-        transition (idx < n) {
+        requires count <= array.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition (index < count) {
             false -> true,
             true ->
-                match arr[idx - 1u64].key < arr[idx].key {
-                    true -> is_strictly_ascending_slots(arr, n, idx + 1u64),
+                match array[index - 1u64].key < array[index].key {
+                    true -> is_strictly_ascending_slots(array, count, index + 1u64),
                     false -> false
                 }
         }
@@ -824,19 +824,19 @@ public machine build_directory_entries_sorted_in_slice(
     }
 
     machine find_first_duplicate_slot(
-        arr: @[DirectorySlot],
-        n: u64,
-        idx: u64
+        array: @[DirectorySlot],
+        count: u64,
+        index: u64
     ) -> u64
-        requires n <= arr.length && idx >= 1u64 && idx <= n
-        ensures result <= n
-        terminates by n - idx {
-        transition (idx < n) {
-            false -> n,
+        requires count <= array.length && index >= 1u64 && index <= count
+        ensures result <= count
+        terminates by count - index {
+        transition (index < count) {
+            false -> count,
             true ->
-                match arr[idx - 1u64].key == arr[idx].key {
-                    true -> idx,
-                    false -> find_first_duplicate_slot(arr, n, idx + 1u64)
+                match array[index - 1u64].key == array[index].key {
+                    true -> index,
+                    false -> find_first_duplicate_slot(array, count, index + 1u64)
                 }
         }
     }
@@ -884,27 +884,27 @@ public machine resolve_parent_directory_in_slice_trusted(
                             }
                         },
                         false -> {
-                            let pos: u64 = lower_bound_slice_loop(slots, parent_key, 0u64, header.len);
+                            let position: u64 = lower_bound_slice_loop(slots, parent_key, 0u64, header.len);
                             let updated: DirectoryTableHeader = DirectoryTableHeader {
                                 len: header.len,
                                 fast_append_hits: header.fast_append_hits,
                                 fast_parent_hits: header.fast_parent_hits,
                                 binary_search_hits: inc_counter(header.binary_search_hits)
                             };
-                            let found: bool8 = slot_matches_key_slice(slots, header.len, pos, parent_key);
-                            match found && pos < slots.length {
+                            let found: bool8 = slot_matches_key_slice(slots, header.len, position, parent_key);
+                            match found && position < slots.length {
                                 false -> SliceInsertOutcome {
                                         err: INSERT_ERR_MISSING_PARENT_TREE,
                                         header: updated,
                                         found_index: 0u64
                                     },
                                 true ->
-                                    match slots[pos].is_tree {
-                                        true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos },
+                                    match slots[position].is_tree {
+                                        true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: position },
                                         false -> SliceInsertOutcome {
                                                 err: INSERT_ERR_TRAVERSES_BLOB,
                                                 header: updated,
-                                                found_index: pos
+                                                found_index: position
                                             }
                                     }
                             }

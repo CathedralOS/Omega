@@ -117,82 +117,82 @@ public machine buf_new(
 }
 
 public machine push_byte(
-    buf: @mutable RenderBuf,
-    b: u8
+    buffer: @mutable RenderBuf,
+    byte: u8
 ) {
-    transition (!buf.overflow && buf.len < 160u64) {
+    transition (!buffer.overflow && buffer.len < 160u64) {
         true -> {
-            buf.bytes[buf.len] = b;
-            buf.len = buf.len + 1u64;
+            buffer.bytes[buffer.len] = byte;
+            buffer.len = buffer.len + 1u64;
         },
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         }
     }
 }
 
 machine push_token_loop(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     tok: ShortToken,
-    idx: u64,
-    len: u64
+    index: u64,
+    length: u64
 )
-    requires idx <= len, len <= 8u64
-    terminates by len - idx {
-    transition (idx < len) {
+    requires index <= length, length <= 8u64
+    terminates by length - index {
+    transition (index < length) {
         true -> {
-            push_byte(buf, tok.bytes[idx]);
-            push_token_loop(buf, tok, idx + 1u64, len)
+            push_byte(buffer, tok.bytes[index]);
+            push_token_loop(buffer, tok, index + 1u64, length)
         },
         false -> {}
     }
 }
 
 public machine push_token(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     tok: ShortToken
 ) {
-    transition (!buf.overflow && tok.len <= 8u64 && buf.len <= 160u64 && tok.len <= 160u64 - buf.len) {
+    transition (!buffer.overflow && tok.len <= 8u64 && buffer.len <= 160u64 && tok.len <= 160u64 - buffer.len) {
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         },
         true -> {
-            push_token_loop(buf, tok, 0u64, tok.len);
+            push_token_loop(buffer, tok, 0u64, tok.len);
         }
     }
 }
 
 machine measure_debug_byte(
-    b: u8
+    byte: u8
 ) -> u64
     ensures result >= 1u64 && result <= 6u64 {
     transition {
-        b == 0u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 34u8 || b == 92u8 -> 2u64,
-        b < 16u8 -> 5u64,
-        b < 32u8 || b == 127u8 -> 6u64,
+        byte == 0u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 34u8 || byte == 92u8 -> 2u64,
+        byte < 16u8 -> 5u64,
+        byte < 32u8 || byte == 127u8 -> 6u64,
         _ -> 1u64
     }
 }
 
 machine measure_quoted_token_loop(
     tok: ShortToken,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
     requires tok.len <= 8u64
-    requires idx <= tok.len
-    requires acc <= 50u64
+    requires index <= tok.len
+    requires accumulator <= 50u64
     ensures result <= 50u64
-    terminates by tok.len - idx {
-    transition (idx < tok.len) {
+    terminates by tok.len - index {
+    transition (index < tok.len) {
         true -> {
-            let step: u64 = measure_debug_byte(tok.bytes[idx]);
-            transition (step <= 50u64 - acc) {
-                true -> measure_quoted_token_loop(tok, idx + 1u64, acc + step),
+            let step: u64 = measure_debug_byte(tok.bytes[index]);
+            transition (step <= 50u64 - accumulator) {
+                true -> measure_quoted_token_loop(tok, index + 1u64, accumulator + step),
                 false -> 50u64
             }
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -205,67 +205,67 @@ machine measure_quoted_token(
 }
 
 machine push_debug_escaped_byte(
-    buf: @mutable RenderBuf,
-    b: u8
+    buffer: @mutable RenderBuf,
+    byte: u8
 ) {
     transition {
-        b == 0u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 48u8);
+        byte == 0u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 48u8);
         },
-        b == 9u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 116u8);
+        byte == 9u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 116u8);
         },
-        b == 10u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 110u8);
+        byte == 10u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 110u8);
         },
-        b == 13u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 114u8);
+        byte == 13u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 114u8);
         },
-        b == 34u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 34u8);
+        byte == 34u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 34u8);
         },
-        b == 92u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 92u8);
+        byte == 92u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 92u8);
         },
-        b < 16u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 117u8);
-            push_byte(buf, 123u8);
-            push_byte(buf, lower_hex_digit(b));
-            push_byte(buf, 125u8);
+        byte < 16u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 117u8);
+            push_byte(buffer, 123u8);
+            push_byte(buffer, lower_hex_digit(byte));
+            push_byte(buffer, 125u8);
         },
-        b < 32u8 || b == 127u8 -> {
-            push_byte(buf, 92u8);
-            push_byte(buf, 117u8);
-            push_byte(buf, 123u8);
-            push_byte(buf, lower_hex_digit(b >> 4u8));
-            push_byte(buf, lower_hex_digit(b));
-            push_byte(buf, 125u8);
+        byte < 32u8 || byte == 127u8 -> {
+            push_byte(buffer, 92u8);
+            push_byte(buffer, 117u8);
+            push_byte(buffer, 123u8);
+            push_byte(buffer, lower_hex_digit(byte >> 4u8));
+            push_byte(buffer, lower_hex_digit(byte));
+            push_byte(buffer, 125u8);
         },
         _ -> {
-            push_byte(buf, b);
+            push_byte(buffer, byte);
         }
     }
 }
 
 machine push_quoted_token_loop(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     tok: ShortToken,
-    idx: u64,
-    len: u64
+    index: u64,
+    length: u64
 )
-    requires idx <= len, len <= 8u64
-    terminates by len - idx {
-    transition (idx < len) {
+    requires index <= length, length <= 8u64
+    terminates by length - index {
+    transition (index < length) {
         true -> {
-            push_debug_escaped_byte(buf, tok.bytes[idx]);
-            push_quoted_token_loop(buf, tok, idx + 1u64, len)
+            push_debug_escaped_byte(buffer, tok.bytes[index]);
+            push_quoted_token_loop(buffer, tok, index + 1u64, length)
         },
         false -> {}
     }
@@ -274,23 +274,23 @@ machine push_quoted_token_loop(
 // Mirrors Rust `str::fmt::Debug` (`{:?}`) quoting used by `review/rendering.rs`.
 // Pre-measures exact escaped length so failures leave `buf.bytes` and `buf.len` untouched.
 public machine push_quoted_token(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     tok: ShortToken
 ) {
-    transition (!buf.overflow && tok.len <= 8u64 && buf.len <= 160u64) {
+    transition (!buffer.overflow && tok.len <= 8u64 && buffer.len <= 160u64) {
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         },
         true -> {
             let needed: u64 = measure_quoted_token(tok);
-            transition (needed <= 160u64 - buf.len) {
+            transition (needed <= 160u64 - buffer.len) {
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 },
                 true -> {
-                    push_byte(buf, 34u8);
-                    push_quoted_token_loop(buf, tok, 0u64, tok.len);
-                    push_byte(buf, 34u8);
+                    push_byte(buffer, 34u8);
+                    push_quoted_token_loop(buffer, tok, 0u64, tok.len);
+                    push_byte(buffer, 34u8);
                 }
             }
         }
@@ -308,226 +308,226 @@ machine lower_hex_digit(
 }
 
 public machine push_hex4(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     digest: [u8; 4]
 ) {
-    transition (!buf.overflow && buf.len <= 152u64) {
+    transition (!buffer.overflow && buffer.len <= 152u64) {
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         },
         true -> {
             let b0: u8 = digest[0u64];
-            push_byte(buf, lower_hex_digit(b0 >> 4u8));
-            push_byte(buf, lower_hex_digit(b0));
+            push_byte(buffer, lower_hex_digit(b0 >> 4u8));
+            push_byte(buffer, lower_hex_digit(b0));
             let b1: u8 = digest[1u64];
-            push_byte(buf, lower_hex_digit(b1 >> 4u8));
-            push_byte(buf, lower_hex_digit(b1));
+            push_byte(buffer, lower_hex_digit(b1 >> 4u8));
+            push_byte(buffer, lower_hex_digit(b1));
             let b2: u8 = digest[2u64];
-            push_byte(buf, lower_hex_digit(b2 >> 4u8));
-            push_byte(buf, lower_hex_digit(b2));
+            push_byte(buffer, lower_hex_digit(b2 >> 4u8));
+            push_byte(buffer, lower_hex_digit(b2));
             let b3: u8 = digest[3u64];
-            push_byte(buf, lower_hex_digit(b3 >> 4u8));
-            push_byte(buf, lower_hex_digit(b3));
+            push_byte(buffer, lower_hex_digit(b3 >> 4u8));
+            push_byte(buffer, lower_hex_digit(b3));
         }
     }
 }
 
 machine push_space(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 32u8);
+    push_byte(buffer, 32u8);
 }
 
 machine push_newline(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 10u8);
+    push_byte(buffer, 10u8);
 }
 
 machine push_word_git(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 103u8);
-    push_byte(buf, 105u8);
-    push_byte(buf, 116u8);
+    push_byte(buffer, 103u8);
+    push_byte(buffer, 105u8);
+    push_byte(buffer, 116u8);
 }
 
 machine push_word_bundled(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 98u8);
-    push_byte(buf, 117u8);
-    push_byte(buf, 110u8);
-    push_byte(buf, 100u8);
-    push_byte(buf, 108u8);
-    push_byte(buf, 101u8);
-    push_byte(buf, 100u8);
+    push_byte(buffer, 98u8);
+    push_byte(buffer, 117u8);
+    push_byte(buffer, 110u8);
+    push_byte(buffer, 100u8);
+    push_byte(buffer, 108u8);
+    push_byte(buffer, 101u8);
+    push_byte(buffer, 100u8);
 }
 
 machine push_word_workspace(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 119u8);
-    push_byte(buf, 111u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 107u8);
-    push_byte(buf, 115u8);
-    push_byte(buf, 112u8);
-    push_byte(buf, 97u8);
-    push_byte(buf, 99u8);
-    push_byte(buf, 101u8);
+    push_byte(buffer, 119u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 107u8);
+    push_byte(buffer, 115u8);
+    push_byte(buffer, 112u8);
+    push_byte(buffer, 97u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 101u8);
 }
 
 machine push_word_local(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 108u8);
-    push_byte(buf, 111u8);
-    push_byte(buf, 99u8);
-    push_byte(buf, 97u8);
-    push_byte(buf, 108u8);
+    push_byte(buffer, 108u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 97u8);
+    push_byte(buffer, 108u8);
 }
 
 machine push_word_content(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 99u8);
-    push_byte(buf, 111u8);
-    push_byte(buf, 110u8);
-    push_byte(buf, 116u8);
-    push_byte(buf, 101u8);
-    push_byte(buf, 110u8);
-    push_byte(buf, 116u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 110u8);
+    push_byte(buffer, 116u8);
+    push_byte(buffer, 101u8);
+    push_byte(buffer, 110u8);
+    push_byte(buffer, 116u8);
 }
 
 machine push_word_library(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 108u8);
-    push_byte(buf, 105u8);
-    push_byte(buf, 98u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 97u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 121u8);
+    push_byte(buffer, 108u8);
+    push_byte(buffer, 105u8);
+    push_byte(buffer, 98u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 97u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 121u8);
 }
 
 machine push_word_commit(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 99u8);
-    push_byte(buf, 111u8);
-    push_byte(buf, 109u8);
-    push_byte(buf, 109u8);
-    push_byte(buf, 105u8);
-    push_byte(buf, 116u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 109u8);
+    push_byte(buffer, 109u8);
+    push_byte(buffer, 105u8);
+    push_byte(buffer, 116u8);
 }
 
 machine push_word_tree(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 116u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 101u8);
-    push_byte(buf, 101u8);
+    push_byte(buffer, 116u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 101u8);
+    push_byte(buffer, 101u8);
 }
 
 machine push_word_none(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 110u8);
-    push_byte(buf, 111u8);
-    push_byte(buf, 110u8);
-    push_byte(buf, 101u8);
+    push_byte(buffer, 110u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 110u8);
+    push_byte(buffer, 101u8);
 }
 
 machine push_word_occurrence(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 111u8);
-    push_byte(buf, 99u8);
-    push_byte(buf, 99u8);
-    push_byte(buf, 117u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 101u8);
-    push_byte(buf, 110u8);
-    push_byte(buf, 99u8);
-    push_byte(buf, 101u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 117u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 101u8);
+    push_byte(buffer, 110u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 101u8);
 }
 
 machine push_word_target(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 116u8);
-    push_byte(buf, 97u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 103u8);
-    push_byte(buf, 101u8);
-    push_byte(buf, 116u8);
+    push_byte(buffer, 116u8);
+    push_byte(buffer, 97u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 103u8);
+    push_byte(buffer, 101u8);
+    push_byte(buffer, 116u8);
 }
 
 machine push_word_execution(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 101u8);
-    push_byte(buf, 120u8);
-    push_byte(buf, 101u8);
-    push_byte(buf, 99u8);
-    push_byte(buf, 117u8);
-    push_byte(buf, 116u8);
-    push_byte(buf, 105u8);
-    push_byte(buf, 111u8);
-    push_byte(buf, 110u8);
+    push_byte(buffer, 101u8);
+    push_byte(buffer, 120u8);
+    push_byte(buffer, 101u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 117u8);
+    push_byte(buffer, 116u8);
+    push_byte(buffer, 105u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 110u8);
 }
 
 machine push_word_product(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 112u8);
-    push_byte(buf, 114u8);
-    push_byte(buf, 111u8);
-    push_byte(buf, 100u8);
-    push_byte(buf, 117u8);
-    push_byte(buf, 99u8);
-    push_byte(buf, 116u8);
+    push_byte(buffer, 112u8);
+    push_byte(buffer, 114u8);
+    push_byte(buffer, 111u8);
+    push_byte(buffer, 100u8);
+    push_byte(buffer, 117u8);
+    push_byte(buffer, 99u8);
+    push_byte(buffer, 116u8);
 }
 
 machine push_word_build(
-    buf: @mutable RenderBuf
+    buffer: @mutable RenderBuf
 ) {
-    push_byte(buf, 98u8);
-    push_byte(buf, 117u8);
-    push_byte(buf, 105u8);
-    push_byte(buf, 108u8);
-    push_byte(buf, 100u8);
+    push_byte(buffer, 98u8);
+    push_byte(buffer, 117u8);
+    push_byte(buffer, 105u8);
+    push_byte(buffer, 108u8);
+    push_byte(buffer, 100u8);
 }
 
 machine push_purpose(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     is_build: bool8
 ) {
     transition (is_build) {
         true -> {
-            push_word_build(buf);
+            push_word_build(buffer);
         },
         false -> {
-            push_word_product(buf);
+            push_word_product(buffer);
         }
     }
 }
 
 machine push_optional_profile(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     has_profile: bool8,
     profile: ShortToken
 ) {
     transition (has_profile) {
         true -> {
-            push_token(buf, profile);
+            push_token(buffer, profile);
         },
         false -> {
-            push_word_none(buf);
+            push_word_none(buffer);
         }
     }
 }
@@ -563,33 +563,33 @@ machine resolution_kind_valid(
 }
 
 machine push_git_transport(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     transport: u64
 ) {
     transition (transport == TRANSPORT_HTTPS) {
         true -> {
-            push_byte(buf, 104u8);
-            push_byte(buf, 116u8);
-            push_byte(buf, 116u8);
-            push_byte(buf, 112u8);
-            push_byte(buf, 115u8);
+            push_byte(buffer, 104u8);
+            push_byte(buffer, 116u8);
+            push_byte(buffer, 116u8);
+            push_byte(buffer, 112u8);
+            push_byte(buffer, 115u8);
         },
         false -> {
             transition (transport == TRANSPORT_SSH) {
                 true -> {
-                    push_byte(buf, 115u8);
-                    push_byte(buf, 115u8);
-                    push_byte(buf, 104u8);
+                    push_byte(buffer, 115u8);
+                    push_byte(buffer, 115u8);
+                    push_byte(buffer, 104u8);
                 },
                 false -> {
                     transition (transport == TRANSPORT_SCP) {
                         true -> {
-                            push_byte(buf, 115u8);
-                            push_byte(buf, 99u8);
-                            push_byte(buf, 112u8);
+                            push_byte(buffer, 115u8);
+                            push_byte(buffer, 99u8);
+                            push_byte(buffer, 112u8);
                         },
                         false -> {
-                            buf.overflow = true;
+                            buffer.overflow = true;
                         }
                     }
                 }
@@ -599,22 +599,22 @@ machine push_git_transport(
 }
 
 machine push_opt_label_user(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     git_fields: u64
 ) {
     transition (git_fields == GIT_FIELDS_LABELLED) {
         true -> {
-            push_byte(buf, 117u8);
-            push_byte(buf, 115u8);
-            push_byte(buf, 101u8);
-            push_byte(buf, 114u8);
-            push_space(buf);
+            push_byte(buffer, 117u8);
+            push_byte(buffer, 115u8);
+            push_byte(buffer, 101u8);
+            push_byte(buffer, 114u8);
+            push_space(buffer);
         },
         false -> {
             transition (git_fields == GIT_FIELDS_POSITIONAL) {
                 true -> {},
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 }
             }
         }
@@ -622,22 +622,22 @@ machine push_opt_label_user(
 }
 
 machine push_opt_label_host(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     git_fields: u64
 ) {
     transition (git_fields == GIT_FIELDS_LABELLED) {
         true -> {
-            push_byte(buf, 104u8);
-            push_byte(buf, 111u8);
-            push_byte(buf, 115u8);
-            push_byte(buf, 116u8);
-            push_space(buf);
+            push_byte(buffer, 104u8);
+            push_byte(buffer, 111u8);
+            push_byte(buffer, 115u8);
+            push_byte(buffer, 116u8);
+            push_space(buffer);
         },
         false -> {
             transition (git_fields == GIT_FIELDS_POSITIONAL) {
                 true -> {},
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 }
             }
         }
@@ -645,22 +645,22 @@ machine push_opt_label_host(
 }
 
 machine push_opt_label_port(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     git_fields: u64
 ) {
     transition (git_fields == GIT_FIELDS_LABELLED) {
         true -> {
-            push_byte(buf, 112u8);
-            push_byte(buf, 111u8);
-            push_byte(buf, 114u8);
-            push_byte(buf, 116u8);
-            push_space(buf);
+            push_byte(buffer, 112u8);
+            push_byte(buffer, 111u8);
+            push_byte(buffer, 114u8);
+            push_byte(buffer, 116u8);
+            push_space(buffer);
         },
         false -> {
             transition (git_fields == GIT_FIELDS_POSITIONAL) {
                 true -> {},
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 }
             }
         }
@@ -668,22 +668,22 @@ machine push_opt_label_port(
 }
 
 machine push_opt_label_path(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     git_fields: u64
 ) {
     transition (git_fields == GIT_FIELDS_LABELLED) {
         true -> {
-            push_byte(buf, 112u8);
-            push_byte(buf, 97u8);
-            push_byte(buf, 116u8);
-            push_byte(buf, 104u8);
-            push_space(buf);
+            push_byte(buffer, 112u8);
+            push_byte(buffer, 97u8);
+            push_byte(buffer, 116u8);
+            push_byte(buffer, 104u8);
+            push_space(buffer);
         },
         false -> {
             transition (git_fields == GIT_FIELDS_POSITIONAL) {
                 true -> {},
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 }
             }
         }
@@ -691,25 +691,25 @@ machine push_opt_label_path(
 }
 
 machine push_non_git_resolution_kind(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     kind: u64
 ) {
     transition (kind == RESOLUTION_BUNDLED) {
         true -> {
-            push_word_bundled(buf);
+            push_word_bundled(buffer);
         },
         false -> {
             transition (kind == RESOLUTION_WORKSPACE) {
                 true -> {
-                    push_word_workspace(buf);
+                    push_word_workspace(buffer);
                 },
                 false -> {
                     transition (kind == RESOLUTION_EXTERNAL_LOCAL) {
                         true -> {
-                            push_word_local(buf);
+                            push_word_local(buffer);
                         },
                         false -> {
-                            buf.overflow = true;
+                            buffer.overflow = true;
                         }
                     }
                 }
@@ -776,16 +776,16 @@ machine measure_source_lineage(
 }
 
 public machine render_checked_context(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     prefix: ShortToken,
     is_build: bool8,
     target: ShortToken,
     has_profile: bool8,
     profile: ShortToken
 ) {
-    transition (!buf.overflow && prefix.len <= 8u64 && target.len <= 8u64 && (!has_profile || profile.len <= 8u64) && buf.len <= 160u64) {
+    transition (!buffer.overflow && prefix.len <= 8u64 && target.len <= 8u64 && (!has_profile || profile.len <= 8u64) && buffer.len <= 160u64) {
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         },
         true -> {
             let purpose_len: u64 = match is_build {
@@ -802,25 +802,25 @@ public machine render_checked_context(
             };
             // prefix + " occurrence " (12) + purpose + " target " (8) + target + " execution " (11) + prof + "\n" (1)
             let needed: u64 = prefix.len + 12u64 + purpose_len + 8u64 + target.len + 11u64 + prof_len + 1u64;
-            transition (needed <= 160u64 - buf.len) {
+            transition (needed <= 160u64 - buffer.len) {
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 },
                 true -> {
-                    push_token(buf, prefix);
-                    push_space(buf);
-                    push_word_occurrence(buf);
-                    push_space(buf);
-                    push_purpose(buf, is_build);
-                    push_space(buf);
-                    push_word_target(buf);
-                    push_space(buf);
-                    push_token(buf, target);
-                    push_space(buf);
-                    push_word_execution(buf);
-                    push_space(buf);
-                    push_optional_profile(buf, has_profile, profile);
-                    push_newline(buf);
+                    push_token(buffer, prefix);
+                    push_space(buffer);
+                    push_word_occurrence(buffer);
+                    push_space(buffer);
+                    push_purpose(buffer, is_build);
+                    push_space(buffer);
+                    push_word_target(buffer);
+                    push_space(buffer);
+                    push_token(buffer, target);
+                    push_space(buffer);
+                    push_word_execution(buffer);
+                    push_space(buffer);
+                    push_optional_profile(buffer, has_profile, profile);
+                    push_newline(buffer);
                 }
             }
         }
@@ -828,94 +828,94 @@ public machine render_checked_context(
 }
 
 public machine render_source_lineage(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     lineage: LineageRenderInput,
     git_fields: u64
 ) {
-    transition (!buf.overflow && lineage_input_valid(lineage, git_fields) && lineage_tokens_valid(lineage) && buf.len <= 160u64) {
+    transition (!buffer.overflow && lineage_input_valid(lineage, git_fields) && lineage_tokens_valid(lineage) && buffer.len <= 160u64) {
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         },
         true -> {
             let needed: u64 = measure_source_lineage(lineage, git_fields);
-            transition (needed <= 160u64 - buf.len) {
+            transition (needed <= 160u64 - buffer.len) {
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 },
                 true -> {
                     transition (lineage.kind == LINEAGE_GITHUB) {
                         true -> {
-                            push_word_git(buf);
-                            push_byte(buf, 104u8);
-                            push_byte(buf, 117u8);
-                            push_byte(buf, 98u8);
-                            push_space(buf);
-                            push_quoted_token(buf, lineage.field_a);
-                            push_space(buf);
-                            push_quoted_token(buf, lineage.field_b);
-                            push_newline(buf);
+                            push_word_git(buffer);
+                            push_byte(buffer, 104u8);
+                            push_byte(buffer, 117u8);
+                            push_byte(buffer, 98u8);
+                            push_space(buffer);
+                            push_quoted_token(buffer, lineage.field_a);
+                            push_space(buffer);
+                            push_quoted_token(buffer, lineage.field_b);
+                            push_newline(buffer);
                         },
                         false -> {
                             transition (lineage.kind == LINEAGE_GITLAB) {
                                 true -> {
-                                    push_word_git(buf);
-                                    push_byte(buf, 108u8);
-                                    push_byte(buf, 97u8);
-                                    push_byte(buf, 98u8);
-                                    push_space(buf);
-                                    push_quoted_token(buf, lineage.field_a);
-                                    push_newline(buf);
+                                    push_word_git(buffer);
+                                    push_byte(buffer, 108u8);
+                                    push_byte(buffer, 97u8);
+                                    push_byte(buffer, 98u8);
+                                    push_space(buffer);
+                                    push_quoted_token(buffer, lineage.field_a);
+                                    push_newline(buffer);
                                 },
                                 false -> {
                                     transition (lineage.kind == LINEAGE_GIT) {
                                         true -> {
-                                            push_word_git(buf);
-                                            push_space(buf);
-                                            push_git_transport(buf, lineage.transport);
-                                            push_space(buf);
-                                            push_opt_label_user(buf, git_fields);
-                                            push_quoted_token(buf, lineage.field_a);
-                                            push_space(buf);
-                                            push_opt_label_host(buf, git_fields);
-                                            push_quoted_token(buf, lineage.field_b);
-                                            push_space(buf);
-                                            push_opt_label_port(buf, git_fields);
-                                            push_quoted_token(buf, lineage.field_c);
-                                            push_space(buf);
-                                            push_opt_label_path(buf, git_fields);
-                                            push_quoted_token(buf, lineage.field_d);
-                                            push_newline(buf);
+                                            push_word_git(buffer);
+                                            push_space(buffer);
+                                            push_git_transport(buffer, lineage.transport);
+                                            push_space(buffer);
+                                            push_opt_label_user(buffer, git_fields);
+                                            push_quoted_token(buffer, lineage.field_a);
+                                            push_space(buffer);
+                                            push_opt_label_host(buffer, git_fields);
+                                            push_quoted_token(buffer, lineage.field_b);
+                                            push_space(buffer);
+                                            push_opt_label_port(buffer, git_fields);
+                                            push_quoted_token(buffer, lineage.field_c);
+                                            push_space(buffer);
+                                            push_opt_label_path(buffer, git_fields);
+                                            push_quoted_token(buffer, lineage.field_d);
+                                            push_newline(buffer);
                                         },
                                         false -> {
                                             transition (lineage.kind == LINEAGE_BUNDLED) {
                                                 true -> {
-                                                    push_word_bundled(buf);
-                                                    push_space(buf);
-                                                    push_quoted_token(buf, lineage.field_a);
-                                                    push_space(buf);
-                                                    push_word_library(buf);
-                                                    push_space(buf);
-                                                    push_hex4(buf, lineage.library_digest);
-                                                    push_newline(buf);
+                                                    push_word_bundled(buffer);
+                                                    push_space(buffer);
+                                                    push_quoted_token(buffer, lineage.field_a);
+                                                    push_space(buffer);
+                                                    push_word_library(buffer);
+                                                    push_space(buffer);
+                                                    push_hex4(buffer, lineage.library_digest);
+                                                    push_newline(buffer);
                                                 },
                                                 false -> {
                                                     transition (lineage.kind == LINEAGE_WORKSPACE) {
                                                         true -> {
-                                                            push_word_workspace(buf);
-                                                            push_space(buf);
-                                                            push_quoted_token(buf, lineage.field_a);
-                                                            push_newline(buf);
+                                                            push_word_workspace(buffer);
+                                                            push_space(buffer);
+                                                            push_quoted_token(buffer, lineage.field_a);
+                                                            push_newline(buffer);
                                                         },
                                                         false -> {
                                                             transition (lineage.kind == LINEAGE_EXTERNAL_LOCAL) {
                                                                 true -> {
-                                                                    push_word_local(buf);
-                                                                    push_space(buf);
-                                                                    push_quoted_token(buf, lineage.field_a);
-                                                                    push_newline(buf);
+                                                                    push_word_local(buffer);
+                                                                    push_space(buffer);
+                                                                    push_quoted_token(buffer, lineage.field_a);
+                                                                    push_newline(buffer);
                                                                 },
                                                                 false -> {
-                                                                    buf.overflow = true;
+                                                                    buffer.overflow = true;
                                                                 }
                                                             }
                                                         }
@@ -935,32 +935,32 @@ public machine render_source_lineage(
 }
 
 public machine render_package_key(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     prefix: ShortToken,
     name: ShortToken,
     identity: [u8; 4],
     lineage: LineageRenderInput,
     git_fields: u64
 ) {
-    transition (!buf.overflow && prefix.len <= 8u64 && name.len <= 8u64 && lineage_input_valid(lineage, git_fields) && lineage_tokens_valid(lineage)
-            && buf.len <= 160u64) {
+    transition (!buffer.overflow && prefix.len <= 8u64 && name.len <= 8u64 && lineage_input_valid(lineage, git_fields) && lineage_tokens_valid(lineage)
+            && buffer.len <= 160u64) {
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         },
         true -> {
             let needed: u64 = prefix.len + 1u64 + measure_quoted_token(name) + 1u64 + 8u64 + 1u64 + measure_source_lineage(lineage, git_fields);
-            transition (needed <= 160u64 - buf.len) {
+            transition (needed <= 160u64 - buffer.len) {
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 },
                 true -> {
-                    push_token(buf, prefix);
-                    push_space(buf);
-                    push_quoted_token(buf, name);
-                    push_space(buf);
-                    push_hex4(buf, identity);
-                    push_space(buf);
-                    render_source_lineage(buf, lineage, git_fields);
+                    push_token(buffer, prefix);
+                    push_space(buffer);
+                    push_quoted_token(buffer, name);
+                    push_space(buffer);
+                    push_hex4(buffer, identity);
+                    push_space(buffer);
+                    render_source_lineage(buffer, lineage, git_fields);
                 }
             }
         }
@@ -968,53 +968,53 @@ public machine render_package_key(
 }
 
 public machine render_resolution(
-    buf: @mutable RenderBuf,
+    buffer: @mutable RenderBuf,
     prefix: ShortToken,
-    res: ResolutionRenderInput
+    outcome: ResolutionRenderInput
 ) {
-    transition (!buf.overflow && prefix.len <= 8u64 && resolution_kind_valid(res.kind) && buf.len <= 160u64) {
+    transition (!buffer.overflow && prefix.len <= 8u64 && resolution_kind_valid(outcome.kind) && buffer.len <= 160u64) {
         false -> {
-            buf.overflow = true;
+            buffer.overflow = true;
         },
         true -> {
-            let tail_len: u64 = match res.kind {
+            let tail_len: u64 = match outcome.kind {
                 1u64 -> 52u64,
                 2u64 -> 26u64,
                 3u64 -> 28u64,
                 _ -> 24u64
             };
             let needed: u64 = prefix.len + tail_len;
-            transition (needed <= 160u64 - buf.len) {
+            transition (needed <= 160u64 - buffer.len) {
                 false -> {
-                    buf.overflow = true;
+                    buffer.overflow = true;
                 },
                 true -> {
-                    push_token(buf, prefix);
-                    push_space(buf);
-                    transition (res.kind == RESOLUTION_GIT) {
+                    push_token(buffer, prefix);
+                    push_space(buffer);
+                    transition (outcome.kind == RESOLUTION_GIT) {
                         true -> {
-                            push_word_git(buf);
-                            push_space(buf);
-                            push_word_commit(buf);
-                            push_space(buf);
-                            push_hex4(buf, res.commit_digest);
-                            push_space(buf);
-                            push_word_tree(buf);
-                            push_space(buf);
-                            push_hex4(buf, res.tree_digest);
-                            push_space(buf);
-                            push_word_content(buf);
-                            push_space(buf);
-                            push_hex4(buf, res.content_digest);
-                            push_newline(buf);
+                            push_word_git(buffer);
+                            push_space(buffer);
+                            push_word_commit(buffer);
+                            push_space(buffer);
+                            push_hex4(buffer, outcome.commit_digest);
+                            push_space(buffer);
+                            push_word_tree(buffer);
+                            push_space(buffer);
+                            push_hex4(buffer, outcome.tree_digest);
+                            push_space(buffer);
+                            push_word_content(buffer);
+                            push_space(buffer);
+                            push_hex4(buffer, outcome.content_digest);
+                            push_newline(buffer);
                         },
                         false -> {
-                            push_non_git_resolution_kind(buf, res.kind);
-                            push_space(buf);
-                            push_word_content(buf);
-                            push_space(buf);
-                            push_hex4(buf, res.content_digest);
-                            push_newline(buf);
+                            push_non_git_resolution_kind(buffer, outcome.kind);
+                            push_space(buffer);
+                            push_word_content(buffer);
+                            push_space(buffer);
+                            push_hex4(buffer, outcome.content_digest);
+                            push_newline(buffer);
                         }
                     }
                 }

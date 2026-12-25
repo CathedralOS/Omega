@@ -68,18 +68,18 @@ public machine combine_two_outcomes(
 
 machine combine_batch_outcomes_loop(
     outcomes: @[BatchOutcomeKind],
-    idx: u64,
-    acc: BatchOutcomeKind
+    index: u64,
+    accumulator: BatchOutcomeKind
 ) -> BatchOutcomeKind
-    requires idx <=
+    requires index <=
     outcomes.length
     terminates by
-    outcomes.length - idx {
-    match idx < outcomes.length {
-        false -> acc,
+    outcomes.length - index {
+    match index < outcomes.length {
+        false -> accumulator,
         true -> {
-            let item: BatchOutcomeKind = outcomes[idx];
-            combine_batch_outcomes_loop(outcomes, idx + 1u64, combine_two_outcomes(acc, item))
+            let item: BatchOutcomeKind = outcomes[index];
+            combine_batch_outcomes_loop(outcomes, index + 1u64, combine_two_outcomes(accumulator, item))
         }
     }
 }

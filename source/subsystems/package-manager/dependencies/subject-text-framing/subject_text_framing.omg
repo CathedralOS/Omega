@@ -10,16 +10,16 @@ use source_closure_wire.omg as scw;
 use text_framing.omg as fr;
 
 public machine write_resolution(
-    w: @mutable |fr|::WriterState,
-    res: |sr|::ResolutionRecord
+    writer: @mutable |fr|::WriterState,
+    outcome: |sr|::ResolutionRecord
 ) {
-    |sr|::write_resolution(w, res);
+    |sr|::write_resolution(writer, outcome);
 }
 
 public machine read_resolution(
-    r: @mutable |fr|::ReaderState
+    reader: @mutable |fr|::ReaderState
 ) -> |sr|::ReadResolutionResult {
-    |sr|::read_resolution(r)
+    |sr|::read_resolution(reader)
 }
 
 public machine empty_span(

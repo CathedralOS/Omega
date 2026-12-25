@@ -10,22 +10,22 @@ use console_process/platforms/posix/console_process_host.omg as raw_cp;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 machine clamp_u64(
-    v: u64,
+    value: u64,
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi {
-    transition v <= hi {
-        true -> v,
+    ensures result <= value && result <= hi {
+    transition value <= hi {
+        true -> value,
         false -> hi
     }
 }
 
 machine stream_mode_code(
-    m: |cp|::StreamMode
+    mask: |cp|::StreamMode
 ) -> i32
     reaches none {
-    transition m {
+    transition mask {
         |cp|::StreamMode::Inherit -> 0,
         |cp|::StreamMode::Null -> 1,
         |cp|::StreamMode::Pipe -> 2
@@ -54,11 +54,11 @@ public machine fd_to_writer(
 }
 
 machine decode_pid(
-    c: @|cp|::ChildProcess
+    count: @|cp|::ChildProcess
 ) -> i32
     reaches none {
-    transition c.handle >= 1 && c.handle <= 2147483647 {
-        true -> c.handle as i32,
+    transition count.handle >= 1 && count.handle <= 2147483647 {
+        true -> count.handle as i32,
         false -> -1
     }
 }
@@ -82,11 +82,11 @@ machine decode_pipe_fd(
 }
 
 machine errno_from_i64(
-    n: i64
+    count: i64
 ) -> |cp|::ProcessErrorKind
     reaches none {
-    transition n >= -4095 && n < 0 {
-        true -> |raw_cp|::PosixConsoleProcessTarget::error_kind(n as i32),
+    transition count >= -4095 && count < 0 {
+        true -> |raw_cp|::PosixConsoleProcessTarget::error_kind(count as i32),
         false -> |cp|::ProcessErrorKind::Other
     }
 }
@@ -267,10 +267,12 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         ) -> |cp|::WaitOutcome
             blocks?
             reaches none {
-            let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
-            transition w.rc > 0 {
-                true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(w.wstatus) },
-                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(w.rc) }
+            let width: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
+            transition width.rc > 0 {
+                true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(width.wstatus) },
+                false -> |cp|::WaitOutcome::Error {
+                        kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(width.rc)
+                    }
             }
         }
     }
@@ -293,10 +295,12 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             reaches none {
             // Send SIGKILL (9) to the child's process group, then reap to avoid zombies.
             _ = |raw_cp|::PosixConsoleProcessHost::kill_group_raw(pid, 9);
-            let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
-            transition w.rc > 0 {
-                true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(w.wstatus) },
-                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(w.rc) }
+            let width: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
+            transition width.rc > 0 {
+                true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(width.wstatus) },
+                false -> |cp|::WaitOutcome::Error {
+                        kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(width.rc)
+                    }
             }
         }
     }
@@ -319,10 +323,10 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         ) -> |cp|::PipeTransferOutcome
             blocks?
             reaches none {
-            let n: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_raw(fd, bytes);
-            transition n >= 0 {
-                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
-                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_raw(fd, bytes);
+            transition total_count >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: total_count as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -362,10 +366,10 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         ) -> |cp|::PipeTransferOutcome
             blocks?
             reaches none {
-            let n: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_nonblocking_raw(fd, bytes);
-            transition n >= 0 {
-                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
-                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_nonblocking_raw(fd, bytes);
+            transition total_count >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: total_count as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -391,10 +395,10 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             requires want <= buffer.length
             blocks?
             reaches none {
-            let n: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_read_raw(fd, @mutable buffer[0..want], want);
-            transition n >= 0 {
-                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
-                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_read_raw(fd, @mutable buffer[0..want], want);
+            transition total_count >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: total_count as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -507,11 +511,13 @@ machine try_wait_checked(
         pid: i32
     ) -> |cp|::WaitPollOutcome
         reaches none {
-        let w: |raw_cp|::PosixWaitRaw = |raw_cp|::PosixConsoleProcessHost::wait_nonblocking_raw(pid);
+        let width: |raw_cp|::PosixWaitRaw = |raw_cp|::PosixConsoleProcessHost::wait_nonblocking_raw(pid);
         transition {
-            w.rc == 0 -> |cp|::WaitPollOutcome::Running { child: child },
-            w.rc > 0 -> |cp|::WaitPollOutcome::Exited { status: decode_wait_status(w.wstatus) },
-            _ -> |cp|::WaitPollOutcome::Error { kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(w.rc) }
+            width.rc == 0 -> |cp|::WaitPollOutcome::Running { child: child },
+            width.rc > 0 -> |cp|::WaitPollOutcome::Exited { status: decode_wait_status(width.wstatus) },
+            _ -> |cp|::WaitPollOutcome::Error {
+                    kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(width.rc)
+                }
         }
     }
 }

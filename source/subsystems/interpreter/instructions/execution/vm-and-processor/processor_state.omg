@@ -48,49 +48,49 @@ public data ProcessorReadResult [copy] {
 
 machine pick_u64(
     cond: bool8,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     transition (cond) {
-        true -> a,
-        false -> b
+        true -> left,
+        false -> right
     }
 }
 
 machine pick_bool(
     cond: bool8,
-    a: bool8,
-    b: bool8
+    left_flag: bool8,
+    flag: bool8
 ) -> bool8 {
     transition (cond) {
-        true -> a,
-        false -> b
+        true -> left_flag,
+        false -> flag
     }
 }
 
 machine set_bool_4(
-    arr: [bool8; 4],
-    idx: u64,
-    val: bool8
+    array: [bool8; 4],
+    index: u64,
+    value: bool8
 ) -> [bool8; 4] {
     [
-        pick_bool(idx == 0u64, val, arr[0u64]),
-        pick_bool(idx == 1u64, val, arr[1u64]),
-        pick_bool(idx == 2u64, val, arr[2u64]),
-        pick_bool(idx == 3u64, val, arr[3u64])
+        pick_bool(index == 0u64, value, array[0u64]),
+        pick_bool(index == 1u64, value, array[1u64]),
+        pick_bool(index == 2u64, value, array[2u64]),
+        pick_bool(index == 3u64, value, array[3u64])
     ]
 }
 
 machine set_u64_4(
-    arr: [u64; 4],
-    idx: u64,
-    val: u64
+    array: [u64; 4],
+    index: u64,
+    value: u64
 ) -> [u64; 4] {
     [
-        pick_u64(idx == 0u64, val, arr[0u64]),
-        pick_u64(idx == 1u64, val, arr[1u64]),
-        pick_u64(idx == 2u64, val, arr[2u64]),
-        pick_u64(idx == 3u64, val, arr[3u64])
+        pick_u64(index == 0u64, value, array[0u64]),
+        pick_u64(index == 1u64, value, array[1u64]),
+        pick_u64(index == 2u64, value, array[2u64]),
+        pick_u64(index == 3u64, value, array[3u64])
     ]
 }
 
@@ -117,11 +117,11 @@ public machine default_descriptor_tables(
 public machine gdtr_to_bytes(
     tables: DescriptorTables
 ) -> [u64; 10] {
-    let lim: u64 = tables.gdtr_limit;
+    let limit: u64 = tables.gdtr_limit;
     let base: u64 = tables.gdtr_base;
     [
-        lim & 255u64,
-        (lim >> 8u64) & 255u64,
+        limit & 255u64,
+        (limit >> 8u64) & 255u64,
         base & 255u64,
         (base >> 8u64) & 255u64,
         (base >> 16u64) & 255u64,
@@ -137,10 +137,10 @@ public machine load_gdtr_bytes(
     tables: DescriptorTables,
     bytes: [u64; 10]
 ) -> DescriptorTables {
-    let lim: u64 = (bytes[0u64] & 255u64) | ((bytes[1u64] & 255u64) << 8u64);
+    let limit: u64 = (bytes[0u64] & 255u64) | ((bytes[1u64] & 255u64) << 8u64);
     let base: u64 = (bytes[2u64] & 255u64) | ((bytes[3u64] & 255u64) << 8u64) | ((bytes[4u64] & 255u64) << 16u64) | ((bytes[5u64] & 255u64) << 24u64) | ((bytes[6u64] & 255u64) << 32u64) | ((bytes[7u64] & 255u64) << 40u64) | ((bytes[8u64] & 255u64) << 48u64) | ((bytes[9u64] & 255u64) << 56u64);
     DescriptorTables {
-        gdtr_limit: lim,
+        gdtr_limit: limit,
         gdtr_base: base,
         code_segment: tables.code_segment,
         data_segment: tables.data_segment,
@@ -168,34 +168,34 @@ machine check_segment_descriptor(
 }
 
 machine update_reloaded_tables(
-    t: DescriptorTables,
+    table: DescriptorTables,
     kind: u64,
     selector: u64
 ) -> DescriptorTables {
     transition (kind == RELOAD_CODE) {
         true ->
             DescriptorTables {
-                gdtr_limit: t.gdtr_limit,
-                gdtr_base: t.gdtr_base,
+                gdtr_limit: table.gdtr_limit,
+                gdtr_base: table.gdtr_base,
                 code_segment: selector,
-                data_segment: t.data_segment,
-                extra_segment: t.extra_segment,
-                stack_segment: t.stack_segment,
-                fs_segment: t.fs_segment,
-                gs_segment: t.gs_segment,
-                task_register: t.task_register
+                data_segment: table.data_segment,
+                extra_segment: table.extra_segment,
+                stack_segment: table.stack_segment,
+                fs_segment: table.fs_segment,
+                gs_segment: table.gs_segment,
+                task_register: table.task_register
             },
         false ->
             DescriptorTables {
-                gdtr_limit: t.gdtr_limit,
-                gdtr_base: t.gdtr_base,
-                code_segment: t.code_segment,
+                gdtr_limit: table.gdtr_limit,
+                gdtr_base: table.gdtr_base,
+                code_segment: table.code_segment,
                 data_segment: selector,
                 extra_segment: selector,
                 stack_segment: selector,
                 fs_segment: 0u64,
                 gs_segment: 0u64,
-                task_register: t.task_register
+                task_register: table.task_register
             }
     }
 }

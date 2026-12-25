@@ -82,11 +82,11 @@ public machine reader_read_bool(
             match state.offset >= bytes.length {
                 true -> ReadBoolResult { state: set_status(state, 6u8), value: false },
                 false -> {
-                    let b: u8 = bytes[state.offset];
-                    match b == 0u8 {
+                    let byte: u8 = bytes[state.offset];
+                    match byte == 0u8 {
                         true -> ReadBoolResult { state: advance_offset(state, 1u64), value: false },
                         false ->
-                            match b == 1u8 {
+                            match byte == 1u8 {
                                 true -> ReadBoolResult { state: advance_offset(state, 1u64), value: true },
                                 false -> ReadBoolResult { state: set_status(state, 7u8), value: false }
                             }
@@ -106,29 +106,29 @@ public machine reader_read_u64_le(
             match state.offset > bytes.length || bytes.length - state.offset < 8u64 {
                 true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
                 false -> {
-                    let val: u64 = decode_u64_le(bytes, state.offset, 0u64, 0u64);
-                    ReadU64Result { state: advance_offset(state, 8u64), value: val }
+                    let item_value: u64 = decode_u64_le(bytes, state.offset, 0u64, 0u64);
+                    ReadU64Result { state: advance_offset(state, 8u64), value: item_value }
                 }
             }
     }
 
     machine decode_u64_le(
         bytes: @[u8],
-        cur: u64,
+        current: u64,
         step: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires step <= 8u64
         terminates by 8u64 - step {
         transition step < 8u64 {
-            false -> acc,
+            false -> accumulator,
             true ->
-                match cur < bytes.length {
-                    false -> acc,
+                match current < bytes.length {
+                    false -> accumulator,
                     true -> {
-                        let b: u64 = bytes[cur] as u64;
-                        let part: u64 = b << (step * 8u64);
-                        decode_u64_le(bytes, cur + 1u64, step + 1u64, acc | part)
+                        let right: u64 = bytes[current] as u64;
+                        let part: u64 = right << (step * 8u64);
+                        decode_u64_le(bytes, current + 1u64, step + 1u64, accumulator | part)
                     }
                 }
         }
@@ -144,31 +144,31 @@ public machine reader_take_field(
     match len_res.state.status != 0u8 {
         true -> FieldSliceResult { state: len_res.state, start: 0u64, len: 0u64 },
         false -> {
-            let len: u64 = len_res.value;
+            let byte_length: u64 = len_res.value;
             let st1: BoundedReaderState = len_res.state;
-            match len > st1.max_field_bytes {
+            match byte_length > st1.max_field_bytes {
                 true -> FieldSliceResult { state: set_status(state, 2u8), start: 0u64, len: 0u64 },
                 false ->
-                    match len == 0u64 {
+                    match byte_length == 0u64 {
                         true -> FieldSliceResult { state: st1, start: st1.offset, len: 0u64 },
                         false ->
-                            match st1.offset > bytes.length || bytes.length - st1.offset < len {
+                            match st1.offset > bytes.length || bytes.length - st1.offset < byte_length {
                                 true -> FieldSliceResult { state: set_status(state, 6u8), start: 0u64, len: 0u64 },
                                 false ->
-                                    match len > st1.remaining_owned_bytes {
+                                    match byte_length > st1.remaining_owned_bytes {
                                         true -> FieldSliceResult { state: set_status(state, 4u8), start: 0u64, len: 0u64 },
                                         false -> {
                                             let st2: BoundedReaderState = BoundedReaderState {
-                                                offset: st1.offset + len,
+                                                offset: st1.offset + byte_length,
                                                 max_bytes: st1.max_bytes,
                                                 max_field_bytes: st1.max_field_bytes,
                                                 remaining_elements: st1.remaining_elements,
-                                                remaining_owned_bytes: st1.remaining_owned_bytes - len,
+                                                remaining_owned_bytes: st1.remaining_owned_bytes - byte_length,
                                                 depth: st1.depth,
                                                 max_depth: st1.max_depth,
                                                 status: 0u8
                                             };
-                                            FieldSliceResult { state: st2, start: st1.offset, len: len }
+                                            FieldSliceResult { state: st2, start: st1.offset, len: byte_length }
                                         }
                                     }
                             }
@@ -263,41 +263,41 @@ public machine reader_charge_sequence(
         }
 
         machine mul_bits(
-            a: u64,
-            b: u64,
+            left: u64,
+            right: u64,
             budget: u64,
-            acc: u64,
+            accumulator: u64,
             step: u64
         ) -> CheckedMulResult
-            requires acc <= budget
+            requires accumulator <= budget
             requires step <= 64u64
             terminates by 64u64 - step
             ensures !result.ok || result.value <= budget {
             transition step < 64u64 {
                 false ->
-                    match a == 0u64 {
-                        true -> CheckedMulResult { ok: true, value: acc },
+                    match left == 0u64 {
+                        true -> CheckedMulResult { ok: true, value: accumulator },
                         false -> CheckedMulResult { ok: false, value: 0u64 }
                     },
                 true ->
-                    match a == 0u64 {
-                        true -> CheckedMulResult { ok: true, value: acc },
+                    match left == 0u64 {
+                        true -> CheckedMulResult { ok: true, value: accumulator },
                         false -> {
-                            let odd: bool8 = (a & 1u64) != 0u64;
-                            match odd && b > budget - acc {
+                            let odd: bool8 = (left & 1u64) != 0u64;
+                            match odd && right > budget - accumulator {
                                 true -> CheckedMulResult { ok: false, value: 0u64 },
                                 false -> {
                                     let next_acc: u64 = match odd {
-                                        true -> acc + b,
-                                        false -> acc
+                                        true -> accumulator + right,
+                                        false -> accumulator
                                     };
-                                    let next_a: u64 = a >> 1u64;
+                                    let next_a: u64 = left >> 1u64;
                                     match next_a == 0u64 {
                                         true -> CheckedMulResult { ok: true, value: next_acc },
                                         false ->
-                                            match b > budget || b > budget - b {
+                                            match right > budget || right > budget - right {
                                                 true -> CheckedMulResult { ok: false, value: 0u64 },
-                                                false -> mul_bits(next_a, b + b, budget, next_acc, step + 1u64)
+                                                false -> mul_bits(next_a, right + right, budget, next_acc, step + 1u64)
                                             }
                                     }
                                 }
@@ -393,19 +393,19 @@ public machine decode_escaped_atom_body(
     machine validate_atom(
         input: @[u8],
         out_cap: u64,
-        idx: u64,
+        index: u64,
         out_len: u64
     ) -> bool8
-        requires idx <= input.length
+        requires index <= input.length
         requires out_len <= out_cap
-        terminates by input.length - idx {
-        transition idx < input.length {
+        terminates by input.length - index {
+        transition index < input.length {
             false -> false,
             true -> {
-                let b: u8 = input[idx];
-                match b == 92u8 {
+                let byte: u8 = input[index];
+                match byte == 92u8 {
                     true -> {
-                        let next_idx: u64 = idx + 1u64;
+                        let next_idx: u64 = index + 1u64;
                         match next_idx >= input.length || out_len >= out_cap {
                             true -> false,
                             false -> {
@@ -419,12 +419,12 @@ public machine decode_escaped_atom_body(
                         }
                     },
                     false ->
-                        match b == 41u8 {
+                        match byte == 41u8 {
                             true -> true,
                             false ->
-                                match b == 40u8 || b == 44u8 || out_len >= out_cap {
+                                match byte == 40u8 || byte == 44u8 || out_len >= out_cap {
                                     true -> false,
-                                    false -> validate_atom(input, out_cap, idx + 1u64, out_len + 1u64)
+                                    false -> validate_atom(input, out_cap, index + 1u64, out_len + 1u64)
                                 }
                         }
                 }
@@ -435,20 +435,20 @@ public machine decode_escaped_atom_body(
     machine walk(
         input: @[u8],
         out: @mutable [u8],
-        idx: u64,
+        index: u64,
         out_len: u64
     ) -> DecodedAtomResult
-        requires idx <= input.length
+        requires index <= input.length
         requires out_len <= out.length
-        terminates by input.length - idx {
-        transition idx < input.length {
+        terminates by input.length - index {
+        transition index < input.length {
             false -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
             true -> {
-                let b: u8 = input[idx];
+                let byte: u8 = input[index];
                 // 92 = '\\', 40 = '(', 41 = ')', 44 = ','
-                match b == 92u8 {
+                match byte == 92u8 {
                     true -> {
-                        let next_idx: u64 = idx + 1u64;
+                        let next_idx: u64 = index + 1u64;
                         match next_idx >= input.length || out_len >= out.length {
                             true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
                             false -> {
@@ -465,14 +465,14 @@ public machine decode_escaped_atom_body(
                         }
                     },
                     false ->
-                        match b == 41u8 {
-                            true -> DecodedAtomResult { ok: true, decoded_len: out_len, rest_offset: idx + 1u64 },
+                        match byte == 41u8 {
+                            true -> DecodedAtomResult { ok: true, decoded_len: out_len, rest_offset: index + 1u64 },
                             false ->
-                                match b == 40u8 || b == 44u8 || out_len >= out.length {
+                                match byte == 40u8 || byte == 44u8 || out_len >= out.length {
                                     true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
                                     false -> {
-                                        out[out_len] = b;
-                                        walk(input, out, idx + 1u64, out_len + 1u64)
+                                        out[out_len] = byte;
+                                        walk(input, out, index + 1u64, out_len + 1u64)
                                     }
                                 }
                         }
@@ -503,8 +503,8 @@ public machine matches_escaped_bytes(
                 e_idx == escaped.length
             },
             true -> {
-                let b: u8 = raw[r_idx];
-                let needs_esc: bool8 = b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8;
+                let byte: u8 = raw[r_idx];
+                let needs_esc: bool8 = byte == 92u8 || byte == 40u8 || byte == 41u8 || byte == 44u8;
                 match needs_esc {
                     true ->
                         match e_idx < escaped.length {
@@ -514,7 +514,7 @@ public machine matches_escaped_bytes(
                                 match e1 < escaped.length {
                                     false -> false,
                                     true ->
-                                        match escaped[e_idx] != 92u8 || escaped[e1] != b {
+                                        match escaped[e_idx] != 92u8 || escaped[e1] != byte {
                                             true -> false,
                                             false -> walk(raw, escaped, r_idx + 1u64, e1 + 1u64)
                                         }
@@ -522,7 +522,7 @@ public machine matches_escaped_bytes(
                             }
                         },
                     false ->
-                        match e_idx >= escaped.length || escaped[e_idx] != b {
+                        match e_idx >= escaped.length || escaped[e_idx] != byte {
                             true -> false,
                             false -> walk(raw, escaped, r_idx + 1u64, e_idx + 1u64)
                         }

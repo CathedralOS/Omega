@@ -66,14 +66,14 @@ public machine default_session_limits(
 machine clear_slots(
     slots: @mutable [SourceBindingSlot],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= slots.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= slots.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            slots[i] = SourceBindingSlot { bound: false, binding_id: 0u64 };
-            clear_slots(slots, count, i + 1u64)
+            slots[index] = SourceBindingSlot { bound: false, binding_id: 0u64 };
+            clear_slots(slots, count, index + 1u64)
         },
         _ -> {}
     }

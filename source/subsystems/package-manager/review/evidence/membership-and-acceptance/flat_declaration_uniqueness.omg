@@ -14,19 +14,19 @@ public data UniquenessResult [copy] {
 
 machine is_strictly_ascending_u64(
     xs: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     reaches none
-    requires len <= xs.length
-    requires len >= 2u64
-    requires idx <= len - 1u64
-    terminates by len - idx {
-    match idx < len - 1u64 {
+    requires byte_length <= xs.length
+    requires byte_length >= 2u64
+    requires index <= byte_length - 1u64
+    terminates by byte_length - index {
+    match index < byte_length - 1u64 {
         false -> true,
         true ->
-            match xs[idx] < xs[idx + 1u64] {
-                true -> is_strictly_ascending_u64(xs, len, idx + 1u64),
+            match xs[index] < xs[index + 1u64] {
+                true -> is_strictly_ascending_u64(xs, byte_length, index + 1u64),
                 false -> false
             }
     }
@@ -71,18 +71,18 @@ machine sift_down_u64(
 
 machine build_heap_u64(
     values: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
     reaches none
-    requires len <= values.length && remaining <= len
+    requires byte_length <= values.length && remaining <= byte_length
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining - 1u64;
-            sift_down_u64(values, root_index, len);
-            build_heap_u64(values, len, root_index)
+            sift_down_u64(values, root_index, byte_length);
+            build_heap_u64(values, byte_length, root_index)
         }
     }
 }
@@ -109,54 +109,54 @@ machine drain_heap_u64(
 
 machine heapsort_u64(
     xs: @mutable [u64],
-    len: u64
+    byte_length: u64
 )
     reaches none
-    requires len <= xs.length {
-    match len <= 1u64 {
+    requires byte_length <= xs.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_heap_u64(xs, len, len / 2u64);
-            drain_heap_u64(xs, len);
+            build_heap_u64(xs, byte_length, byte_length / 2u64);
+            drain_heap_u64(xs, byte_length);
         }
     }
 }
 
 machine has_adjacent_dup_u64(
     xs: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     reaches none
-    requires len <= xs.length
-    requires len >= 2u64
-    requires idx <= len - 1u64
-    terminates by len - idx {
-    match idx < len - 1u64 {
+    requires byte_length <= xs.length
+    requires byte_length >= 2u64
+    requires index <= byte_length - 1u64
+    terminates by byte_length - index {
+    match index < byte_length - 1u64 {
         false -> false,
         true ->
-            match xs[idx] == xs[idx + 1u64] {
+            match xs[index] == xs[index + 1u64] {
                 true -> true,
-                false -> has_adjacent_dup_u64(xs, len, idx + 1u64)
+                false -> has_adjacent_dup_u64(xs, byte_length, index + 1u64)
             }
     }
 }
 
 machine copy_u64(
-    src: @[u64],
-    dst: @mutable [u64],
-    len: u64,
-    idx: u64
+    source: @[u64],
+    destination: @mutable [u64],
+    byte_length: u64,
+    index: u64
 )
     reaches none
-    requires len <= src.length
-    requires len <= dst.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= source.length
+    requires byte_length <= destination.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         true -> {
-            dst[idx] = src[idx];
-            copy_u64(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_u64(source, destination, byte_length, index + 1u64)
         },
         false -> done()
     }
@@ -174,16 +174,16 @@ public machine check_unique_requirement_ids(
 ) -> UniquenessResult
     reaches none
     requires ids.length <= scratch.length {
-    let n: u64 = ids.length;
-    match n <= 1u64 {
+    let count: u64 = ids.length;
+    match count <= 1u64 {
         true -> UniquenessResult { status: DECL_OK, fast_path: true },
         false ->
-            match is_strictly_ascending_u64(ids, n, 0u64) {
+            match is_strictly_ascending_u64(ids, count, 0u64) {
                 true -> UniquenessResult { status: DECL_OK, fast_path: true },
                 false -> {
-                    copy_u64(ids, scratch, n, 0u64);
-                    heapsort_u64(scratch, n);
-                    match has_adjacent_dup_u64(scratch, n, 0u64) {
+                    copy_u64(ids, scratch, count, 0u64);
+                    heapsort_u64(scratch, count);
+                    match has_adjacent_dup_u64(scratch, count, 0u64) {
                         true -> UniquenessResult { status: DECL_ERR_DUPLICATE, fast_path: false },
                         false -> UniquenessResult { status: DECL_OK, fast_path: false }
                     }
@@ -201,15 +201,15 @@ public machine build_sorted_requirement_table(
 ) -> bool8
     reaches none
     requires decl_reqs.length <= sorted_out.length {
-    let n: u64 = decl_reqs.length;
-    copy_u64(decl_reqs, sorted_out, n, 0u64);
-    match n <= 1u64 {
+    let count: u64 = decl_reqs.length;
+    copy_u64(decl_reqs, sorted_out, count, 0u64);
+    match count <= 1u64 {
         true -> true,
         false ->
-            match is_strictly_ascending_u64(sorted_out, n, 0u64) {
+            match is_strictly_ascending_u64(sorted_out, count, 0u64) {
                 true -> true,
                 false -> {
-                    heapsort_u64(sorted_out, n);
+                    heapsort_u64(sorted_out, count);
                     false
                 }
             }
@@ -218,18 +218,18 @@ public machine build_sorted_requirement_table(
 
 machine is_non_decreasing_u64(
     xs: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     reaches none
-    requires len <= xs.length
-    requires idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= xs.length
+    requires index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true ->
-            match xs[idx - 1u64] <= xs[idx] {
-                true -> is_non_decreasing_u64(xs, len, idx + 1u64),
+            match xs[index - 1u64] <= xs[index] {
+                true -> is_non_decreasing_u64(xs, byte_length, index + 1u64),
                 false -> false
             }
     }
@@ -237,12 +237,12 @@ machine is_non_decreasing_u64(
 
 machine contains_requirement_id_sorted(
     sorted_reqs: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> bool8
     reaches none
-    requires len <= sorted_reqs.length {
-    match len == 0u64 {
+    requires byte_length <= sorted_reqs.length {
+    match byte_length == 0u64 {
         true -> false,
         false -> {
             let first: u64 = sorted_reqs[0u64];
@@ -252,7 +252,7 @@ machine contains_requirement_id_sorted(
                     match first > target {
                         true -> false,
                         false -> {
-                            let last_idx: u64 = len - 1u64;
+                            let last_idx: u64 = byte_length - 1u64;
                             match last_idx == 0u64 {
                                 true -> false,
                                 false -> {
@@ -315,17 +315,17 @@ machine contains_requirement_id_sorted(
 /// O(log N) binary-search membership test against a sorted requirement table.
 public machine contains_requirement_id(
     sorted_reqs: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> bool8
     reaches none
-    requires len <= sorted_reqs.length {
-    match len == 0u64 {
+    requires byte_length <= sorted_reqs.length {
+    match byte_length == 0u64 {
         true -> false,
         false ->
-            match len > 1u64 && !is_non_decreasing_u64(sorted_reqs, len, 1u64) {
+            match byte_length > 1u64 && !is_non_decreasing_u64(sorted_reqs, byte_length, 1u64) {
                 true -> false,
-                false -> contains_requirement_id_sorted(sorted_reqs, len, target)
+                false -> contains_requirement_id_sorted(sorted_reqs, byte_length, target)
             }
     }
 }
@@ -348,17 +348,17 @@ public machine verify_evidence_requirements_present(
         ev: @[u64],
         decl: @[u64],
         decl_len: u64,
-        idx: u64
+        index: u64
     ) -> u8
         reaches none
         requires decl_len <= decl.length
-        requires idx <= ev.length
-        terminates by ev.length - idx {
-        match idx < ev.length {
+        requires index <= ev.length
+        terminates by ev.length - index {
+        match index < ev.length {
             false -> DECL_OK,
             true ->
-                match contains_requirement_id_sorted(decl, decl_len, ev[idx]) {
-                    true -> check_loop(ev, decl, decl_len, idx + 1u64),
+                match contains_requirement_id_sorted(decl, decl_len, ev[index]) {
+                    true -> check_loop(ev, decl, decl_len, index + 1u64),
                     false -> DECL_ERR_MISSING
                 }
         }

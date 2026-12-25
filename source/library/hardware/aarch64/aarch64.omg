@@ -1438,28 +1438,32 @@ public machine vst1q_u32_array(
 
 public machine vst3q_u8_lanes(
     destination: @mutable [u8; 48],
-    v0: @Uint8x16,
-    v1: @Uint8x16,
-    v2: @Uint8x16
+    first_value: @Uint8x16,
+    second_value: @Uint8x16,
+    third_value: @Uint8x16
 ) {
-    let planes: Uint8x16x3 = Uint8x16x3 { plane0: $v0, plane1: $v1, plane2: $v2 };
+    let planes: Uint8x16x3 = Uint8x16x3 {
+        plane0: $first_value,
+        plane1: $second_value,
+        plane2: $third_value
+    };
     vst3q_u8(@mutable destination[..], 0u64, @planes);
 }
 
 public machine vst4q_u8_lanes(
     destination: @mutable [u8; 64],
-    v0: @Uint8x16,
-    v1: @Uint8x16,
-    v2: @Uint8x16,
+    first_value: @Uint8x16,
+    second_value: @Uint8x16,
+    third_value: @Uint8x16,
     v3: @Uint8x16
 ) {
     mutable planes: [u8; 64];
     let plane0_slice: @mutable [u8; 16] = @mutable planes[0u64..16u64] as @mutable [u8; 16];
-    $plane0_slice = v0.lanes;
+    $plane0_slice = first_value.lanes;
     let plane1_slice: @mutable [u8; 16] = @mutable planes[16u64..32u64] as @mutable [u8; 16];
-    $plane1_slice = v1.lanes;
+    $plane1_slice = second_value.lanes;
     let plane2_slice: @mutable [u8; 16] = @mutable planes[32u64..48u64] as @mutable [u8; 16];
-    $plane2_slice = v2.lanes;
+    $plane2_slice = third_value.lanes;
     let plane3_slice: @mutable [u8; 16] = @mutable planes[48u64..64u64] as @mutable [u8; 16];
     $plane3_slice = v3.lanes;
     vinterleave4_u8x16(destination, @planes);
@@ -1467,11 +1471,16 @@ public machine vst4q_u8_lanes(
 
 public machine vst4_u8_lanes(
     destination: @mutable [u8; 32],
-    v0: @Uint8x8,
-    v1: @Uint8x8,
-    v2: @Uint8x8,
+    first_value: @Uint8x8,
+    second_value: @Uint8x8,
+    third_value: @Uint8x8,
     v3: @Uint8x8
 ) {
-    let planes: Uint8x8x4 = Uint8x8x4 { plane0: $v0, plane1: $v1, plane2: $v2, plane3: $v3 };
+    let planes: Uint8x8x4 = Uint8x8x4 {
+        plane0: $first_value,
+        plane1: $second_value,
+        plane2: $third_value,
+        plane3: $v3
+    };
     vst4_u8(@mutable destination[..], 0u64, @planes);
 }

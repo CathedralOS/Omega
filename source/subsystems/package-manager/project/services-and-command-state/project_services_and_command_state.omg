@@ -130,11 +130,11 @@ machine find_request_bsearch(
             match half <= span_minus_one && half < count - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let e: RequestEntry = entries[mid];
-                    match req_key_eq(e.purpose, e.ordinal, purpose, ordinal) {
-                        true -> LookupResult { found: true, value: e.settled_idx },
+                    let entry: RequestEntry = entries[mid];
+                    match req_key_eq(entry.purpose, entry.ordinal, purpose, ordinal) {
+                        true -> LookupResult { found: true, value: entry.settled_idx },
                         false ->
-                            match req_key_less(e.purpose, e.ordinal, purpose, ordinal) {
+                            match req_key_less(entry.purpose, entry.ordinal, purpose, ordinal) {
                                 true -> find_request_bsearch(entries, count, purpose, ordinal, mid + 1, span_minus_one - half),
                                 false -> find_request_bsearch(entries, count, purpose, ordinal, lo, half)
                             }
@@ -263,21 +263,21 @@ machine find_existing_req_sorted(
 machine insert_req_sorted_shift(
     entries: @mutable [RequestEntry],
     entry: RequestEntry,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx < entries.length
-    terminates by idx {
-    transition idx > 0 {
+    requires index < entries.length
+    terminates by index {
+    transition index > 0 {
         true -> {
-            let prev: RequestEntry = entries[idx - 1];
+            let prev: RequestEntry = entries[index - 1];
             match req_key_less(entry.purpose, entry.ordinal, prev.purpose, prev.ordinal) {
                 true -> {
-                    entries[idx] = prev;
-                    insert_req_sorted_shift(entries, entry, idx - 1)
+                    entries[index] = prev;
+                    insert_req_sorted_shift(entries, entry, index - 1)
                 },
                 false -> {
-                    entries[idx] = entry;
-                    idx
+                    entries[index] = entry;
+                    index
                 }
             }
         },
@@ -702,17 +702,17 @@ public machine decide_dependency_child_handoff_action(
 
 machine contains_u64_prefix(
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= items.length, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= items.length, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> contains_u64_prefix(items, len, target, idx + 1)
+                false -> contains_u64_prefix(items, byte_length, target, index + 1)
             }
         },
         false -> false
@@ -723,21 +723,21 @@ machine merge_keys_loop(
     frame: @mutable [u64],
     frame_len: u64,
     keys: @[u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires frame_len <= frame.length, idx <= keys.length
+    requires frame_len <= frame.length, index <= keys.length
     ensures result <= frame.length
-    terminates by keys.length - idx {
-    transition idx < keys.length {
+    terminates by keys.length - index {
+    transition index < keys.length {
         true -> {
-            let k: u64 = keys[idx];
-            match contains_u64_prefix(frame, frame_len, k, 0) {
-                true -> merge_keys_loop(frame, frame_len, keys, idx + 1),
+            let key: u64 = keys[index];
+            match contains_u64_prefix(frame, frame_len, key, 0) {
+                true -> merge_keys_loop(frame, frame_len, keys, index + 1),
                 false -> {
                     transition frame_len < frame.length {
                         true -> {
-                            frame[frame_len] = k;
-                            merge_keys_loop(frame, frame_len + 1, keys, idx + 1)
+                            frame[frame_len] = key;
+                            merge_keys_loop(frame, frame_len + 1, keys, index + 1)
                         },
                         false -> frame_len
                     }
@@ -755,18 +755,18 @@ const U64_SET_CAP: u64 = 128u64;
 
 machine seed_frame_set_loop(
     frame: @[u64],
-    idx: u64,
+    index: u64,
     frame_len: u64,
     hdr: @mutable |dp|::DirectProbeHeader,
     slots: @mutable [|dp|::DirectProbeSlotU64U32]
 )
-    requires frame_len <= frame.length && idx <= frame_len
-    terminates by frame_len - idx {
-    transition idx >= frame_len {
+    requires frame_len <= frame.length && index <= frame_len
+    terminates by frame_len - index {
+    transition index >= frame_len {
         true -> {},
         false -> {
-            _ = |dp|::direct_probe_u64_u32_insert(hdr, slots, frame[idx], 1u32);
-            seed_frame_set_loop(frame, idx + 1u64, frame_len, hdr, slots)
+            _ = |dp|::direct_probe_u64_u32_insert(hdr, slots, frame[index], 1u32);
+            seed_frame_set_loop(frame, index + 1u64, frame_len, hdr, slots)
         }
     }
 }
@@ -775,35 +775,35 @@ machine merge_keys_indexed_loop(
     frame: @mutable [u64],
     frame_len: u64,
     keys: @[u64],
-    idx: u64,
+    index: u64,
     hdr: @mutable |dp|::DirectProbeHeader,
     slots: @mutable [|dp|::DirectProbeSlotU64U32]
 ) -> u64
-    requires frame_len <= frame.length && idx <= keys.length
+    requires frame_len <= frame.length && index <= keys.length
     ensures result <= frame.length
-    terminates by keys.length - idx {
-    transition idx >= keys.length {
+    terminates by keys.length - index {
+    transition index >= keys.length {
         true -> frame_len,
         false -> {
             match frame_len >= frame.length {
                 true -> frame_len,
                 false -> {
-                    let k: u64 = keys[idx];
-                    let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, k, 1u32);
+                    let key: u64 = keys[index];
+                    let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, key, 1u32);
                     match ins.status == |dp|::DIRECT_PROBE_OK && !ins.replaced {
                         true -> {
-                            frame[frame_len] = k;
-                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, idx + 1u64, hdr, slots)
+                            frame[frame_len] = key;
+                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, index + 1u64, hdr, slots)
                         },
                         false ->
                             match ins.status == |dp|::DIRECT_PROBE_OK {
-                                true -> merge_keys_indexed_loop(frame, frame_len, keys, idx + 1u64, hdr, slots),
+                                true -> merge_keys_indexed_loop(frame, frame_len, keys, index + 1u64, hdr, slots),
                                 false ->
-                                    match contains_u64_prefix(frame, frame_len, k, 0u64) {
-                                        true -> merge_keys_indexed_loop(frame, frame_len, keys, idx + 1u64, hdr, slots),
+                                    match contains_u64_prefix(frame, frame_len, key, 0u64) {
+                                        true -> merge_keys_indexed_loop(frame, frame_len, keys, index + 1u64, hdr, slots),
                                         false -> {
-                                            frame[frame_len] = k;
-                                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, idx + 1u64, hdr, slots)
+                                            frame[frame_len] = key;
+                                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, index + 1u64, hdr, slots)
                                         }
                                     }
                             }
@@ -816,27 +816,27 @@ machine merge_keys_indexed_loop(
 
 machine check_unique_aliases_indexed_loop(
     aliases: @[u64],
-    idx: u64,
+    index: u64,
     hdr: @mutable |dp|::DirectProbeHeader,
     slots: @mutable [|dp|::DirectProbeSlotU64U32]
 ) -> bool8
-    requires idx <= aliases.length
-    terminates by aliases.length - idx {
-    transition idx >= aliases.length {
+    requires index <= aliases.length
+    terminates by aliases.length - index {
+    transition index >= aliases.length {
         true -> true,
         false -> {
-            let cur: u64 = aliases[idx];
-            let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, cur, 1u32);
+            let current: u64 = aliases[index];
+            let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, current, 1u32);
             match ins.status == |dp|::DIRECT_PROBE_OK {
                 true ->
                     match ins.replaced {
                         true -> false,
-                        false -> check_unique_aliases_indexed_loop(aliases, idx + 1u64, hdr, slots)
+                        false -> check_unique_aliases_indexed_loop(aliases, index + 1u64, hdr, slots)
                     },
                 false ->
-                    match contains_u64_prefix(aliases, idx, cur, 0u64) {
+                    match contains_u64_prefix(aliases, index, current, 0u64) {
                         true -> false,
-                        false -> check_unique_aliases_indexed_loop(aliases, idx + 1u64, hdr, slots)
+                        false -> check_unique_aliases_indexed_loop(aliases, index + 1u64, hdr, slots)
                     }
             }
         }
@@ -973,9 +973,9 @@ machine lower_bound_u64(
                     match sorted[mid] < target {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            match next_lo <= sorted.length && rem <= sorted.length - next_lo {
-                                true -> lower_bound_u64(sorted, next_lo, rem, target),
+                            let remaining: u64 = span_m1 - half;
+                            match next_lo <= sorted.length && remaining <= sorted.length - next_lo {
+                                true -> lower_bound_u64(sorted, next_lo, remaining, target),
                                 false -> sorted.length
                             }
                         },
@@ -989,34 +989,34 @@ machine lower_bound_u64(
 }
 
 machine shift_u64_right(
-    buf: @mutable [u64],
-    dst: u64,
+    buffer: @mutable [u64],
+    destination: u64,
     slot: u64
 )
-    requires slot <= dst, dst < buf.length
-    terminates by dst - slot {
-    transition dst > slot {
+    requires slot <= destination, destination < buffer.length
+    terminates by destination - slot {
+    transition destination > slot {
         true -> {
-            let prev: u64 = dst - 1u64;
-            buf[dst] = buf[prev];
-            shift_u64_right(buf, prev, slot)
+            let prev: u64 = destination - 1u64;
+            buffer[destination] = buffer[prev];
+            shift_u64_right(buffer, prev, slot)
         },
         false -> {}
     }
 }
 
 machine copy_u64_prefix(
-    dst: @mutable [u64],
-    src: @[u64],
+    destination: @mutable [u64],
+    source: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= dst.length, count <= src.length, idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= destination.length, count <= source.length, index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[idx] = src[idx];
-            copy_u64_prefix(dst, src, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_u64_prefix(destination, source, count, index + 1u64)
         },
         false -> {}
     }
@@ -1029,17 +1029,17 @@ data InsertUniqueResult [copy] {
 
 machine insert_sorted_u64_unique(
     sorted: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     key: u64
 ) -> InsertUniqueResult
-    requires len <= sorted.length
+    requires byte_length <= sorted.length
     ensures result.new_len <= sorted.length {
-    let slot: u64 = match len == 0u64 {
+    let slot: u64 = match byte_length == 0u64 {
         true -> 0u64,
         false -> {
-            let last_index: u64 = len - 1u64;
+            let last_index: u64 = byte_length - 1u64;
             match sorted[last_index] < key {
-                true -> len,
+                true -> byte_length,
                 false ->
                     match sorted[last_index] == key {
                         true -> last_index,
@@ -1056,29 +1056,29 @@ machine insert_sorted_u64_unique(
             }
         }
     };
-    transition slot < len && slot < sorted.length {
+    transition slot < byte_length && slot < sorted.length {
         true -> {
             match sorted[slot] == key {
-                true -> InsertUniqueResult { inserted: false, new_len: len },
+                true -> InsertUniqueResult { inserted: false, new_len: byte_length },
                 false -> {
-                    transition len < sorted.length {
+                    transition byte_length < sorted.length {
                         true -> {
-                            shift_u64_right(sorted, len, slot);
+                            shift_u64_right(sorted, byte_length, slot);
                             sorted[slot] = key;
-                            InsertUniqueResult { inserted: true, new_len: len + 1u64 }
+                            InsertUniqueResult { inserted: true, new_len: byte_length + 1u64 }
                         },
-                        false -> InsertUniqueResult { inserted: false, new_len: len }
+                        false -> InsertUniqueResult { inserted: false, new_len: byte_length }
                     }
                 }
             }
         },
         false -> {
-            transition len < sorted.length {
+            transition byte_length < sorted.length {
                 true -> {
-                    sorted[len] = key;
-                    InsertUniqueResult { inserted: true, new_len: len + 1u64 }
+                    sorted[byte_length] = key;
+                    InsertUniqueResult { inserted: true, new_len: byte_length + 1u64 }
                 },
-                false -> InsertUniqueResult { inserted: false, new_len: len }
+                false -> InsertUniqueResult { inserted: false, new_len: byte_length }
             }
         }
     }
@@ -1086,18 +1086,18 @@ machine insert_sorted_u64_unique(
 
 machine check_unique_aliases_sorted_tail(
     aliases: @[u64],
-    idx: u64,
+    index: u64,
     seen: @mutable [u64],
     seen_len: u64
 ) -> bool8
-    requires idx <= aliases.length
+    requires index <= aliases.length
     requires seen_len <= seen.length
-    terminates by aliases.length - idx {
-    transition idx < aliases.length {
+    terminates by aliases.length - index {
+    transition index < aliases.length {
         true -> {
-            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, aliases[idx]);
-            match res.inserted {
-                true -> check_unique_aliases_sorted_tail(aliases, idx + 1u64, seen, res.new_len),
+            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, aliases[index]);
+            match outcome.inserted {
+                true -> check_unique_aliases_sorted_tail(aliases, index + 1u64, seen, outcome.new_len),
                 false -> false
             }
         },
@@ -1107,27 +1107,27 @@ machine check_unique_aliases_sorted_tail(
 
 machine check_unique_aliases_indexed_loop(
     aliases: @[u64],
-    idx: u64,
+    index: u64,
     previous_alias: u64,
     seen: @mutable [u64]
 ) -> bool8
     requires aliases.length <= seen.length
-    requires idx <= aliases.length
-    terminates by aliases.length - idx {
-    transition idx < aliases.length {
+    requires index <= aliases.length
+    terminates by aliases.length - index {
+    transition index < aliases.length {
         true -> {
-            let current_alias: u64 = aliases[idx];
+            let current_alias: u64 = aliases[index];
             match current_alias > previous_alias {
-                true -> check_unique_aliases_indexed_loop(aliases, idx + 1u64, current_alias, seen),
+                true -> check_unique_aliases_indexed_loop(aliases, index + 1u64, current_alias, seen),
                 false -> {
                     match current_alias == previous_alias {
                         true -> false,
                         false -> {
                             // `aliases[..idx]` is already strictly ascending.
-                            copy_u64_prefix(seen, aliases, idx, 0u64);
-                            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, idx, current_alias);
-                            match res.inserted {
-                                true -> check_unique_aliases_sorted_tail(aliases, idx + 1u64, seen, res.new_len),
+                            copy_u64_prefix(seen, aliases, index, 0u64);
+                            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, index, current_alias);
+                            match outcome.inserted {
+                                true -> check_unique_aliases_sorted_tail(aliases, index + 1u64, seen, outcome.new_len),
                                 false -> false
                             }
                         }
@@ -1155,19 +1155,19 @@ public machine check_unique_supplied_aliases_indexed(
 machine seed_sorted_seen_keys(
     frame: @[u64],
     frame_len: u64,
-    idx: u64,
+    index: u64,
     seen: @mutable [u64],
     seen_len: u64
 ) -> u64
     requires frame_len <= frame.length
-    requires idx <= frame_len
+    requires index <= frame_len
     requires seen_len <= seen.length
     ensures result <= seen.length
-    terminates by frame_len - idx {
-    transition idx < frame_len {
+    terminates by frame_len - index {
+    transition index < frame_len {
         true -> {
-            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, frame[idx]);
-            seed_sorted_seen_keys(frame, frame_len, idx + 1u64, seen, res.new_len)
+            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, frame[index]);
+            seed_sorted_seen_keys(frame, frame_len, index + 1u64, seen, outcome.new_len)
         },
         false -> seen_len
     }
@@ -1182,31 +1182,31 @@ machine merge_keys_indexed_loop(
     frame: @mutable [u64],
     frame_len: u64,
     keys: @[u64],
-    idx: u64,
+    index: u64,
     seen: @mutable [u64],
     seen_len: u64
 ) -> MergeFrameResult
     requires frame_len <= frame.length
-    requires idx <= keys.length
+    requires index <= keys.length
     requires seen_len <= seen.length
     ensures result.frame_len <= frame.length
     ensures result.seen_len <= seen.length
-    terminates by keys.length - idx {
-    transition idx < keys.length {
+    terminates by keys.length - index {
+    transition index < keys.length {
         true -> {
-            let key: u64 = keys[idx];
-            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, key);
-            match res.inserted {
+            let key: u64 = keys[index];
+            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, key);
+            match outcome.inserted {
                 true -> {
                     transition frame_len < frame.length {
                         true -> {
                             frame[frame_len] = key;
-                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, idx + 1u64, seen, res.new_len)
+                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, index + 1u64, seen, outcome.new_len)
                         },
-                        false -> MergeFrameResult { frame_len: frame_len, seen_len: res.new_len }
+                        false -> MergeFrameResult { frame_len: frame_len, seen_len: outcome.new_len }
                     }
                 },
-                false -> merge_keys_indexed_loop(frame, frame_len, keys, idx + 1u64, seen, res.new_len)
+                false -> merge_keys_indexed_loop(frame, frame_len, keys, index + 1u64, seen, outcome.new_len)
             }
         },
         false -> MergeFrameResult { frame_len: frame_len, seen_len: seen_len }
@@ -1364,14 +1364,14 @@ public machine needs_all_settled_live(
 machine any_missing_product_target_loop(
     profiles: @[u64],
     stored: @[StoredHandoffSlot],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= profiles.length
-    terminates by profiles.length - idx {
-    transition idx < profiles.length {
+    requires index <= profiles.length
+    terminates by profiles.length - index {
+    transition index < profiles.length {
         true -> {
-            match has_stored_handoff_slot(stored, PURPOSE_PRODUCT, profiles[idx]) {
-                true -> any_missing_product_target_loop(profiles, stored, idx + 1),
+            match has_stored_handoff_slot(stored, PURPOSE_PRODUCT, profiles[index]) {
+                true -> any_missing_product_target_loop(profiles, stored, index + 1),
                 false -> true
             }
         },
@@ -1446,32 +1446,32 @@ public machine validate_command_admission(
 }
 
 machine copy_u64_slice(
-    src: @[u64],
-    dst: @mutable [u64],
-    idx: u64
+    source: @[u64],
+    destination: @mutable [u64],
+    index: u64
 ) -> u64
-    requires src.length <= dst.length, idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires source.length <= destination.length, index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[idx] = src[idx];
-            copy_u64_slice(src, dst, idx + 1)
+            destination[index] = source[index];
+            copy_u64_slice(source, destination, index + 1)
         },
-        false -> idx
+        false -> index
     }
 }
 
 machine is_u64_prefix_non_decreasing(
     items: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= items.length, idx <= len
-    terminates by len - idx {
-    transition len > 0u64 && idx < len - 1u64 {
+    requires byte_length <= items.length, index <= byte_length
+    terminates by byte_length - index {
+    transition byte_length > 0u64 && index < byte_length - 1u64 {
         true ->
-            match items[idx] <= items[idx + 1u64] {
-                true -> is_u64_prefix_non_decreasing(items, len, idx + 1u64),
+            match items[index] <= items[index + 1u64] {
+                true -> is_u64_prefix_non_decreasing(items, byte_length, index + 1u64),
                 false -> false
             },
         false -> true
@@ -1516,17 +1516,17 @@ machine sift_down_u64(
 
 machine build_heap_u64(
     items: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= items.length && remaining <= len
+    requires byte_length <= items.length && remaining <= byte_length
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining - 1u64;
-            sift_down_u64(items, root_index, len);
-            build_heap_u64(items, len, root_index)
+            sift_down_u64(items, root_index, byte_length);
+            build_heap_u64(items, byte_length, root_index)
         }
     }
 }
@@ -1552,16 +1552,16 @@ machine drain_heap_u64(
 
 machine sort_u64_if_needed(
     items: @mutable [u64],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= items.length {
-    transition len > 1u64 && !is_u64_prefix_non_decreasing(items, len, 0u64) {
+    requires byte_length <= items.length {
+    transition byte_length > 1u64 && !is_u64_prefix_non_decreasing(items, byte_length, 0u64) {
         true -> {
-            build_heap_u64(items, len, len / 2u64);
-            drain_heap_u64(items, len);
-            len
+            build_heap_u64(items, byte_length, byte_length / 2u64);
+            drain_heap_u64(items, byte_length);
+            byte_length
         },
-        false -> len
+        false -> byte_length
     }
 }
 
@@ -1582,11 +1582,11 @@ machine binary_search_u64_prefix(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: u64 = items[mid];
-                    match v == target {
+                    let value: u64 = items[mid];
+                    match value == target {
                         true -> true,
                         false ->
-                            match v < target {
+                            match value < target {
                                 true -> binary_search_u64_prefix(items, mid + 1u64, span_m1 - half, target),
                                 false -> binary_search_u64_prefix(items, lo, half, target)
                             }
@@ -1599,16 +1599,16 @@ machine binary_search_u64_prefix(
 
 machine has_adj_dup_u64(
     items: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= items.length, idx <= len
-    terminates by len - idx {
-    transition len > 0 && idx < len - 1 {
+    requires byte_length <= items.length, index <= byte_length
+    terminates by byte_length - index {
+    transition byte_length > 0 && index < byte_length - 1 {
         true -> {
-            match items[idx] == items[idx + 1] {
+            match items[index] == items[index + 1] {
                 true -> true,
-                false -> has_adj_dup_u64(items, len, idx + 1)
+                false -> has_adj_dup_u64(items, byte_length, index + 1)
             }
         },
         false -> false
@@ -1617,29 +1617,29 @@ machine has_adj_dup_u64(
 
 machine append_missing_accepted(
     accepted: @[u64],
-    idx: u64,
+    index: u64,
     sorted_prefix_len: u64,
     out: @mutable [u64],
     out_len: u64
 ) -> AugmentResult
-    requires idx <= accepted.length, sorted_prefix_len <= out_len, out_len <= out.length
+    requires index <= accepted.length, sorted_prefix_len <= out_len, out_len <= out.length
     ensures result.len <= out.length
-    terminates by accepted.length - idx {
-    transition idx < accepted.length {
+    terminates by accepted.length - index {
+    transition index < accepted.length {
         true -> {
-            let t: u64 = accepted[idx];
-            let in_prefix: bool8 = binary_search_u64_prefix(out, 0u64, sorted_prefix_len, t);
+            let target: u64 = accepted[index];
+            let in_prefix: bool8 = binary_search_u64_prefix(out, 0u64, sorted_prefix_len, target);
             let present: bool8 = match in_prefix {
                 true -> true,
-                false -> contains_u64_prefix(out, out_len, t, sorted_prefix_len)
+                false -> contains_u64_prefix(out, out_len, target, sorted_prefix_len)
             };
             match present {
-                true -> append_missing_accepted(accepted, idx + 1, sorted_prefix_len, out, out_len),
+                true -> append_missing_accepted(accepted, index + 1, sorted_prefix_len, out, out_len),
                 false -> {
                     transition out_len < out.length {
                         true -> {
-                            out[out_len] = t;
-                            append_missing_accepted(accepted, idx + 1, sorted_prefix_len, out, out_len + 1)
+                            out[out_len] = target;
+                            append_missing_accepted(accepted, index + 1, sorted_prefix_len, out, out_len + 1)
                         },
                         false -> AugmentResult { status: AUGMENT_ERR_BUFFER_TOO_SMALL, len: 0 }
                     }
@@ -1717,18 +1717,18 @@ machine verify_completion_loop(
     review_identities: @[u64],
     expected_identity: u64,
     review_targets: @[u64],
-    idx: u64
+    index: u64
 ) -> u8
-    requires targets.length == review_identities.length, targets.length == review_targets.length, idx <= targets.length
-    terminates by targets.length - idx {
-    transition idx < targets.length {
+    requires targets.length == review_identities.length, targets.length == review_targets.length, index <= targets.length
+    terminates by targets.length - index {
+    transition index < targets.length {
         true -> {
-            match review_identities[idx] != expected_identity {
+            match review_identities[index] != expected_identity {
                 true -> COMPLETE_ERR_IDENTITY_MISMATCH,
                 false ->
-                    match review_targets[idx] != targets[idx] {
+                    match review_targets[index] != targets[index] {
                         true -> COMPLETE_ERR_TARGET_MISMATCH,
-                        false -> verify_completion_loop(targets, review_identities, expected_identity, review_targets, idx + 1)
+                        false -> verify_completion_loop(targets, review_identities, expected_identity, review_targets, index + 1)
                     }
             }
         },
@@ -1899,15 +1899,15 @@ public machine check_handoffs_publish(
 machine shift_check_entries_left_loop(
     entries: @mutable [CheckHandoffEntry],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count >= 1u64 && count <= entries.length && idx <= count - 1u64
-    terminates by count - idx {
-    transition idx < count - 1u64 {
+    requires count >= 1u64 && count <= entries.length && index <= count - 1u64
+    terminates by count - index {
+    transition index < count - 1u64 {
         false -> {},
         true -> {
-            entries[idx] = entries[idx + 1u64];
-            shift_check_entries_left_loop(entries, count, idx + 1u64)
+            entries[index] = entries[index + 1u64];
+            shift_check_entries_left_loop(entries, count, index + 1u64)
         }
     }
 }
@@ -1989,10 +1989,10 @@ machine lookup_published_rev_loop(
     transition remaining > 0u64 {
         false -> LookupResult { found: false, value: 0u64 },
         true -> {
-            let idx: u64 = remaining - 1u64;
-            match entries[idx].key_digest == key_digest {
-                true -> LookupResult { found: true, value: entries[idx].payload_id },
-                false -> lookup_published_rev_loop(entries, key_digest, idx)
+            let index: u64 = remaining - 1u64;
+            match entries[index].key_digest == key_digest {
+                true -> LookupResult { found: true, value: entries[index].payload_id },
+                false -> lookup_published_rev_loop(entries, key_digest, index)
             }
         }
     }

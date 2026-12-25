@@ -165,11 +165,11 @@ public machine resume(
 ) -> |engine|::RecordStart
     terminates? {
     let start: u64 = vm.waiting.summary.sections.semantic_start;
-    let len: u64 = vm.waiting.summary.sections.semantic_len;
+    let byte_length: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
     mutable reply: |results|::Reply;
     transition {
-        start > artifact.length || len > artifact.length - start -> refuse(vm),
+        start > artifact.length || byte_length > artifact.length - start -> refuse(vm),
         count > tables.structural_types.length -> refuse(vm),
         _ -> {
             let used: u64 = prepare(
@@ -177,7 +177,7 @@ public machine resume(
                 entry,
                 sites,
                 @vm.waiting,
-                @artifact[start..start + len],
+                @artifact[start..start + byte_length],
                 names,
                 @tables.structural_types[..count],
                 build,
@@ -192,10 +192,20 @@ public machine resume(
                 payload,
                 @mutable reply
             );
-            let n: u64 = reply.count;
+            let total_count: u64 = reply.count;
             transition {
-                used == 0 || used > payload.length || n == 0 || n > reply.fields.length -> refuse(vm),
-                _ -> |engine|::resume_record_with_fields(artifact, sites, reply.serial, reply.structural_type, @reply.fields[..n], @payload[..used], tables, vm)
+                used == 0 || used > payload.length || total_count == 0 || total_count > reply.fields.length -> refuse(vm),
+                _ ->
+                    |engine|::resume_record_with_fields(
+                        artifact,
+                        sites,
+                        reply.serial,
+                        reply.structural_type,
+                        @reply.fields[..total_count],
+                        @payload[..used],
+                        tables,
+                        vm
+                    )
             }
         }
     }

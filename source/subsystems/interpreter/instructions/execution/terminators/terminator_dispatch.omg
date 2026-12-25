@@ -352,18 +352,18 @@ machine demand_equal(
 
 machine demands_strictly_ascending(
     demands: @[ExternalCompletionDemand],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= count && count <= demands.length
+    requires index >= 1u64 && index <= count && count <= demands.length
     reaches none
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match demand_less(demands[idx - 1u64], demands[idx]) {
+            match demand_less(demands[index - 1u64], demands[index]) {
                 false -> false,
-                true -> demands_strictly_ascending(demands, idx + 1u64, count)
+                true -> demands_strictly_ascending(demands, index + 1u64, count)
             }
     }
 }
@@ -395,9 +395,9 @@ machine sift_down_demands(
             match demand_less(demands[root], demands[largest]) && largest < end && end - largest < end - root {
                 false -> {},
                 true -> {
-                    let tmp: ExternalCompletionDemand = demands[root];
+                    let temporary: ExternalCompletionDemand = demands[root];
                     demands[root] = demands[largest];
-                    demands[largest] = tmp;
+                    demands[largest] = temporary;
                     sift_down_demands(demands, largest, end)
                 }
             }
@@ -426,62 +426,62 @@ machine compact_demands_in_place(
     }
 
     machine build_heap(
-        arr: @mutable [ExternalCompletionDemand],
-        n: u64,
-        rem: u64
+        array: @mutable [ExternalCompletionDemand],
+        count: u64,
+        remaining: u64
     )
-        requires n <= arr.length && rem <= n
+        requires count <= array.length && remaining <= count
         reaches none
-        terminates by rem {
-        match rem > 0u64 {
+        terminates by remaining {
+        match remaining > 0u64 {
             false -> {},
             true -> {
-                sift_down_demands(arr, rem - 1u64, n);
-                build_heap(arr, n, rem - 1u64)
+                sift_down_demands(array, remaining - 1u64, count);
+                build_heap(array, count, remaining - 1u64)
             }
         }
     }
 
     machine drain_heap(
-        arr: @mutable [ExternalCompletionDemand],
+        array: @mutable [ExternalCompletionDemand],
         end: u64
     )
-        requires end <= arr.length
+        requires end <= array.length
         reaches none
         terminates by end {
         match end > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: ExternalCompletionDemand = arr[0u64];
-                arr[0u64] = arr[last];
-                arr[last] = tmp;
-                sift_down_demands(arr, 0u64, last);
-                drain_heap(arr, last)
+                let temporary: ExternalCompletionDemand = array[0u64];
+                array[0u64] = array[last];
+                array[last] = temporary;
+                sift_down_demands(array, 0u64, last);
+                drain_heap(array, last)
             }
         }
     }
 
     machine dedup_sorted(
-        arr: @mutable [ExternalCompletionDemand],
+        array: @mutable [ExternalCompletionDemand],
         read_idx: u64,
         write_idx: u64,
         total: u64
     ) -> u64
-        requires total <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
+        requires total <= array.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
         reaches none
         ensures result <= total
         terminates by total - read_idx {
         match read_idx < total {
             false -> write_idx,
             true -> {
-                let prev: ExternalCompletionDemand = arr[write_idx - 1u64];
-                let cur: ExternalCompletionDemand = arr[read_idx];
-                match demand_equal(prev, cur) {
-                    true -> dedup_sorted(arr, read_idx + 1u64, write_idx, total),
+                let prev: ExternalCompletionDemand = array[write_idx - 1u64];
+                let current: ExternalCompletionDemand = array[read_idx];
+                match demand_equal(prev, current) {
+                    true -> dedup_sorted(array, read_idx + 1u64, write_idx, total),
                     false -> {
-                        arr[write_idx] = cur;
-                        dedup_sorted(arr, read_idx + 1u64, write_idx + 1u64, total)
+                        array[write_idx] = current;
+                        dedup_sorted(array, read_idx + 1u64, write_idx + 1u64, total)
                     }
                 }
             }
@@ -499,23 +499,23 @@ machine demand_bsearch_contains(
     search_loop(demands, 0u64, count, target)
 
     machine search_loop(
-        arr: @[ExternalCompletionDemand],
+        array: @[ExternalCompletionDemand],
         low_index: u64,
         remaining_span: u64,
         key: ExternalCompletionDemand
     ) -> bool8
-        requires low_index <= arr.length && remaining_span <= arr.length - low_index
+        requires low_index <= array.length && remaining_span <= array.length - low_index
         reaches none
         terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> false,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                match half_span < remaining_span && half_span < arr.length - low_index {
+                match half_span < remaining_span && half_span < array.length - low_index {
                     false -> false,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let candidate: ExternalCompletionDemand = arr[mid];
+                        let candidate: ExternalCompletionDemand = array[mid];
                         match demand_equal(candidate, key) {
                             true -> true,
                             false ->
@@ -523,12 +523,12 @@ machine demand_bsearch_contains(
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        match next_low <= arr.length && next_span <= arr.length - next_low && next_span < remaining_span {
-                                            true -> search_loop(arr, next_low, next_span, key),
+                                        match next_low <= array.length && next_span <= array.length - next_low && next_span < remaining_span {
+                                            true -> search_loop(array, next_low, next_span, key),
                                             false -> false
                                         }
                                     },
-                                    false -> search_loop(arr, low_index, half_span, key)
+                                    false -> search_loop(array, low_index, half_span, key)
                                 }
                         }
                     }

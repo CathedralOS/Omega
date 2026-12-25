@@ -80,22 +80,22 @@ machine write_hex32_stderr(
     |err|::ErrorConsole::write(@out[..]);
 
     machine fill_hex32(
-        src: @[u8; 32],
+        source: @[u8; 32],
         digits: @[u8],
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         index: u64
     )
         requires index <= 32u64
         requires digits.length == 16u64
-        requires dst.length == 64u64
+        requires destination.length == 64u64
         terminates by 32u64 - index {
         transition index < 32u64 {
             false -> {},
             true -> {
-                let byte: u64 = src[index] as u64;
-                dst[index * 2u64] = digits[(byte >> 4u64) & 15u64];
-                dst[index * 2u64 + 1u64] = digits[byte & 15u64];
-                fill_hex32(src, digits, dst, index + 1u64)
+                let byte: u64 = source[index] as u64;
+                destination[index * 2u64] = digits[(byte >> 4u64) & 15u64];
+                destination[index * 2u64 + 1u64] = digits[byte & 15u64];
+                fill_hex32(source, digits, destination, index + 1u64)
             }
         }
     }
@@ -366,10 +366,10 @@ machine write_u64_stderr(
     value: u64
 )
     reaches |process|::StandardError {
-    mutable buf: [u8; 24];
-    let len: u64 = format_u64_digits(value, @mutable buf[..]);
-    match len > 0 && len <= buf.length {
-        true -> |err|::ErrorConsole::write(@buf[..len]),
+    mutable buffer: [u8; 24];
+    let byte_length: u64 = format_u64_digits(value, @mutable buffer[..]);
+    match byte_length > 0 && byte_length <= buffer.length {
+        true -> |err|::ErrorConsole::write(@buffer[..byte_length]),
         false -> |err|::ErrorConsole::write("0")
     };
 }
@@ -396,18 +396,18 @@ machine format_u64_digits(
     }
 
     machine collect_digits_rev(
-        rem: u64,
+        remaining: u64,
         rev: @mutable [u8],
         written: u64
     ) -> u64
         requires written <= rev.length
         ensures result <= rev.length
         terminates by rev.length - written {
-        transition rem == 0u64 || written >= rev.length {
+        transition remaining == 0u64 || written >= rev.length {
             true -> written,
             false -> {
-                rev[written] = (48u64 + (rem % 10u64)) as u8;
-                collect_digits_rev(rem / 10u64, rev, written + 1u64)
+                rev[written] = (48u64 + (remaining % 10u64)) as u8;
+                collect_digits_rev(remaining / 10u64, rev, written + 1u64)
             }
         }
     }
@@ -415,22 +415,22 @@ machine format_u64_digits(
     machine copy_reversed(
         rev: @[u8],
         count: u64,
-        dst: @mutable [u8],
-        idx: u64
+        destination: @mutable [u8],
+        index: u64
     ) -> u64
         requires count <= rev.length
-        requires idx <= count
-        ensures result <= dst.length
-        terminates by count - idx {
-        transition idx >= count || idx >= dst.length {
+        requires index <= count
+        ensures result <= destination.length
+        terminates by count - index {
+        transition index >= count || index >= destination.length {
             true ->
-                match idx <= dst.length {
-                    true -> idx,
-                    false -> dst.length
+                match index <= destination.length {
+                    true -> index,
+                    false -> destination.length
                 },
             false -> {
-                dst[idx] = rev[count - 1u64 - idx];
-                copy_reversed(rev, count, dst, idx + 1u64)
+                destination[index] = rev[count - 1u64 - index];
+                copy_reversed(rev, count, destination, index + 1u64)
             }
         }
     }
@@ -546,10 +546,10 @@ machine resolve_disabled_optimizations(
                                             |err|::ErrorConsole::write("error: unknown optimization rule `");
                                             match parsed.bad_index < request.disabled_opt_count {
                                                 true -> {
-                                                    let s: u64 = starts[parsed.bad_index];
-                                                    let e: u64 = ends[parsed.bad_index];
-                                                    match s <= e && e <= loaded_used {
-                                                        true -> |err|::ErrorConsole::write(@name_pool[s..e]),
+                                                    let slice: u64 = starts[parsed.bad_index];
+                                                    let entry: u64 = ends[parsed.bad_index];
+                                                    match slice <= entry && entry <= loaded_used {
+                                                        true -> |err|::ErrorConsole::write(@name_pool[slice..entry]),
                                                         false -> {}
                                                     };
                                                 },

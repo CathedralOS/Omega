@@ -564,15 +564,15 @@ public data ClockSelectorExtractResult [copy] {
 machine clock_bytes_equal_loop(
     left: @[u8],
     right: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
     requires left.length == right.length
-    requires idx <= left.length
-    terminates by left.length - idx {
-    match idx < left.length {
+    requires index <= left.length
+    terminates by left.length - index {
+    match index < left.length {
         true ->
-            match left[idx] == right[idx] {
-                true -> clock_bytes_equal_loop(left, right, idx + 1u64),
+            match left[index] == right[index] {
+                true -> clock_bytes_equal_loop(left, right, index + 1u64),
                 false -> false
             },
         false -> true
@@ -1084,15 +1084,15 @@ machine read_le_u64_end_loop(
     bytes: @[u8],
     end_pos: u64,
     remaining: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     terminates by remaining {
-    transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || acc > 72057594037927935u64) {
-        true -> acc,
+    transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || accumulator > 72057594037927935u64) {
+        true -> accumulator,
         false -> {
             let prev: u64 = end_pos - 1u64;
-            let b: u64 = bytes[prev] as u64;
-            read_le_u64_end_loop(bytes, prev, remaining - 1u64, acc * 256u64 + b)
+            let right: u64 = bytes[prev] as u64;
+            read_le_u64_end_loop(bytes, prev, remaining - 1u64, accumulator * 256u64 + right)
         }
     }
 }

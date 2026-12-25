@@ -91,9 +91,9 @@ public machine splat(
     value: f32
 ) -> |simd|::Lanes<f32, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx) {
-    let src: [f32; 1] = [value];
+    let source: [f32; 1] = [value];
     mutable values: [f32; 8];
-    splat_f32x8(@write values, @src);
+    splat_f32x8(@write values, @source);
     |simd|::Lanes { values: values }
 }
 
@@ -237,15 +237,15 @@ asm machine mul_f32x8(
 }
 
 public machine fma(
-    a: @|simd|::Lanes<f32, 8>,
-    b: @|simd|::Lanes<f32, 8>,
-    c: @|simd|::Lanes<f32, 8>
+    left: @|simd|::Lanes<f32, 8>,
+    right: @|simd|::Lanes<f32, 8>,
+    count: @|simd|::Lanes<f32, 8>
 ) -> |simd|::Lanes<f32, 8>
     crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2))
         || (|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)) {
     mutable values: [f32; 8];
     // `fma_f32x8` takes `(acc, left, right)` and computes `left * right + acc`.
-    fma_f32x8(@write values, c, a, b);
+    fma_f32x8(@write values, count, left, right);
     |simd|::Lanes { values: values }
 }
 
@@ -267,11 +267,11 @@ public machine div(
 ) -> |simd|::Lanes<f32, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
     let l0: |simd|::Lanes<f32, 4> = low(left);
-    let r0: |simd|::Lanes<f32, 4> = low(right);
+    let first_value: |simd|::Lanes<f32, 4> = low(right);
     let l1: |simd|::Lanes<f32, 4> = high(left);
-    let r1: |simd|::Lanes<f32, 4> = high(right);
-    let o0: |simd|::Lanes<f32, 4> = |f32x4|::div(@l0, @r0);
-    let o1: |simd|::Lanes<f32, 4> = |f32x4|::div(@l1, @r1);
+    let second_value: |simd|::Lanes<f32, 4> = high(right);
+    let o0: |simd|::Lanes<f32, 4> = |f32x4|::div(@l0, @first_value);
+    let o1: |simd|::Lanes<f32, 4> = |f32x4|::div(@l1, @second_value);
     from_halves(@o0, @o1)
 }
 
@@ -487,13 +487,13 @@ asm machine vcmpleps_f32x8(
 }
 
 public machine select(
-    m: @|mask|::Mask<u32, 8>,
+    member: @|mask|::Mask<u32, 8>,
     when_true: @|simd|::Lanes<f32, 8>,
     when_false: @|simd|::Lanes<f32, 8>
 ) -> |simd|::Lanes<f32, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
     mutable values: [f32; 8];
-    vbsl_f32x8(@write values, m, when_true, when_false);
+    vbsl_f32x8(@write values, member, when_true, when_false);
     |simd|::Lanes { values: values }
 }
 

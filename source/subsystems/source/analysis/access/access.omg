@@ -224,51 +224,51 @@ machine suffix_starts_with_field_and_fixed_tail(
 }
 
 machine process_view_access_op(
-    op: CycleAccessOp,
+    operation: CycleAccessOp,
     segments: @[PathSegment],
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    transition !op.has_collection_element {
+    transition !operation.has_collection_element {
         true -> fail_op_outcome(),
         false -> {
-            transition op.access_path_start <= segments.length {
+            transition operation.access_path_start <= segments.length {
                 false -> fail_op_outcome(),
                 true -> {
-                    transition op.access_path_count <= segments.length - op.access_path_start {
+                    transition operation.access_path_count <= segments.length - operation.access_path_start {
                         false -> fail_op_outcome(),
                         true -> {
-                            transition !op.collection_is_record {
+                            transition !operation.collection_is_record {
                                 true -> skip_op_outcome(),
                                 false -> {
-                                    transition op.resolved_field_id == 0u64 {
+                                    transition operation.resolved_field_id == 0u64 {
                                         true -> fail_op_outcome(),
                                         false -> {
-                                            let site_has_loc: bool8 = op.has_location || block_has_location;
-                                            let site_loc: |model|::Location = match op.has_location {
-                                                true -> op.location,
+                                            let site_has_loc: bool8 = operation.has_location || block_has_location;
+                                            let site_loc: |model|::Location = match operation.has_location {
+                                                true -> operation.location,
                                                 _ -> block_location
                                             };
                                             let emitted: DirectAccess = DirectAccess {
-                                                element_type_id: op.collection_element_type_id,
-                                                field_id: op.resolved_field_id,
-                                                has_index: op.has_explicit_index,
-                                                index_value_id: op.explicit_index_value_id,
-                                                operation_id: op.operation_id,
-                                                block_id: op.block_id,
+                                                element_type_id: operation.collection_element_type_id,
+                                                field_id: operation.resolved_field_id,
+                                                has_index: operation.has_explicit_index,
+                                                index_value_id: operation.explicit_index_value_id,
+                                                operation_id: operation.operation_id,
+                                                block_id: operation.block_id,
                                                 has_location: site_has_loc,
                                                 location: site_loc
                                             };
-                                            transition op.access_path_count > 0u64 {
+                                            transition operation.access_path_count > 0u64 {
                                                 true -> {
-                                                    let path_end: u64 = op.access_path_start + op.access_path_count;
-                                                    transition suffix_starts_with_field_and_fixed_tail(segments, op.access_path_start, path_end) {
+                                                    let path_end: u64 = operation.access_path_start + operation.access_path_count;
+                                                    transition suffix_starts_with_field_and_fixed_tail(segments, operation.access_path_start, path_end) {
                                                         true -> SingleOpOutcome { ok: true, added: true, access: emitted },
                                                         false -> fail_op_outcome()
                                                     }
                                                 },
                                                 false -> {
-                                                    transition op.has_explicit_field_id {
+                                                    transition operation.has_explicit_field_id {
                                                         true -> SingleOpOutcome { ok: true, added: true, access: emitted },
                                                         false -> fail_op_outcome()
                                                     }
@@ -287,49 +287,49 @@ machine process_view_access_op(
 }
 
 machine process_scalar_access_op(
-    op: CycleAccessOp,
+    operation: CycleAccessOp,
     segments: @[PathSegment],
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    transition op.access_path_start <= segments.length {
+    transition operation.access_path_start <= segments.length {
         false -> fail_op_outcome(),
         true -> {
-            transition op.access_path_count <= segments.length - op.access_path_start {
+            transition operation.access_path_count <= segments.length - operation.access_path_start {
                 false -> fail_op_outcome(),
                 true -> {
-                    let path_end: u64 = op.access_path_start + op.access_path_count;
-                    let index_pos: IndexPosOutcome = find_first_index_segment(segments, op.access_path_start, path_end);
+                    let path_end: u64 = operation.access_path_start + operation.access_path_count;
+                    let index_pos: IndexPosOutcome = find_first_index_segment(segments, operation.access_path_start, path_end);
                     transition !index_pos.found {
                         true -> skip_op_outcome(),
                         false -> {
                             transition index_pos.position < path_end {
                                 false -> skip_op_outcome(),
                                 true -> {
-                                    transition !op.has_collection_element {
+                                    transition !operation.has_collection_element {
                                         true -> fail_op_outcome(),
                                         false -> {
-                                            transition !op.collection_is_record {
+                                            transition !operation.collection_is_record {
                                                 true -> skip_op_outcome(),
                                                 false -> {
-                                                    transition op.resolved_field_id == 0u64 {
+                                                    transition operation.resolved_field_id == 0u64 {
                                                         true -> fail_op_outcome(),
                                                         false -> {
                                                             let suffix_start: u64 = index_pos.position +% 1u64;
                                                             let idx_seg: PathSegment = segment_at_in_range(segments, index_pos.position, path_end);
                                                             let has_runtime_idx: bool8 = idx_seg.kind == SEGMENT_RUNTIME_INDEX;
-                                                            let site_has_loc: bool8 = op.has_location || block_has_location;
-                                                            let site_loc: |model|::Location = match op.has_location {
-                                                                true -> op.location,
+                                                            let site_has_loc: bool8 = operation.has_location || block_has_location;
+                                                            let site_loc: |model|::Location = match operation.has_location {
+                                                                true -> operation.location,
                                                                 _ -> block_location
                                                             };
                                                             let emitted: DirectAccess = DirectAccess {
-                                                                element_type_id: op.collection_element_type_id,
-                                                                field_id: op.resolved_field_id,
+                                                                element_type_id: operation.collection_element_type_id,
+                                                                field_id: operation.resolved_field_id,
                                                                 has_index: has_runtime_idx,
                                                                 index_value_id: idx_seg.runtime_index_value_id,
-                                                                operation_id: op.operation_id,
-                                                                block_id: op.block_id,
+                                                                operation_id: operation.operation_id,
+                                                                block_id: operation.block_id,
                                                                 has_location: site_has_loc,
                                                                 location: site_loc
                                                             };
@@ -341,7 +341,7 @@ machine process_scalar_access_op(
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    transition op.op_kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE && op.has_explicit_field_id {
+                                                                    transition operation.op_kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.has_explicit_field_id {
                                                                         true -> SingleOpOutcome { ok: true, added: true, access: emitted },
                                                                         false -> fail_op_outcome()
                                                                     }
@@ -364,25 +364,29 @@ machine process_scalar_access_op(
 }
 
 machine process_single_access_op(
-    op: CycleAccessOp,
+    operation: CycleAccessOp,
     segments: @[PathSegment],
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    let kind: u8 = op.op_kind;
-    transition kind == ACCESS_OP_STRUCTURAL_LEAF_COPY && op.source_path_count == 0u64 && op.source_is_borrowed_descriptor {
+    let kind: u8 = operation.op_kind;
+    transition kind == ACCESS_OP_STRUCTURAL_LEAF_COPY && operation.source_path_count == 0u64 && operation.source_is_borrowed_descriptor {
         true -> skip_op_outcome(),
         false -> {
             let is_len_op: bool8 = kind == ACCESS_OP_ELEMENT_VIEW_LENGTH || kind == ACCESS_OP_FIXED_ARRAY_LENGTH;
             transition is_len_op {
                 true -> {
-                    transition op.source_path_start <= segments.length {
+                    transition operation.source_path_start <= segments.length {
                         false -> fail_op_outcome(),
                         true -> {
-                            transition op.source_path_count <= segments.length - op.source_path_start {
+                            transition operation.source_path_count <= segments.length - operation.source_path_start {
                                 false -> fail_op_outcome(),
                                 true -> {
-                                    transition !path_has_index_segment(segments, op.source_path_start, op.source_path_start + op.source_path_count) {
+                                    transition !path_has_index_segment(
+                                            segments,
+                                            operation.source_path_start,
+                                            operation.source_path_start + operation.source_path_count
+                                        ) {
                                         true -> skip_op_outcome(),
                                         false -> fail_op_outcome()
                                     }
@@ -396,12 +400,12 @@ machine process_single_access_op(
                     let is_scalar_path_access: bool8 = kind == ACCESS_OP_PRIMITIVE_SCALAR_READ || kind == ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
                         || kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE;
                     transition is_view_access {
-                        true -> process_view_access_op(op, segments, block_has_location, block_location),
+                        true -> process_view_access_op(operation, segments, block_has_location, block_location),
                         false -> {
                             transition is_scalar_path_access {
-                                true -> process_scalar_access_op(op, segments, block_has_location, block_location),
+                                true -> process_scalar_access_op(operation, segments, block_has_location, block_location),
                                 false -> {
-                                    transition operation_is_independent(kind, op.uses_storage) {
+                                    transition operation_is_independent(kind, operation.uses_storage) {
                                         true -> skip_op_outcome(),
                                         false -> fail_op_outcome()
                                     }

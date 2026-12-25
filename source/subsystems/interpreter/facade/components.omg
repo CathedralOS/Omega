@@ -157,13 +157,13 @@ machine index_components(
         false -> true,
         true -> {
             let id: u64 = components[index].component_id;
-            let pos: u64 = locate(@slots[..], id);
+            let position: u64 = locate(@slots[..], id);
             match {
-                id == 0 || pos >= slots.length -> false,
-                slots[pos].id != 0 -> false,
+                id == 0 || position >= slots.length -> false,
+                slots[position].id != 0 -> false,
                 _ -> {
-                    slots[pos].id = id;
-                    slots[pos].row = index;
+                    slots[position].id = id;
+                    slots[position].row = index;
                     index_components(components, slots, index + 1)
                 }
             }

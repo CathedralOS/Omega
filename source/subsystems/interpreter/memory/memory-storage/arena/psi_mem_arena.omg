@@ -134,11 +134,11 @@ data CheckedArenaU64 [copy] {
 }
 
 machine arena_checked_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedArenaU64 {
-    match a <= U64_MAXIMUM - b {
-        true -> CheckedArenaU64 { ok: true, value: a + b },
+    match left <= U64_MAXIMUM - right {
+        true -> CheckedArenaU64 { ok: true, value: left + right },
         false -> CheckedArenaU64 { ok: false, value: 0u64 }
     }
 }
@@ -356,54 +356,54 @@ public machine psi_mem_store_u16(
 }
 
 machine copy_region_words(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
     remaining: u64
 )
-    requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+    requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
     terminates by remaining {
-    transition remaining >= 32u64 && dst.length >= 32u64 && dst_off <= dst.length - 32u64 && src.length >= 32u64 && src_off <= src.length - 32u64 {
+    transition remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
         true -> {
-            let w0: u64 = |byte_obs|::load_u64_le(src, src_off);
-            let w1: u64 = |byte_obs|::load_u64_le(src, src_off + 8u64);
-            let w2: u64 = |byte_obs|::load_u64_le(src, src_off + 16u64);
-            let w3: u64 = |byte_obs|::load_u64_le(src, src_off + 24u64);
-            |byte_obs|::store_u64_le(dst, dst_off, w0);
-            |byte_obs|::store_u64_le(dst, dst_off + 8u64, w1);
-            |byte_obs|::store_u64_le(dst, dst_off + 16u64, w2);
-            |byte_obs|::store_u64_le(dst, dst_off + 24u64, w3);
-            copy_region_words(dst, dst_off + 32u64, src, src_off + 32u64, remaining - 32u64)
+            let w0: u64 = |byte_obs|::load_u64_le(source, src_off);
+            let w1: u64 = |byte_obs|::load_u64_le(source, src_off + 8u64);
+            let w2: u64 = |byte_obs|::load_u64_le(source, src_off + 16u64);
+            let w3: u64 = |byte_obs|::load_u64_le(source, src_off + 24u64);
+            |byte_obs|::store_u64_le(destination, dst_off, w0);
+            |byte_obs|::store_u64_le(destination, dst_off + 8u64, w1);
+            |byte_obs|::store_u64_le(destination, dst_off + 16u64, w2);
+            |byte_obs|::store_u64_le(destination, dst_off + 24u64, w3);
+            copy_region_words(destination, dst_off + 32u64, source, src_off + 32u64, remaining - 32u64)
         },
-        false -> copy_region_tail(dst, dst_off, src, src_off, remaining)
+        false -> copy_region_tail(destination, dst_off, source, src_off, remaining)
     }
 
     machine copy_region_tail(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_off: u64,
-        src: @[u8],
+        source: @[u8],
         src_off: u64,
         remaining: u64
     )
-        requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+        requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
         terminates by remaining {
-        transition remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 {
+        transition remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
-                copy_region_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
+                |byte_obs|::store_u64_le(destination, dst_off, |byte_obs|::load_u64_le(source, src_off));
+                copy_region_tail(destination, dst_off + 8u64, source, src_off + 8u64, remaining - 8u64)
             },
             false ->
-                match remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 {
+                match remaining >= 4u64 && destination.length >= 4u64 && dst_off <= destination.length - 4u64 && source.length >= 4u64 && src_off <= source.length - 4u64 {
                     true -> {
-                        |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
-                        copy_region_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+                        |byte_obs|::store_u32_le(destination, dst_off, |byte_obs|::load_u32_le(source, src_off));
+                        copy_region_tail(destination, dst_off + 4u64, source, src_off + 4u64, remaining - 4u64)
                     },
                     false ->
-                        match remaining > 0u64 && dst_off < dst.length && src_off < src.length {
+                        match remaining > 0u64 && dst_off < destination.length && src_off < source.length {
                             true -> {
-                                dst[dst_off] = src[src_off];
-                                copy_region_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+                                destination[dst_off] = source[src_off];
+                                copy_region_tail(destination, dst_off + 1u64, source, src_off + 1u64, remaining - 1u64)
                             },
                             false -> {}
                         }
@@ -413,46 +413,46 @@ machine copy_region_words(
 }
 
 machine zero_region_words(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     offset: u64,
     remaining: u64
 )
-    requires offset <= dst.length, remaining <= dst.length - offset
+    requires offset <= destination.length, remaining <= destination.length - offset
     terminates by remaining {
-    transition remaining >= 32u64 && dst.length >= 32u64 && offset <= dst.length - 32u64 {
+    transition remaining >= 32u64 && destination.length >= 32u64 && offset <= destination.length - 32u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, offset, 0u64);
-            |byte_obs|::store_u64_le(dst, offset + 8u64, 0u64);
-            |byte_obs|::store_u64_le(dst, offset + 16u64, 0u64);
-            |byte_obs|::store_u64_le(dst, offset + 24u64, 0u64);
-            zero_region_words(dst, offset + 32u64, remaining - 32u64)
+            |byte_obs|::store_u64_le(destination, offset, 0u64);
+            |byte_obs|::store_u64_le(destination, offset + 8u64, 0u64);
+            |byte_obs|::store_u64_le(destination, offset + 16u64, 0u64);
+            |byte_obs|::store_u64_le(destination, offset + 24u64, 0u64);
+            zero_region_words(destination, offset + 32u64, remaining - 32u64)
         },
-        false -> zero_region_tail(dst, offset, remaining)
+        false -> zero_region_tail(destination, offset, remaining)
     }
 
     machine zero_region_tail(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         offset: u64,
         remaining: u64
     )
-        requires offset <= dst.length, remaining <= dst.length - offset
+        requires offset <= destination.length, remaining <= destination.length - offset
         terminates by remaining {
-        transition remaining >= 8u64 && dst.length >= 8u64 && offset <= dst.length - 8u64 {
+        transition remaining >= 8u64 && destination.length >= 8u64 && offset <= destination.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, offset, 0u64);
-                zero_region_tail(dst, offset + 8u64, remaining - 8u64)
+                |byte_obs|::store_u64_le(destination, offset, 0u64);
+                zero_region_tail(destination, offset + 8u64, remaining - 8u64)
             },
             false ->
-                match remaining >= 4u64 && dst.length >= 4u64 && offset <= dst.length - 4u64 {
+                match remaining >= 4u64 && destination.length >= 4u64 && offset <= destination.length - 4u64 {
                     true -> {
-                        |byte_obs|::store_u32_le(dst, offset, 0u32);
-                        zero_region_tail(dst, offset + 4u64, remaining - 4u64)
+                        |byte_obs|::store_u32_le(destination, offset, 0u32);
+                        zero_region_tail(destination, offset + 4u64, remaining - 4u64)
                     },
                     false ->
-                        match remaining > 0u64 && offset < dst.length {
+                        match remaining > 0u64 && offset < destination.length {
                             true -> {
-                                dst[offset] = 0u8;
-                                zero_region_tail(dst, offset + 1u64, remaining - 1u64)
+                                destination[offset] = 0u8;
+                                zero_region_tail(destination, offset + 1u64, remaining - 1u64)
                             },
                             false -> {}
                         }
@@ -743,13 +743,13 @@ public machine psi_mem_reset(
 
 public machine psi_extent_issue_root(
     base: u64,
-    len: u64,
+    length: u64,
     perms: u8,
     generation: u32
 ) -> PsiExtent {
     PsiExtent {
         base: base,
-        len: len,
+        len: length,
         perms: perms & (EXTENT_PERM_READ | EXTENT_PERM_WRITE | EXTENT_PERM_EXEC),
         lineage_bits: 0u64,
         lineage_depth: 0u8,
@@ -1067,40 +1067,40 @@ public machine psi_mem_has_active_borrows_or_loans(
     }
 
     machine scan_refs(
-        r: @[ArenaRefSlot],
-        n: u64,
-        idx: u64,
+        range_value: @[ArenaRefSlot],
+        count: u64,
+        index: u64,
         target: u32
     ) -> bool8
-        requires n <= r.length && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= range_value.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true -> {
-                let slot: ArenaRefSlot = r[idx];
+                let slot: ArenaRefSlot = range_value[index];
                 match slot.active && slot.extent_handle == target {
                     true -> true,
-                    false -> scan_refs(r, n, idx + 1u64, target)
+                    false -> scan_refs(range_value, count, index + 1u64, target)
                 }
             }
         }
     }
 
     machine scan_loans(
-        l: @[ArenaLoanScope],
-        n: u64,
-        idx: u64,
+        list: @[ArenaLoanScope],
+        count: u64,
+        index: u64,
         target: u32
     ) -> bool8
-        requires n <= l.length && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= list.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true -> {
-                let loan: ArenaLoanScope = l[idx];
+                let loan: ArenaLoanScope = list[index];
                 match loan.active && loan.extent_handle == target {
                     true -> true,
-                    false -> scan_loans(l, n, idx + 1u64, target)
+                    false -> scan_loans(list, count, index + 1u64, target)
                 }
             }
         }
@@ -1169,7 +1169,7 @@ public machine psi_mem_create_ref(
     ref_count: u64,
     extent_handle: u32,
     offset: u64,
-    len: u64,
+    byte_length: u64,
     frame_depth: u64,
     is_mutable: bool8
 ) -> ArenaHandleResult
@@ -1181,18 +1181,18 @@ public machine psi_mem_create_ref(
         true -> EXTENT_PERM_RW,
         false -> EXTENT_PERM_READ
     };
-    let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, len, 1u64, required_perm);
+    let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, byte_length, 1u64, required_perm);
     match access.status != MEM_OK {
         true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: ref_count },
         false ->
-            match len > U64_MAXIMUM - offset {
+            match byte_length > U64_MAXIMUM - offset {
                 true -> ArenaHandleResult {
                         status: MEM_ERR_OUT_OF_BOUNDS,
                         handle: 0u32,
                         next_count: ref_count
                     },
                 false -> {
-                    let new_end: u64 = offset + len;
+                    let new_end: u64 = offset + byte_length;
                     match has_aliasing_conflict(refs, ref_count, 0u64, extent_handle, offset, new_end, is_mutable) {
                         true -> ArenaHandleResult {
                                 status: MEM_ERR_ALIASING_CONFLICT,
@@ -1210,7 +1210,7 @@ public machine psi_mem_create_ref(
                                     refs[ref_count] = ArenaRefSlot {
                                         extent_handle: extent_handle,
                                         offset: offset,
-                                        len: len,
+                                        len: byte_length,
                                         frame_depth: frame_depth,
                                         is_mutable: is_mutable,
                                         active: true
@@ -1229,22 +1229,22 @@ public machine psi_mem_create_ref(
     }
 
     machine has_aliasing_conflict(
-        r: @[ArenaRefSlot],
-        n: u64,
-        idx: u64,
+        range_value: @[ArenaRefSlot],
+        count: u64,
+        index: u64,
         target_extent: u32,
         new_start: u64,
         new_end: u64,
         new_mut: bool8
     ) -> bool8
-        requires n <= r.length && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= range_value.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true -> {
-                let existing: ArenaRefSlot = r[idx];
+                let existing: ArenaRefSlot = range_value[index];
                 match !existing.active || existing.extent_handle != target_extent {
-                    true -> has_aliasing_conflict(r, n, idx + 1u64, target_extent, new_start, new_end, new_mut),
+                    true -> has_aliasing_conflict(range_value, count, index + 1u64, target_extent, new_start, new_end, new_mut),
                     false -> {
                         let existing_end: u64 = match existing.len > U64_MAXIMUM - existing.offset {
                             true -> U64_MAXIMUM,
@@ -1253,7 +1253,7 @@ public machine psi_mem_create_ref(
                         let overlaps: bool8 = new_start < existing_end && existing.offset < new_end;
                         match overlaps && (new_mut || existing.is_mutable) {
                             true -> true,
-                            false -> has_aliasing_conflict(r, n, idx + 1u64, target_extent, new_start, new_end, new_mut)
+                            false -> has_aliasing_conflict(range_value, count, index + 1u64, target_extent, new_start, new_end, new_mut)
                         }
                     }
                 }
@@ -1300,20 +1300,20 @@ public machine psi_mem_release_frame_refs(
     release_loop(refs, ref_count, 0u64, frame_depth)
 
     machine release_loop(
-        r: @mutable [ArenaRefSlot],
-        n: u64,
-        idx: u64,
+        range_value: @mutable [ArenaRefSlot],
+        count: u64,
+        index: u64,
         depth: u64
     )
-        requires n <= r.length && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= range_value.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let slot: ArenaRefSlot = r[idx];
+                let slot: ArenaRefSlot = range_value[index];
                 match slot.active && slot.frame_depth >= depth {
                     true -> {
-                        r[idx] = ArenaRefSlot {
+                        range_value[index] = ArenaRefSlot {
                             extent_handle: slot.extent_handle,
                             offset: slot.offset,
                             len: slot.len,
@@ -1324,7 +1324,7 @@ public machine psi_mem_release_frame_refs(
                     },
                     false -> {}
                 };
-                release_loop(r, n, idx + 1u64, depth)
+                release_loop(range_value, count, index + 1u64, depth)
             }
         }
     }
@@ -1338,7 +1338,7 @@ public machine psi_mem_begin_loan(
     loan_count: u64,
     extent_handle: u32,
     offset: u64,
-    len: u64,
+    byte_length: u64,
     is_scalar: bool8,
     min_value: u64,
     max_value: u64
@@ -1347,7 +1347,7 @@ public machine psi_mem_begin_loan(
     requires loan_count <= loans.length
     ensures result.next_count <= loans.length
     reaches none {
-    let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, len, 1u64, EXTENT_PERM_RW);
+    let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, byte_length, 1u64, EXTENT_PERM_RW);
     match access.status != MEM_OK {
         true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: loan_count },
         false ->
@@ -1376,7 +1376,7 @@ public machine psi_mem_begin_loan(
                             loans[loan_count] = ArenaLoanScope {
                                 extent_handle: extent_handle,
                                 offset: offset,
-                                len: len,
+                                len: byte_length,
                                 is_scalar: is_scalar,
                                 min_value: eff_min,
                                 max_value: eff_max,

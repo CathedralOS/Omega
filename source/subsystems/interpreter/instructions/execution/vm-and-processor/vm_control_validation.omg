@@ -271,23 +271,24 @@ machine fast_simple_op_matches(
 }
 
 machine validate_pure_scalar_call_op(
-    op: VmControlSourceOp,
+    operation: VmControlSourceOp,
     fast: VmControlFastOp,
     callees: @[VmControlCalleeSummary],
     value_ids: @[u64],
     arg_slots: @[u64],
     dense_slot_limit: u64
 ) -> bool8 {
-    let result_ok: bool8 = match op.result_is_scalar {
+    let result_ok: bool8 = match operation.result_is_scalar {
         false -> !fast.has_dst,
-        true -> fast.has_dst && op.result_value_id == fast.dst_value_id && dense_value_matches_slot(fast.dst_value_id, fast.dst_slot, dense_slot_limit)
+        true -> fast.has_dst && operation.result_value_id == fast.dst_value_id && dense_value_matches_slot(fast.dst_value_id, fast.dst_slot, dense_slot_limit)
     };
-    op.kind == PSI_OP_CALL && callee_is_simple(callees, fast.callee_idx, op.callee_id, op.has_loan_completion) && op.crash_continuations_empty
-        && control_args_match(value_ids, op.args_start, op.args_len, arg_slots, fast.arg_slots_start, fast.arg_slots_len, dense_slot_limit) && result_ok
+    operation.kind == PSI_OP_CALL && callee_is_simple(callees, fast.callee_idx, operation.callee_id, operation.has_loan_completion) && operation.crash_continuations_empty
+        && control_args_match(value_ids, operation.args_start, operation.args_len, arg_slots, fast.arg_slots_start, fast.arg_slots_len, dense_slot_limit)
+        && result_ok
 }
 
 machine validate_borrowed_unit_call_op(
-    op: VmControlSourceOp,
+    operation: VmControlSourceOp,
     fast: VmControlFastOp,
     callees: @[VmControlCalleeSummary],
     struct_params: @[VmControlStructParam],
@@ -297,19 +298,15 @@ machine validate_borrowed_unit_call_op(
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
 ) -> bool8 {
-    match op.kind == PSI_OP_CALL_UNIT && !op.result_is_scalar && op.crash_continuations_empty && op.claim_transfers_empty && callee_is_simple(
-            callees,
-            fast.callee_idx,
-            op.callee_id,
-            op.has_loan_completion
-        ) && fast.callee_idx < callees.length {
+    match operation.kind == PSI_OP_CALL_UNIT && !operation.result_is_scalar && operation.crash_continuations_empty && operation.claim_transfers_empty
+            && callee_is_simple(callees, fast.callee_idx, operation.callee_id, operation.has_loan_completion) && fast.callee_idx < callees.length {
         false -> false,
         true -> {
             let target: VmControlCalleeSummary = callees[fast.callee_idx];
-            control_args_match(value_ids, op.args_start, op.args_len, arg_slots, fast.arg_slots_start, fast.arg_slots_len, dense_slot_limit) && fast.struct_pairs_len == op.struct_args_len
-                && fast.struct_pairs_len == target.struct_params_len && control_struct_args_match(
+            control_args_match(value_ids, operation.args_start, operation.args_len, arg_slots, fast.arg_slots_start, fast.arg_slots_len, dense_slot_limit)
+                && fast.struct_pairs_len == operation.struct_args_len && fast.struct_pairs_len == target.struct_params_len && control_struct_args_match(
                 struct_args,
-                op.struct_args_start,
+                operation.struct_args_start,
                 struct_params,
                 target.struct_params_start,
                 fast_struct_pairs,
@@ -322,7 +319,7 @@ machine validate_borrowed_unit_call_op(
 
 // Mirrors `vm/control.rs::operation`.
 public machine validate_vm_control_operation(
-    op: VmControlSourceOp,
+    operation: VmControlSourceOp,
     fast: VmControlFastOp,
     callees: @[VmControlCalleeSummary],
     struct_params: @[VmControlStructParam],
@@ -335,16 +332,16 @@ public machine validate_vm_control_operation(
     match fast.kind == FAST_OP_GENERIC {
         true -> true,
         false ->
-            match op.has_suspension_crossing {
+            match operation.has_suspension_crossing {
                 true -> false,
                 false ->
                     match fast.kind == FAST_OP_PURE_SCALAR_CALL {
-                        true -> validate_pure_scalar_call_op(op, fast, callees, value_ids, arg_slots, dense_slot_limit),
+                        true -> validate_pure_scalar_call_op(operation, fast, callees, value_ids, arg_slots, dense_slot_limit),
                         false ->
                             match fast.kind == FAST_OP_BORROWED_UNIT_CALL {
                                 true ->
                                     validate_borrowed_unit_call_op(
-                                        op,
+                                        operation,
                                         fast,
                                         callees,
                                         struct_params,
@@ -354,7 +351,7 @@ public machine validate_vm_control_operation(
                                         fast_struct_pairs,
                                         dense_slot_limit
                                     ),
-                                false -> fast_simple_op_matches(fast.kind, op.kind)
+                                false -> fast_simple_op_matches(fast.kind, operation.kind)
                             }
                     }
             }

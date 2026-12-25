@@ -280,8 +280,8 @@ public machine admit_lockfile_publication_step(
                     },
                 false -> {
                     mutable framed_buf: [u8; 64] = zero_value::<[u8; 64]>();
-                    mutable w: |tf|::FramedSliceWriter = |tf|::slice_writer_new(max_framed_bytes, false);
-                    let w_rc: u64 = |tf|::slice_writer_row_u64(@mutable w, @mutable framed_buf[..], "targets", target_count);
+                    mutable writer: |tf|::FramedSliceWriter = |tf|::slice_writer_new(max_framed_bytes, false);
+                    let w_rc: u64 = |tf|::slice_writer_row_u64(@mutable writer, @mutable framed_buf[..], "targets", target_count);
                     match w_rc != |tf|::FRM_OK {
                         true -> LockfilePublishCheckResult {
                                 status: LOCK_ERR_FRAMING,
@@ -299,7 +299,7 @@ public machine admit_lockfile_publication_step(
                             };
                             LockfilePublishCheckResult {
                                 status: LOCK_ADMIT_OK,
-                                framed_bytes: w.len,
+                                framed_bytes: writer.len,
                                 has_next_step: has_next
                             }
                         }

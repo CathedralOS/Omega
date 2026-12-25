@@ -144,55 +144,55 @@ public data RetainedInsertResult [copy] {
 // ---------------------------------------------------------------------------
 
 machine put_u64_le(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     offset: u64,
     value: u64
 )
-    requires offset <= dst.length && 8u64 <= dst.length - offset
+    requires offset <= destination.length && 8u64 <= destination.length - offset
     reaches none {
-    let w: @mutable [u8] = @mutable dst[offset..offset + 8u64];
-    w[0u64] = (value & 255u64) as u8;
-    w[1u64] = ((value >> 8u8) & 255u64) as u8;
-    w[2u64] = ((value >> 16u8) & 255u64) as u8;
-    w[3u64] = ((value >> 24u8) & 255u64) as u8;
-    w[4u64] = ((value >> 32u8) & 255u64) as u8;
-    w[5u64] = ((value >> 40u8) & 255u64) as u8;
-    w[6u64] = ((value >> 48u8) & 255u64) as u8;
-    w[7u64] = ((value >> 56u8) & 255u64) as u8;
+    let width: @mutable [u8] = @mutable destination[offset..offset + 8u64];
+    width[0u64] = (value & 255u64) as u8;
+    width[1u64] = ((value >> 8u8) & 255u64) as u8;
+    width[2u64] = ((value >> 16u8) & 255u64) as u8;
+    width[3u64] = ((value >> 24u8) & 255u64) as u8;
+    width[4u64] = ((value >> 32u8) & 255u64) as u8;
+    width[5u64] = ((value >> 40u8) & 255u64) as u8;
+    width[6u64] = ((value >> 48u8) & 255u64) as u8;
+    width[7u64] = ((value >> 56u8) & 255u64) as u8;
 }
 
 machine get_u64_le(
-    src: @[u8],
+    source: @[u8],
     offset: u64
 ) -> u64
-    requires offset <= src.length && 8u64 <= src.length - offset
+    requires offset <= source.length && 8u64 <= source.length - offset
     reaches none {
-    let r: @[u8] = @src[offset..offset + 8u64];
-    (r[0u64] as u64) | ((r[1u64] as u64) << 8u8) | ((r[2u64] as u64) << 16u8) | ((r[3u64] as u64) << 24u8) | ((r[4u64] as u64) << 32u8) | ((r[5u64] as u64) << 40u8) | ((r[6u64] as u64) << 48u8) | ((r[7u64] as u64) << 56u8)
+    let range_value: @[u8] = @source[offset..offset + 8u64];
+    (range_value[0u64] as u64) | ((range_value[1u64] as u64) << 8u8) | ((range_value[2u64] as u64) << 16u8) | ((range_value[3u64] as u64) << 24u8) | ((range_value[4u64] as u64) << 32u8) | ((range_value[5u64] as u64) << 40u8) | ((range_value[6u64] as u64) << 48u8) | ((range_value[7u64] as u64) << 56u8)
 }
 
 machine copy_bytes_at(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     offset: u64,
-    src: @[u8]
+    source: @[u8]
 )
-    requires offset <= dst.length && src.length <= dst.length - offset
+    requires offset <= destination.length && source.length <= destination.length - offset
     reaches none {
-    copy_loop(dst, offset, src, 0u64)
+    copy_loop(destination, offset, source, 0u64)
 
     machine copy_loop(
-        d: @mutable [u8],
+        depth: @mutable [u8],
         base: u64,
-        s: @[u8],
-        idx: u64
+        slice: @[u8],
+        index: u64
     )
-        requires base <= d.length && s.length <= d.length - base && idx <= s.length
+        requires base <= depth.length && slice.length <= depth.length - base && index <= slice.length
         reaches none
-        terminates by s.length - idx {
-        transition idx < s.length {
+        terminates by slice.length - index {
+        transition index < slice.length {
             true -> {
-                d[base + idx] = s[idx];
-                copy_loop(d, base, s, idx + 1u64)
+                depth[base + index] = slice[index];
+                copy_loop(depth, base, slice, index + 1u64)
             },
             false -> {}
         }
@@ -200,28 +200,28 @@ machine copy_bytes_at(
 }
 
 machine bytes_equal(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        false -> scan(a, b, 0u64)
+        false -> scan(left_slice, bytes, 0u64)
     }
 
     machine scan(
         lhs: @[u8],
         rhs: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires lhs.length == rhs.length && idx <= lhs.length
+        requires lhs.length == rhs.length && index <= lhs.length
         reaches none
-        terminates by lhs.length - idx {
-        transition idx < lhs.length {
+        terminates by lhs.length - index {
+        transition index < lhs.length {
             true ->
-                match lhs[idx] != rhs[idx] {
+                match lhs[index] != rhs[index] {
                     true -> false,
-                    false -> scan(lhs, rhs, idx + 1u64)
+                    false -> scan(lhs, rhs, index + 1u64)
                 },
             false -> true
         }
@@ -229,28 +229,28 @@ machine bytes_equal(
 }
 
 machine digest32_cmp(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> i8
     reaches none {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
         lhs: @[u8; 32],
         rhs: @[u8; 32],
-        idx: u64
+        index: u64
     ) -> i8
-        requires idx <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match lhs[idx] < rhs[idx] {
+                match lhs[index] < rhs[index] {
                     true -> -1i8,
                     false ->
-                        match lhs[idx] > rhs[idx] {
+                        match lhs[index] > rhs[index] {
                             true -> 1i8,
-                            false -> scan(lhs, rhs, idx + 1u64)
+                            false -> scan(lhs, rhs, index + 1u64)
                         }
                 },
             false -> 0i8
@@ -259,11 +259,11 @@ machine digest32_cmp(
 }
 
 machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8
     reaches none {
-    digest32_cmp(a, b) == 0i8
+    digest32_cmp(left_slice, bytes) == 0i8
 }
 
 // ---------------------------------------------------------------------------
@@ -271,75 +271,75 @@ machine digest32_eq(
 // ---------------------------------------------------------------------------
 
 machine domain_sha256_init(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     domain: @[u8]
 ) {
-    |sha|::sha256_init(h);
+    |sha|::sha256_init(handle);
     mutable len_buf: [u8; 8];
     put_u64_le(@mutable len_buf[..], 0u64, domain.length);
-    |sha|::sha256_update(h, @len_buf[..]);
-    |sha|::sha256_update(h, domain);
+    |sha|::sha256_update(handle, @len_buf[..]);
+    |sha|::sha256_update(handle, domain);
 }
 
 machine domain_sha256_update_bytes(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     bytes: @[u8]
 ) {
     mutable len_buf: [u8; 8];
     put_u64_le(@mutable len_buf[..], 0u64, bytes.length);
-    |sha|::sha256_update(h, @len_buf[..]);
-    |sha|::sha256_update(h, bytes);
+    |sha|::sha256_update(handle, @len_buf[..]);
+    |sha|::sha256_update(handle, bytes);
 }
 
 machine domain_sha256_update_u64(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     value: u64
 ) {
-    mutable buf: [u8; 8];
-    put_u64_le(@mutable buf[..], 0u64, value);
-    |sha|::sha256_update(h, @buf[..]);
+    mutable buffer: [u8; 8];
+    put_u64_le(@mutable buffer[..], 0u64, value);
+    |sha|::sha256_update(handle, @buffer[..]);
 }
 
 machine domain_sha256_update_bool(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     value: bool8
 ) {
-    mutable buf: [u8; 1];
-    buf[0u64] = match value {
+    mutable buffer: [u8; 1];
+    buffer[0u64] = match value {
         true -> 1u8,
         false -> 0u8
     };
-    |sha|::sha256_update(h, @buf[..]);
+    |sha|::sha256_update(handle, @buffer[..]);
 }
 
 // Mirrors `bundled_review_store.rs::compilation_inputs_digest`.
 public machine review_inputs_digest(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     encoded_inputs: @[u8]
 ) -> [u8; 32] {
-    domain_sha256_init(h, "omega-bundled-review-compilation-inputs-v1");
-    domain_sha256_update_bytes(h, encoded_inputs);
-    |sha|::sha256_finalize(h)
+    domain_sha256_init(handle, "omega-bundled-review-compilation-inputs-v1");
+    domain_sha256_update_bytes(handle, encoded_inputs);
+    |sha|::sha256_finalize(handle)
 }
 
 // Mirrors `bundled_review_store.rs::evaluated_build_product_digest`.
 public machine review_evaluated_digest(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     encoded_evaluated: @[u8]
 ) -> [u8; 32] {
-    domain_sha256_init(h, "omega-bundled-review-evaluated-build-v1");
-    domain_sha256_update_bytes(h, encoded_evaluated);
-    |sha|::sha256_finalize(h)
+    domain_sha256_init(handle, "omega-bundled-review-evaluated-build-v1");
+    domain_sha256_update_bytes(handle, encoded_evaluated);
+    |sha|::sha256_finalize(handle)
 }
 
 // Mirrors `bundled_review_store.rs::payload_digest`.
 public machine review_payload_digest(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     payload: @[u8]
 ) -> [u8; 32] {
-    domain_sha256_init(h, "omega-bundled-review-store-payload-v1");
-    domain_sha256_update_bytes(h, payload);
-    |sha|::sha256_finalize(h)
+    domain_sha256_init(handle, "omega-bundled-review-store-payload-v1");
+    domain_sha256_update_bytes(handle, payload);
+    |sha|::sha256_finalize(handle)
 }
 
 // ---------------------------------------------------------------------------
@@ -357,7 +357,7 @@ public machine is_eligible_bundled_review_evaluated(
 
 // Mirrors `bundled_review_store.rs::compute_review_store_key`.
 public machine compute_review_store_key(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     inputs: @ReviewKeyInputs,
     toolchain_root: @[u8],
     package_name: @[u8],
@@ -372,74 +372,74 @@ public machine compute_review_store_key(
     match !eligible {
         true -> ReviewKeyResult { eligible: false, key: zero },
         false -> {
-            domain_sha256_init(h, "omega-bundled-package-review-store-v1");
-            domain_sha256_update_bytes(h, @inputs.compiler_identity[..]);
-            domain_sha256_update_bytes(h, toolchain_root);
-            domain_sha256_update_bytes(h, @inputs.bundled_store_key[..]);
-            domain_sha256_update_bytes(h, package_name);
-            domain_sha256_update_bytes(h, @inputs.package_identity_digest[..]);
-            domain_sha256_update_bytes(h, @inputs.library_digest[..]);
-            domain_sha256_update_bytes(h, directory);
-            domain_sha256_update_bytes(h, @inputs.content_digest[..]);
+            domain_sha256_init(handle, "omega-bundled-package-review-store-v1");
+            domain_sha256_update_bytes(handle, @inputs.compiler_identity[..]);
+            domain_sha256_update_bytes(handle, toolchain_root);
+            domain_sha256_update_bytes(handle, @inputs.bundled_store_key[..]);
+            domain_sha256_update_bytes(handle, package_name);
+            domain_sha256_update_bytes(handle, @inputs.package_identity_digest[..]);
+            domain_sha256_update_bytes(handle, @inputs.library_digest[..]);
+            domain_sha256_update_bytes(handle, directory);
+            domain_sha256_update_bytes(handle, @inputs.content_digest[..]);
             let purpose_u64: u64 = match inputs.purpose == PURPOSE_PRODUCT {
                 true -> 1u64,
                 false -> 2u64
             };
-            domain_sha256_update_u64(h, purpose_u64);
-            domain_sha256_update_bytes(h, checked_target_name);
+            domain_sha256_update_u64(handle, purpose_u64);
+            domain_sha256_update_bytes(handle, checked_target_name);
             match inputs.has_execution_profile {
                 true -> {
-                    domain_sha256_update_bool(h, true);
-                    domain_sha256_update_bytes(h, execution_profile_name);
+                    domain_sha256_update_bool(handle, true);
+                    domain_sha256_update_bytes(handle, execution_profile_name);
                 },
-                false -> domain_sha256_update_bool(h, false)
+                false -> domain_sha256_update_bool(handle, false)
             };
-            domain_sha256_update_bytes(h, @inputs.inputs_digest[..]);
-            domain_sha256_update_bytes(h, @inputs.evaluated_digest[..]);
-            let key: [u8; 32] = |sha|::sha256_finalize(h);
+            domain_sha256_update_bytes(handle, @inputs.inputs_digest[..]);
+            domain_sha256_update_bytes(handle, @inputs.evaluated_digest[..]);
+            let key: [u8; 32] = |sha|::sha256_finalize(handle);
             ReviewKeyResult { eligible: true, key: key }
         }
     }
 }
 
 machine hex_nibble(
-    n: u8
+    count: u8
 ) -> u8
-    requires n < 16u8
+    requires count < 16u8
     reaches none {
-    transition n < 10u8 {
-        true -> 48u8 + n,
-        false -> 87u8 + n
+    transition count < 10u8 {
+        true -> 48u8 + count,
+        false -> 87u8 + count
     }
 }
 
 // Mirrors `bundled_review_store.rs::entry_file_name`.
 public machine format_review_entry_file_name(
     key: @[u8; 32],
-    dst: @mutable [u8; 68]
+    destination: @mutable [u8; 68]
 )
     reaches none {
-    encode_hex_loop(key, dst, 0u64);
-    dst[64u64] = 46u8; // '.'
-    dst[65u64] = 98u8; // 'b'
-    dst[66u64] = 105u8; // 'i'
-    dst[67u64] = 110u8; // 'n'
+    encode_hex_loop(key, destination, 0u64);
+    destination[64u64] = 46u8; // '.'
+    destination[65u64] = 98u8; // 'b'
+    destination[66u64] = 105u8; // 'i'
+    destination[67u64] = 110u8; // 'n'
 
     machine encode_hex_loop(
-        k: @[u8; 32],
+        key: @[u8; 32],
         out: @mutable [u8; 68],
-        idx: u64
+        index: u64
     )
-        requires idx <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                let b: u8 = k[idx];
-                let p: u64 = idx * 2u64;
-                out[p] = hex_nibble((b >> 4u8) & 15u8);
-                out[p + 1u64] = hex_nibble(b & 15u8);
-                encode_hex_loop(k, out, idx + 1u64)
+                let byte: u8 = key[index];
+                let position: u64 = index * 2u64;
+                out[position] = hex_nibble((byte >> 4u8) & 15u8);
+                out[position + 1u64] = hex_nibble(byte & 15u8);
+                encode_hex_loop(key, out, index + 1u64)
             },
             false -> {}
         }
@@ -495,7 +495,7 @@ public machine verify_native_operation_authority(
 // ---------------------------------------------------------------------------
 
 public machine encode_verified_review_entry(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     key: @[u8; 32],
     meta_bytes: @[u8],
     policy_canonical_bytes: @[u8],
@@ -544,7 +544,7 @@ public machine encode_verified_review_entry(
                                     let policy_len_offset: u64 = REVIEW_HEADER_LEN + 8u64 + meta_bytes.length;
                                     put_u64_le(out, policy_len_offset, policy_canonical_bytes.length);
                                     copy_bytes_at(out, policy_len_offset + 8u64, policy_canonical_bytes);
-                                    let p_digest: [u8; 32] = review_payload_digest(h, @out[REVIEW_HEADER_LEN..total_len]);
+                                    let p_digest: [u8; 32] = review_payload_digest(handle, @out[REVIEW_HEADER_LEN..total_len]);
                                     copy_bytes_at(out, 40u64, @p_digest[..]);
                                     ReviewEncodeResult {
                                         status: REVIEW_STORE_OK,
@@ -561,7 +561,7 @@ public machine encode_verified_review_entry(
 }
 
 public machine decode_verified_review_entry(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     expected_key: @[u8; 32],
     expected_policy_commitment: @[u8; 32],
     verify_policy_commitment: bool8,
@@ -586,7 +586,7 @@ public machine decode_verified_review_entry(
                     },
                 false -> {
                     let payload: @[u8] = @bytes[REVIEW_HEADER_LEN..bytes.length];
-                    let actual_digest: [u8; 32] = review_payload_digest(h, payload);
+                    let actual_digest: [u8; 32] = review_payload_digest(handle, payload);
                     match !bytes_equal(@bytes[40u64..72u64], @actual_digest[..]) {
                         true ->
                             ReviewDecodeResult {
@@ -726,13 +726,13 @@ public machine retained_review_lookup_slice(
                 false ->
                     match last_cmp == 0i8 {
                         true -> {
-                            let s: RetainedReviewSlot = slots[last_idx];
+                            let slot: RetainedReviewSlot = slots[last_idx];
                             RetainedLookupResult {
                                 found: true,
                                 slot_index: last_idx,
-                                record_handle: s.record_handle,
-                                policy_bytes: s.policy_bytes,
-                                policy_commitment: s.policy_commitment
+                                record_handle: slot.record_handle,
+                                policy_bytes: slot.policy_bytes,
+                                policy_commitment: slot.policy_commitment
                             }
                         },
                         false ->
@@ -798,29 +798,29 @@ public machine retained_review_lookup_slice(
         requires lo <= slots.length && span <= slots.length - lo
         reaches none
         terminates by span {
-        mutable z: [u8; 32];
+        mutable third_value: [u8; 32];
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
-                let rem: u64 = span - half;
-                match half < span && half <= slots.length - lo && rem >= 1u64 {
+                let remaining: u64 = span - half;
+                match half < span && half <= slots.length - lo && remaining >= 1u64 {
                     true -> {
                         let mid: u64 = lo + half;
                         let cmp: i8 = digest32_cmp(@slots[mid].key, needle);
                         match cmp == 0i8 {
                             true -> {
-                                let s: RetainedReviewSlot = slots[mid];
+                                let slot: RetainedReviewSlot = slots[mid];
                                 RetainedLookupResult {
                                     found: true,
                                     slot_index: mid,
-                                    record_handle: s.record_handle,
-                                    policy_bytes: s.policy_bytes,
-                                    policy_commitment: s.policy_commitment
+                                    record_handle: slot.record_handle,
+                                    policy_bytes: slot.policy_bytes,
+                                    policy_commitment: slot.policy_commitment
                                 }
                             },
                             false ->
                                 match cmp < 0i8 {
-                                    true -> bsearch(slots, needle, mid + 1u64, rem - 1u64),
+                                    true -> bsearch(slots, needle, mid + 1u64, remaining - 1u64),
                                     false -> bsearch(slots, needle, lo, half)
                                 }
                         }
@@ -830,7 +830,7 @@ public machine retained_review_lookup_slice(
                             slot_index: lo,
                             record_handle: 0u64,
                             policy_bytes: 0u64,
-                            policy_commitment: z
+                            policy_commitment: third_value
                         }
                 }
             },
@@ -839,7 +839,7 @@ public machine retained_review_lookup_slice(
                     slot_index: lo,
                     record_handle: 0u64,
                     policy_bytes: 0u64,
-                    policy_commitment: z
+                    policy_commitment: third_value
                 }
         }
     }
@@ -897,17 +897,17 @@ public machine retained_review_insert_slice(
 }
 
 machine retained_slot_less(
-    a: @RetainedReviewSlot,
-    b: @RetainedReviewSlot
+    left: @RetainedReviewSlot,
+    right: @RetainedReviewSlot
 ) -> bool8
     reaches none {
-    let cmp: i8 = digest32_cmp(@a.key, @b.key);
+    let cmp: i8 = digest32_cmp(@left.key, @right.key);
     match cmp < 0i8 {
         true -> true,
         false ->
             match cmp > 0i8 {
                 true -> false,
-                false -> a.record_handle < b.record_handle
+                false -> left.record_handle < right.record_handle
             }
     }
 }
@@ -933,18 +933,18 @@ machine retained_review_compact_in_place(
     }
 
     machine is_strictly_ascending_keys(
-        arr: @[RetainedReviewSlot],
-        n: u64,
-        idx: u64
+        array: @[RetainedReviewSlot],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= arr.length && idx >= 1u64 && idx <= n
+        requires count <= array.length && index >= 1u64 && index <= count
         reaches none
-        terminates by n - idx {
-        transition idx < n {
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match digest32_cmp(@arr[idx - 1u64].key, @arr[idx].key) < 0i8 {
-                    true -> is_strictly_ascending_keys(arr, n, idx + 1u64),
+                match digest32_cmp(@array[index - 1u64].key, @array[index].key) < 0i8 {
+                    true -> is_strictly_ascending_keys(array, count, index + 1u64),
                     false -> false
                 }
         }
@@ -1026,27 +1026,27 @@ machine retained_review_compact_in_place(
     }
 
     machine dedup_last_wins(
-        arr: @mutable [RetainedReviewSlot],
-        n: u64,
+        array: @mutable [RetainedReviewSlot],
+        count: u64,
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires n <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= n
-        ensures result <= n
+        requires count <= array.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+        ensures result <= count
         reaches none
-        terminates by n - read_idx {
-        transition read_idx < n {
+        terminates by count - read_idx {
+        transition read_idx < count {
             false -> write_idx,
             true -> {
-                let cur: RetainedReviewSlot = arr[read_idx];
-                match digest32_cmp(@arr[write_idx - 1u64].key, @cur.key) == 0i8 {
+                let current: RetainedReviewSlot = array[read_idx];
+                match digest32_cmp(@array[write_idx - 1u64].key, @current.key) == 0i8 {
                     true -> {
-                        arr[write_idx - 1u64] = cur;
-                        dedup_last_wins(arr, n, read_idx + 1u64, write_idx)
+                        array[write_idx - 1u64] = current;
+                        dedup_last_wins(array, count, read_idx + 1u64, write_idx)
                     },
                     false -> {
-                        arr[write_idx] = cur;
-                        dedup_last_wins(arr, n, read_idx + 1u64, write_idx + 1u64)
+                        array[write_idx] = current;
+                        dedup_last_wins(array, count, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
             }
@@ -1095,50 +1095,50 @@ public machine retained_review_merge_sorted_slice(
     }
 
     machine merge_loop(
-        dst: @mutable [RetainedReviewSlot],
-        len: u64,
-        src: @[RetainedReviewSlot],
-        idx: u64,
+        destination: @mutable [RetainedReviewSlot],
+        byte_length: u64,
+        source: @[RetainedReviewSlot],
+        index: u64,
         dirty: bool8
     ) -> RetainedInsertResult
-        requires len <= dst.length && idx <= src.length
-        ensures result.count <= dst.length
+        requires byte_length <= destination.length && index <= source.length
+        ensures result.count <= destination.length
         reaches none
-        terminates by src.length - idx {
-        transition idx < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             false ->
                 match dirty {
                     true -> {
-                        let final_len: u64 = retained_review_compact_in_place(dst, len);
+                        let final_len: u64 = retained_review_compact_in_place(destination, byte_length);
                         RetainedInsertResult { status: REVIEW_STORE_OK, count: final_len }
                     },
-                    false -> RetainedInsertResult { status: REVIEW_STORE_OK, count: len }
+                    false -> RetainedInsertResult { status: REVIEW_STORE_OK, count: byte_length }
                 },
             true -> {
-                let item: RetainedReviewSlot = src[idx];
-                match len < dst.length {
+                let item: RetainedReviewSlot = source[index];
+                match byte_length < destination.length {
                     true -> {
-                        let next_dirty: bool8 = dirty || (len > 0u64 && digest32_cmp(@dst[len - 1u64].key, @item.key) >= 0i8);
-                        dst[len] = item;
-                        merge_loop(dst, len + 1u64, src, idx + 1u64, next_dirty)
+                        let next_dirty: bool8 = dirty || (byte_length > 0u64 && digest32_cmp(@destination[byte_length - 1u64].key, @item.key) >= 0i8);
+                        destination[byte_length] = item;
+                        merge_loop(destination, byte_length + 1u64, source, index + 1u64, next_dirty)
                     },
                     false -> {
                         let compacted: u64 = match dirty {
-                            true -> retained_review_compact_in_place(dst, len),
-                            false -> len
+                            true -> retained_review_compact_in_place(destination, byte_length),
+                            false -> byte_length
                         };
-                        match compacted < dst.length {
+                        match compacted < destination.length {
                             true -> {
-                                let next_dirty: bool8 = compacted > 0u64 && digest32_cmp(@dst[compacted - 1u64].key, @item.key) >= 0i8;
-                                dst[compacted] = item;
-                                merge_loop(dst, compacted + 1u64, src, idx + 1u64, next_dirty)
+                                let next_dirty: bool8 = compacted > 0u64 && digest32_cmp(@destination[compacted - 1u64].key, @item.key) >= 0i8;
+                                destination[compacted] = item;
+                                merge_loop(destination, compacted + 1u64, source, index + 1u64, next_dirty)
                             },
                             false -> {
-                                let lu: RetainedLookupResult = retained_review_lookup_slice(@dst[..], compacted, @item.key);
-                                match lu.found && lu.slot_index < dst.length {
+                                let lu: RetainedLookupResult = retained_review_lookup_slice(@destination[..], compacted, @item.key);
+                                match lu.found && lu.slot_index < destination.length {
                                     true -> {
-                                        dst[lu.slot_index] = item;
-                                        merge_loop(dst, compacted, src, idx + 1u64, false)
+                                        destination[lu.slot_index] = item;
+                                        merge_loop(destination, compacted, source, index + 1u64, false)
                                     },
                                     false -> RetainedInsertResult { status: REVIEW_STORE_ERR_CAPACITY, count: compacted }
                                 }

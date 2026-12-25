@@ -82,12 +82,12 @@ machine classify_oid_algorithm(
 
 machine parse_remote_format_slice_loop(
     rows: @[LsRemoteRow],
-    idx: u64,
+    index: u64,
     selected: u64
 ) -> FormatDiscoveryResult
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition (idx >= rows.length) {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition (index >= rows.length) {
         true -> {
             transition (selected == ALGO_NONE) {
                 true -> FormatDiscoveryResult { status: ERR_NO_SELECTION, algorithm: ALGO_NONE },
@@ -95,9 +95,9 @@ machine parse_remote_format_slice_loop(
             }
         },
         false -> {
-            let row: LsRemoteRow = rows[idx];
+            let row: LsRemoteRow = rows[index];
             transition (row.is_empty || row.is_symref) {
-                true -> parse_remote_format_slice_loop(rows, idx + 1u64, selected),
+                true -> parse_remote_format_slice_loop(rows, index + 1u64, selected),
                 false -> {
                     transition (!row.has_tab) {
                         true -> FormatDiscoveryResult { status: ERR_MALFORMED_ROW, algorithm: ALGO_NONE },
@@ -108,7 +108,7 @@ machine parse_remote_format_slice_loop(
                                 false -> {
                                     transition (selected != ALGO_NONE && selected != algo) {
                                         true -> FormatDiscoveryResult { status: ERR_MIXED_ALGORITHMS, algorithm: ALGO_NONE },
-                                        false -> parse_remote_format_slice_loop(rows, idx + 1u64, algo)
+                                        false -> parse_remote_format_slice_loop(rows, index + 1u64, algo)
                                     }
                                 }
                             }
@@ -144,17 +144,17 @@ public machine git_init_arg_count(
 
 machine verify_repo_tree_slice_loop(
     entries: @[RepoTreeEntry],
-    idx: u64,
+    index: u64,
     entry_limit: u64,
     depth_limit: u64,
     observed: u64
 ) -> TreeCustodyOutcome
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> TreeCustodyOutcome { status: STATUS_OK, observed_entries: observed },
         false -> {
-            let entry: RepoTreeEntry = entries[idx];
+            let entry: RepoTreeEntry = entries[index];
             transition (entry.kind == NODE_SYMLINK) {
                 true -> TreeCustodyOutcome { status: ERR_SYMLINK_FORBIDDEN, observed_entries: observed },
                 false -> {
@@ -173,7 +173,7 @@ machine verify_repo_tree_slice_loop(
                                                     let next_obs: u64 = observed + 1u64;
                                                     transition (next_obs > entry_limit) {
                                                         true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
-                                                        false -> verify_repo_tree_slice_loop(entries, idx + 1u64, entry_limit, depth_limit, next_obs)
+                                                        false -> verify_repo_tree_slice_loop(entries, index + 1u64, entry_limit, depth_limit, next_obs)
                                                     }
                                                 }
                                             }

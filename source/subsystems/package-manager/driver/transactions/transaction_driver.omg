@@ -1444,17 +1444,17 @@ public machine verify_compiler_identity_pair(
 
 machine assemble_verified_inputs_loop(
     inputs: @[VerifiedLockTargetInput],
-    idx: u64,
+    index: u64,
     pool_len: u64,
     targets_out: @mutable [|lfw|::LockTargetWireRecord],
     occs_out: @mutable [|lfw|::LockOccurrenceWireRecord]
 ) -> VerifiedLockOutcome
-    requires idx <= inputs.length
+    requires index <= inputs.length
     requires inputs.length <= targets_out.length
     requires inputs.length <= occs_out.length
     ensures result.written == 0u64
-    terminates by inputs.length - idx {
-    transition idx >= inputs.length {
+    terminates by inputs.length - index {
+    transition index >= inputs.length {
         true ->
             VerifiedLockOutcome {
                 ok: true,
@@ -1466,7 +1466,7 @@ machine assemble_verified_inputs_loop(
                 failed_target_index: 0u64
             },
         false -> {
-            let item: VerifiedLockTargetInput = inputs[idx];
+            let item: VerifiedLockTargetInput = inputs[index];
             let id_err: u64 = verify_compiler_identity_pair(@item.expected_compiler_identity, @item.compiler_identity_before, @item.compiler_identity_after);
             let spans_ok: bool8 = span_in_bounds(item.source_offset, item.source_length, pool_len) && span_in_bounds(
                 item.acceptance_offset,
@@ -1478,11 +1478,11 @@ machine assemble_verified_inputs_loop(
                 pool_len
             );
             transition {
-                id_err != LOCK_VERIFY_OK -> verified_lock_err(id_err, 0u64, idx),
-                !item.all_required_changes_accepted -> verified_lock_err(LOCK_VERIFY_ERR_REJECTED_CHANGES, 0u64, idx),
-                !spans_ok -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, idx),
+                id_err != LOCK_VERIFY_OK -> verified_lock_err(id_err, 0u64, index),
+                !item.all_required_changes_accepted -> verified_lock_err(LOCK_VERIFY_ERR_REJECTED_CHANGES, 0u64, index),
+                !spans_ok -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, index),
                 _ -> {
-                    occs_out[idx] = |lfw|::LockOccurrenceWireRecord {
+                    occs_out[index] = |lfw|::LockOccurrenceWireRecord {
                         package_index: item.package_index,
                         purpose: item.purpose,
                         execution_target_id: item.execution_target_id,
@@ -1492,16 +1492,16 @@ machine assemble_verified_inputs_loop(
                         compilation_offset: item.compilation_offset,
                         compilation_length: item.compilation_length
                     };
-                    targets_out[idx] = |lfw|::LockTargetWireRecord {
+                    targets_out[index] = |lfw|::LockTargetWireRecord {
                         target_id: item.target_id,
                         source_offset: item.source_offset,
                         source_length: item.source_length,
-                        occurrence_offset: idx,
+                        occurrence_offset: index,
                         occurrence_count: 1u64,
                         decisions_offset: item.decisions_offset,
                         decisions_length: item.decisions_length
                     };
-                    assemble_verified_inputs_loop(inputs, idx + 1u64, pool_len, targets_out, occs_out)
+                    assemble_verified_inputs_loop(inputs, index + 1u64, pool_len, targets_out, occs_out)
                 }
             }
         }
@@ -1701,7 +1701,7 @@ machine verify_recovered_targets_loop(
     target_count: u64,
     occ_count: u64,
     expectations: @[VerifiedLockExpectation],
-    idx: u64,
+    index: u64,
     source_limits: |scw|::WireLimits,
     packages_out: @mutable [|scw|::WirePackageEntry],
     authored_out: @mutable [|scw|::WireAuthoredUse],
@@ -1720,12 +1720,12 @@ machine verify_recovered_targets_loop(
     comp_native_out: @mutable [u8],
     dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
 ) -> VerifiedLockOutcome
-    requires idx <= target_count
+    requires index <= target_count
     requires target_count <= targets.length
     requires target_count <= expectations.length
     requires occ_count <= occurrences.length
-    terminates by target_count - idx {
-    transition idx >= target_count {
+    terminates by target_count - index {
+    transition index >= target_count {
         true ->
             VerifiedLockOutcome {
                 ok: true,
@@ -1737,13 +1737,13 @@ machine verify_recovered_targets_loop(
                 failed_target_index: 0u64
             },
         false -> {
-            let target_rec: |lfw|::LockTargetWireRecord = targets[idx];
-            let exp: VerifiedLockExpectation = expectations[idx];
+            let target_rec: |lfw|::LockTargetWireRecord = targets[index];
+            let exp: VerifiedLockExpectation = expectations[index];
             transition {
-                target_rec.target_id != exp.target_id -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, target_rec.target_id, idx),
-                !|cw|::digest_is_nonzero(@exp.expected_compiler_identity) -> verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 0u64, idx),
+                target_rec.target_id != exp.target_id -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, target_rec.target_id, index),
+                !|cw|::digest_is_nonzero(@exp.expected_compiler_identity) -> verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 0u64, index),
                 !(target_rec.occurrence_offset <= occ_count && target_rec.occurrence_count <= occ_count - target_rec.occurrence_offset) ->
-                    verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, idx),
+                    verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, index),
                 _ -> {
                     let src_res: |lfw|::LockSourceCatalogVerifyResult = |lf|::lockfile_verify_recovered_source_with_catalog(
                         lock_text,
@@ -1757,7 +1757,7 @@ machine verify_recovered_targets_loop(
                         pool_out
                     );
                     transition src_res.status != |lfw|::LOCK_WIRE_OK {
-                        true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE, src_res.status, idx),
+                        true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE, src_res.status, index),
                         false -> {
                             let occ_end: u64 = target_rec.occurrence_offset + target_rec.occurrence_count;
                             let occ_res: VerifiedLockOutcome = verify_recovered_occurrence_sections_loop(
@@ -1772,7 +1772,7 @@ machine verify_recovered_targets_loop(
                                 @exp.expected_compiler_identity,
                                 exp.check_comparison,
                                 @exp.expected_comparison,
-                                idx,
+                                index,
                                 maximum_acceptance_rows,
                                 maximum_acceptance_owned,
                                 comp_budget,
@@ -1794,7 +1794,7 @@ machine verify_recovered_targets_loop(
                                         target_count,
                                         occ_count,
                                         expectations,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         source_limits,
                                         packages_out,
                                         authored_out,
@@ -1854,21 +1854,25 @@ public machine recover_and_verify_lock_v4_with_scratch(
     transition expectations.length == 0u64 || expectations.length > targets_scratch.length {
         true -> verified_lock_err(LOCK_VERIFY_ERR_EMPTY_TARGETS, 0u64, 0u64),
         false -> {
-            let rec: |lfw|::LockWireRecoveryResult = |lf|::lockfile_recover_omega_lock_v4(lock_text, wire_limits, targets_scratch, occs_scratch);
+            let record: |lfw|::LockWireRecoveryResult = |lf|::lockfile_recover_omega_lock_v4(lock_text, wire_limits, targets_scratch, occs_scratch);
             transition {
-                rec.status != |lfw|::LOCK_WIRE_OK -> verified_lock_err(LOCK_VERIFY_ERR_RECOVER, rec.status, 0u64),
-                rec.target_count != expectations.length -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, rec.target_count, 0u64),
+                record.status != |lfw|::LOCK_WIRE_OK -> verified_lock_err(LOCK_VERIFY_ERR_RECOVER, record.status, 0u64),
+                record.target_count != expectations.length -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, record.target_count, 0u64),
                 _ -> {
-                    let same_graph: u64 = |lf|::lockfile_verify_targets_same_source_graph(lock_text, @targets_scratch[0u64..rec.target_count], rec.target_count);
+                    let same_graph: u64 = |lf|::lockfile_verify_targets_same_source_graph(
+                        lock_text,
+                        @targets_scratch[0u64..record.target_count],
+                        record.target_count
+                    );
                     transition same_graph != |lfw|::LOCK_WIRE_OK {
                         true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE_GRAPH_MISMATCH, same_graph, 0u64),
                         false ->
                             verify_recovered_targets_loop(
                                 lock_text,
-                                @targets_scratch[0u64..rec.target_count],
-                                @occs_scratch[0u64..rec.occurrence_count],
-                                rec.target_count,
-                                rec.occurrence_count,
+                                @targets_scratch[0u64..record.target_count],
+                                @occs_scratch[0u64..record.occurrence_count],
+                                record.target_count,
+                                record.occurrence_count,
                                 expectations,
                                 0u64,
                                 source_limits,
@@ -1898,17 +1902,17 @@ public machine recover_and_verify_lock_v4_with_scratch(
 
 machine fill_expectations_from_inputs_loop(
     inputs: @[VerifiedLockTargetInput],
-    idx: u64,
+    index: u64,
     expectations_out: @mutable [VerifiedLockExpectation]
 )
-    requires idx <= inputs.length
+    requires index <= inputs.length
     requires inputs.length <= expectations_out.length
-    terminates by inputs.length - idx {
-    transition idx >= inputs.length {
+    terminates by inputs.length - index {
+    transition index >= inputs.length {
         true -> {},
         false -> {
-            let item: VerifiedLockTargetInput = inputs[idx];
-            expectations_out[idx] = VerifiedLockExpectation {
+            let item: VerifiedLockTargetInput = inputs[index];
+            expectations_out[index] = VerifiedLockExpectation {
                 target_id: item.target_id,
                 expected_source_subject: item.expected_source_subject,
                 expected_package: item.expected_package,
@@ -1916,7 +1920,7 @@ machine fill_expectations_from_inputs_loop(
                 check_comparison: true,
                 expected_comparison: item.expected_comparison
             };
-            fill_expectations_from_inputs_loop(inputs, idx + 1u64, expectations_out)
+            fill_expectations_from_inputs_loop(inputs, index + 1u64, expectations_out)
         }
     }
 }

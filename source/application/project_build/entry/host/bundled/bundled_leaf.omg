@@ -258,10 +258,10 @@ machine bind(
 }
 
 machine same(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    |views|::view_bytes_equal(@a[..], |views|::FieldSpan { offset: 0, length: 32 }, @b[..])
+    |views|::view_bytes_equal(@left_slice[..], |views|::FieldSpan { offset: 0, length: 32 }, @bytes[..])
 }
 
 // A stale row after reset, a replacement capture, or a marker from

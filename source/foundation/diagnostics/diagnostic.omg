@@ -73,79 +73,79 @@ public machine diagnostic_error(
 public machine diagnostic_warning(
     message_span: |st|::Span
 ) -> Diagnostic {
-    mutable d: Diagnostic = diagnostic_error(message_span);
-    d.severity = SEVERITY_WARNING;
-    d
+    mutable depth: Diagnostic = diagnostic_error(message_span);
+    depth.severity = SEVERITY_WARNING;
+    depth
 }
 
 public machine diagnostic_note(
     message_span: |st|::Span
 ) -> Diagnostic {
-    mutable d: Diagnostic = diagnostic_error(message_span);
-    d.severity = SEVERITY_NOTE;
-    d
+    mutable depth: Diagnostic = diagnostic_error(message_span);
+    depth.severity = SEVERITY_NOTE;
+    depth
 }
 
 public machine diagnostic_incomplete(
     message_span: |st|::Span,
     provision: |prov|::ExceededProvision
 ) -> Diagnostic {
-    mutable d: Diagnostic = diagnostic_error(message_span);
-    d.has_provision = true;
-    d.provision = provision;
-    d
+    mutable depth: Diagnostic = diagnostic_error(message_span);
+    depth.has_provision = true;
+    depth.provision = provision;
+    depth
 }
 
 public machine diagnostic_with_refusal_kind(
     diag: Diagnostic,
     kind: |rk|::RefusalKind
 ) -> Diagnostic {
-    mutable d: Diagnostic = diag;
-    d.refusal_kind = kind;
-    d
+    mutable depth: Diagnostic = diag;
+    depth.refusal_kind = kind;
+    depth
 }
 
 public machine diagnostic_with_source_span(
     diag: Diagnostic,
     span: |st|::SourceSpan
 ) -> Diagnostic {
-    mutable d: Diagnostic = diag;
-    d.has_source_span = true;
-    d.source_span = span;
-    d
+    mutable depth: Diagnostic = diag;
+    depth.has_source_span = true;
+    depth.source_span = span;
+    depth
 }
 
 public machine diagnostic_with_resolved_location(
     diag: Diagnostic,
     loc: ResolvedLocation
 ) -> Diagnostic {
-    mutable d: Diagnostic = diag;
-    d.has_resolved_location = true;
-    d.resolved_location = loc;
-    d
+    mutable depth: Diagnostic = diag;
+    depth.has_resolved_location = true;
+    depth.resolved_location = loc;
+    depth
 }
 
 public machine diagnostic_with_build_context(
     diag: Diagnostic,
-    ctx: u8
+    context: u8
 ) -> Diagnostic {
-    mutable d: Diagnostic = diag;
-    d.build_context = ctx;
-    d
+    mutable depth: Diagnostic = diag;
+    depth.build_context = context;
+    depth
 }
 
 public machine diagnostic_attribute_stage(
     diag: Diagnostic,
     stage: u8
 ) -> Diagnostic {
-    mutable d: Diagnostic = diag;
-    match d.stage == STAGE_NONE {
+    mutable depth: Diagnostic = diag;
+    match depth.stage == STAGE_NONE {
         true -> {
-            d.stage = stage;
+            depth.stage = stage;
         },
         _ -> {}
     };
-    d
+    depth
 }
 
 // Mirrors `DiagnosticStage::attribute`: pins the first source stage across a slice
@@ -159,14 +159,14 @@ public machine diagnostic_attribute_stage_batch(
     machine attribute_loop(
         diagnostics: @mutable [Diagnostic],
         stage: u8,
-        idx: u64
+        index: u64
     )
-        requires idx <= diagnostics.length
-        terminates by diagnostics.length - idx {
-        transition idx < diagnostics.length {
+        requires index <= diagnostics.length
+        terminates by diagnostics.length - index {
+        transition index < diagnostics.length {
             true -> {
-                diagnostics[idx] = diagnostic_attribute_stage(diagnostics[idx], stage);
-                attribute_loop(diagnostics, stage, idx + 1u64)
+                diagnostics[index] = diagnostic_attribute_stage(diagnostics[index], stage);
+                attribute_loop(diagnostics, stage, index + 1u64)
             },
             false -> {}
         }

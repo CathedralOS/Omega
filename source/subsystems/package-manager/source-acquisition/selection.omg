@@ -50,9 +50,9 @@ public data LookupSlotResult [copy] {
 }
 
 machine is_ascii_alpha(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+    (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
 }
 
 machine segment_is_valid(
@@ -92,27 +92,27 @@ machine segment_is_valid(
 
 machine scan_canonical_components(
     path: @[u8],
-    idx: u64,
+    index: u64,
     seg_start: u64,
     forbid_drive_prefix: bool8
 ) -> bool8
-    requires idx <= path.length
-    requires seg_start <= idx
-    terminates by path.length - idx {
-    match idx == path.length {
-        true -> segment_is_valid(path, seg_start, idx, forbid_drive_prefix),
+    requires index <= path.length
+    requires seg_start <= index
+    terminates by path.length - index {
+    match index == path.length {
+        true -> segment_is_valid(path, seg_start, index, forbid_drive_prefix),
         false -> {
-            let b: u8 = path[idx];
-            match b == 0u8 || b == 92u8 {
+            let byte: u8 = path[index];
+            match byte == 0u8 || byte == 92u8 {
                 true -> false,
                 false ->
-                    match b == 47u8 {
+                    match byte == 47u8 {
                         true ->
-                            match segment_is_valid(path, seg_start, idx, forbid_drive_prefix) {
-                                true -> scan_canonical_components(path, idx + 1u64, idx + 1u64, forbid_drive_prefix),
+                            match segment_is_valid(path, seg_start, index, forbid_drive_prefix) {
+                                true -> scan_canonical_components(path, index + 1u64, index + 1u64, forbid_drive_prefix),
                                 false -> false
                             },
-                        false -> scan_canonical_components(path, idx + 1u64, seg_start, forbid_drive_prefix)
+                        false -> scan_canonical_components(path, index + 1u64, seg_start, forbid_drive_prefix)
                     }
             }
         }
@@ -127,23 +127,23 @@ public machine is_valid_utf8(
 
 machine is_valid_utf8_from(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    match idx < bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    match index < bytes.length {
         false -> true,
         true -> {
-            let b0: u8 = bytes[idx];
-            let idx1: u64 = idx + 1u64;
+            let b0: u8 = bytes[index];
+            let second_index: u64 = index + 1u64;
             match b0 < 128u8 {
-                true -> is_valid_utf8_from(bytes, idx1),
+                true -> is_valid_utf8_from(bytes, second_index),
                 false ->
-                    match idx1 < bytes.length {
+                    match second_index < bytes.length {
                         false -> false,
                         true -> {
-                            let b1: u8 = bytes[idx1];
-                            let idx2: u64 = idx1 + 1u64;
+                            let b1: u8 = bytes[second_index];
+                            let idx2: u64 = second_index + 1u64;
                             match b0 >= 194u8 && b0 <= 223u8 {
                                 true ->
                                     match b1 >= 128u8 && b1 <= 191u8 {
@@ -240,35 +240,35 @@ public machine source_snapshot_path_is_canonical(
 
 machine compare_path_spans_at(
     pool: @[u8],
-    a: PathSpan,
-    b: PathSpan,
+    left: PathSpan,
+    right: PathSpan,
     offset: u64
 ) -> i8
-    requires a.start <= pool.length
-    requires a.len <= pool.length - a.start
-    requires b.start <= pool.length
-    requires b.len <= pool.length - b.start
-    requires offset <= a.len
-    requires offset <= b.len
-    terminates by a.len - offset {
-    match offset < a.len && offset < b.len {
+    requires left.start <= pool.length
+    requires left.len <= pool.length - left.start
+    requires right.start <= pool.length
+    requires right.len <= pool.length - right.start
+    requires offset <= left.len
+    requires offset <= right.len
+    terminates by left.len - offset {
+    match offset < left.len && offset < right.len {
         true -> {
-            let ba: u8 = pool[a.start + offset];
-            let bb: u8 = pool[b.start + offset];
+            let ba: u8 = pool[left.start + offset];
+            let bb: u8 = pool[right.start + offset];
             match ba < bb {
                 true -> -1i8,
                 false ->
                     match ba > bb {
                         true -> 1i8,
-                        false -> compare_path_spans_at(pool, a, b, offset + 1u64)
+                        false -> compare_path_spans_at(pool, left, right, offset + 1u64)
                     }
             }
         },
         false ->
-            match a.len < b.len {
+            match left.len < right.len {
                 true -> -1i8,
                 false ->
-                    match a.len > b.len {
+                    match left.len > right.len {
                         true -> 1i8,
                         false -> 0i8
                     }
@@ -286,18 +286,18 @@ machine search_capture_entries(
     entries: @[CaptureEntry],
     target: PathSpan,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> PathSearchResult
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
     requires lo <= entries.length
-    requires len <= entries.length - lo
-    terminates by len {
-    match len == 0u64 {
+    requires byte_length <= entries.length - lo
+    terminates by byte_length {
+    match byte_length == 0u64 {
         true -> PathSearchResult { found: false, index: lo },
         false -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= entries.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= entries.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let entry: PathSpan = entries[mid].path;
@@ -309,10 +309,10 @@ machine search_capture_entries(
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
-                                            let rem: u64 = len - half;
+                                            let remaining: u64 = byte_length - half;
                                             let next: u64 = mid + 1u64;
-                                            match rem > 0u64 && next <= entries.length && rem - 1u64 <= entries.length - next {
-                                                true -> search_capture_entries(pool, entries, target, next, rem - 1u64),
+                                            match remaining > 0u64 && next <= entries.length && remaining - 1u64 <= entries.length - next {
+                                                true -> search_capture_entries(pool, entries, target, next, remaining - 1u64),
                                                 false -> PathSearchResult { found: false, index: next }
                                             }
                                         },
@@ -407,29 +407,29 @@ machine lookup_capture_entry(
 machine capture_entries_strictly_sorted_and_valid(
     pool: @[u8],
     entries: @[CaptureEntry],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= entries.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= entries.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true -> {
-            let cur: CaptureEntry = entries[idx];
-            match cur.obligation <= OBLIGATION_OPTIONAL && cur.path.start <= pool.length && cur.path.len <= pool.length - cur.path.start {
+            let current: CaptureEntry = entries[index];
+            match current.obligation <= OBLIGATION_OPTIONAL && current.path.start <= pool.length && current.path.len <= pool.length - current.path.start {
                 false -> false,
                 true ->
-                    match idx > 0u64 {
-                        false -> capture_entries_strictly_sorted_and_valid(pool, entries, len, idx + 1u64),
+                    match index > 0u64 {
+                        false -> capture_entries_strictly_sorted_and_valid(pool, entries, byte_length, index + 1u64),
                         true -> {
-                            let prev: PathSpan = entries[idx - 1u64].path;
+                            let prev: PathSpan = entries[index - 1u64].path;
                             match prev.start <= pool.length && prev.len <= pool.length - prev.start {
                                 false -> false,
                                 true ->
-                                    match compare_path_spans_at(pool, prev, cur.path, 0u64) < 0i8 {
+                                    match compare_path_spans_at(pool, prev, current.path, 0u64) < 0i8 {
                                         false -> false,
-                                        true -> capture_entries_strictly_sorted_and_valid(pool, entries, len, idx + 1u64)
+                                        true -> capture_entries_strictly_sorted_and_valid(pool, entries, byte_length, index + 1u64)
                                     }
                             }
                         }
@@ -442,31 +442,31 @@ machine capture_entries_strictly_sorted_and_valid(
 public machine register_capture_entry(
     pool: @[u8],
     entries: @mutable [CaptureEntry],
-    len: u64,
+    byte_length: u64,
     path: PathSpan,
     obligation: u8
 ) -> RequestInsertResult
-    requires len <= entries.length
+    requires byte_length <= entries.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start {
     match obligation > OBLIGATION_OPTIONAL || !source_snapshot_path_is_canonical(@pool[path.start..path.start + path.len], false) || !capture_entries_strictly_sorted_and_valid(
             pool,
             @entries[..],
-            len,
+            byte_length,
             0u64
         ) {
-        true -> RequestInsertResult { status: REQ_ERR_NONCANONICAL, new_len: len },
+        true -> RequestInsertResult { status: REQ_ERR_NONCANONICAL, new_len: byte_length },
         false -> {
-            let search: PathSearchResult = lookup_capture_entry(pool, @entries[0u64..len], path);
+            let search: PathSearchResult = lookup_capture_entry(pool, @entries[0u64..byte_length], path);
             match search.found {
-                true -> RequestInsertResult { status: REQ_ERR_DUPLICATE, new_len: len },
+                true -> RequestInsertResult { status: REQ_ERR_DUPLICATE, new_len: byte_length },
                 false ->
-                    match len < entries.length && search.index <= len {
+                    match byte_length < entries.length && search.index <= byte_length {
                         true -> {
-                            insert_entry(CaptureEntry { path: path, obligation: obligation }, entries, search.index, len);
-                            RequestInsertResult { status: REQ_OK, new_len: len + 1u64 }
+                            insert_entry(CaptureEntry { path: path, obligation: obligation }, entries, search.index, byte_length);
+                            RequestInsertResult { status: REQ_OK, new_len: byte_length + 1u64 }
                         },
-                        false -> RequestInsertResult { status: REQ_ERR_CAPACITY, new_len: len }
+                        false -> RequestInsertResult { status: REQ_ERR_CAPACITY, new_len: byte_length }
                     }
             }
         }
@@ -681,38 +681,38 @@ public machine validate_no_nested_capture_entries_with_scratch(
 public machine validate_no_nested_capture_entries(
     pool: @[u8],
     entries: @[CaptureEntry],
-    len: u64
+    byte_length: u64
 ) -> CaptureOverlap
-    requires len <= entries.length {
+    requires byte_length <= entries.length {
     mutable prefix_stack: [u64; 32];
-    validate_no_nested_capture_entries_with_scratch(pool, entries, len, @mutable prefix_stack[..])
+    validate_no_nested_capture_entries_with_scratch(pool, entries, byte_length, @mutable prefix_stack[..])
 }
 
 machine fnv1a_64_step(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     hash: u64
 ) -> u64
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    match idx < bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    match index < bytes.length {
         true -> {
-            let mixed: u64 = hash ^ (bytes[idx] as u64);
+            let mixed: u64 = hash ^ (bytes[index] as u64);
             let next: u64 = wrapping_mul_u64(mixed, 1099511628211u64);
-            fnv1a_64_step(bytes, idx + 1u64, next)
+            fnv1a_64_step(bytes, index + 1u64, next)
         },
         false -> hash
     }
 }
 
 machine wrapping_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let a_lo: u64 = a & 4294967295u64;
-    let a_hi: u64 = a >> 32u64;
-    let b_lo: u64 = b & 4294967295u64;
-    let b_hi: u64 = b >> 32u64;
+    let a_lo: u64 = left & 4294967295u64;
+    let a_hi: u64 = left >> 32u64;
+    let b_lo: u64 = right & 4294967295u64;
+    let b_hi: u64 = right >> 32u64;
     let lo_lo: u64 = a_lo * b_lo;
     let cross1: u64 = (a_lo * b_hi) & 4294967295u64;
     let cross2: u64 = (a_hi * b_lo) & 4294967295u64;

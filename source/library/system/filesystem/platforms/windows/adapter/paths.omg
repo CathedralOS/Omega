@@ -371,13 +371,13 @@ machine windows_filesystem_create_components(
     machine walk(
         path: @[u8] in |paths|::Path,
         position: u64,
-        rem: u64
+        remaining: u64
     ) -> |filesystem|::UnitResult
-        requires position <= path.length && rem == path.length - position
+        requires position <= path.length && remaining == path.length - position
         blocks?
-        terminates by rem {
-        transition position < path.length && rem > 0 {
-            true -> blocks? inspect(path, position, rem),
+        terminates by remaining {
+        transition position < path.length && remaining > 0 {
+            true -> blocks? inspect(path, position, remaining),
             false -> blocks? complete(path)
         }
     }
@@ -392,33 +392,33 @@ machine windows_filesystem_create_components(
     machine inspect(
         path: @[u8] in |paths|::Path,
         position: u64,
-        rem: u64
+        remaining: u64
     ) -> |filesystem|::UnitResult
-        requires position < path.length && rem > 0 && rem == path.length - position
+        requires position < path.length && remaining > 0 && remaining == path.length - position
         blocks?
-        terminates by rem {
+        terminates by remaining {
         // A builtin index takes an unqualified view (domains.md, "Operands").
         transition position > 0 && windows_filesystem_separator(path as - |paths|::Path, (path as - |paths|::Path)[position]) {
-            true -> blocks? create(path, position, rem),
-            false -> blocks? walk(path, position + 1, rem - 1)
+            true -> blocks? create(path, position, remaining),
+            false -> blocks? walk(path, position + 1, remaining - 1)
         }
     }
 
     machine create(
         path: @[u8] in |paths|::Path,
         position: u64,
-        rem: u64
+        remaining: u64
     ) -> |filesystem|::UnitResult
-        requires position < path.length && rem > 0 && rem == path.length - position
+        requires position < path.length && remaining > 0 && remaining == path.length - position
         blocks?
-        terminates by rem {
+        terminates by remaining {
         // A builtin range takes an unqualified view (domains.md, "Operands"): remove
         // `Path` before the prefix and add it back to the prefix.
         let prefix: @[u8] = @(path as - |paths|::Path)[0..position];
         let result: |filesystem|::UnitResult = blocks? windows_filesystem_create_dir_existing(prefix as + |paths|::Path);
         transition result {
             |filesystem|::UnitResult::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
-            |filesystem|::UnitResult::Ok -> blocks? walk(path, position + 1, rem - 1)
+            |filesystem|::UnitResult::Ok -> blocks? walk(path, position + 1, remaining - 1)
         }
     }
 }

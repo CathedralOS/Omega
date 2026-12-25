@@ -272,12 +272,12 @@ machine windows_directory_copy_name(
         count: u64,
         name: @mutable [u8; 765],
         position: u64,
-        rem: u64
+        remaining: u64
     )
-        requires count <= 765 && position <= count && rem == count - position
-        terminates by rem {
-        transition position < count && rem > 0 {
-            true -> store(source, count, name, position, rem),
+        requires count <= 765 && position <= count && remaining == count - position
+        terminates by remaining {
+        transition position < count && remaining > 0 {
+            true -> store(source, count, name, position, remaining),
             false -> complete()
         }
     }
@@ -287,13 +287,13 @@ machine windows_directory_copy_name(
         count: u64,
         name: @mutable [u8; 765],
         position: u64,
-        rem: u64
+        remaining: u64
     )
-        requires count <= 765 && position < count && rem > 0 && rem == count - position
-        terminates by rem {
+        requires count <= 765 && position < count && remaining > 0 && remaining == count - position
+        terminates by remaining {
         name[position] = source[position];
         transition {
-            _ -> copy(source, count, name, position + 1, rem - 1)
+            _ -> copy(source, count, name, position + 1, remaining - 1)
         }
     }
 

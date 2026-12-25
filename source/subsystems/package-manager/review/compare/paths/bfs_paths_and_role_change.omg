@@ -83,11 +83,11 @@ machine bsearch_key_slice(
             transition half_span < remaining_span && half_span < upper_bound - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let val: u64 = pkg_keys[mid];
-                    transition val == needle {
+                    let value: u64 = pkg_keys[mid];
+                    transition value == needle {
                         true -> mid,
                         false -> {
-                            transition val < needle {
+                            transition value < needle {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
@@ -239,10 +239,10 @@ machine relax_requester_edges_slice_loop(
     terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
         true -> {
-            let e: EdgeRow = edges[edge_idx];
-            transition e.requester_key == req_key {
+            let edge: EdgeRow = edges[edge_idx];
+            transition edge.requester_key == req_key {
                 true -> {
-                    let sel: u64 = lookup_pkg_key_slice(pkg_keys, pkg_count, e.selected_key);
+                    let sel: u64 = lookup_pkg_key_slice(pkg_keys, pkg_count, edge.selected_key);
                     transition sel == NONE_SENTINEL || sel >= pkg_count {
                         true -> RelaxOutcome { status: ERR_INVALID_SOURCE_PATH, q_tail: q_tail },
                         false -> {
@@ -358,15 +358,15 @@ machine key_identity(
 machine init_parents_slice_loop(
     parents: @mutable [ParentLink],
     pkg_count: u64,
-    idx: u64
+    index: u64
 )
     requires pkg_count <= parents.length
-    requires idx <= pkg_count
-    terminates by pkg_count - idx {
-    transition idx < pkg_count {
+    requires index <= pkg_count
+    terminates by pkg_count - index {
+    transition index < pkg_count {
         true -> {
-            parents[idx] = ParentLink { requester_idx: NONE_SENTINEL, edge_idx: NONE_SENTINEL };
-            init_parents_slice_loop(parents, pkg_count, idx + 1u64)
+            parents[index] = ParentLink { requester_idx: NONE_SENTINEL, edge_idx: NONE_SENTINEL };
+            init_parents_slice_loop(parents, pkg_count, index + 1u64)
         },
         false -> {}
     }
@@ -394,18 +394,18 @@ machine fill_package_identities_slice_loop(
 machine pkg_keys_strictly_ascending_slice_step(
     pkg_keys: @[u64],
     pkg_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires pkg_count <= pkg_keys.length
-    requires idx >= 1u64
-    requires idx <= pkg_count
-    terminates by pkg_count - idx {
-    transition idx < pkg_count {
+    requires index >= 1u64
+    requires index <= pkg_count
+    terminates by pkg_count - index {
+    transition index < pkg_count {
         false -> true,
         true -> {
-            transition pkg_keys[idx - 1u64] < pkg_keys[idx] {
+            transition pkg_keys[index - 1u64] < pkg_keys[index] {
                 false -> false,
-                true -> pkg_keys_strictly_ascending_slice_step(pkg_keys, pkg_count, idx + 1u64)
+                true -> pkg_keys_strictly_ascending_slice_step(pkg_keys, pkg_count, index + 1u64)
             }
         }
     }
@@ -425,18 +425,18 @@ machine pkg_keys_strictly_ascending_slice(
 machine edges_non_decreasing_slice_step(
     edges: @[EdgeRow],
     edge_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires edge_count <= edges.length
-    requires idx >= 1u64
-    requires idx <= edge_count
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    requires index >= 1u64
+    requires index <= edge_count
+    terminates by edge_count - index {
+    transition index < edge_count {
         false -> true,
         true -> {
-            transition edges[idx - 1u64].requester_key <= edges[idx].requester_key {
+            transition edges[index - 1u64].requester_key <= edges[index].requester_key {
                 false -> false,
-                true -> edges_non_decreasing_slice_step(edges, edge_count, idx + 1u64)
+                true -> edges_non_decreasing_slice_step(edges, edge_count, index + 1u64)
             }
         }
     }
@@ -534,7 +534,7 @@ machine measure_depth_slice_loop(
     pkg_keys: @[u64],
     edges: @[EdgeRow],
     edge_count: u64,
-    cur: u64,
+    current: u64,
     depth: u64,
     max_steps: u64
 ) -> WalkDepthOutcome
@@ -544,20 +544,20 @@ machine measure_depth_slice_loop(
     requires depth <= pkg_count
     ensures result.depth <= pkg_count
     terminates by pkg_count - depth {
-    transition cur != root_idx && depth < pkg_count {
+    transition current != root_idx && depth < pkg_count {
         true -> {
             transition depth >= max_steps {
                 true -> WalkDepthOutcome { status: ERR_STEP_LIMIT_EXCEEDED, depth: depth + 1u64 },
                 false -> {
-                    transition cur >= pkg_count {
+                    transition current >= pkg_count {
                         true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth + 1u64 },
                         false -> {
-                            let link: ParentLink = parents[cur];
+                            let link: ParentLink = parents[current];
                             transition link.edge_idx >= edge_count || link.requester_idx >= pkg_count {
                                 true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth + 1u64 },
                                 false -> {
                                     let edge_row: EdgeRow = edges[link.edge_idx];
-                                    transition edge_row.requester_key != pkg_keys[link.requester_idx] || edge_row.selected_key != pkg_keys[cur] {
+                                    transition edge_row.requester_key != pkg_keys[link.requester_idx] || edge_row.selected_key != pkg_keys[current] {
                                         true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth + 1u64 },
                                         false ->
                                             measure_depth_slice_loop(
@@ -580,7 +580,7 @@ machine measure_depth_slice_loop(
             }
         },
         false -> {
-            transition cur != root_idx {
+            transition current != root_idx {
                 true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth },
                 false -> WalkDepthOutcome { status: PATH_OK, depth: depth }
             }
@@ -593,7 +593,7 @@ machine collect_steps_slice_loop(
     parents: @[ParentLink],
     edges: @[EdgeRow],
     edge_count: u64,
-    cur: u64,
+    current: u64,
     target_id: u64,
     steps_out: @mutable [PathStep],
     step_idx: u64,
@@ -606,31 +606,31 @@ machine collect_steps_slice_loop(
     requires step_idx <= expected_depth
     requires hashes <= expected_depth
     terminates by expected_depth - step_idx {
-    transition cur != header.root_idx && cur < header.pkg_count && step_idx < expected_depth {
+    transition current != header.root_idx && current < header.pkg_count && step_idx < expected_depth {
         true -> {
-            let link: ParentLink = parents[cur];
+            let link: ParentLink = parents[current];
             let e_idx: u64 = link.edge_idx;
             transition e_idx < edge_count {
                 true -> {
-                    let e: EdgeRow = edges[e_idx];
+                    let edge: EdgeRow = edges[e_idx];
                     transition link.requester_idx == header.root_idx {
                         true -> {
                             steps_out[step_idx] = PathStep {
                                 requester_identity: header.root_identity,
-                                purpose: e.purpose,
-                                dep_index: e.dep_index,
-                                alias_id: e.alias_id,
+                                purpose: edge.purpose,
+                                dep_index: edge.dep_index,
+                                alias_id: edge.alias_id,
                                 target_identity: target_id
                             };
                             hashes
                         },
                         false -> {
-                            let req_id: u64 = key_identity(e.requester_key);
+                            let req_id: u64 = key_identity(edge.requester_key);
                             steps_out[step_idx] = PathStep {
                                 requester_identity: req_id,
-                                purpose: e.purpose,
-                                dep_index: e.dep_index,
-                                alias_id: e.alias_id,
+                                purpose: edge.purpose,
+                                dep_index: edge.dep_index,
+                                alias_id: edge.alias_id,
                                 target_identity: target_id
                             };
                             transition hashes < expected_depth {
@@ -665,7 +665,7 @@ machine collect_steps_precomputed_slice_loop(
     identities: @[u64],
     edges: @[EdgeRow],
     edge_count: u64,
-    cur: u64,
+    current: u64,
     target_identity: u64,
     steps_out: @mutable [PathStep],
     step_index: u64,
@@ -677,9 +677,9 @@ machine collect_steps_precomputed_slice_loop(
     requires expected_depth <= steps_out.length
     requires step_index <= expected_depth
     terminates by expected_depth - step_index {
-    transition cur != header.root_idx && cur < header.pkg_count && step_index < expected_depth {
+    transition current != header.root_idx && current < header.pkg_count && step_index < expected_depth {
         true -> {
-            let link: ParentLink = parents[cur];
+            let link: ParentLink = parents[current];
             let edge_index: u64 = link.edge_idx;
             transition edge_index < edge_count && link.requester_idx < header.pkg_count {
                 true -> {
@@ -722,9 +722,9 @@ machine reverse_steps_slice_loop(
     terminates by hi - lo {
     transition lo < hi {
         true -> {
-            let tmp: PathStep = steps[lo];
+            let temporary: PathStep = steps[lo];
             steps[lo] = steps[hi];
-            steps[hi] = tmp;
+            steps[hi] = temporary;
             transition lo + 1u64 < hi - 1u64 {
                 true -> reverse_steps_slice_loop(steps, lo + 1u64, hi - 1u64),
                 false -> {}
@@ -763,11 +763,11 @@ public machine reconstruct_shortest_path_into(
             transition !pkg_keys_strictly_ascending_slice(pkg_keys, header.pkg_count) {
                 true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
                 false -> {
-                    let idx: u64 = lookup_pkg_key_slice(pkg_keys, header.pkg_count, target_key);
-                    transition idx == NONE_SENTINEL || idx >= header.pkg_count {
+                    let index: u64 = lookup_pkg_key_slice(pkg_keys, header.pkg_count, target_key);
+                    transition index == NONE_SENTINEL || index >= header.pkg_count {
                         true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
                         false -> {
-                            transition idx == header.root_idx {
+                            transition index == header.root_idx {
                                 true ->
                                     ReconstructedPathHeader {
                                         status: PATH_OK,
@@ -783,7 +783,7 @@ public machine reconstruct_shortest_path_into(
                                         pkg_keys,
                                         edges,
                                         edge_count,
-                                        idx,
+                                        index,
                                         0u64,
                                         max_steps
                                     );
@@ -796,13 +796,13 @@ public machine reconstruct_shortest_path_into(
                                                     transition md.depth > steps_out.length {
                                                         true -> path_header_error(ERR_CAPACITY_EXCEEDED, header.root_identity),
                                                         false -> {
-                                                            let start_id: u64 = key_identity(pkg_keys[idx]);
+                                                            let start_id: u64 = key_identity(pkg_keys[index]);
                                                             let total_hashes: u64 = collect_steps_slice_loop(
                                                                 header,
                                                                 parents,
                                                                 edges,
                                                                 edge_count,
-                                                                idx,
+                                                                index,
                                                                 start_id,
                                                                 steps_out,
                                                                 0u64,

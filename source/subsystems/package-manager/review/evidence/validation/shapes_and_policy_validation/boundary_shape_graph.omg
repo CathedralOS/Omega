@@ -38,9 +38,9 @@ public const MAX_BOUNDARY_SHAPES: u64 = 1048576u64;
 public const MAX_BOUNDARY_FIELDS: u64 = 4194304u64;
 
 machine is_power_of_two_u32(
-    v: u32
+    value: u32
 ) -> bool8 {
-    v > 0u32 && (v & (v - 1u32)) == 0u32
+    value > 0u32 && (value & (value - 1u32)) == 0u32
 }
 
 machine byte_range_less(
@@ -53,17 +53,17 @@ machine byte_range_less(
 // O(N log N) in-place heapsort of occupied[0..len] by (start, end) and adjacent disjointness check.
 machine sort_and_check_disjoint(
     occupied: @mutable [ByteRange],
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    match len > occupied.length {
+    match byte_length > occupied.length {
         true -> false,
         false ->
-            match len <= 1u64 {
+            match byte_length <= 1u64 {
                 true -> true,
                 false -> {
-                    build_heap(occupied, len, len / 2u64);
-                    drain_heap(occupied, len);
-                    check_adjacent(occupied, len - 1u64)
+                    build_heap(occupied, byte_length, byte_length / 2u64);
+                    drain_heap(occupied, byte_length);
+                    check_adjacent(occupied, byte_length - 1u64)
                 }
             }
     }
@@ -107,18 +107,18 @@ machine sort_and_check_disjoint(
 
     machine build_heap(
         occupied: @mutable [ByteRange],
-        len: u64,
+        byte_length: u64,
         remaining_roots: u64
     )
-        requires len <= occupied.length
-        requires remaining_roots <= len
+        requires byte_length <= occupied.length
+        requires remaining_roots <= byte_length
         terminates by remaining_roots {
         transition remaining_roots == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
-                sift_down(occupied, len, root_index);
-                build_heap(occupied, len, root_index)
+                sift_down(occupied, byte_length, root_index);
+                build_heap(occupied, byte_length, root_index)
             }
         }
     }
@@ -144,15 +144,15 @@ machine sort_and_check_disjoint(
 
     machine check_adjacent(
         occupied: @[ByteRange],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx < occupied.length
-        terminates by idx {
-        transition idx > 0u64 {
+        requires index < occupied.length
+        terminates by index {
+        transition index > 0u64 {
             false -> true,
             true -> {
-                let prev: u64 = idx - 1u64;
-                match occupied[idx].start < occupied[prev].end {
+                let prev: u64 = index - 1u64;
+                match occupied[index].start < occupied[prev].end {
                     true -> false,
                     false -> check_adjacent(occupied, prev)
                 }
@@ -206,25 +206,25 @@ machine validate_record_fields(
                         }
                 },
             true -> {
-                let f: BoundaryField = fields[f_idx];
-                match f.shape_idx >= shapes.length {
+                let field: BoundaryField = fields[f_idx];
+                match field.shape_idx >= shapes.length {
                     true -> 2u8,
                     false -> {
-                        let child_size: u32 = shapes[f.shape_idx].byte_size;
-                        let start: u64 = f.byte_offset as u64;
+                        let child_size: u32 = shapes[field.shape_idx].byte_size;
+                        let start: u64 = field.byte_offset as u64;
                         let end64: u64 = start + (child_size as u64);
                         match end64 > 4294967295u64 || end64 >(parent_size as u64) {
                             true -> 6u8,
                             false -> {
                                 let end32: u32 = end64 as u32;
-                                match f.byte_offset < end32 {
+                                match field.byte_offset < end32 {
                                     false -> collect(shapes, fields, parent_size, f_idx + 1u64, end_idx, occupied, occ_len, prev_end, in_order),
                                     true ->
                                         match occ_len < occupied.length {
                                             false -> 1u8,
                                             true -> {
-                                                occupied[occ_len] = ByteRange { start: f.byte_offset, end: end32 };
-                                                let still_ordered: bool8 = in_order && (occ_len == 0u64 || f.byte_offset >= prev_end);
+                                                occupied[occ_len] = ByteRange { start: field.byte_offset, end: end32 };
+                                                let still_ordered: bool8 = in_order && (occ_len == 0u64 || field.byte_offset >= prev_end);
                                                 collect(shapes, fields, parent_size, f_idx + 1u64, end_idx, occupied, occ_len + 1u64, end32, still_ordered)
                                             }
                                         }
@@ -247,16 +247,16 @@ machine check_roots(
     machine walk(
         roots: @[u64],
         shape_count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= roots.length
-        terminates by roots.length - idx {
-        transition idx < roots.length {
+        requires index <= roots.length
+        terminates by roots.length - index {
+        transition index < roots.length {
             false -> true,
             true ->
-                match roots[idx] >= shape_count {
+                match roots[index] >= shape_count {
                     true -> false,
-                    false -> walk(roots, shape_count, idx + 1u64)
+                    false -> walk(roots, shape_count, index + 1u64)
                 }
         }
     }
@@ -288,17 +288,17 @@ public machine validate_boundary_shape_graph(
 
     machine clear_colors(
         colors: @mutable [u8],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     )
-        requires len <= colors.length
-        requires i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= colors.length
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                colors[i] = 0u8;
-                clear_colors(colors, len, i + 1u64)
+                colors[index] = 0u8;
+                clear_colors(colors, byte_length, index + 1u64)
             }
         }
     }

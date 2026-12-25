@@ -20,9 +20,9 @@ public machine tree_objects_validate_portable_component_slice(
 }
 
 public machine tree_objects_count_slashes_slice(
-    src: @[u8]
+    source: @[u8]
 ) -> u64 {
-    |gp|::count_slashes_slice(src)
+    |gp|::count_slashes_slice(source)
 }
 
 public machine tree_objects_validate_git_path_slice(
@@ -40,11 +40,11 @@ public machine tree_objects_validate_git_symlink_target_slice(
 }
 
 public machine tree_objects_cmp_git_path_slice(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> u64
     reaches none {
-    |gp|::cmp_git_path_slice(a, b)
+    |gp|::cmp_git_path_slice(left_slice, bytes)
 }
 
 public machine tree_objects_hash_git_path_slice(

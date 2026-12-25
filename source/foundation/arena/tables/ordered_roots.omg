@@ -308,16 +308,16 @@ public machine ordered_roots_validate(
     machine backfill(
         arena: @OrderedRootArena,
         seen: @mutable |hs|::HandleSet,
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= |sa|::ARENA_MAX_SLOTS
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= |sa|::ARENA_MAX_SLOTS
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, arena.roots[idx]);
+                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, arena.roots[index]);
                 match inserted.ok && inserted.inserted {
-                    true -> backfill(arena, seen, idx + 1u64, end),
+                    true -> backfill(arena, seen, index + 1u64, end),
                     _ -> false
                 }
             },

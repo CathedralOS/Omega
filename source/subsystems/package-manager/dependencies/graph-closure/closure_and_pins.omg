@@ -165,18 +165,18 @@ machine lookup_node_position(
 
 machine find_first_node_by_key(
     nodes: @[ClosureNode],
-    idx: u64,
+    index: u64,
     limit: u64,
     key_id: u32
 ) -> u64
-    requires limit <= nodes.length && idx <= limit
-    terminates by limit - idx {
-    transition idx >= limit {
+    requires limit <= nodes.length && index <= limit
+    terminates by limit - index {
+    transition index >= limit {
         true -> NONE_POS,
         false ->
-            match nodes[idx].key_id == key_id {
-                true -> idx,
-                false -> find_first_node_by_key(nodes, idx + 1u64, limit, key_id)
+            match nodes[index].key_id == key_id {
+                true -> index,
+                false -> find_first_node_by_key(nodes, index + 1u64, limit, key_id)
             }
     }
 }
@@ -195,20 +195,20 @@ machine alias_pair_less(
 
 machine find_dup_alias_prior(
     node_edges: @[ClosureEdge],
-    idx: u64,
+    index: u64,
     limit: u64,
     purpose: u8,
     alias_id: u32
 ) -> bool8
-    requires limit <= node_edges.length && idx <= limit
-    terminates by limit - idx {
-    transition idx >= limit {
+    requires limit <= node_edges.length && index <= limit
+    terminates by limit - index {
+    transition index >= limit {
         true -> false,
         false -> {
-            let e: ClosureEdge = node_edges[idx];
-            match e.purpose == purpose && e.alias_id == alias_id {
+            let edge: ClosureEdge = node_edges[index];
+            match edge.purpose == purpose && edge.alias_id == alias_id {
                 true -> true,
-                false -> find_dup_alias_prior(node_edges, idx + 1u64, limit, purpose, alias_id)
+                false -> find_dup_alias_prior(node_edges, index + 1u64, limit, purpose, alias_id)
             }
         }
     }
@@ -257,10 +257,10 @@ machine check_node_aliases_sorted_loop(
 machine check_node_aliases_loop(
     edges: @[ClosureEdge],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires start <= edges.length && len <= edges.length - start {
-    let node_edges: @[ClosureEdge] = edges[start..start + len];
+    requires start <= edges.length && byte_length <= edges.length - start {
+    let node_edges: @[ClosureEdge] = edges[start..start + byte_length];
     transition node_edges.length <= 1u64 {
         true -> false,
         false -> {
@@ -280,22 +280,22 @@ machine check_node_aliases_loop(
 machine check_duplicates_and_aliases_loop(
     nodes: @[ClosureNode],
     edges: @[ClosureEdge],
-    idx: u64,
+    index: u64,
     count: u64,
     strictly_sorted: bool8,
     mask: u32
 ) -> u32
-    requires count <= nodes.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= nodes.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> mask,
         false -> {
-            let nd: ClosureNode = nodes[idx];
+            let nd: ClosureNode = nodes[index];
             let m1: u32 = match strictly_sorted {
                 true -> mask,
                 false -> {
-                    let prior: u64 = find_first_node_by_key(nodes, 0u64, idx, nd.key_id);
-                    match prior < idx {
+                    let prior: u64 = find_first_node_by_key(nodes, 0u64, index, nd.key_id);
+                    match prior < index {
                         true ->
                             match nodes[prior].resolution_hash == nd.resolution_hash {
                                 true -> mask | ERR_BIT_DUPLICATE_PACKAGE,
@@ -313,7 +313,7 @@ machine check_duplicates_and_aliases_loop(
                 true -> m1 | ERR_BIT_DUPLICATE_ALIAS,
                 false -> m1
             };
-            check_duplicates_and_aliases_loop(nodes, edges, idx + 1u64, count, strictly_sorted, m2)
+            check_duplicates_and_aliases_loop(nodes, edges, index + 1u64, count, strictly_sorted, m2)
         }
     }
 }
@@ -1127,19 +1127,19 @@ public machine reachable_packages_slices(
 // ---- git_pins.rs: GitDependencyPins & GitResolutionOptions ----
 
 machine contains_u32_loop(
-    arr: @[u32],
-    idx: u64,
+    array: @[u32],
+    index: u64,
     limit: u64,
-    val: u32
+    value: u32
 ) -> bool8
-    requires limit <= arr.length && idx <= limit
-    terminates by limit - idx {
-    transition idx >= limit {
+    requires limit <= array.length && index <= limit
+    terminates by limit - index {
+    transition index >= limit {
         true -> false,
         false ->
-            match arr[idx] == val {
+            match array[index] == value {
                 true -> true,
-                false -> contains_u32_loop(arr, idx + 1u64, limit, val)
+                false -> contains_u32_loop(array, index + 1u64, limit, value)
             }
     }
 }
@@ -1148,22 +1148,22 @@ machine validate_pin_updates_loop(
     accepted_keys: @[u32],
     accepted_count: u64,
     update_keys: @[u32],
-    idx: u64,
+    index: u64,
     update_count: u64
 ) -> GitPinInitResult
     requires accepted_count <= accepted_keys.length
-    requires update_count <= update_keys.length && idx <= update_count
-    terminates by update_count - idx {
-    transition idx >= update_count {
+    requires update_count <= update_keys.length && index <= update_count
+    terminates by update_count - index {
+    transition index >= update_count {
         true -> GitPinInitResult { status: PIN_INIT_OK, bad_key: 0u32 },
         false -> {
-            let k: u32 = update_keys[idx];
-            match !contains_u32_loop(accepted_keys, 0u64, accepted_count, k) {
-                true -> GitPinInitResult { status: PIN_INIT_ERR_UNKNOWN_PACKAGE, bad_key: k },
+            let key: u32 = update_keys[index];
+            match !contains_u32_loop(accepted_keys, 0u64, accepted_count, key) {
+                true -> GitPinInitResult { status: PIN_INIT_ERR_UNKNOWN_PACKAGE, bad_key: key },
                 false ->
-                    match contains_u32_loop(update_keys, 0u64, idx, k) {
-                        true -> GitPinInitResult { status: PIN_INIT_ERR_DUPLICATE_PACKAGE, bad_key: k },
-                        false -> validate_pin_updates_loop(accepted_keys, accepted_count, update_keys, idx + 1u64, update_count)
+                    match contains_u32_loop(update_keys, 0u64, index, key) {
+                        true -> GitPinInitResult { status: PIN_INIT_ERR_DUPLICATE_PACKAGE, bad_key: key },
+                        false -> validate_pin_updates_loop(accepted_keys, accepted_count, update_keys, index + 1u64, update_count)
                     }
             }
         }
@@ -1183,17 +1183,17 @@ public machine validate_git_pin_updates(
 
 machine is_lower_hex_loop(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    transition idx >= bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    transition index >= bytes.length {
         true -> true,
         false -> {
-            let b: u8 = bytes[idx];
-            let ok: bool8 = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8);
+            let byte: u8 = bytes[index];
+            let ok: bool8 = (byte >= 48u8 && byte <= 57u8) || (byte >= 97u8 && byte <= 102u8);
             match ok {
-                true -> is_lower_hex_loop(bytes, idx + 1u64),
+                true -> is_lower_hex_loop(bytes, index + 1u64),
                 false -> false
             }
         }
@@ -1219,43 +1219,44 @@ data PinScanState [copy] {
 
 machine scan_pins_loop(
     pins: @[GitPinRecord],
-    idx: u64,
+    index: u64,
     pin_count: u64,
     locator_id: u32,
     revision_id: u32,
-    acc: PinScanState
+    accumulator: PinScanState
 ) -> PinScanState
-    requires pin_count <= pins.length && idx <= pin_count
-    terminates by pin_count - idx {
-    transition idx >= pin_count || acc.error_status != 0u8 {
-        true -> acc,
+    requires pin_count <= pins.length && index <= pin_count
+    terminates by pin_count - index {
+    transition index >= pin_count || accumulator.error_status != 0u8 {
+        true -> accumulator,
         false -> {
-            let r: GitPinRecord = pins[idx];
-            match r.locator_id == locator_id && r.revision_id == revision_id {
-                false -> scan_pins_loop(pins, idx + 1u64, pin_count, locator_id, revision_id, acc),
+            let range_value: GitPinRecord = pins[index];
+            match range_value.locator_id == locator_id && range_value.revision_id == revision_id {
+                false -> scan_pins_loop(pins, index + 1u64, pin_count, locator_id, revision_id, accumulator),
                 true ->
-                    match acc.found && (acc.is_git_resolution != r.is_git_resolution || acc.commit_id != r.commit_id || acc.tree_id != r.tree_id) {
+                    match accumulator.found && (accumulator.is_git_resolution != range_value.is_git_resolution || accumulator.commit_id != range_value.commit_id
+                            || accumulator.tree_id != range_value.tree_id) {
                         true ->
                             PinScanState {
                                 found: true,
                                 error_status: GIT_ERR_PIN_DISAGREEMENT,
-                                is_git_resolution: acc.is_git_resolution,
-                                commit_id: acc.commit_id,
-                                tree_id: acc.tree_id
+                                is_git_resolution: accumulator.is_git_resolution,
+                                commit_id: accumulator.commit_id,
+                                tree_id: accumulator.tree_id
                             },
                         false ->
                             scan_pins_loop(
                                 pins,
-                                idx + 1u64,
+                                index + 1u64,
                                 pin_count,
                                 locator_id,
                                 revision_id,
                                 PinScanState {
                                     found: true,
                                     error_status: 0u8,
-                                    is_git_resolution: r.is_git_resolution,
-                                    commit_id: r.commit_id,
-                                    tree_id: r.tree_id
+                                    is_git_resolution: range_value.is_git_resolution,
+                                    commit_id: range_value.commit_id,
+                                    tree_id: range_value.tree_id
                                 }
                             )
                     }
@@ -1411,30 +1412,30 @@ public machine resolve_git_exact_revision(
 
 machine scan_activation_loop(
     packages: @[LockedPackageEntry],
-    idx: u64,
+    index: u64,
     pkg_count: u64,
     origin_lineage: u32,
     origin_nav: u32,
     origin_res: u64,
     saw_recorded: bool8
 ) -> u8
-    requires pkg_count <= packages.length && idx <= pkg_count
-    terminates by pkg_count - idx {
-    transition idx >= pkg_count {
+    requires pkg_count <= packages.length && index <= pkg_count
+    terminates by pkg_count - index {
+    transition index >= pkg_count {
         true ->
             match saw_recorded {
                 true -> ADMIT_ERR_SOURCE_CHANGED,
                 false -> ADMIT_ERR_UNRECORDED_SOURCE
             },
         false -> {
-            let p: LockedPackageEntry = packages[idx];
-            match p.lineage_id == origin_lineage && p.navigation_id == origin_nav {
+            let position: LockedPackageEntry = packages[index];
+            match position.lineage_id == origin_lineage && position.navigation_id == origin_nav {
                 true ->
-                    match p.resolution_hash == origin_res {
+                    match position.resolution_hash == origin_res {
                         true -> ADMIT_OK,
-                        false -> scan_activation_loop(packages, idx + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, true)
+                        false -> scan_activation_loop(packages, index + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, true)
                     },
-                false -> scan_activation_loop(packages, idx + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, saw_recorded)
+                false -> scan_activation_loop(packages, index + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, saw_recorded)
             }
         }
     }
@@ -1454,21 +1455,21 @@ public machine admit_locked_build_activation(
 machine match_packages_loop(
     recorded: @[LockedPackageEntry],
     fresh: @[LockedPackageEntry],
-    idx: u64,
+    index: u64,
     count: u64,
     root_key: u32
 ) -> bool8
-    requires count <= recorded.length && count <= fresh.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= recorded.length && count <= fresh.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            let b: LockedPackageEntry = recorded[idx];
-            let a: LockedPackageEntry = fresh[idx];
-            let ok: bool8 = b.key_id == a.key_id && b.lineage_id == a.lineage_id && (b.key_id == root_key || b.resolution_hash == a.resolution_hash)
-                && b.navigation_id == a.navigation_id && b.projection_hash == a.projection_hash;
+            let right: LockedPackageEntry = recorded[index];
+            let left: LockedPackageEntry = fresh[index];
+            let ok: bool8 = right.key_id == left.key_id && right.lineage_id == left.lineage_id && (right.key_id == root_key || right.resolution_hash == left.resolution_hash)
+                && right.navigation_id == left.navigation_id && right.projection_hash == left.projection_hash;
             match ok {
-                true -> match_packages_loop(recorded, fresh, idx + 1u64, count, root_key),
+                true -> match_packages_loop(recorded, fresh, index + 1u64, count, root_key),
                 false -> false
             }
         }

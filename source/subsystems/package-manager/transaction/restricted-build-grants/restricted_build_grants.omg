@@ -35,22 +35,22 @@ public data UpsertResult [copy] {
 
 // Lexicographic comparison: -1 (a < b), 0 (a == b), 1 (a > b).
 machine cmp_key32_loop(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    idx: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64
 ) -> i8
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            let x: u8 = a[idx];
-            let y: u8 = b[idx];
-            match x < y {
+            let first_value: u8 = left_slice[index];
+            let second_value: u8 = bytes[index];
+            match first_value < second_value {
                 true -> -1i8,
                 false -> {
-                    match x > y {
+                    match first_value > second_value {
                         true -> 1i8,
-                        false -> cmp_key32_loop(a, b, idx + 1u64)
+                        false -> cmp_key32_loop(left_slice, bytes, index + 1u64)
                     }
                 }
             }
@@ -60,26 +60,26 @@ machine cmp_key32_loop(
 }
 
 public machine cmp_key32(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> i8 {
-    cmp_key32_loop(a, b, 0u64)
+    cmp_key32_loop(left_slice, bytes, 0u64)
 }
 
 machine rows_strictly_ascending_loop(
     rows: @[RequestRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length, idx <= len
-    terminates by len - idx {
-    transition len > 1u64 && idx < len - 1u64 {
+    requires byte_length <= rows.length, index <= byte_length
+    terminates by byte_length - index {
+    transition byte_length > 1u64 && index < byte_length - 1u64 {
         false -> true,
         true -> {
-            let a: [u8; 32] = rows[idx].key;
-            let b: [u8; 32] = rows[idx + 1u64].key;
-            match cmp_key32(@a, @b) < 0i8 {
-                true -> rows_strictly_ascending_loop(rows, len, idx + 1u64),
+            let left_slice: [u8; 32] = rows[index].key;
+            let bytes: [u8; 32] = rows[index + 1u64].key;
+            match cmp_key32(@left_slice, @bytes) < 0i8 {
+                true -> rows_strictly_ascending_loop(rows, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -88,25 +88,25 @@ machine rows_strictly_ascending_loop(
 
 machine find_key_pos_bsearch(
     rows: @[RequestRow],
-    len: u64,
+    byte_length: u64,
     lo: u64,
     span: u64,
     key: @[u8; 32]
 ) -> u64
-    requires len <= rows.length && lo <= len && span <= len - lo
-    ensures result <= len
+    requires byte_length <= rows.length && lo <= byte_length && span <= byte_length - lo
+    ensures result <= byte_length
     terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            let rem: u64 = span - half;
-            match half < span && half <= len - lo && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match half < span && half <= byte_length - lo && remaining >= 1u64 {
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: [u8; 32] = rows[mid].key;
-                    match cmp_key32(@cur, key) < 0i8 {
-                        true -> find_key_pos_bsearch(rows, len, mid + 1u64, rem - 1u64, key),
-                        false -> find_key_pos_bsearch(rows, len, lo, half, key)
+                    let current: [u8; 32] = rows[mid].key;
+                    match cmp_key32(@current, key) < 0i8 {
+                        true -> find_key_pos_bsearch(rows, byte_length, mid + 1u64, remaining - 1u64, key),
+                        false -> find_key_pos_bsearch(rows, byte_length, lo, half, key)
                     }
                 },
                 false -> lo
@@ -118,26 +118,26 @@ machine find_key_pos_bsearch(
 
 machine find_key_pos_loop(
     rows: @[RequestRow],
-    len: u64,
+    byte_length: u64,
     key: @[u8; 32],
     _idx: u64
 ) -> u64
-    requires len <= rows.length
-    ensures result <= len {
-    find_key_pos_bsearch(rows, len, 0u64, len, key)
+    requires byte_length <= rows.length
+    ensures result <= byte_length {
+    find_key_pos_bsearch(rows, byte_length, 0u64, byte_length, key)
 }
 
 machine shift_rows_right(
     rows: @mutable [RequestRow],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur, cur < rows.length
-    terminates by cur - pos {
-    transition cur > pos {
+    requires position <= current, current < rows.length
+    terminates by current - position {
+    transition current > position {
         true -> {
-            rows[cur] = rows[cur - 1u64];
-            shift_rows_right(rows, pos, cur - 1u64)
+            rows[current] = rows[current - 1u64];
+            shift_rows_right(rows, position, current - 1u64)
         },
         false -> {}
     }
@@ -145,39 +145,39 @@ machine shift_rows_right(
 
 machine upsert_general(
     rows: @mutable [RequestRow],
-    len: u64,
+    byte_length: u64,
     key: [u8; 32],
     text_hash: u64
 ) -> UpsertResult
-    requires len <= rows.length {
-    let pos: u64 = find_key_pos_loop(@rows[..], len, @key, 0u64);
-    transition pos < len {
+    requires byte_length <= rows.length {
+    let position: u64 = find_key_pos_loop(@rows[..], byte_length, @key, 0u64);
+    transition position < byte_length {
         true -> {
-            let existing: [u8; 32] = rows[pos].key;
+            let existing: [u8; 32] = rows[position].key;
             match cmp_key32(@existing, @key) == 0i8 {
                 true -> {
-                    rows[pos].text_hash = text_hash;
-                    UpsertResult { err: GRANT_OK, new_len: len }
+                    rows[position].text_hash = text_hash;
+                    UpsertResult { err: GRANT_OK, new_len: byte_length }
                 },
                 false -> {
-                    transition len < rows.length {
+                    transition byte_length < rows.length {
                         true -> {
-                            shift_rows_right(rows, pos, len);
-                            rows[pos] = RequestRow { key: key, text_hash: text_hash };
-                            UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                            shift_rows_right(rows, position, byte_length);
+                            rows[position] = RequestRow { key: key, text_hash: text_hash };
+                            UpsertResult { err: GRANT_OK, new_len: byte_length + 1u64 }
                         },
-                        false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: byte_length }
                     }
                 }
             }
         },
         false -> {
-            transition len < rows.length {
+            transition byte_length < rows.length {
                 true -> {
-                    rows[len] = RequestRow { key: key, text_hash: text_hash };
-                    UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                    rows[byte_length] = RequestRow { key: key, text_hash: text_hash };
+                    UpsertResult { err: GRANT_OK, new_len: byte_length + 1u64 }
                 },
-                false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                false -> UpsertResult { err: ERR_CAPACITY, new_len: byte_length }
             }
         }
     }
@@ -186,28 +186,28 @@ machine upsert_general(
 // Unbounded slice-backed sorted upsert with O(1) ascending append fast path and O(log N) binary search.
 public machine upsert_request_slice(
     rows: @mutable [RequestRow],
-    len: u64,
+    byte_length: u64,
     key: [u8; 32],
     text_hash: u64
 ) -> UpsertResult
-    requires len <= rows.length {
-    transition rows_strictly_ascending_loop(@rows[..], len, 0u64) {
-        false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: len },
+    requires byte_length <= rows.length {
+    transition rows_strictly_ascending_loop(@rows[..], byte_length, 0u64) {
+        false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: byte_length },
         true -> {
-            transition len > 0u64 {
+            transition byte_length > 0u64 {
                 true -> {
-                    let last_key: [u8; 32] = rows[len - 1u64].key;
+                    let last_key: [u8; 32] = rows[byte_length - 1u64].key;
                     match cmp_key32(@last_key, @key) < 0i8 {
                         true -> {
-                            transition len < rows.length {
+                            transition byte_length < rows.length {
                                 true -> {
-                                    rows[len] = RequestRow { key: key, text_hash: text_hash };
-                                    UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                                    rows[byte_length] = RequestRow { key: key, text_hash: text_hash };
+                                    UpsertResult { err: GRANT_OK, new_len: byte_length + 1u64 }
                                 },
-                                false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                                false -> UpsertResult { err: ERR_CAPACITY, new_len: byte_length }
                             }
                         },
-                        false -> upsert_general(rows, len, key, text_hash)
+                        false -> upsert_general(rows, byte_length, key, text_hash)
                     }
                 },
                 false -> {
@@ -541,11 +541,11 @@ public machine build_phase_admits_target(
     transition rows_strictly_ascending_loop(accepted, accepted_len, 0u64) {
         false -> false,
         true -> {
-            let pos: u64 = find_key_pos_loop(accepted, accepted_len, key, 0u64);
-            transition pos < accepted_len && pos < accepted.length {
+            let position: u64 = find_key_pos_loop(accepted, accepted_len, key, 0u64);
+            transition position < accepted_len && position < accepted.length {
                 true -> {
-                    let k: [u8; 32] = accepted[pos].key;
-                    cmp_key32(@k, key) == 0i8 && accepted[pos].text_hash == desc_hash
+                    let kind: [u8; 32] = accepted[position].key;
+                    cmp_key32(@kind, key) == 0i8 && accepted[position].text_hash == desc_hash
                 },
                 false -> false
             }
@@ -568,20 +568,20 @@ public data SelectGrantsResult [copy] {
 machine validate_sections_loop(
     sections: @[SectionOriginMatch],
     sec_len: u64,
-    idx: u64,
+    index: u64,
     has_name: bool8,
     expected_name: u64
 ) -> bool8
-    requires sec_len <= sections.length, idx <= sec_len
-    terminates by sec_len - idx {
-    transition idx < sec_len {
+    requires sec_len <= sections.length, index <= sec_len
+    terminates by sec_len - index {
+    transition index < sec_len {
         false -> sec_len > 0u64,
         true -> {
-            let s: SectionOriginMatch = sections[idx];
-            let name_ok: bool8 = !has_name || s.package_name_id == expected_name;
-            match s.match_count == 1u64 && name_ok && s.has_occurrence {
+            let slice: SectionOriginMatch = sections[index];
+            let name_ok: bool8 = !has_name || slice.package_name_id == expected_name;
+            match slice.match_count == 1u64 && name_ok && slice.has_occurrence {
                 false -> false,
-                true -> validate_sections_loop(sections, sec_len, idx + 1u64, true, s.package_name_id)
+                true -> validate_sections_loop(sections, sec_len, index + 1u64, true, slice.package_name_id)
             }
         }
     }
@@ -590,16 +590,16 @@ machine validate_sections_loop(
 machine write_section_masks_loop(
     sections: @[SectionOriginMatch],
     sec_len: u64,
-    idx: u64,
+    index: u64,
     out_masks: @mutable [u64]
 )
-    requires sec_len <= sections.length, sec_len <= out_masks.length, idx <= sec_len
-    terminates by sec_len - idx {
-    transition idx < sec_len {
+    requires sec_len <= sections.length, sec_len <= out_masks.length, index <= sec_len
+    terminates by sec_len - index {
+    transition index < sec_len {
         false -> {},
         true -> {
-            out_masks[idx] = sections[idx].accepted_row_mask;
-            write_section_masks_loop(sections, sec_len, idx + 1u64, out_masks)
+            out_masks[index] = sections[index].accepted_row_mask;
+            write_section_masks_loop(sections, sec_len, index + 1u64, out_masks)
         }
     }
 }
@@ -630,20 +630,20 @@ machine all_deployments_admit_loop(
     dep_masks: @[u64],
     dep_len: u64,
     req_bit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires dep_len <= dep_masks.length, idx <= dep_len
-    terminates by dep_len - idx {
+    requires dep_len <= dep_masks.length, index <= dep_len
+    terminates by dep_len - index {
     transition req_bit == 0u64 {
         true -> false,
         false -> {
-            transition idx < dep_len {
+            transition index < dep_len {
                 false -> {
                     dep_len > 0u64
                 },
                 true -> {
-                    match (dep_masks[idx] & req_bit) == req_bit {
-                        true -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, idx + 1u64),
+                    match (dep_masks[index] & req_bit) == req_bit {
+                        true -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, index + 1u64),
                         false -> false
                     }
                 }
@@ -680,17 +680,17 @@ public const DECISION_PENDING: u8 = 2;
 public const DECISION_REJECT: u8 = 3;
 
 machine eq_slice_at_loop(
-    buf: @[u8],
-    off: u64,
+    buffer: @[u8],
+    offset: u64,
     lit: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires off <= buf.length, lit.length <= buf.length - off, idx <= lit.length
-    terminates by lit.length - idx {
-    transition idx < lit.length {
+    requires offset <= buffer.length, lit.length <= buffer.length - offset, index <= lit.length
+    terminates by lit.length - index {
+    transition index < lit.length {
         true -> {
-            match buf[off + idx] == lit[idx] {
-                true -> eq_slice_at_loop(buf, off, lit, idx + 1u64),
+            match buffer[offset + index] == lit[index] {
+                true -> eq_slice_at_loop(buffer, offset, lit, index + 1u64),
                 false -> false
             }
         },
@@ -699,16 +699,16 @@ machine eq_slice_at_loop(
 }
 
 machine has_cr_loop(
-    buf: @[u8],
-    idx: u64
+    buffer: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            match buf[idx] == 13u8 {
+            match buffer[index] == 13u8 {
                 true -> true,
-                false -> has_cr_loop(buf, idx + 1u64)
+                false -> has_cr_loop(buffer, index + 1u64)
             }
         },
         false -> false
@@ -746,14 +746,14 @@ public machine parse_decision_line(
                     match !eq_slice_at_loop(line, 15u64, @hex_buf[..], 0u64) || line[79] != 32u8 {
                         true -> DECISION_INVALID,
                         false -> {
-                            let rem: u64 = line.length - 80u64;
-                            match rem == 6u64 && eq_slice_at_loop(line, 80u64, "accept", 0u64) {
+                            let remaining: u64 = line.length - 80u64;
+                            match remaining == 6u64 && eq_slice_at_loop(line, 80u64, "accept", 0u64) {
                                 true -> DECISION_ACCEPT,
                                 false -> {
-                                    match rem == 7u64 && eq_slice_at_loop(line, 80u64, "pending", 0u64) {
+                                    match remaining == 7u64 && eq_slice_at_loop(line, 80u64, "pending", 0u64) {
                                         true -> DECISION_PENDING,
                                         false -> {
-                                            match rem == 6u64 && eq_slice_at_loop(line, 80u64, "reject", 0u64) {
+                                            match remaining == 6u64 && eq_slice_at_loop(line, 80u64, "reject", 0u64) {
                                                 true -> DECISION_REJECT,
                                                 false -> DECISION_INVALID
                                             }
@@ -873,18 +873,18 @@ machine advance_accepted_cursor_loop(
 }
 
 machine copy_slice_into_loop(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_offset: u64,
     byte_index: u64
 )
-    requires dst_offset <= dst.length, src.length <= dst.length - dst_offset, byte_index <= src.length
-    terminates by src.length - byte_index {
-    transition byte_index < src.length {
+    requires dst_offset <= destination.length, source.length <= destination.length - dst_offset, byte_index <= source.length
+    terminates by source.length - byte_index {
+    transition byte_index < source.length {
         false -> {},
         true -> {
-            dst[dst_offset + byte_index] = src[byte_index];
-            copy_slice_into_loop(src, dst, dst_offset, byte_index + 1u64)
+            destination[dst_offset + byte_index] = source[byte_index];
+            copy_slice_into_loop(source, destination, dst_offset, byte_index + 1u64)
         }
     }
 }

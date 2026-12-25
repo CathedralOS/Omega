@@ -80,26 +80,26 @@ public const MAX_DIR_COMPONENTS_SLICE: u64 = 6148914691236517200u64;
 
 machine resolve_dir_components_slice_loop(
     open_outcomes: @[u64],
-    idx: u64,
+    index: u64,
     syscalls: u64
 ) -> ParentResolvePlan
     requires open_outcomes.length <= MAX_DIR_COMPONENTS_SLICE
-    requires idx <= open_outcomes.length
-    requires syscalls <= 1u64 + idx * 3u64
-    terminates by open_outcomes.length - idx {
-    transition (idx >= open_outcomes.length) {
+    requires index <= open_outcomes.length
+    requires syscalls <= 1u64 + index * 3u64
+    terminates by open_outcomes.length - index {
+    transition (index >= open_outcomes.length) {
         true -> ParentResolvePlan {
                 err: OPEN_OK,
                 borrowed_root_directly: false,
                 dir_syscalls: syscalls
             },
         false -> {
-            let outcome: u64 = open_outcomes[idx];
+            let outcome: u64 = open_outcomes[index];
             transition (outcome == OPEN_OK) {
-                true -> resolve_dir_components_slice_loop(open_outcomes, idx + 1u64, syscalls + 1u64),
+                true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls + 1u64),
                 false -> {
                     transition (outcome == OPEN_NOT_FOUND) {
-                        true -> resolve_dir_components_slice_loop(open_outcomes, idx + 1u64, syscalls + 3u64),
+                        true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls + 3u64),
                         false -> ParentResolvePlan {
                                 err: OPEN_NOT_CONCRETE_DIR,
                                 borrowed_root_directly: false,
@@ -138,67 +138,67 @@ public machine resolve_snapshot_parent_plan_slice(
 machine verify_tree_entries_slice_loop(
     is_unix: bool8,
     entries: @[SnapshotTreeEntry],
-    idx: u64
+    index: u64
 ) -> TreeVerifyResult
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> TreeVerifyResult {
                 err: VERIFY_OK,
                 duplicate_dir_fstats: 0u64,
-                checked_entries: idx
+                checked_entries: index
             },
         false -> {
-            let e: SnapshotTreeEntry = entries[idx];
-            transition (e.kind == ENTRY_DIR) {
+            let entry: SnapshotTreeEntry = entries[index];
+            transition (entry.kind == ENTRY_DIR) {
                 true -> {
-                    transition (!e.identity_matches) {
+                    transition (!entry.identity_matches) {
                         true -> TreeVerifyResult {
                                 err: VERIFY_CHANGED,
                                 duplicate_dir_fstats: 0u64,
-                                checked_entries: idx
+                                checked_entries: index
                             },
                         false -> {
                             // Reuses `opened` metadata directly (0 duplicate dir fstats!)
-                            transition (!verify_snapshot_directory_mode(is_unix, e.unix_mode)) {
+                            transition (!verify_snapshot_directory_mode(is_unix, entry.unix_mode)) {
                                 true -> TreeVerifyResult {
                                         err: VERIFY_BAD_DIR_MODE,
                                         duplicate_dir_fstats: 0u64,
-                                        checked_entries: idx
+                                        checked_entries: index
                                     },
-                                false -> verify_tree_entries_slice_loop(is_unix, entries, idx + 1u64)
+                                false -> verify_tree_entries_slice_loop(is_unix, entries, index + 1u64)
                             }
                         }
                     }
                 },
                 false -> {
-                    transition (e.kind == ENTRY_FILE) {
+                    transition (entry.kind == ENTRY_FILE) {
                         true -> {
-                            transition (!e.identity_matches) {
+                            transition (!entry.identity_matches) {
                                 true -> TreeVerifyResult {
                                         err: VERIFY_CHANGED,
                                         duplicate_dir_fstats: 0u64,
-                                        checked_entries: idx
+                                        checked_entries: index
                                     },
                                 false -> {
-                                    transition (!verify_snapshot_file_mode(is_unix, e.unix_mode, e.windows_readonly)) {
+                                    transition (!verify_snapshot_file_mode(is_unix, entry.unix_mode, entry.windows_readonly)) {
                                         true -> TreeVerifyResult {
                                                 err: VERIFY_BAD_FILE_MODE,
                                                 duplicate_dir_fstats: 0u64,
-                                                checked_entries: idx
+                                                checked_entries: index
                                             },
-                                        false -> verify_tree_entries_slice_loop(is_unix, entries, idx + 1u64)
+                                        false -> verify_tree_entries_slice_loop(is_unix, entries, index + 1u64)
                                     }
                                 }
                             }
                         },
                         false -> {
-                            transition (e.kind == ENTRY_SYMLINK) {
-                                true -> verify_tree_entries_slice_loop(is_unix, entries, idx + 1u64),
+                            transition (entry.kind == ENTRY_SYMLINK) {
+                                true -> verify_tree_entries_slice_loop(is_unix, entries, index + 1u64),
                                 false -> TreeVerifyResult {
                                         err: VERIFY_UNSUPPORTED_ENTRY,
                                         duplicate_dir_fstats: 0u64,
-                                        checked_entries: idx
+                                        checked_entries: index
                                     }
                             }
                         }

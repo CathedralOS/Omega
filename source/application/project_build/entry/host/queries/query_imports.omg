@@ -76,10 +76,10 @@ public machine owner_name(
                 start >= end || end > source.length || first >= limit || limit > source.length -> none,
                 _ -> {
                     let path: @[u8] = |deferred|::member(@source[start..end], @source[first..limit]);
-                    let n: u64 = separator(path, 0);
+                    let count: u64 = separator(path, 0);
                     transition {
-                        n == 0 || n >= path.length || path.length > end -> none,
-                        _ -> |custody|::TextSpan { start: base +| (end - path.length), len: n }
+                        count == 0 || count >= path.length || path.length > end -> none,
+                        _ -> |custody|::TextSpan { start: base +| (end - path.length), len: count }
                     }
                 }
             }
@@ -89,13 +89,13 @@ public machine owner_name(
 
 machine separator(
     path: @[u8],
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= path.length
-    terminates by path.length - i {
+    requires index <= path.length
+    terminates by path.length - index {
     transition {
-        i >= path.length || path.length - i < 3 -> 0,
-        i +| 1 < path.length && path[i] == 58 && path[i +| 1] == 58 -> i,
-        _ -> separator(path, i + 1)
+        index >= path.length || path.length - index < 3 -> 0,
+        index +| 1 < path.length && path[index] == 58 && path[index +| 1] == 58 -> index,
+        _ -> separator(path, index + 1)
     }
 }

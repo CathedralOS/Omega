@@ -143,19 +143,19 @@ machine suffix_at(
         source: @[u8],
         byte_index: u64,
         end: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires byte_index <= end, end <= source.length
         terminates by end - byte_index {
         transition byte_index < end {
             true -> {
-                let next: ParsedInt = accumulate_radix_byte(acc, 10, source[byte_index]);
+                let next: ParsedInt = accumulate_radix_byte(accumulator, 10, source[byte_index]);
                 transition next.ok {
                     true -> width_digits(source, byte_index + 1, end, next.val),
                     _ -> 0
                 }
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }
@@ -227,17 +227,37 @@ public machine integer_suffix_length(
 }
 
 machine accumulate_radix_byte(
-    acc: u64,
+    accumulator: u64,
     radix: u64,
     byte: u8
 ) -> ParsedInt {
-    let d: u64 = |numbers|::digit_value(byte);
+    let depth: u64 = |numbers|::digit_value(byte);
     transition {
-        radix == 16 && d < 16 && acc <= 1152921504606846975 -> ParsedInt { val: acc * 16 + d, suf_kind: INT_SUF_NONE, ok: true },
-        radix == 10 && d < 10 && acc < 1844674407370955161 -> ParsedInt { val: acc * 10 + d, suf_kind: INT_SUF_NONE, ok: true },
-        radix == 10 && acc == 1844674407370955161 && d <= 5 -> ParsedInt { val: acc * 10 + d, suf_kind: INT_SUF_NONE, ok: true },
-        radix == 8 && d < 8 && acc <= 2305843009213693951 -> ParsedInt { val: acc * 8 + d, suf_kind: INT_SUF_NONE, ok: true },
-        radix == 2 && d < 2 && acc <= 9223372036854775807 -> ParsedInt { val: acc * 2 + d, suf_kind: INT_SUF_NONE, ok: true },
+        radix == 16 && depth < 16 && accumulator <= 1152921504606846975 -> ParsedInt {
+                val: accumulator * 16 + depth,
+                suf_kind: INT_SUF_NONE,
+                ok: true
+            },
+        radix == 10 && depth < 10 && accumulator < 1844674407370955161 -> ParsedInt {
+                val: accumulator * 10 + depth,
+                suf_kind: INT_SUF_NONE,
+                ok: true
+            },
+        radix == 10 && accumulator == 1844674407370955161 && depth <= 5 -> ParsedInt {
+                val: accumulator * 10 + depth,
+                suf_kind: INT_SUF_NONE,
+                ok: true
+            },
+        radix == 8 && depth < 8 && accumulator <= 2305843009213693951 -> ParsedInt {
+                val: accumulator * 8 + depth,
+                suf_kind: INT_SUF_NONE,
+                ok: true
+            },
+        radix == 2 && depth < 2 && accumulator <= 9223372036854775807 -> ParsedInt {
+                val: accumulator * 2 + depth,
+                suf_kind: INT_SUF_NONE,
+                ok: true
+            },
         _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
     }
 }
@@ -246,12 +266,12 @@ machine accumulate_radix_byte(
 public machine parse_int_span(
     source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> ParsedInt {
     transition {
-        len == 1 && start < source.length -> parse_single_digit(source, start),
-        len == 2 && start < 1000000000 && start + 2 <= source.length -> parse_two_digits(source, start),
-        len > 0 && start <= source.length && len <= source.length - start -> check_prefix(source, start, start + len),
+        byte_length == 1 && start < source.length -> parse_single_digit(source, start),
+        byte_length == 2 && start < 1000000000 && start + 2 <= source.length -> parse_two_digits(source, start),
+        byte_length > 0 && start <= source.length && byte_length <= source.length - start -> check_prefix(source, start, start + byte_length),
         _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
     }
 
@@ -318,7 +338,7 @@ public machine parse_int_span(
         byte_index: u64,
         end: u64,
         radix: u64,
-        acc: u64,
+        accumulator: u64,
         has_digit: bool8
     ) -> ParsedInt
         requires byte_index <= end, end <= source.length
@@ -326,15 +346,15 @@ public machine parse_int_span(
         transition byte_index < end {
             true -> {
                 let byte: u8 = source[byte_index];
-                let next_parsed: ParsedInt = accumulate_radix_byte(acc, radix, byte);
+                let next_parsed: ParsedInt = accumulate_radix_byte(accumulator, radix, byte);
                 transition {
-                    byte == 95 -> scan_int_digits(source, byte_index + 1, end, radix, acc, has_digit),
+                    byte == 95 -> scan_int_digits(source, byte_index + 1, end, radix, accumulator, has_digit),
                     next_parsed.ok -> scan_int_digits(source, byte_index + 1, end, radix, next_parsed.val, true),
-                    byte == 117 || byte == 105 -> finish_suffix(source, byte_index, end, acc, has_digit),
+                    byte == 117 || byte == 105 -> finish_suffix(source, byte_index, end, accumulator, has_digit),
                     _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
                 }
             },
-            _ -> ParsedInt { val: acc, suf_kind: INT_SUF_NONE, ok: has_digit }
+            _ -> ParsedInt { val: accumulator, suf_kind: INT_SUF_NONE, ok: has_digit }
         }
     }
 
@@ -342,13 +362,13 @@ public machine parse_int_span(
         source: @[u8],
         byte_index: u64,
         end: u64,
-        acc: u64,
+        accumulator: u64,
         has_digit: bool8
     ) -> ParsedInt
         requires byte_index < end, end <= source.length {
         let suffix_kind: u8 = compact_suffix(suffix_at(source, byte_index, end));
         transition has_digit && suffix_kind != INT_SUF_NONE {
-            true -> ParsedInt { val: acc, suf_kind: suffix_kind, ok: true },
+            true -> ParsedInt { val: accumulator, suf_kind: suffix_kind, ok: true },
             _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
         }
     }
@@ -359,9 +379,9 @@ public machine parse_int_span(
 public machine parse_float_suffix_kind(
     source: @[u8],
     start: u64,
-    len: u64
+    length: u64
 ) -> u8 {
-    |float_lit|::parse_float_suffix_kind(source, start, len)
+    |float_lit|::parse_float_suffix_kind(source, start, length)
 }
 
 machine float_suffix_error(
@@ -381,10 +401,10 @@ machine float_suffix_error(
 public machine parse_float_span(
     source: @[u8],
     start: u64,
-    len: u64,
+    length: u64,
     want_f64: bool8
 ) -> ParsedFloat {
-    let parsed: |float_lit|::ParsedFloat = |float_lit|::parse_float_span(source, start, len, want_f64);
+    let parsed: |float_lit|::ParsedFloat = |float_lit|::parse_float_span(source, start, length, want_f64);
     ParsedFloat {
         bits: parsed.bits,
         is_f64: parsed.is_f64,
@@ -530,9 +550,9 @@ machine scan(
     }
 
     machine fail_step(
-        pos: u64
+        position: u64
     ) -> LexStep {
-        LexStep { status: STEP_FAIL, kind: 0, start: pos, end: pos }
+        LexStep { status: STEP_FAIL, kind: 0, start: position, end: position }
     }
 
     machine scan_one(
@@ -583,10 +603,10 @@ machine scan(
         end: u64
     ) -> LexStep
         requires start < end, end <= source.length {
-        let len: u64 = end - start;
+        let byte_length: u64 = end - start;
         let first_byte: u8 = source[start];
-        let kind: u16 = match len >= 2 && len <= 10 && first_byte >= 97 && first_byte <= 122 && start < 1000000000 {
-            true -> |lex|::classify_keyword(source, start, len),
+        let kind: u16 = match byte_length >= 2 && byte_length <= 10 && first_byte >= 97 && first_byte <= 122 && start < 1000000000 {
+            true -> |lex|::classify_keyword(source, start, byte_length),
             _ -> |lex|::TOK_IDENT
         };
         emit_step(start, end, kind)

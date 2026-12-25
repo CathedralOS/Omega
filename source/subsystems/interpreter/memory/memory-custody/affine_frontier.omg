@@ -256,13 +256,13 @@ machine segment_rank(
 
 public machine compare_paths(
     path_steps: @[|sp|::PathSegment],
-    a: |sp|::PathSpan,
-    b: |sp|::PathSpan
+    first: |sp|::PathSpan,
+    second: |sp|::PathSpan
 ) -> i8 {
     transition {
-        a.start > path_steps.length || a.len > path_steps.length - a.start -> CMP_GT,
-        b.start > path_steps.length || b.len > path_steps.length - b.start -> CMP_LT,
-        _ -> compare(@path_steps[a.start..a.start + a.len], @path_steps[b.start..b.start + b.len], 0)
+        first.start > path_steps.length || first.len > path_steps.length - first.start -> CMP_GT,
+        second.start > path_steps.length || second.len > path_steps.length - second.start -> CMP_LT,
+        _ -> compare(@path_steps[first.start..first.start + first.len], @path_steps[second.start..second.start + second.len], 0)
     }
 
     machine compare(
@@ -277,15 +277,15 @@ public machine compare_paths(
             index == left.length -> CMP_LT,
             index == right.length -> CMP_GT,
             _ -> {
-                let a: |sp|::PathSegment = left[index];
-                let b: |sp|::PathSegment = right[index];
+                let first: |sp|::PathSegment = left[index];
+                let second: |sp|::PathSegment = right[index];
                 match {
-                    segment_rank(a.kind) < segment_rank(b.kind) -> CMP_LT,
-                    segment_rank(a.kind) > segment_rank(b.kind) -> CMP_GT,
-                    a.a < b.a -> CMP_LT,
-                    a.a > b.a -> CMP_GT,
-                    a.b < b.b -> CMP_LT,
-                    a.b > b.b -> CMP_GT,
+                    segment_rank(first.kind) < segment_rank(second.kind) -> CMP_LT,
+                    segment_rank(first.kind) > segment_rank(second.kind) -> CMP_GT,
+                    first.a < second.a -> CMP_LT,
+                    first.a > second.a -> CMP_GT,
+                    first.b < second.b -> CMP_LT,
+                    first.b > second.b -> CMP_GT,
                     _ -> compare(left, right, index + 1)
                 }
             }
@@ -295,24 +295,24 @@ public machine compare_paths(
 
 public machine compare_frontier_entries(
     path_steps: @[|sp|::PathSegment],
-    a: FrontierEntry,
-    b: FrontierEntry
+    left: FrontierEntry,
+    right: FrontierEntry
 ) -> i8
     reaches none {
-    match a.place < b.place {
+    match left.place < right.place {
         true -> CMP_LT,
         false ->
-            match a.place > b.place {
+            match left.place > right.place {
                 true -> CMP_GT,
                 false -> {
-                    let p_ord: i8 = compare_paths(path_steps, a.path, b.path);
+                    let p_ord: i8 = compare_paths(path_steps, left.path, right.path);
                     match p_ord != CMP_EQ {
                         true -> p_ord,
                         false ->
-                            match a.structural_type < b.structural_type {
+                            match left.structural_type < right.structural_type {
                                 true -> CMP_LT,
                                 false ->
-                                    match a.structural_type > b.structural_type {
+                                    match left.structural_type > right.structural_type {
                                         true -> CMP_GT,
                                         false -> CMP_EQ
                                     }
@@ -516,11 +516,11 @@ machine check_roots(
     transition index < params.length {
         false -> FRONTIER_OK,
         true -> {
-            let p: AffineParamSpec = params[index];
+            let parameter: AffineParamSpec = params[index];
             match {
-                !binds_root(p) -> check_roots(params, index + 1, available),
-                !p.has_source_type -> FRONTIER_ERR_PLACE_MISSING,
-                p.source_type != p.structural_type || earlier_root(@params[..index], p.place, 0) -> FRONTIER_ERR_MALFORMED,
+                !binds_root(parameter) -> check_roots(params, index + 1, available),
+                !parameter.has_source_type -> FRONTIER_ERR_PLACE_MISSING,
+                parameter.source_type != parameter.structural_type || earlier_root(@params[..index], parameter.place, 0) -> FRONTIER_ERR_MALFORMED,
                 available == 0 -> FRONTIER_ERR_CAPACITY,
                 _ -> check_roots(params, index + 1, available - 1)
             }
@@ -713,8 +713,8 @@ machine any_claim_overlaps_path_loop(
     match index < claim_count {
         false -> false,
         true -> {
-            let c: ClaimPathEntry = claims[index];
-            match c.place == place && |sp|::structural_paths_may_overlap(path_steps, c.path, target_path) {
+            let count: ClaimPathEntry = claims[index];
+            match count.place == place && |sp|::structural_paths_may_overlap(path_steps, count.path, target_path) {
                 true -> true,
                 false -> any_claim_overlaps_path_loop(path_steps, claims, claim_count, place, target_path, index + 1u64)
             }

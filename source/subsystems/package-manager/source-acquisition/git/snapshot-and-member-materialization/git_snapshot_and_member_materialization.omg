@@ -70,16 +70,16 @@ public data CursorShapeOutcome [copy] {
 }
 
 machine expected_dirs_strictly_ascending_slice_loop(
-    arr: @[u64],
-    idx: u64
+    array: @[u64],
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= arr.length
-    terminates by arr.length - idx {
-    transition (idx == arr.length) {
+    requires index >= 1u64 && index <= array.length
+    terminates by array.length - index {
+    transition (index == array.length) {
         true -> true,
         false -> {
-            transition (arr[idx - 1u64] < arr[idx]) {
-                true -> expected_dirs_strictly_ascending_slice_loop(arr, idx + 1u64),
+            transition (array[index - 1u64] < array[index]) {
+                true -> expected_dirs_strictly_ascending_slice_loop(array, index + 1u64),
                 false -> false
             }
         }
@@ -87,11 +87,11 @@ machine expected_dirs_strictly_ascending_slice_loop(
 }
 
 machine expected_dirs_strictly_ascending_slice(
-    arr: @[u64]
+    array: @[u64]
 ) -> bool8 {
-    transition (arr.length <= 1u64) {
+    transition (array.length <= 1u64) {
         true -> true,
-        false -> expected_dirs_strictly_ascending_slice_loop(arr, 1u64)
+        false -> expected_dirs_strictly_ascending_slice_loop(array, 1u64)
     }
 }
 
@@ -102,22 +102,22 @@ machine is_valid_leaf_kind(
 }
 
 machine expected_leaves_valid_and_sorted_slice_loop(
-    arr: @[ExpectedLeaf],
-    idx: u64
+    array: @[ExpectedLeaf],
+    index: u64
 ) -> bool8
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    transition (idx >= arr.length) {
+    requires index <= array.length
+    terminates by array.length - index {
+    transition (index >= array.length) {
         true -> true,
         false -> {
-            transition (!is_valid_leaf_kind(arr[idx].kind)) {
+            transition (!is_valid_leaf_kind(array[index].kind)) {
                 true -> false,
                 false -> {
-                    transition (idx > 0u64) {
-                        false -> expected_leaves_valid_and_sorted_slice_loop(arr, idx + 1u64),
+                    transition (index > 0u64) {
+                        false -> expected_leaves_valid_and_sorted_slice_loop(array, index + 1u64),
                         true -> {
-                            transition (arr[idx - 1u64].path_id < arr[idx].path_id) {
-                                true -> expected_leaves_valid_and_sorted_slice_loop(arr, idx + 1u64),
+                            transition (array[index - 1u64].path_id < array[index].path_id) {
+                                true -> expected_leaves_valid_and_sorted_slice_loop(array, index + 1u64),
                                 false -> false
                             }
                         }
@@ -158,9 +158,9 @@ machine expected_dirs_and_leaves_disjoint_loop(
     transition (dir_idx >= dirs.length || leaf_idx >= leaves.length) {
         true -> true,
         false -> {
-            let d: u64 = dirs[dir_idx];
-            let next_leaf: u64 = advance_leaf_below_loop(leaves, leaf_idx, d);
-            transition (next_leaf < leaves.length && leaves[next_leaf].path_id == d) {
+            let depth: u64 = dirs[dir_idx];
+            let next_leaf: u64 = advance_leaf_below_loop(leaves, leaf_idx, depth);
+            transition (next_leaf < leaves.length && leaves[next_leaf].path_id == depth) {
                 true -> false,
                 false -> expected_dirs_and_leaves_disjoint_loop(dirs, leaves, dir_idx + 1u64, next_leaf)
             }
@@ -170,15 +170,15 @@ machine expected_dirs_and_leaves_disjoint_loop(
 
 machine check_dest_components_slice_loop(
     kinds: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= kinds.length
-    terminates by kinds.length - idx {
-    transition (idx >= kinds.length) {
+    requires index <= kinds.length
+    terminates by kinds.length - index {
+    transition (index >= kinds.length) {
         true -> true,
         false -> {
-            transition (kinds[idx] == COMP_NORMAL) {
-                true -> check_dest_components_slice_loop(kinds, idx + 1u64),
+            transition (kinds[index] == COMP_NORMAL) {
+                true -> check_dest_components_slice_loop(kinds, index + 1u64),
                 false -> false
             }
         }
@@ -202,54 +202,54 @@ public machine snapshot_metadata_matches(
 }
 
 machine clear_bool_slice_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            buf[idx] = false;
-            clear_bool_slice_loop(buf, count, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_slice_loop(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine bsearch_u64_slice_loop(
-    arr: @[u64],
+    array: @[u64],
     lo: u64,
     hi: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition (lo >= hi) {
-        true -> arr.length,
+        true -> array.length,
         false -> {
             let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
             transition (half < span) {
-                false -> arr.length,
+                false -> array.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let val: u64 = arr[mid];
-                    transition (val == target) {
+                    let value: u64 = array[mid];
+                    transition (value == target) {
                         true -> mid,
                         false -> {
-                            transition (val < target) {
+                            transition (value < target) {
                                 true -> {
                                     transition (mid < hi && hi - (mid + 1u64) < span) {
-                                        true -> bsearch_u64_slice_loop(arr, mid + 1u64, hi, target),
-                                        false -> arr.length
+                                        true -> bsearch_u64_slice_loop(array, mid + 1u64, hi, target),
+                                        false -> array.length
                                     }
                                 },
                                 false -> {
                                     transition (mid >= lo && mid - lo < span) {
-                                        true -> bsearch_u64_slice_loop(arr, lo, mid, target),
-                                        false -> arr.length
+                                        true -> bsearch_u64_slice_loop(array, lo, mid, target),
+                                        false -> array.length
                                     }
                                 }
                             }
@@ -262,38 +262,38 @@ machine bsearch_u64_slice_loop(
 }
 
 machine bsearch_leaf_slice_loop(
-    arr: @[ExpectedLeaf],
+    array: @[ExpectedLeaf],
     lo: u64,
     hi: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition (lo >= hi) {
-        true -> arr.length,
+        true -> array.length,
         false -> {
             let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
             transition (half < span) {
-                false -> arr.length,
+                false -> array.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let val: u64 = arr[mid].path_id;
-                    transition (val == target) {
+                    let value: u64 = array[mid].path_id;
+                    transition (value == target) {
                         true -> mid,
                         false -> {
-                            transition (val < target) {
+                            transition (value < target) {
                                 true -> {
                                     transition (mid < hi && hi - (mid + 1u64) < span) {
-                                        true -> bsearch_leaf_slice_loop(arr, mid + 1u64, hi, target),
-                                        false -> arr.length
+                                        true -> bsearch_leaf_slice_loop(array, mid + 1u64, hi, target),
+                                        false -> array.length
                                     }
                                 },
                                 false -> {
                                     transition (mid >= lo && mid - lo < span) {
-                                        true -> bsearch_leaf_slice_loop(arr, lo, mid, target),
-                                        false -> arr.length
+                                        true -> bsearch_leaf_slice_loop(array, lo, mid, target),
+                                        false -> array.length
                                     }
                                 }
                             }
@@ -311,7 +311,7 @@ machine verify_shape_cursor_slice_loop(
     captured: @[CapturedNode],
     seen_dirs: @mutable [bool8],
     seen_leaves: @mutable [bool8],
-    idx: u64,
+    index: u64,
     dir_cursor: u64,
     leaf_cursor: u64,
     matched_dirs: u64,
@@ -321,13 +321,13 @@ machine verify_shape_cursor_slice_loop(
 ) -> CursorShapeOutcome
     requires expected_dirs.length <= seen_dirs.length
     requires expected_leaves.length <= seen_leaves.length
-    requires idx <= captured.length
-    requires matched_dirs <= idx
-    requires matched_leaves <= idx
-    requires cursor_hits <= idx
-    requires fallback_searches <= idx
-    terminates by captured.length - idx {
-    transition (idx >= captured.length) {
+    requires index <= captured.length
+    requires matched_dirs <= index
+    requires matched_leaves <= index
+    requires cursor_hits <= index
+    requires fallback_searches <= index
+    terminates by captured.length - index {
+    transition (index >= captured.length) {
         true -> {
             transition (matched_dirs == expected_dirs.length && matched_leaves == expected_leaves.length) {
                 true ->
@@ -351,13 +351,13 @@ machine verify_shape_cursor_slice_loop(
             }
         },
         false -> {
-            let cap: CapturedNode = captured[idx];
-            transition (cap.kind == KIND_DIR) {
+            let capacity: CapturedNode = captured[index];
+            transition (capacity.kind == KIND_DIR) {
                 true -> {
-                    let hit_cursor: bool8 = dir_cursor < expected_dirs.length && expected_dirs[dir_cursor] == cap.path_id;
-                    let pos: u64 = match hit_cursor {
+                    let hit_cursor: bool8 = dir_cursor < expected_dirs.length && expected_dirs[dir_cursor] == capacity.path_id;
+                    let position: u64 = match hit_cursor {
                         true -> dir_cursor,
-                        false -> bsearch_u64_slice_loop(expected_dirs, 0u64, expected_dirs.length, cap.path_id)
+                        false -> bsearch_u64_slice_loop(expected_dirs, 0u64, expected_dirs.length, capacity.path_id)
                     };
                     let next_hits: u64 = match hit_cursor {
                         true -> cursor_hits + 1u64,
@@ -367,7 +367,7 @@ machine verify_shape_cursor_slice_loop(
                         true -> fallback_searches,
                         false -> fallback_searches + 1u64
                     };
-                    transition (pos >= expected_dirs.length) {
+                    transition (position >= expected_dirs.length) {
                         true ->
                             CursorShapeOutcome {
                                 status: SHAPE_ERR_UNDECLARED_DIR,
@@ -378,7 +378,7 @@ machine verify_shape_cursor_slice_loop(
                                 dir_path_clones: 0u64
                             },
                         false -> {
-                            transition (seen_dirs[pos]) {
+                            transition (seen_dirs[position]) {
                                 true ->
                                     CursorShapeOutcome {
                                         status: SHAPE_ERR_UNDECLARED_DIR,
@@ -389,15 +389,15 @@ machine verify_shape_cursor_slice_loop(
                                         dir_path_clones: 0u64
                                     },
                                 false -> {
-                                    seen_dirs[pos] = true;
+                                    seen_dirs[position] = true;
                                     verify_shape_cursor_slice_loop(
                                         expected_dirs,
                                         expected_leaves,
                                         captured,
                                         seen_dirs,
                                         seen_leaves,
-                                        idx + 1u64,
-                                        pos + 1u64,
+                                        index + 1u64,
+                                        position + 1u64,
                                         leaf_cursor,
                                         matched_dirs + 1u64,
                                         matched_leaves,
@@ -410,7 +410,7 @@ machine verify_shape_cursor_slice_loop(
                     }
                 },
                 false -> {
-                    transition (cap.kind != KIND_FILE && cap.kind != KIND_SYMLINK) {
+                    transition (capacity.kind != KIND_FILE && capacity.kind != KIND_SYMLINK) {
                         true ->
                             CursorShapeOutcome {
                                 status: SHAPE_ERR_INVALID_INPUT,
@@ -421,10 +421,10 @@ machine verify_shape_cursor_slice_loop(
                                 dir_path_clones: 0u64
                             },
                         false -> {
-                            let hit_cursor: bool8 = leaf_cursor < expected_leaves.length && expected_leaves[leaf_cursor].path_id == cap.path_id;
-                            let pos: u64 = match hit_cursor {
+                            let hit_cursor: bool8 = leaf_cursor < expected_leaves.length && expected_leaves[leaf_cursor].path_id == capacity.path_id;
+                            let cursor_position: u64 = match hit_cursor {
                                 true -> leaf_cursor,
-                                false -> bsearch_leaf_slice_loop(expected_leaves, 0u64, expected_leaves.length, cap.path_id)
+                                false -> bsearch_leaf_slice_loop(expected_leaves, 0u64, expected_leaves.length, capacity.path_id)
                             };
                             let next_hits: u64 = match hit_cursor {
                                 true -> cursor_hits + 1u64,
@@ -434,11 +434,11 @@ machine verify_shape_cursor_slice_loop(
                                 true -> fallback_searches,
                                 false -> fallback_searches + 1u64
                             };
-                            let undeclared_err: u64 = match cap.kind == KIND_FILE {
+                            let undeclared_err: u64 = match capacity.kind == KIND_FILE {
                                 true -> SHAPE_ERR_UNDECLARED_FILE,
                                 false -> SHAPE_ERR_UNDECLARED_SYMLINK
                             };
-                            transition (pos >= expected_leaves.length) {
+                            transition (cursor_position >= expected_leaves.length) {
                                 true ->
                                     CursorShapeOutcome {
                                         status: undeclared_err,
@@ -449,7 +449,7 @@ machine verify_shape_cursor_slice_loop(
                                         dir_path_clones: 0u64
                                     },
                                 false -> {
-                                    transition (seen_leaves[pos]) {
+                                    transition (seen_leaves[cursor_position]) {
                                         true ->
                                             CursorShapeOutcome {
                                                 status: undeclared_err,
@@ -460,12 +460,12 @@ machine verify_shape_cursor_slice_loop(
                                                 dir_path_clones: 0u64
                                             },
                                         false -> {
-                                            let exp: ExpectedLeaf = expected_leaves[pos];
-                                            let kind_ok: bool8 = match cap.kind == KIND_FILE {
-                                                true -> exp.kind == KIND_FILE && exp.executable == cap.executable,
+                                            let exp: ExpectedLeaf = expected_leaves[cursor_position];
+                                            let kind_ok: bool8 = match capacity.kind == KIND_FILE {
+                                                true -> exp.kind == KIND_FILE && exp.executable == capacity.executable,
                                                 false -> exp.kind == KIND_SYMLINK
                                             };
-                                            let kind_err: u64 = match cap.kind == KIND_FILE {
+                                            let kind_err: u64 = match capacity.kind == KIND_FILE {
                                                 true -> SHAPE_ERR_FILE_MODE_OR_KIND,
                                                 false -> SHAPE_ERR_SYMLINK_KIND
                                             };
@@ -480,16 +480,16 @@ machine verify_shape_cursor_slice_loop(
                                                         dir_path_clones: 0u64
                                                     },
                                                 true -> {
-                                                    seen_leaves[pos] = true;
+                                                    seen_leaves[cursor_position] = true;
                                                     verify_shape_cursor_slice_loop(
                                                         expected_dirs,
                                                         expected_leaves,
                                                         captured,
                                                         seen_dirs,
                                                         seen_leaves,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         dir_cursor,
-                                                        pos + 1u64,
+                                                        cursor_position + 1u64,
                                                         matched_dirs,
                                                         matched_leaves + 1u64,
                                                         next_hits,

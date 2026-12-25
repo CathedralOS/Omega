@@ -292,14 +292,14 @@ machine local_root(
 
     machine printable(
         text: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= text.length
-        terminates by text.length - i {
+        requires index <= text.length
+        terminates by text.length - index {
         transition {
-            i == text.length -> true,
-            text[i] < 32 || text[i] == 127 -> false,
-            _ -> printable(text, i + 1)
+            index == text.length -> true,
+            text[index] < 32 || text[index] == 127 -> false,
+            _ -> printable(text, index + 1)
         }
     }
 }

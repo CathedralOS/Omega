@@ -41,44 +41,44 @@ public data CountOutcome [copy] {
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a && result <= b {
-    transition (a <= b) {
+    ensures result <= left && result <= right {
+    transition (left <= right) {
         true -> {
-            a
+            left
         },
         false -> {
-            b
+            right
         }
     }
 }
 
 machine hex_nibble(
-    n: u8
+    count: u8
 ) -> u8
-    requires n < 16u8 {
-    transition (n < 10u8) {
+    requires count < 16u8 {
+    transition (count < 10u8) {
         true -> {
-            n + 48u8
+            count + 48u8
         },
         false -> {
-            (n - 10u8) + 97u8
+            (count - 10u8) + 97u8
         }
     }
 }
 
 machine count_u64_digits_acc(
-    val: u64,
-    acc: u64
+    value: u64,
+    accumulator: u64
 ) -> u64
-    terminates by val {
-    transition (val < 10u64) {
+    terminates by value {
+    transition (value < 10u64) {
         true -> {
-            transition (acc < 20u64) {
+            transition (accumulator < 20u64) {
                 true -> {
-                    acc + 1u64
+                    accumulator + 1u64
                 },
                 false -> {
                     20u64
@@ -86,9 +86,9 @@ machine count_u64_digits_acc(
             }
         },
         false -> {
-            transition (acc < 20u64) {
+            transition (accumulator < 20u64) {
                 true -> {
-                    count_u64_digits_acc(val / 10u64, acc + 1u64)
+                    count_u64_digits_acc(value / 10u64, accumulator + 1u64)
                 },
                 false -> {
                     20u64
@@ -99,23 +99,23 @@ machine count_u64_digits_acc(
 }
 
 machine count_u64_digits(
-    val: u64
+    value: u64
 ) -> u64 {
-    count_u64_digits_acc(val, 0u64)
+    count_u64_digits_acc(value, 0u64)
 }
 
 machine write_u64_digits_rev(
     out: @mutable [u8; 32],
-    pos: u64,
-    val: u64
+    position: u64,
+    value: u64
 ) -> u64
-    requires pos < 32u64
-    terminates by pos {
-    let digit: u8 = ((val % 10u64) as u8) + 48u8;
-    out[pos] = digit;
-    transition (pos > 0u64) {
+    requires position < 32u64
+    terminates by position {
+    let digit: u8 = ((value % 10u64) as u8) + 48u8;
+    out[position] = digit;
+    transition (position > 0u64) {
         true -> {
-            write_u64_digits_rev(out, pos - 1u64, val / 10u64)
+            write_u64_digits_rev(out, position - 1u64, value / 10u64)
         },
         false -> {
             0u64
@@ -152,43 +152,43 @@ public machine reader_new(
 }
 
 machine copy_bytes_into_slice_loop(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_start: u64,
-    idx: u64
+    index: u64
 )
-    requires dst_start <= dst.length && src.length <= dst.length - dst_start && idx <= src.length
-    terminates by src.length - idx {
-    transition (idx < src.length) {
+    requires dst_start <= destination.length && source.length <= destination.length - dst_start && index <= source.length
+    terminates by source.length - index {
+    transition (index < source.length) {
         false -> {},
         true -> {
-            dst[dst_start + idx] = src[idx];
-            copy_bytes_into_slice_loop(src, dst, dst_start, idx + 1u64)
+            destination[dst_start + index] = source[index];
+            copy_bytes_into_slice_loop(source, destination, dst_start, index + 1u64)
         }
     }
 }
 
 machine write_hex_into_slice_loop(
     raw: @[u8],
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_pos: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= raw.length && dst_pos <= dst.length
-    terminates by raw.length - idx {
-    transition (idx < raw.length && dst_pos < dst.length) {
+    requires index <= raw.length && dst_pos <= destination.length
+    terminates by raw.length - index {
+    transition (index < raw.length && dst_pos < destination.length) {
         false -> dst_pos,
         true -> {
             let next: u64 = dst_pos + 1u64;
-            transition (next < dst.length) {
+            transition (next < destination.length) {
                 false -> dst_pos,
                 true -> {
-                    let b: u8 = raw[idx];
-                    let hi: u8 = (b >> 4u8) & 15u8;
-                    let lo: u8 = b & 15u8;
-                    dst[dst_pos] = hex_nibble(hi);
-                    dst[next] = hex_nibble(lo);
-                    write_hex_into_slice_loop(raw, dst, next + 1u64, idx + 1u64)
+                    let byte: u8 = raw[index];
+                    let hi: u8 = (byte >> 4u8) & 15u8;
+                    let lo: u8 = byte & 15u8;
+                    destination[dst_pos] = hex_nibble(hi);
+                    destination[next] = hex_nibble(lo);
+                    write_hex_into_slice_loop(raw, destination, next + 1u64, index + 1u64)
                 }
             }
         }
@@ -208,67 +208,67 @@ public machine slice_writer_new(
 }
 
 machine slice_writer_push_byte(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
-    b: u8
+    byte: u8
 ) {
-    let pos: u64 = w.len;
-    transition (pos < out.length) {
+    let position: u64 = writer.len;
+    transition (position < out.length) {
         true -> {
-            out[pos] = b;
-            w.len = pos + 1u64;
+            out[position] = byte;
+            writer.len = position + 1u64;
         },
         false -> {}
     }
 }
 
 machine slice_writer_push_bytes(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
-    src: @[u8]
+    source: @[u8]
 ) {
-    let pos: u64 = w.len;
-    transition (pos <= out.length && src.length <= out.length - pos) {
+    let position: u64 = writer.len;
+    transition (position <= out.length && source.length <= out.length - position) {
         true -> {
-            copy_bytes_into_slice_loop(src, out, pos, 0u64);
-            w.len = pos + src.length;
+            copy_bytes_into_slice_loop(source, out, position, 0u64);
+            writer.len = position + source.length;
         },
         false -> {}
     }
 }
 
 machine slice_writer_push_hex(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
     raw: @[u8]
 ) {
-    let pos: u64 = w.len;
-    transition (pos <= out.length) {
+    let position: u64 = writer.len;
+    transition (position <= out.length) {
         true -> {
-            w.len = write_hex_into_slice_loop(raw, out, pos, 0u64);
+            writer.len = write_hex_into_slice_loop(raw, out, position, 0u64);
         },
         false -> {}
     }
 }
 
 public machine slice_writer_append(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
-    src: @[u8]
+    source: @[u8]
 ) -> u64 {
-    let err: u64 = w.error_code;
-    transition (err != FRM_OK) {
-        true -> err,
+    let error: u64 = writer.error_code;
+    transition (error != FRM_OK) {
+        true -> error,
         false -> {
-            let cur_len: u64 = w.len;
-            let limit: u64 = min_u64(w.maximum, out.length);
-            transition (cur_len <= limit && src.length <= limit - cur_len) {
+            let cur_len: u64 = writer.len;
+            let limit: u64 = min_u64(writer.maximum, out.length);
+            transition (cur_len <= limit && source.length <= limit - cur_len) {
                 false -> {
-                    w.error_code = ERR_BYTE_LIMIT;
+                    writer.error_code = ERR_BYTE_LIMIT;
                     ERR_BYTE_LIMIT
                 },
                 true -> {
-                    slice_writer_push_bytes(w, out, src);
+                    slice_writer_push_bytes(writer, out, source);
                     FRM_OK
                 }
             }
@@ -277,41 +277,41 @@ public machine slice_writer_append(
 }
 
 public machine slice_writer_row_bytes(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
     label: @[u8],
-    val: @[u8]
+    value: @[u8]
 ) -> u64 {
-    let err: u64 = w.error_code;
-    transition (err != FRM_OK) {
-        true -> err,
+    let error: u64 = writer.error_code;
+    transition (error != FRM_OK) {
+        true -> error,
         false -> {
-            let cur_len: u64 = w.len;
-            let limit: u64 = min_u64(w.maximum, out.length);
+            let cur_len: u64 = writer.len;
+            let limit: u64 = min_u64(writer.maximum, out.length);
             transition (cur_len <= limit) {
                 false -> {
-                    w.error_code = ERR_BYTE_LIMIT;
+                    writer.error_code = ERR_BYTE_LIMIT;
                     ERR_BYTE_LIMIT
                 },
                 true -> {
                     let avail: u64 = limit - cur_len;
                     transition (avail >= 2u64 && label.length <= avail - 2u64) {
                         false -> {
-                            w.error_code = ERR_BYTE_LIMIT;
+                            writer.error_code = ERR_BYTE_LIMIT;
                             ERR_BYTE_LIMIT
                         },
                         true -> {
-                            let rem: u64 = (avail - 2u64) - label.length;
-                            transition (val.length <= rem) {
+                            let remaining: u64 = (avail - 2u64) - label.length;
+                            transition (value.length <= remaining) {
                                 false -> {
-                                    w.error_code = ERR_BYTE_LIMIT;
+                                    writer.error_code = ERR_BYTE_LIMIT;
                                     ERR_BYTE_LIMIT
                                 },
                                 true -> {
-                                    slice_writer_push_bytes(w, out, label);
-                                    slice_writer_push_byte(w, out, 32u8);
-                                    slice_writer_push_bytes(w, out, val);
-                                    slice_writer_push_byte(w, out, 10u8);
+                                    slice_writer_push_bytes(writer, out, label);
+                                    slice_writer_push_byte(writer, out, 32u8);
+                                    slice_writer_push_bytes(writer, out, value);
+                                    slice_writer_push_byte(writer, out, 10u8);
                                     FRM_OK
                                 }
                             }
@@ -324,7 +324,7 @@ public machine slice_writer_row_bytes(
 }
 
 public machine slice_writer_row_u64(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
     label: @[u8],
     value: u64
@@ -333,52 +333,52 @@ public machine slice_writer_row_u64(
     let digit_len: u64 = count_u64_digits(value);
     transition (digit_len > 0u64 && digit_len <= 20u64) {
         false -> {
-            w.error_code = ERR_BYTE_LIMIT;
+            writer.error_code = ERR_BYTE_LIMIT;
             ERR_BYTE_LIMIT
         },
         true -> {
             _ = write_u64_digits_rev(@mutable digits_buf, digit_len - 1u64, value);
-            slice_writer_row_bytes(w, out, label, @digits_buf[0u64..digit_len])
+            slice_writer_row_bytes(writer, out, label, @digits_buf[0u64..digit_len])
         }
     }
 }
 
 public machine slice_writer_row_hex(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
     label: @[u8],
     raw: @[u8]
 ) -> u64 {
-    let err: u64 = w.error_code;
-    transition (err != FRM_OK) {
-        true -> err,
+    let error: u64 = writer.error_code;
+    transition (error != FRM_OK) {
+        true -> error,
         false -> {
-            let cur_len: u64 = w.len;
-            let limit: u64 = min_u64(w.maximum, out.length);
+            let cur_len: u64 = writer.len;
+            let limit: u64 = min_u64(writer.maximum, out.length);
             transition (cur_len <= limit) {
                 false -> {
-                    w.error_code = ERR_BYTE_LIMIT;
+                    writer.error_code = ERR_BYTE_LIMIT;
                     ERR_BYTE_LIMIT
                 },
                 true -> {
                     let avail: u64 = limit - cur_len;
                     transition (avail >= 2u64 && label.length <= avail - 2u64) {
                         false -> {
-                            w.error_code = ERR_BYTE_LIMIT;
+                            writer.error_code = ERR_BYTE_LIMIT;
                             ERR_BYTE_LIMIT
                         },
                         true -> {
-                            let rem: u64 = (avail - 2u64) - label.length;
-                            transition (raw.length <= rem / 2u64) {
+                            let remaining: u64 = (avail - 2u64) - label.length;
+                            transition (raw.length <= remaining / 2u64) {
                                 false -> {
-                                    w.error_code = ERR_BYTE_LIMIT;
+                                    writer.error_code = ERR_BYTE_LIMIT;
                                     ERR_BYTE_LIMIT
                                 },
                                 true -> {
-                                    slice_writer_push_bytes(w, out, label);
-                                    slice_writer_push_byte(w, out, 32u8);
-                                    slice_writer_push_hex(w, out, raw);
-                                    slice_writer_push_byte(w, out, 10u8);
+                                    slice_writer_push_bytes(writer, out, label);
+                                    slice_writer_push_byte(writer, out, 32u8);
+                                    slice_writer_push_hex(writer, out, raw);
+                                    slice_writer_push_byte(writer, out, 10u8);
                                     FRM_OK
                                 }
                             }
@@ -391,50 +391,50 @@ public machine slice_writer_row_hex(
 }
 
 public machine slice_writer_section(
-    w: @mutable FramedSliceWriter,
+    writer: @mutable FramedSliceWriter,
     out: @mutable [u8],
     label: @[u8],
     payload: @[u8]
 ) -> u64 {
-    let err: u64 = w.error_code;
-    transition (err != FRM_OK) {
-        true -> err,
+    let error: u64 = writer.error_code;
+    transition (error != FRM_OK) {
+        true -> error,
         false -> {
             mutable digits_buf: [u8; 32] = zero_value::<[u8; 32]>();
             let digit_len: u64 = count_u64_digits(payload.length);
-            let term_bytes: u64 = bool_to_u64(w.section_terminator);
-            let cur_len: u64 = w.len;
-            let limit: u64 = min_u64(w.maximum, out.length);
+            let term_bytes: u64 = bool_to_u64(writer.section_terminator);
+            let cur_len: u64 = writer.len;
+            let limit: u64 = min_u64(writer.maximum, out.length);
             let overhead: u64 = 2u64 + term_bytes;
             transition (cur_len <= limit && digit_len > 0u64 && digit_len <= 20u64 && overhead <= 3u64) {
                 false -> {
-                    w.error_code = ERR_BYTE_LIMIT;
+                    writer.error_code = ERR_BYTE_LIMIT;
                     ERR_BYTE_LIMIT
                 },
                 true -> {
                     let avail: u64 = limit - cur_len;
                     transition (avail >= overhead && label.length <= avail - overhead) {
                         false -> {
-                            w.error_code = ERR_BYTE_LIMIT;
+                            writer.error_code = ERR_BYTE_LIMIT;
                             ERR_BYTE_LIMIT
                         },
                         true -> {
                             let rem0: u64 = (avail - overhead) - label.length;
                             transition (digit_len <= rem0 && payload.length <= rem0 - digit_len) {
                                 false -> {
-                                    w.error_code = ERR_BYTE_LIMIT;
+                                    writer.error_code = ERR_BYTE_LIMIT;
                                     ERR_BYTE_LIMIT
                                 },
                                 true -> {
                                     _ = write_u64_digits_rev(@mutable digits_buf, digit_len - 1u64, payload.length);
-                                    slice_writer_push_bytes(w, out, label);
-                                    slice_writer_push_byte(w, out, 32u8);
-                                    slice_writer_push_bytes(w, out, @digits_buf[0u64..digit_len]);
-                                    slice_writer_push_byte(w, out, 10u8);
-                                    slice_writer_push_bytes(w, out, payload);
-                                    transition (w.section_terminator) {
+                                    slice_writer_push_bytes(writer, out, label);
+                                    slice_writer_push_byte(writer, out, 32u8);
+                                    slice_writer_push_bytes(writer, out, @digits_buf[0u64..digit_len]);
+                                    slice_writer_push_byte(writer, out, 10u8);
+                                    slice_writer_push_bytes(writer, out, payload);
+                                    transition (writer.section_terminator) {
                                         true -> {
-                                            slice_writer_push_byte(w, out, 10u8);
+                                            slice_writer_push_byte(writer, out, 10u8);
                                             FRM_OK
                                         },
                                         false -> FRM_OK
@@ -450,38 +450,38 @@ public machine slice_writer_section(
 }
 
 machine find_byte_slice_loop(
-    buf: @[u8],
-    idx: u64,
+    buffer: @[u8],
+    index: u64,
     end: u64,
     needle: u8
 ) -> u64
-    requires idx <= end && end <= buf.length
-    terminates by end - idx {
-    transition (idx < end) {
+    requires index <= end && end <= buffer.length
+    terminates by end - index {
+    transition (index < end) {
         false -> BYTE_NOT_FOUND,
         true -> {
-            transition (buf[idx] == needle) {
-                true -> idx,
-                false -> find_byte_slice_loop(buf, idx + 1u64, end, needle)
+            transition (buffer[index] == needle) {
+                true -> index,
+                false -> find_byte_slice_loop(buffer, index + 1u64, end, needle)
             }
         }
     }
 }
 
 public machine reader_line_slice(
-    r: @mutable FramedReader,
-    buf: @[u8]
+    reader: @mutable FramedReader,
+    buffer: @[u8]
 ) -> SliceOutcome {
-    let start: u64 = r.pos;
-    let total: u64 = r.total_len;
-    transition (start <= total && total <= buf.length) {
+    let start: u64 = reader.pos;
+    let total: u64 = reader.total_len;
+    transition (start <= total && total <= buffer.length) {
         false -> SliceOutcome { status: ERR_MISSING_LINE, start: 0u64, len: 0u64 },
         true -> {
-            let nl: u64 = find_byte_slice_loop(buf, start, total, 10u8);
+            let nl: u64 = find_byte_slice_loop(buffer, start, total, 10u8);
             transition (nl < total && nl >= start && nl < U64_MAX) {
                 false -> SliceOutcome { status: ERR_MISSING_LINE, start: 0u64, len: 0u64 },
                 true -> {
-                    r.pos = nl + 1u64;
+                    reader.pos = nl + 1u64;
                     SliceOutcome { status: FRM_OK, start: start, len: nl - start }
                 }
             }
@@ -490,66 +490,66 @@ public machine reader_line_slice(
 }
 
 machine bytes_equal_slice_loop(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
     expected: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires start <= buf.length && expected.length <= buf.length - start && idx <= expected.length
-    terminates by expected.length - idx {
-    transition (idx < expected.length) {
+    requires start <= buffer.length && expected.length <= buffer.length - start && index <= expected.length
+    terminates by expected.length - index {
+    transition (index < expected.length) {
         false -> true,
         true -> {
-            transition (buf[start + idx] == expected[idx]) {
+            transition (buffer[start + index] == expected[index]) {
                 false -> false,
-                true -> bytes_equal_slice_loop(buf, start, expected, idx + 1u64)
+                true -> bytes_equal_slice_loop(buffer, start, expected, index + 1u64)
             }
         }
     }
 }
 
 public machine reader_field_slice(
-    r: @mutable FramedReader,
-    buf: @[u8],
+    reader: @mutable FramedReader,
+    buffer: @[u8],
     label: @[u8]
 ) -> SliceOutcome {
-    let orig_pos: u64 = r.pos;
-    let line: SliceOutcome = reader_line_slice(r, buf);
+    let orig_pos: u64 = reader.pos;
+    let line: SliceOutcome = reader_line_slice(reader, buffer);
     transition (line.status != FRM_OK) {
         true -> line,
         false -> {
             let start: u64 = line.start;
-            let len: u64 = line.len;
-            transition (start <= buf.length && len <= buf.length - start) {
+            let byte_length: u64 = line.len;
+            transition (start <= buffer.length && byte_length <= buffer.length - start) {
                 false -> {
-                    r.pos = orig_pos;
+                    reader.pos = orig_pos;
                     SliceOutcome { status: ERR_MALFORMED_FIELD, start: 0u64, len: 0u64 }
                 },
                 true -> {
-                    let end: u64 = start + len;
-                    let sp: u64 = find_byte_slice_loop(buf, start, end, 32u8);
+                    let end: u64 = start + byte_length;
+                    let sp: u64 = find_byte_slice_loop(buffer, start, end, 32u8);
                     transition (sp < end && sp >= start && sp < U64_MAX) {
                         false -> {
-                            r.pos = orig_pos;
+                            reader.pos = orig_pos;
                             SliceOutcome { status: ERR_MALFORMED_FIELD, start: 0u64, len: 0u64 }
                         },
                         true -> {
                             let found_len: u64 = sp - start;
                             let val_start: u64 = sp + 1u64;
-                            transition (found_len == label.length && label.length <= buf.length - start) {
+                            transition (found_len == label.length && label.length <= buffer.length - start) {
                                 false -> {
-                                    r.pos = orig_pos;
+                                    reader.pos = orig_pos;
                                     SliceOutcome { status: ERR_UNEXPECTED_FIELD, start: 0u64, len: 0u64 }
                                 },
                                 true -> {
-                                    let same_label: bool8 = bytes_equal_slice_loop(buf, start, label, 0u64);
+                                    let same_label: bool8 = bytes_equal_slice_loop(buffer, start, label, 0u64);
                                     transition (val_start < end && same_label) {
                                         true -> {
                                             let val_len: u64 = end - val_start;
                                             SliceOutcome { status: FRM_OK, start: val_start, len: val_len }
                                         },
                                         false -> {
-                                            r.pos = orig_pos;
+                                            reader.pos = orig_pos;
                                             SliceOutcome { status: ERR_UNEXPECTED_FIELD, start: 0u64, len: 0u64 }
                                         }
                                     }
@@ -566,29 +566,29 @@ public machine reader_field_slice(
 // Single-pass canonical decimal parse preserving exact Rust error precedence:
 // ERR_NONCANONICAL_COUNT (any non-digit) takes precedence over ERR_COUNT_OVERFLOW.
 machine parse_count_single_pass_slice(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
-    idx: u64,
-    len: u64,
-    acc: u64,
+    index: u64,
+    byte_length: u64,
+    accumulator: u64,
     overflowed: bool8
 ) -> CountOutcome
-    requires idx <= len && start <= buf.length && len <= buf.length - start
-    terminates by len - idx {
-    transition (idx < len) {
+    requires index <= byte_length && start <= buffer.length && byte_length <= buffer.length - start
+    terminates by byte_length - index {
+    transition (index < byte_length) {
         true -> {
-            let slot: u64 = start + idx;
-            let b: u8 = buf[slot];
-            transition (b >= 48u8 && b <= 57u8) {
+            let slot: u64 = start + index;
+            let byte: u8 = buffer[slot];
+            transition (byte >= 48u8 && byte <= 57u8) {
                 true -> {
-                    let digit: u64 = (b - 48u8) as u64;
-                    transition (!overflowed && (acc < U64_MAX_DIV_10 || (acc == U64_MAX_DIV_10 && digit <= 5u64))) {
+                    let digit: u64 = (byte - 48u8) as u64;
+                    transition (!overflowed && (accumulator < U64_MAX_DIV_10 || (accumulator == U64_MAX_DIV_10 && digit <= 5u64))) {
                         true -> {
-                            let next_acc: u64 = (acc * 10u64) + digit;
-                            parse_count_single_pass_slice(buf, start, idx + 1u64, len, next_acc, false)
+                            let next_acc: u64 = (accumulator * 10u64) + digit;
+                            parse_count_single_pass_slice(buffer, start, index + 1u64, byte_length, next_acc, false)
                         },
                         false -> {
-                            parse_count_single_pass_slice(buf, start, idx + 1u64, len, acc, true)
+                            parse_count_single_pass_slice(buffer, start, index + 1u64, byte_length, accumulator, true)
                         }
                     }
                 },
@@ -603,7 +603,7 @@ machine parse_count_single_pass_slice(
                     CountOutcome { status: ERR_COUNT_OVERFLOW, value: 0u64 }
                 },
                 false -> {
-                    CountOutcome { status: FRM_OK, value: acc }
+                    CountOutcome { status: FRM_OK, value: accumulator }
                 }
             }
         }
@@ -611,41 +611,41 @@ machine parse_count_single_pass_slice(
 }
 
 public machine reader_count_slice(
-    r: @mutable FramedReader,
-    buf: @[u8],
+    reader: @mutable FramedReader,
+    buffer: @[u8],
     label: @[u8],
     maximum: u64
 ) -> CountOutcome {
-    let orig_pos: u64 = r.pos;
-    let f: SliceOutcome = reader_field_slice(r, buf, label);
-    transition (f.status != FRM_OK) {
-        true -> CountOutcome { status: f.status, value: 0u64 },
+    let orig_pos: u64 = reader.pos;
+    let field_value: SliceOutcome = reader_field_slice(reader, buffer, label);
+    transition (field_value.status != FRM_OK) {
+        true -> CountOutcome { status: field_value.status, value: 0u64 },
         false -> {
-            let start: u64 = f.start;
-            let len: u64 = f.len;
-            transition (len == 0u64 || start >= buf.length || len > buf.length - start) {
+            let start: u64 = field_value.start;
+            let byte_length: u64 = field_value.len;
+            transition (byte_length == 0u64 || start >= buffer.length || byte_length > buffer.length - start) {
                 true -> {
-                    r.pos = orig_pos;
+                    reader.pos = orig_pos;
                     CountOutcome { status: ERR_NONCANONICAL_COUNT, value: 0u64 }
                 },
                 false -> {
-                    let first: u8 = buf[start];
-                    transition (len > 1u64 && first == 48u8) {
+                    let first: u8 = buffer[start];
+                    transition (byte_length > 1u64 && first == 48u8) {
                         true -> {
-                            r.pos = orig_pos;
+                            reader.pos = orig_pos;
                             CountOutcome { status: ERR_NONCANONICAL_COUNT, value: 0u64 }
                         },
                         false -> {
-                            let parsed: CountOutcome = parse_count_single_pass_slice(buf, start, 0u64, len, 0u64, false);
+                            let parsed: CountOutcome = parse_count_single_pass_slice(buffer, start, 0u64, byte_length, 0u64, false);
                             transition (parsed.status != FRM_OK) {
                                 true -> {
-                                    r.pos = orig_pos;
+                                    reader.pos = orig_pos;
                                     parsed
                                 },
                                 false -> {
                                     transition (parsed.value > maximum) {
                                         true -> {
-                                            r.pos = orig_pos;
+                                            reader.pos = orig_pos;
                                             CountOutcome { status: ERR_COUNT_LIMIT, value: 0u64 }
                                         },
                                         false -> parsed
@@ -661,50 +661,50 @@ public machine reader_count_slice(
 }
 
 public machine reader_section_slice(
-    r: @mutable FramedReader,
-    buf: @[u8],
+    reader: @mutable FramedReader,
+    buffer: @[u8],
     label: @[u8],
     maximum: u64
 ) -> SliceOutcome {
-    let orig_pos: u64 = r.pos;
-    let c: CountOutcome = reader_count_slice(r, buf, label, maximum);
-    transition (c.status != FRM_OK) {
-        true -> SliceOutcome { status: c.status, start: 0u64, len: 0u64 },
+    let orig_pos: u64 = reader.pos;
+    let count: CountOutcome = reader_count_slice(reader, buffer, label, maximum);
+    transition (count.status != FRM_OK) {
+        true -> SliceOutcome { status: count.status, start: 0u64, len: 0u64 },
         false -> {
-            let start: u64 = r.pos;
-            let total: u64 = r.total_len;
-            let sec_len: u64 = c.value;
-            transition (start <= total && sec_len <= total - start && total <= buf.length) {
+            let start: u64 = reader.pos;
+            let total: u64 = reader.total_len;
+            let sec_len: u64 = count.value;
+            transition (start <= total && sec_len <= total - start && total <= buffer.length) {
                 false -> {
-                    r.pos = orig_pos;
+                    reader.pos = orig_pos;
                     SliceOutcome { status: ERR_SECTION_LENGTH, start: 0u64, len: 0u64 }
                 },
                 true -> {
                     let after: u64 = start + sec_len;
-                    transition (r.section_terminator) {
+                    transition (reader.section_terminator) {
                         true -> {
-                            transition (after < total && after < buf.length && after <= 18446744073709551614u64) {
+                            transition (after < total && after < buffer.length && after <= 18446744073709551614u64) {
                                 true -> {
                                     let next_after: u64 = after + 1u64;
-                                    transition (buf[after] == 10u8) {
+                                    transition (buffer[after] == 10u8) {
                                         true -> {
-                                            r.pos = next_after;
+                                            reader.pos = next_after;
                                             SliceOutcome { status: FRM_OK, start: start, len: sec_len }
                                         },
                                         false -> {
-                                            r.pos = orig_pos;
+                                            reader.pos = orig_pos;
                                             SliceOutcome { status: ERR_MISSING_SECTION_TERM, start: 0u64, len: 0u64 }
                                         }
                                     }
                                 },
                                 false -> {
-                                    r.pos = orig_pos;
+                                    reader.pos = orig_pos;
                                     SliceOutcome { status: ERR_MISSING_SECTION_TERM, start: 0u64, len: 0u64 }
                                 }
                             }
                         },
                         false -> {
-                            r.pos = after;
+                            reader.pos = after;
                             SliceOutcome { status: FRM_OK, start: start, len: sec_len }
                         }
                     }
@@ -715,9 +715,9 @@ public machine reader_section_slice(
 }
 
 public machine reader_finish_slice(
-    r: FramedReader
+    reader: FramedReader
 ) -> u64 {
-    transition (r.pos == r.total_len) {
+    transition (reader.pos == reader.total_len) {
         true -> FRM_OK,
         false -> ERR_TRAILING_BYTES
     }

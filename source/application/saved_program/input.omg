@@ -186,14 +186,14 @@ machine fill(
     file: |fs|::File,
     output: @mutable [u8],
     window: |policy|::ArtifactReadWindow,
-    pos: u64
+    position: u64
 ) -> Result
-    requires pos <= window.length && window.length <= output.length
+    requires position <= window.length && window.length <= output.length
     reaches |auth|::FilesystemContentRead
     blocks?
     terminates? {
     // Probe EOF at equality, even for an explicit zero-byte limit.
-    let remaining: u64 = window.length - pos;
+    let remaining: u64 = window.length - position;
     let step: u64 = match remaining > 65536u64 {
         true -> 65536u64,
         false -> remaining
@@ -203,20 +203,20 @@ machine fill(
             mutable probe: [u8; 1];
             blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1)
         },
-        false -> blocks? |fs|::Filesystem::read(file, @mutable output[pos..pos + step], step)
+        false -> blocks? |fs|::Filesystem::read(file, @mutable output[position..position + step], step)
     };
     match read {
         |fs|::IoResult::Error { kind } ->
             match kind {
-                |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, window, pos),
+                |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, window, position),
                 _ -> Result::Failed { reason: ReadError::Io { kind: kind } }
             },
         |fs|::IoResult::Ok { count } -> {
             transition {
-                count == 0 -> Result::Ok { length: pos },
+                count == 0 -> Result::Ok { length: position },
                 step == 0 && window.host_limited -> Result::Failed { reason: ReadError::HostLimit { bytes: window.length } },
                 step == 0 -> Result::Failed { reason: ReadError::WorkspaceFull },
-                count <= step && count <= remaining -> blocks? fill(file, output, window, pos + count),
+                count <= step && count <= remaining -> blocks? fill(file, output, window, position + count),
                 _ -> Result::Failed {
                         reason: ReadError::Io { kind: |fs|::ErrorKind::InvalidInput }
                     }

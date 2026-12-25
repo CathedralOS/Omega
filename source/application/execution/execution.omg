@@ -28,20 +28,20 @@ public machine admits_host_observations(
 
 public machine write_u64_decimal(
     out: @mutable [u8],
-    pos: u64,
-    val: u64
+    position: u64,
+    value: u64
 ) -> |obs|::FormatResult
-    requires pos <= out.length {
-    |obs|::write_u64_decimal(out, pos, val)
+    requires position <= out.length {
+    |obs|::write_u64_decimal(out, position, value)
 }
 
 public machine write_i32_decimal(
     out: @mutable [u8],
-    pos: u64,
-    val: i32
+    position: u64,
+    value: i32
 ) -> |obs|::FormatResult
-    requires pos <= out.length {
-    |obs|::write_i32_decimal(out, pos, val)
+    requires position <= out.length {
+    |obs|::write_i32_decimal(out, position, value)
 }
 
 public machine format_termination_tsv(
@@ -82,14 +82,14 @@ public machine format_results_tsv_header(
 
 public machine append_results_tsv_row(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     case_name: @[u8],
     kind: |pol|::PsiTerminationKind,
     exit_code: i32,
     detail: @[u8]
 ) -> |obs|::FormatResult
-    requires pos <= out.length {
-    |obs|::append_results_tsv_row(out, pos, case_name, kind, exit_code, detail)
+    requires position <= out.length {
+    |obs|::append_results_tsv_row(out, position, case_name, kind, exit_code, detail)
 }
 
 public machine extract_file_stem(

@@ -653,47 +653,47 @@ public machine merge_entry_scalar_fields(
     }
 
     machine copy_scalar_loop(
-        src: @[EntryScalarFieldSpec],
-        dst: @mutable [EntryScalarFieldSpec],
+        source: @[EntryScalarFieldSpec],
+        destination: @mutable [EntryScalarFieldSpec],
         index: u64
     )
-        requires src.length <= dst.length
-        requires index <= src.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires source.length <= destination.length
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             false -> {},
             true -> {
-                dst[index] = src[index];
-                copy_scalar_loop(src, dst, index + 1u64)
+                destination[index] = source[index];
+                copy_scalar_loop(source, destination, index + 1u64)
             }
         }
     }
 
     machine copy_boolean_loop(
-        src: @[EntryBooleanFieldSpec],
-        dst: @mutable [EntryScalarFieldSpec],
+        source: @[EntryBooleanFieldSpec],
+        destination: @mutable [EntryScalarFieldSpec],
         base: u64,
         index: u64
     )
-        requires base <= dst.length
-        requires src.length <= dst.length - base
-        requires index <= src.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires base <= destination.length
+        requires source.length <= destination.length - base
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             false -> {},
             true -> {
-                let entry: EntryBooleanFieldSpec = src[index];
+                let entry: EntryBooleanFieldSpec = source[index];
                 let encoded: u64 = match entry.value {
                     true -> 1u64,
                     false -> 0u64
                 };
-                dst[base + index] = EntryScalarFieldSpec {
+                destination[base + index] = EntryScalarFieldSpec {
                     argument_index: entry.argument_index,
                     field_id: entry.field_id,
                     is_boolean: true,
                     value: encoded
                 };
-                copy_boolean_loop(src, dst, base, index + 1u64)
+                copy_boolean_loop(source, destination, base, index + 1u64)
             }
         }
     }

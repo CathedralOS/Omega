@@ -70,46 +70,46 @@ machine round_up_64k(
     }
 
     machine align_nonzero(
-        n: u64
+        count: u64
     ) -> u64
-        requires n <= 18446744073709486080u64
-        ensures result >= n, result >= 65536u64 {
-        transition n <= 65536u64 {
+        requires count <= 18446744073709486080u64
+        ensures result >= count, result >= 65536u64 {
+        transition count <= 65536u64 {
             true -> 65536u64,
-            false -> align_rem(n)
+            false -> align_rem(count)
         }
 
         machine align_rem(
-            n: u64
+            count: u64
         ) -> u64
-            requires n > 65536u64, n <= 18446744073709486080u64
-            ensures result >= n, result >= 65536u64 {
-            let rem: u64 = n & 65535u64;
-            transition rem == 0u64 {
-                true -> n,
-                false -> check_rem(n, rem)
+            requires count > 65536u64, count <= 18446744073709486080u64
+            ensures result >= count, result >= 65536u64 {
+            let remaining: u64 = count & 65535u64;
+            transition remaining == 0u64 {
+                true -> count,
+                false -> check_rem(count, remaining)
             }
 
             machine check_rem(
-                n: u64,
-                rem: u64
+                count: u64,
+                remaining: u64
             ) -> u64
-                requires n > 65536u64, n <= 18446744073709486080u64
-                ensures result >= n, result >= 65536u64 {
-                transition rem > 0u64 && rem < 65536u64 {
-                    true -> plus_bump(n, rem),
-                    false -> n
+                requires count > 65536u64, count <= 18446744073709486080u64
+                ensures result >= count, result >= 65536u64 {
+                transition remaining > 0u64 && remaining < 65536u64 {
+                    true -> plus_bump(count, remaining),
+                    false -> count
                 }
             }
 
             machine plus_bump(
-                n: u64,
-                rem: u64
+                count: u64,
+                remaining: u64
             ) -> u64
-                requires n > 65536u64, n <= 18446744073709486080u64, rem > 0u64, rem < 65536u64
-                ensures result >= n, result >= 65536u64 {
-                let bump: u64 = 65536u64 - rem;
-                n + bump
+                requires count > 65536u64, count <= 18446744073709486080u64, remaining > 0u64, remaining < 65536u64
+                ensures result >= count, result >= 65536u64 {
+                let bump: u64 = 65536u64 - remaining;
+                count + bump
             }
         }
     }

@@ -64,27 +64,28 @@ machine append(
     names: @[u8],
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
-    i: u64
+    index: u64
 ) -> |children|::Result
-    requires i <= rows.length
+    requires index <= rows.length
     reaches |os_vm|::OsPageMemory
-    terminates by rows.length - i {
+    terminates by rows.length - index {
     transition {
-        i == rows.length -> |children|::Result::Checked { count: i },
-        i >= work.bindings.length || i >= work.keys.length -> |children|::Result::Capacity,
+        index == rows.length -> |children|::Result::Checked { count: index },
+        index >= work.bindings.length || index >= work.keys.length -> |children|::Result::Capacity,
         _ -> {
-            let binding: |staged|::SuccessorBinding = work.bindings[i];
-            let locator: |views|::FieldSpan = rows[i].locator;
+            let binding: |staged|::SuccessorBinding = work.bindings[index];
+            let locator: |views|::FieldSpan = rows[index].locator;
             let alias: |views|::FieldSpan = binding.name;
             transition {
-                !(rows[i].source in |requests|::Source::Path) && !(rows[i].source in |requests|::Source::Bundled) -> |children|::Result::InvalidRegistration,
-                binding.prepared_index != i || !binding.supply_library || !binding.retain_input -> |children|::Result::InvalidRegistration,
+                !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) ->
+                    |children|::Result::InvalidRegistration,
+                binding.prepared_index != index || !binding.supply_library || !binding.retain_input -> |children|::Result::InvalidRegistration,
                 locator.length == 0 || locator.offset > issued.length || locator.length > issued.length - locator.offset ->
                     |children|::Result::InvalidRegistration,
                 _ -> {
                     // Preserve the authored locator. The planner resolves
                     // it once relative to the authoring manifest.
-                    let kind: u8 = match rows[i].source in |requests|::Source::Path {
+                    let kind: u8 = match rows[index].source in |requests|::Source::Path {
                         true -> |planner|::DEP_SOURCE_PATH,
                         false -> |planner|::DEP_SOURCE_BUNDLED
                     };
@@ -96,13 +97,13 @@ machine append(
                     let transferred: |children|::Result = match result in |children|::Result::Retained {
                         false -> result,
                         true -> {
-                            set_dep_identity(manifest_buffers, i, work.keys[i]);
-                            transfer_reach(host, rows[i], i, manifest, manifest_buffers)
+                            set_dep_identity(manifest_buffers, index, work.keys[index]);
+                            transfer_reach(host, rows[index], index, manifest, manifest_buffers)
                         }
                     };
                     transition transferred in |children|::Result::Retained {
                         false -> transferred,
-                        true -> append(host, rows, work, issued, names, manifest, manifest_buffers, i + 1)
+                        true -> append(host, rows, work, issued, names, manifest, manifest_buffers, index + 1)
                     }
                 }
             }

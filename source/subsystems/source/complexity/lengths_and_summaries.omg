@@ -110,9 +110,9 @@ public machine lengths_get(
     slot_id: u64
 ) -> LengthLookup
     requires count <= entries.length {
-    let pos: u64 = binary_search_slot(entries, 0u64, count, slot_id);
-    transition pos < count && entries[pos].slot_id == slot_id {
-        true -> LengthLookup { found: true, length: entries[pos].length },
+    let position: u64 = binary_search_slot(entries, 0u64, count, slot_id);
+    transition position < count && entries[position].slot_id == slot_id {
+        true -> LengthLookup { found: true, length: entries[position].length },
         false -> LengthLookup { found: false, length: 0u64 }
     }
 }
@@ -133,34 +133,34 @@ public machine lengths_argument(
 
 machine shift_left_from(
     entries: @mutable [SlotLengthEntry],
-    pos: u64,
+    position: u64,
     last: u64
 )
-    requires pos <= last
+    requires position <= last
     requires last < entries.length
-    terminates by last - pos {
-    transition pos == last {
+    terminates by last - position {
+    transition position == last {
         true -> {},
         false -> {
-            entries[pos] = entries[pos + 1u64];
-            shift_left_from(entries, pos + 1u64, last)
+            entries[position] = entries[position + 1u64];
+            shift_left_from(entries, position + 1u64, last)
         }
     }
 }
 
 machine shift_right_to(
     entries: @mutable [SlotLengthEntry],
-    dst: u64,
+    destination: u64,
     stop: u64
 )
-    requires stop <= dst
-    requires dst < entries.length
-    terminates by dst - stop {
-    transition dst == stop {
+    requires stop <= destination
+    requires destination < entries.length
+    terminates by destination - stop {
+    transition destination == stop {
         true -> {},
         false -> {
-            entries[dst] = entries[dst - 1u64];
-            shift_right_to(entries, dst - 1u64, stop)
+            entries[destination] = entries[destination - 1u64];
+            shift_right_to(entries, destination - 1u64, stop)
         }
     }
 }
@@ -176,22 +176,22 @@ public machine lengths_set(
 ) -> LengthsMutOutcome
     requires count <= entries.length
     ensures result.count <= entries.length {
-    let pos: u64 = binary_search_slot(entries, 0u64, count, slot_id);
-    let found: bool8 = pos < count && entries[pos].slot_id == slot_id;
+    let position: u64 = binary_search_slot(entries, 0u64, count, slot_id);
+    let found: bool8 = position < count && entries[position].slot_id == slot_id;
     transition found {
         true -> {
             transition has_length {
                 true -> {
-                    entries[pos] = SlotLengthEntry { slot_id: slot_id, length: length };
+                    entries[position] = SlotLengthEntry { slot_id: slot_id, length: length };
                     LengthsMutOutcome { status: |wa|::STATUS_OK, count: count, fuel: fuel }
                 },
                 false -> {
-                    let shift_cost: u64 = (count - 1u64) - pos;
+                    let shift_cost: u64 = (count - 1u64) - position;
                     let paid: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, shift_cost);
                     transition paid.status != |wa|::STATUS_OK {
                         true -> LengthsMutOutcome { status: paid.status, count: count, fuel: fuel },
                         false -> {
-                            shift_left_from(entries, pos, count - 1u64);
+                            shift_left_from(entries, position, count - 1u64);
                             LengthsMutOutcome {
                                 status: |wa|::STATUS_OK,
                                 count: count - 1u64,
@@ -209,13 +209,13 @@ public machine lengths_set(
                     transition count >= entries.length {
                         true -> LengthsMutOutcome { status: TABLE_ERR_CAPACITY, count: count, fuel: fuel },
                         false -> {
-                            let shift_cost: u64 = 1u64 + (count - pos);
+                            let shift_cost: u64 = 1u64 + (count - position);
                             let paid: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, shift_cost);
                             transition paid.status != |wa|::STATUS_OK {
                                 true -> LengthsMutOutcome { status: paid.status, count: count, fuel: fuel },
                                 false -> {
-                                    shift_right_to(entries, count, pos);
-                                    entries[pos] = SlotLengthEntry { slot_id: slot_id, length: length };
+                                    shift_right_to(entries, count, position);
+                                    entries[position] = SlotLengthEntry { slot_id: slot_id, length: length };
                                     LengthsMutOutcome {
                                         status: |wa|::STATUS_OK,
                                         count: count + 1u64,
@@ -247,21 +247,21 @@ machine check_header_step(
     current: @[SlotLengthEntry],
     current_count: u64,
     header: @[SlotLengthEntry],
-    idx: u64,
+    index: u64,
     header_count: u64
 ) -> u8
     requires current_count <= current.length
     requires header_count <= header.length
-    requires idx <= header_count
-    terminates by header_count - idx {
-    transition idx == header_count {
+    requires index <= header_count
+    terminates by header_count - index {
+    transition index == header_count {
         true -> |wa|::STATUS_OK,
         false -> {
-            let expected: SlotLengthEntry = header[idx];
+            let expected: SlotLengthEntry = header[index];
             let actual: LengthLookup = lengths_get(current, current_count, expected.slot_id);
             transition !actual.found || actual.length != expected.length {
                 true -> |wa|::STATUS_UNSUPPORTED,
-                false -> check_header_step(current, current_count, header, idx + 1u64, header_count)
+                false -> check_header_step(current, current_count, header, index + 1u64, header_count)
             }
         }
     }
@@ -280,24 +280,24 @@ public machine summary_context_slot(
 }
 
 machine context_equal(
-    a: SummaryContext,
-    b: SummaryContext
+    left: SummaryContext,
+    right: SummaryContext
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.depth == b.depth && a.has_enclosing == b.has_enclosing && (!a.has_enclosing || a.enclosing_serial == b.enclosing_serial)
+    left.machine_id == right.machine_id && left.depth == right.depth && left.has_enclosing == right.has_enclosing && (!left.has_enclosing || left.enclosing_serial == right.enclosing_serial)
 }
 
 machine summary_arg_equal(
-    a: SummaryArg,
-    b: SummaryArg
+    left: SummaryArg,
+    right: SummaryArg
 ) -> bool8 {
-    transition a.present != b.present {
+    transition left.present != right.present {
         true -> false,
         false -> {
-            transition !a.present {
+            transition !left.present {
                 true -> true,
                 false -> {
-                    |wa|::bound_equal(a.bound, b.bound) && a.has_transfer == b.has_transfer && (!a.has_transfer || (a.transfer_origin == b.transfer_origin
-                        && a.transfer_step == b.transfer_step)) && a.has_successor == b.has_successor && (!a.has_successor || a.successor_serial == b.successor_serial)
+                    |wa|::bound_equal(left.bound, right.bound) && left.has_transfer == right.has_transfer && (!left.has_transfer || (left.transfer_origin == right.transfer_origin
+                        && left.transfer_step == right.transfer_step)) && left.has_successor == right.has_successor && (!left.has_successor || left.successor_serial == right.successor_serial)
                 }
             }
         }
@@ -305,44 +305,44 @@ machine summary_arg_equal(
 }
 
 machine args_equal_step(
-    a: @[SummaryArg],
-    b: @[SummaryArg],
-    idx: u64,
+    left_slice: @[SummaryArg],
+    bytes: @[SummaryArg],
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= a.length
-    requires count <= b.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= left_slice.length
+    requires count <= bytes.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            transition !summary_arg_equal(a[idx], b[idx]) {
+            transition !summary_arg_equal(left_slice[index], bytes[index]) {
                 true -> false,
-                false -> args_equal_step(a, b, idx + 1u64, count)
+                false -> args_equal_step(left_slice, bytes, index + 1u64, count)
             }
         }
     }
 }
 
 machine summary_lengths_equal_step(
-    a: @[SummaryLength],
-    b: @[SummaryLength],
-    idx: u64,
+    left_slice: @[SummaryLength],
+    bytes: @[SummaryLength],
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= a.length
-    requires count <= b.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= left_slice.length
+    requires count <= bytes.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            let la: SummaryLength = a[idx];
-            let lb: SummaryLength = b[idx];
+            let la: SummaryLength = left_slice[index];
+            let lb: SummaryLength = bytes[index];
             transition la.present != lb.present || (la.present && la.length != lb.length) {
                 true -> false,
-                false -> summary_lengths_equal_step(a, b, idx + 1u64, count)
+                false -> summary_lengths_equal_step(left_slice, bytes, index + 1u64, count)
             }
         }
     }
@@ -350,23 +350,23 @@ machine summary_lengths_equal_step(
 
 machine args_fit_storage_budget(
     args: @[SummaryArg],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
     requires count <= args.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            let arg: SummaryArg = args[idx];
+            let arg: SummaryArg = args[index];
             transition !arg.present {
-                true -> args_fit_storage_budget(args, idx + 1u64, count),
+                true -> args_fit_storage_budget(args, index + 1u64, count),
                 false -> {
                     let st: |wa|::StepsOutcome = |wa|::bound_storage_steps(arg.bound);
                     transition st.status != |wa|::STATUS_OK || st.steps > SUMMARY_MAX_STORAGE_STEPS {
                         true -> false,
-                        false -> args_fit_storage_budget(args, idx + 1u64, count)
+                        false -> args_fit_storage_budget(args, index + 1u64, count)
                     }
                 }
             }
@@ -375,39 +375,39 @@ machine args_fit_storage_budget(
 }
 
 machine copy_summary_args(
-    dst: @mutable [SummaryArg; 8],
-    src: @[SummaryArg],
-    idx: u64,
+    destination: @mutable [SummaryArg; 8],
+    source: @[SummaryArg],
+    index: u64,
     count: u64
 )
     requires count <= 8u64
-    requires count <= src.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= source.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_summary_args(dst, src, idx + 1u64, count)
+            destination[index] = source[index];
+            copy_summary_args(destination, source, index + 1u64, count)
         }
     }
 }
 
 machine copy_summary_lengths(
-    dst: @mutable [SummaryLength; 8],
-    src: @[SummaryLength],
-    idx: u64,
+    destination: @mutable [SummaryLength; 8],
+    source: @[SummaryLength],
+    index: u64,
     count: u64
 )
     requires count <= 8u64
-    requires count <= src.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= source.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_summary_lengths(dst, src, idx + 1u64, count)
+            destination[index] = source[index];
+            copy_summary_lengths(destination, source, index + 1u64, count)
         }
     }
 }
@@ -484,23 +484,27 @@ public machine summary_get(
                         traversed: false
                     },
                 false -> {
-                    let rec: SummaryRecord = table[slot];
-                    transition !rec.occupied || !context_equal(rec.context, context) || rec.arg_count != arg_count || rec.len_count != len_count {
+                    let record: SummaryRecord = table[slot];
+                    transition !record.occupied || !context_equal(record.context, context) || record.arg_count != arg_count || record.len_count != len_count {
                         true -> SummaryLookup {
                                 hit: false,
                                 channels: |wa|::channels_empty(),
                                 traversed: false
                             },
                         false -> {
-                            let rec_args: [SummaryArg; 8] = rec.args;
-                            let rec_lens: [SummaryLength; 8] = rec.lengths;
+                            let rec_args: [SummaryArg; 8] = record.args;
+                            let rec_lens: [SummaryLength; 8] = record.lengths;
                             transition args_equal_step(@rec_args[..], args, 0u64, arg_count) && summary_lengths_equal_step(
                                     @rec_lens[..],
                                     lengths,
                                     0u64,
                                     len_count
                                 ) {
-                                true -> SummaryLookup { hit: true, channels: rec.channels, traversed: rec.traversed },
+                                true -> SummaryLookup {
+                                        hit: true,
+                                        channels: record.channels,
+                                        traversed: record.traversed
+                                    },
                                 false -> SummaryLookup {
                                         hit: false,
                                         channels: |wa|::channels_empty(),

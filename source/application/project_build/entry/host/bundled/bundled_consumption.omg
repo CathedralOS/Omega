@@ -170,16 +170,16 @@ machine append_mode(
         starts: @[u64],
         lengths: @[u64],
         count: u64,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires pos <= count
-        terminates by count - pos {
+        requires position <= count
+        terminates by count - position {
         transition {
-            pos == count -> true,
-            pos >= out.length || pos >= starts.length || pos >= lengths.length -> false,
+            position == count -> true,
+            position >= out.length || position >= starts.length || position >= lengths.length -> false,
             _ -> {
-                out[pos] = |sp|::SegmentSpan { start: starts[pos], len: lengths[pos] };
-                save_parts(out, starts, lengths, count, pos + 1)
+                out[position] = |sp|::SegmentSpan { start: starts[position], len: lengths[position] };
+                save_parts(out, starts, lengths, count, position + 1)
             }
         }
     }
@@ -197,14 +197,14 @@ machine append(
 
 machine hash_path_bytes_loop(
     bytes: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    match idx < bytes.length {
-        false -> acc,
-        true -> hash_path_bytes_loop(bytes, idx + 1, (acc ^ (bytes[idx] as u64)) *% 1099511628211u64)
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    match index < bytes.length {
+        false -> accumulator,
+        true -> hash_path_bytes_loop(bytes, index + 1, (accumulator ^ (bytes[index] as u64)) *% 1099511628211u64)
     }
 }
 
@@ -317,16 +317,16 @@ machine rows_strictly_sorted(
     rows: @[|sp|::ConsumedSourceUnitRow],
     names: @[u8],
     segments: @[|sp|::SegmentSpan],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match rows.length <= 1 || idx >= rows.length - 1 {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match rows.length <= 1 || index >= rows.length - 1 {
         true -> true,
         false ->
-            match |consumption|::compare_source_coordinates(rows[idx], rows[idx + 1], names, segments) < 0i8 {
+            match |consumption|::compare_source_coordinates(rows[index], rows[index + 1], names, segments) < 0i8 {
                 false -> false,
-                true -> rows_strictly_sorted(rows, names, segments, idx + 1)
+                true -> rows_strictly_sorted(rows, names, segments, index + 1)
             }
     }
 }
@@ -362,12 +362,12 @@ machine insert_row_slot(
     match steps_left == 0 {
         true -> {},
         false -> {
-            let pos: u64 = slot_pos & mask;
-            match slots[pos] == 0u16 {
+            let position: u64 = slot_pos & mask;
+            match slots[position] == 0u16 {
                 true -> {
-                    slots[pos] = entry;
+                    slots[position] = entry;
                 },
-                false -> insert_row_slot(slots, mask, (pos + 1) & mask, entry, steps_left - 1)
+                false -> insert_row_slot(slots, mask, (position + 1) & mask, entry, steps_left - 1)
             }
         }
     }
@@ -377,28 +377,28 @@ machine index_existing_authored_rows(
     work: @Workspace,
     slots: @mutable [u16],
     mask: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires work.count <= work.rows.length
     requires work.count <= 1024
-    requires idx <= work.count
+    requires index <= work.count
     requires slots.length > 0
     requires mask == slots.length - 1
-    terminates by work.count - idx {
-    match idx == work.count {
+    terminates by work.count - index {
+    match index == work.count {
         true -> true,
         false -> {
-            let row: |sp|::ConsumedSourceUnitRow = work.rows[idx];
+            let row: |sp|::ConsumedSourceUnitRow = work.rows[index];
             match row.kind != |sp|::UNIT_KIND_PACKAGE_AUTHORED {
-                true -> index_existing_authored_rows(work, slots, mask, idx + 1),
+                true -> index_existing_authored_rows(work, slots, mask, index + 1),
                 false -> {
                     let name: |views|::FieldSpan = authored_name(row, @work.segments[..], work.used);
                     match name.offset > work.names.length || name.length > work.names.length - name.offset {
                         true -> false,
                         false -> {
-                            let h: u64 = hash_path_bytes(@work.names[name.offset..name.offset + name.length]);
-                            insert_row_slot(slots, mask, h & mask, (idx + 1) as u16, slots.length);
-                            index_existing_authored_rows(work, slots, mask, idx + 1)
+                            let handle: u64 = hash_path_bytes(@work.names[name.offset..name.offset + name.length]);
+                            insert_row_slot(slots, mask, handle & mask, (index + 1) as u16, slots.length);
+                            index_existing_authored_rows(work, slots, mask, index + 1)
                         }
                     }
                 }
@@ -421,8 +421,8 @@ machine find_authored_slot(
     match steps_left == 0 {
         true -> work.count,
         false -> {
-            let pos: u64 = slot_pos & mask;
-            let entry: u16 = slots[pos];
+            let position: u64 = slot_pos & mask;
+            let entry: u16 = slots[position];
             match entry == 0u16 {
                 true -> work.count,
                 false -> {
@@ -434,7 +434,7 @@ machine find_authored_slot(
                             let name: |views|::FieldSpan = authored_name(row, @work.segments[..], work.used);
                             match row.kind == |sp|::UNIT_KIND_PACKAGE_AUTHORED && |views|::view_bytes_equal(@work.names[..], name, path) {
                                 true -> row_idx,
-                                false -> find_authored_slot(work, slots, mask, path, (pos + 1) & mask, steps_left - 1)
+                                false -> find_authored_slot(work, slots, mask, path, (position + 1) & mask, steps_left - 1)
                             }
                         }
                     }
@@ -455,8 +455,8 @@ machine merge_authored_indexed(
 ) -> bool8
     requires slots.length > 0
     requires mask == slots.length - 1 {
-    let h: u64 = hash_path_bytes(path);
-    let found: u64 = find_authored_slot(work, @slots[..], mask, path, h & mask, slots.length);
+    let handle: u64 = hash_path_bytes(path);
+    let found: u64 = find_authored_slot(work, @slots[..], mask, path, handle & mask, slots.length);
     transition {
         found == work.count -> {
             let slot: u64 = work.length;
@@ -465,7 +465,7 @@ machine merge_authored_indexed(
                 slot >= seen.length || row_idx >= 1024 || !append_mode(work, path, text, |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) -> false,
                 _ -> {
                     seen[slot] = true;
-                    insert_row_slot(slots, mask, h & mask, (row_idx + 1) as u16, slots.length);
+                    insert_row_slot(slots, mask, handle & mask, (row_idx + 1) as u16, slots.length);
                     true
                 }
             }

@@ -28,11 +28,11 @@ public machine low_mask(
 }
 
 public machine zero_bytes_loop(
-    buf: @mutable [u8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u8],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    |materialization|::zero_bytes_loop(buf, len, idx)
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    |materialization|::zero_bytes_loop(buffer, byte_length, index)
 }

@@ -76,40 +76,40 @@ public machine verify_owner_and_mode(
 const U64_MAX: u64 = 18446744073709551615u64;
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (b <= U64_MAX - a) {
-        true -> a + b,
+    transition (right <= U64_MAX - left) {
+        true -> left + right,
         false -> U64_MAX
     }
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine scan_acl_tags_slice_loop(
     tags: @[u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= tags.length
-    terminates by tags.length - idx {
-    transition (idx >= tags.length) {
+    requires index <= tags.length
+    terminates by tags.length - index {
+    transition (index >= tags.length) {
         true -> ACL_OK,
         false -> {
-            let tag: u64 = tags[idx];
+            let tag: u64 = tags[index];
             transition (tag == ACL_TAG_ALLOW) {
                 true -> ACL_ERR_ALLOW_ENTRY,
                 false -> {
                     transition (tag == ACL_TAG_DENY) {
-                        true -> scan_acl_tags_slice_loop(tags, idx + 1u64),
+                        true -> scan_acl_tags_slice_loop(tags, index + 1u64),
                         false -> ACL_ERR_UNKNOWN_TAG
                     }
                 }
@@ -166,30 +166,30 @@ public machine verify_lock_open_and_identity(
 
 machine lock_wait_slice_loop(
     outcomes: @[u64],
-    idx: u64,
+    index: u64,
     elapsed_ms: u64,
     total_sleep_ms: u64,
     acquire_overhead_ms: u64,
     timeout_ms: u64,
     poll_interval_ms: u64
 ) -> LockWaitOutcome
-    requires idx <=
+    requires index <=
     outcomes.length
     terminates by
-    outcomes.length - idx {
-    transition (idx >= outcomes.length) {
+    outcomes.length - index {
+    transition (index >= outcomes.length) {
         true -> LockWaitOutcome {
                 status: LOCK_WAIT_TIMED_OUT,
-                attempts: idx,
+                attempts: index,
                 total_sleep_ms: total_sleep_ms,
                 unlocked_after_timeout: false
             },
         false -> {
-            let outcome: u64 = outcomes[idx];
+            let outcome: u64 = outcomes[index];
             transition (outcome == TRY_LOCK_IO_ERROR) {
                 true -> LockWaitOutcome {
                         status: LOCK_WAIT_IO_ERROR,
-                        attempts: idx + 1u64,
+                        attempts: index + 1u64,
                         total_sleep_ms: total_sleep_ms,
                         unlocked_after_timeout: false
                     },
@@ -201,14 +201,14 @@ machine lock_wait_slice_loop(
                                 true ->
                                     LockWaitOutcome {
                                         status: LOCK_WAIT_TIMED_OUT,
-                                        attempts: idx + 1u64,
+                                        attempts: index + 1u64,
                                         total_sleep_ms: total_sleep_ms,
                                         unlocked_after_timeout: true
                                     },
                                 false ->
                                     LockWaitOutcome {
                                         status: LOCK_WAIT_ACQUIRED,
-                                        attempts: idx + 1u64,
+                                        attempts: index + 1u64,
                                         total_sleep_ms: total_sleep_ms,
                                         unlocked_after_timeout: false
                                     }
@@ -221,7 +221,7 @@ machine lock_wait_slice_loop(
                                         true ->
                                             LockWaitOutcome {
                                                 status: LOCK_WAIT_TIMED_OUT,
-                                                attempts: idx + 1u64,
+                                                attempts: index + 1u64,
                                                 total_sleep_ms: total_sleep_ms,
                                                 unlocked_after_timeout: false
                                             },
@@ -230,7 +230,7 @@ machine lock_wait_slice_loop(
                                             let sleep_ms: u64 = min_u64(poll_interval_ms, remaining_ms);
                                             lock_wait_slice_loop(
                                                 outcomes,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 saturating_add_u64(elapsed_ms, sleep_ms),
                                                 saturating_add_u64(total_sleep_ms, sleep_ms),
                                                 acquire_overhead_ms,
@@ -243,7 +243,7 @@ machine lock_wait_slice_loop(
                                 false ->
                                     LockWaitOutcome {
                                         status: LOCK_WAIT_IO_ERROR,
-                                        attempts: idx + 1u64,
+                                        attempts: index + 1u64,
                                         total_sleep_ms: total_sleep_ms,
                                         unlocked_after_timeout: false
                                     }

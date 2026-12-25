@@ -849,26 +849,26 @@ machine translate_roots_loop(
             let root: |parser|::Root = parsed.roots.items[root_index];
             let translated_item: |projection|::RootItem = match root {
                 |parser|::Root::Data { item } -> {
-                    mutable r: |projection|::RootItem = |projection|::empty_item();
-                    r.kind = |projection|::ITEM_DATA;
+                    mutable range_value: |projection|::RootItem = |projection|::empty_item();
+                    range_value.kind = |projection|::ITEM_DATA;
                     let name_id: |ids|::Identifier = match item {
                         |data_items|::DataItem::Definition { definition } -> definition.name,
                         |data_items|::DataItem::Alias { definition } -> definition.name
                     };
-                    r.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, name_id);
-                    r
+                    range_value.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, name_id);
+                    range_value
                 },
                 |parser|::Root::Domain { declaration } -> {
-                    mutable r: |projection|::RootItem = |projection|::empty_item();
-                    r.kind = |projection|::ITEM_DOMAIN;
-                    r.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, declaration.name);
-                    r
+                    mutable right_value: |projection|::RootItem = |projection|::empty_item();
+                    right_value.kind = |projection|::ITEM_DOMAIN;
+                    right_value.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, declaration.name);
+                    right_value
                 },
                 |parser|::Root::Trait { declaration } -> {
-                    mutable r: |projection|::RootItem = |projection|::empty_item();
-                    r.kind = |projection|::ITEM_TRAIT;
-                    r.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, declaration.name);
-                    r
+                    mutable row: |projection|::RootItem = |projection|::empty_item();
+                    row.kind = |projection|::ITEM_TRAIT;
+                    row.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, declaration.name);
+                    row
                 },
                 |parser|::Root::Use { index } -> translate_use_item(source, parsed, target, pool, index),
                 |parser|::Root::Machine { declaration } -> translate_machine_item(source, parsed, target, pool, declaration),
@@ -998,12 +998,12 @@ machine find_revision_field_span_loop(
                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
             },
         true -> {
-            let f: |projection|::StructFieldNode = translated.fields[field_start + field_offset];
-            let is_rev: bool8 = |projection|::span_eq_lit(pool, f.name, "revision");
-            match is_rev && f.value_expr < translated.expr_count && f.value_expr < translated.expr_source_spans.length {
+            let field: |projection|::StructFieldNode = translated.fields[field_start + field_offset];
+            let is_rev: bool8 = |projection|::span_eq_lit(pool, field.name, "revision");
+            match is_rev && field.value_expr < translated.expr_count && field.value_expr < translated.expr_source_spans.length {
                 true -> SpanLookup {
                         found: true,
-                        span: translated.expr_source_spans[f.value_expr]
+                        span: translated.expr_source_spans[field.value_expr]
                     },
                 false -> find_revision_field_span_loop(translated, pool, field_start, field_len, field_offset + 1u64)
             }
@@ -1038,9 +1038,9 @@ machine find_matched_git_revision_span(
                                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
                             },
                         true -> {
-                            let e: |projection|::ExprNode = translated.exprs[src_expr];
-                            match e.kind == |projection|::EXPR_STRUCT && e.field_start <= translated.fields.length && e.field_len <= translated.fields.length - e.field_start {
-                                true -> find_revision_field_span_loop(translated, pool, e.field_start, e.field_len, 0u64),
+                            let expression: |projection|::ExprNode = translated.exprs[src_expr];
+                            match expression.kind == |projection|::EXPR_STRUCT && expression.field_start <= translated.fields.length && expression.field_len <= translated.fields.length - expression.field_start {
+                                true -> find_revision_field_span_loop(translated, pool, expression.field_start, expression.field_len, 0u64),
                                 false -> SpanLookup {
                                         found: false,
                                         span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
@@ -1061,14 +1061,14 @@ machine find_matched_git_revision_span(
 machine append_to_edges_pool(
     pool: @mutable [u8],
     used: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> |views|::FieldSpan
     requires used <= pool.length {
-    transition src.length <= pool.length - used {
+    transition source.length <= pool.length - used {
         false -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
         true -> {
-            copy_bytes_loop(pool, used, src, 0u64);
-            |views|::FieldSpan { offset: used, length: src.length }
+            copy_bytes_loop(pool, used, source, 0u64);
+            |views|::FieldSpan { offset: used, length: source.length }
         }
     }
 }
@@ -1506,7 +1506,7 @@ machine run_install_with_bufs(
         EditPoolBuffersOutcome::Failed -> BuildEditResult::Unavailable,
         EditPoolBuffersOutcome::Ok { pools as owned_pools } -> {
             mutable pools: EditPoolBuffers = move owned_pools;
-            let res: BuildEditResult = plan_install_in_workspace(
+            let outcome: BuildEditResult = plan_install_in_workspace(
                 source,
                 request_bytes,
                 request,
@@ -1517,7 +1517,7 @@ machine run_install_with_bufs(
                 replacement_out
             );
             release_edit_pool_buffers(move pools);
-            res
+            outcome
         }
     }
 }
@@ -1539,7 +1539,7 @@ machine run_update_revision_with_bufs(
         EditPoolBuffersOutcome::Failed -> BuildEditResult::Unavailable,
         EditPoolBuffersOutcome::Ok { pools as owned_pools } -> {
             mutable pools: EditPoolBuffers = move owned_pools;
-            let res: BuildEditResult = plan_update_revision_in_workspace(
+            let outcome: BuildEditResult = plan_update_revision_in_workspace(
                 source,
                 lock_bytes,
                 selection_span,
@@ -1552,7 +1552,7 @@ machine run_update_revision_with_bufs(
                 replacement_out
             );
             release_edit_pool_buffers(move pools);
-            res
+            outcome
         }
     }
 }

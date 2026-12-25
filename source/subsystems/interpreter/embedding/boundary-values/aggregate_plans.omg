@@ -2609,9 +2609,9 @@ machine find_case_by_id_loop(
                     let delta: u64 = target_case_id - first_id;
                     transition delta < case_count && delta < cases.length - case_start {
                         true -> {
-                            let idx: u64 = case_start + delta;
-                            transition idx < cases.length && cases[idx].case_id == target_case_id {
-                                true -> CaseLookup { found: true, case_index: idx },
+                            let index: u64 = case_start + delta;
+                            transition index < cases.length && cases[index].case_id == target_case_id {
+                                true -> CaseLookup { found: true, case_index: index },
                                 false -> scan(cases, case_start, case_count, 0u64, target_case_id)
                             }
                         },
@@ -2639,9 +2639,9 @@ machine find_case_by_id_loop(
         transition cursor < case_count {
             false -> CaseLookup { found: false, case_index: 0u64 },
             true -> {
-                let idx: u64 = case_start + cursor;
-                match cases[idx].case_id == target_case_id {
-                    true -> CaseLookup { found: true, case_index: idx },
+                let index: u64 = case_start + cursor;
+                match cases[index].case_id == target_case_id {
+                    true -> CaseLookup { found: true, case_index: index },
                     false -> scan(cases, case_start, case_count, cursor + 1u64, target_case_id)
                 }
             }

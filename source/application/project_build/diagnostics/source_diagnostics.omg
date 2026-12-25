@@ -63,13 +63,13 @@ public machine join_message(
     second: @[u8],
     suffix: @[u8]
 ) -> u64 {
-    let a: |wire|::WriteResult = |wire|::write_bytes(output, 0, prefix);
-    let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, first);
-    let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, separator);
-    let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, second);
-    let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, suffix);
-    match a.ok && b.ok && c.ok && d.ok && e.ok {
-        true -> e.next_pos,
+    let left: |wire|::WriteResult = |wire|::write_bytes(output, 0, prefix);
+    let right: |wire|::WriteResult = |wire|::write_bytes(output, left.next_pos, first);
+    let count: |wire|::WriteResult = |wire|::write_bytes(output, right.next_pos, separator);
+    let depth: |wire|::WriteResult = |wire|::write_bytes(output, count.next_pos, second);
+    let entry: |wire|::WriteResult = |wire|::write_bytes(output, depth.next_pos, suffix);
+    match left.ok && right.ok && count.ok && depth.ok && entry.ok {
+        true -> entry.next_pos,
         false -> 0u64
     }
 }
@@ -317,22 +317,22 @@ public machine report_type(
         |types|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> {
             mutable given: [u8; 4096];
             mutable wanted: [u8; 4096];
-            let a: u64 = describe_domain(table, supplied, @mutable given[..]);
-            let b: u64 = describe_domain(table, expected, @mutable wanted[..]);
+            let left: u64 = describe_domain(table, supplied, @mutable given[..]);
+            let right: u64 = describe_domain(table, expected, @mutable wanted[..]);
             let receiving: @[u8] = match assigned {
                 true -> " and the place it is assigned to declares ",
                 false -> " and the local it initializes declares "
             };
-            transition a > 0 && a <= given.length && b > 0 && b <= wanted.length {
+            transition left > 0 && left <= given.length && right > 0 && right <= wanted.length {
                 false -> false,
                 true -> {
                     mutable reason: [u8; 8704];
                     let end: u64 = join_message(
                         @mutable reason[..],
                         "this value's type carries ",
-                        @given[..a],
+                        @given[..left],
                         receiving,
-                        @wanted[..b],
+                        @wanted[..right],
                         ": a type gains or loses a domain only through a cast that names the domain (`as +D`, `as -D`), never by where the value is supplied"
                     );
                     transition end > 0 && end <= reason.length {
@@ -344,10 +344,10 @@ public machine report_type(
         },
         |types|::TypeEvidence::ArrayExtent { expected, supplied } -> {
             mutable reason: [u8; 192];
-            let a: u64 = |src|::append_bytes(@mutable reason[..], 0, "the destination of this array literal expects an array with ");
-            let b: u64 = |src|::append_u64_decimal(@mutable reason[..], a, expected);
-            let c: u64 = |src|::append_bytes(@mutable reason[..], b, " elements but the supplied array has ");
-            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], c, supplied);
+            let first: u64 = |src|::append_bytes(@mutable reason[..], 0, "the destination of this array literal expects an array with ");
+            let second: u64 = |src|::append_u64_decimal(@mutable reason[..], first, expected);
+            let count: u64 = |src|::append_bytes(@mutable reason[..], second, " elements but the supplied array has ");
+            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], count, supplied);
             report_body(table, refusal, @reason[..end], path, package_name, position)
         },
         |types|::TypeEvidence::None -> report_refinement(table, refusal, path, package_name, position),
@@ -494,10 +494,10 @@ machine bound_detail(
         _ -> {
             let local: |ir|::LoweredLocal = program.locals[formal - 1];
             let argument: |verdict|::Interval = |verdict|::value_range_at(@workspace.verdict, actual - 1);
-            let op: u8 = program.insts[actual - 1].op;
+            let operation: u8 = program.insts[actual - 1].op;
             transition {
                 !local.is_param || !argument.known || argument.minimum != argument.maximum -> 0,
-                op != |ir|::OP_CONST_UINT && op != |ir|::OP_CONST_INT -> 0,
+                operation != |ir|::OP_CONST_UINT && operation != |ir|::OP_CONST_INT -> 0,
                 _ ->
                     match |ir|::local_entry_range_at(program, formal - 1u64) {
                         |ir|::EntryRange::Bounded { minimum, maximum } -> {
@@ -543,8 +543,8 @@ machine format_bound(
         _ -> {
             let start: u64 = |src|::append_bytes(output, 0, ": ");
             let left: u64 = decimal(output, start, value);
-            let op: u64 = |src|::append_bytes(output, left, relation);
-            let right: u64 = decimal(output, op, limit);
+            let operation: u64 = |src|::append_bytes(output, left, relation);
+            let right: u64 = decimal(output, operation, limit);
             let before: u64 = |src|::append_bytes(output, right, " (needs fact `");
             let formal: u64 = |src|::append_bytes(output, before, name);
             let sign: u64 = |src|::append_bytes(output, formal, relation);
@@ -603,8 +603,8 @@ public machine report_requires(
                     mutable message: [u8; 10240];
                     let size: u64 = join_message(@mutable message[..], "cannot prove requires contract for call ", target, " from ", caller, "");
                     mutable detail: [u8; 4608];
-                    let len: u64 = bound_detail(workspace, refusal, range_parameter, @mutable detail[..]);
-                    report_named(@mutable message[..], size, @detail[..len], "", path, package_name, @location.bytes[..location.length])
+                    let byte_length: u64 = bound_detail(workspace, refusal, range_parameter, @mutable detail[..]);
+                    report_named(@mutable message[..], size, @detail[..byte_length], "", path, package_name, @location.bytes[..location.length])
                 }
             }
         },
@@ -708,10 +708,10 @@ public machine report_operation(
                     match refusal.evidence {
                         |verdict|::RefusalEvidence::ExactIndex { index, length } -> {
                             mutable reason: [u8; 128];
-                            let a: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index `");
-                            let b: u64 = |src|::append_u64_decimal(@mutable reason[..], a, index);
-                            let c: u64 = |src|::append_bytes(@mutable reason[..], b, "` is within length ");
-                            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], c, length);
+                            let left: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index `");
+                            let right: u64 = |src|::append_u64_decimal(@mutable reason[..], left, index);
+                            let third: u64 = |src|::append_bytes(@mutable reason[..], right, "` is within length ");
+                            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], third, length);
                             report_named(
                                 @mutable message[..],
                                 count,

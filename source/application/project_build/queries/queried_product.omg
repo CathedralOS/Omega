@@ -65,8 +65,8 @@ machine prepare(
                     |typing|::load_page(page, @mutable product.typed);
                     transition declaration {
                         |parser|::Root::Trait { declaration as definition } -> {
-                            let n: u64 = product.parsed.roots.used as u64;
-                            transition n <= product.parsed.roots.members.length {
+                            let total_count: u64 = product.parsed.roots.used as u64;
+                            transition total_count <= product.parsed.roots.members.length {
                                 false -> Prepared { count: 0, detail: 10u8 },
                                 true -> {
                                     let sig_err: u8 = |formals|::prepare_reason(
@@ -78,7 +78,7 @@ machine prepare(
                                         definition,
                                         @product.parsed.roots.signatures,
                                         @product.parsed.roots.parameters,
-                                        @product.parsed.roots.members[..n],
+                                        @product.parsed.roots.members[..total_count],
                                         symbol,
                                         rows,
                                         encoded

@@ -99,10 +99,10 @@ public machine local_parse_domain_digest_hex_slice(
 }
 
 public machine local_encode_domain_digest_hex_into(
-    src: @[u8],
+    source: @[u8],
     out: @mutable [u8]
 ) -> bool8 {
-    |l_dig|::encode_domain_digest_hex_into(src, out)
+    |l_dig|::encode_domain_digest_hex_into(source, out)
 }
 
 public machine local_verify_handle_identity_match(

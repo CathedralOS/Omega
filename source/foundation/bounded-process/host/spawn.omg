@@ -84,31 +84,31 @@ machine scale_remainder_ticks_to_ns(
     step(remainder_ticks, rate, 30u64, 0u64, 0u64)
 
     machine mod_add_rem(
-        a: u64,
-        b: u64,
-        d: u64
+        left: u64,
+        right: u64,
+        depth: u64
     ) -> u64
-        requires d > 0u64 && a < d && b < d
-        ensures result < d
+        requires depth > 0u64 && left < depth && right < depth
+        ensures result < depth
         reaches none {
-        transition a >= d - b {
-            true -> a - (d - b),
-            false -> a + b
+        transition left >= depth - right {
+            true -> left - (depth - right),
+            false -> left + right
         }
     }
 
     machine mod_add_if(
         cond: bool8,
-        a: u64,
-        b: u64,
-        d: u64
+        left: u64,
+        right: u64,
+        depth: u64
     ) -> u64
-        requires d > 0u64 && a < d && b < d
-        ensures result < d
+        requires depth > 0u64 && left < depth && right < depth
+        ensures result < depth
         reaches none {
         transition cond {
-            false -> a,
-            true -> mod_add_rem(a, b, d)
+            false -> left,
+            true -> mod_add_rem(left, right, depth)
         }
     }
 
@@ -124,36 +124,36 @@ machine scale_remainder_ticks_to_ns(
     }
 
     machine step(
-        r: u64,
-        d: u64,
+        range_value: u64,
+        depth: u64,
         remaining_bits: u64,
-        q: u64,
-        rem: u64
+        quotient: u64,
+        remaining: u64
     ) -> u64
-        requires d > 0u64 && r < d && rem < d
+        requires depth > 0u64 && range_value < depth && remaining < depth
         requires remaining_bits <= 30u64
-        requires q <= NANOSECONDS_PER_SECOND
+        requires quotient <= NANOSECONDS_PER_SECOND
         ensures result <= NANOSECONDS_PER_SECOND
         terminates by remaining_bits
         reaches none {
         transition remaining_bits == 0u64 {
-            true -> q,
+            true -> quotient,
             false -> {
                 let shift: u64 = remaining_bits - 1u64;
                 let bit_set: bool8 = ((NANOSECONDS_PER_SECOND >>(shift as u8)) & 1u64) != 0u64;
-                let dbl_carry: bool8 = rem >= d - rem;
-                let rem1: u64 = mod_add_rem(rem, rem, d);
-                let q1: u64 = (q + q) + match dbl_carry {
+                let dbl_carry: bool8 = remaining >= depth - remaining;
+                let rem1: u64 = mod_add_rem(remaining, remaining, depth);
+                let q1: u64 = (quotient + quotient) + match dbl_carry {
                     true -> 1u64,
                     false -> 0u64
                 };
-                let add_carry: bool8 = bit_set && rem1 >= d - r;
-                let rem2: u64 = mod_add_if(bit_set, rem1, r, d);
+                let add_carry: bool8 = bit_set && rem1 >= depth - range_value;
+                let rem2: u64 = mod_add_if(bit_set, rem1, range_value, depth);
                 let q2: u64 = q1 + match add_carry {
                     true -> 1u64,
                     false -> 0u64
                 };
-                step(r, d, shift, clamp_ns(q2), rem2)
+                step(range_value, depth, shift, clamp_ns(q2), rem2)
             }
         }
     }

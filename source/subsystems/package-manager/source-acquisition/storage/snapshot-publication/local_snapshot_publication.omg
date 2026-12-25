@@ -138,48 +138,48 @@ public machine plan_finalize_local_tree(
 
 machine stage_alloc_slice_loop(
     outcomes: @[u64],
-    idx: u64,
+    index: u64,
     classified_is_dir: bool8,
     identity_matches: bool8
 ) -> StageAllocationPlan
-    requires idx <=
+    requires index <=
     outcomes.length
     terminates by
-    outcomes.length - idx {
-    transition (idx >= outcomes.length) {
+    outcomes.length - index {
+    transition (index >= outcomes.length) {
         true -> StageAllocationPlan {
                 status: STAGE_ALLOC_ERR_EXHAUSTED,
-                attempts: idx,
+                attempts: index,
                 path_joins: 0u64
             },
         false -> {
-            let outcome: u64 = outcomes[idx];
+            let outcome: u64 = outcomes[index];
             transition (outcome == CREATE_DIR_ALREADY_EXISTS) {
-                true -> stage_alloc_slice_loop(outcomes, idx + 1u64, classified_is_dir, identity_matches),
+                true -> stage_alloc_slice_loop(outcomes, index + 1u64, classified_is_dir, identity_matches),
                 false -> {
                     transition (outcome == CREATE_DIR_IO_ERROR) {
                         true -> StageAllocationPlan {
                                 status: STAGE_ALLOC_ERR_IO,
-                                attempts: idx + 1u64,
+                                attempts: index + 1u64,
                                 path_joins: 1u64
                             },
                         false -> {
                             transition (outcome != CREATE_DIR_OK) {
                                 true -> StageAllocationPlan {
                                         status: STAGE_ALLOC_ERR_INVALID_INPUT,
-                                        attempts: idx + 1u64,
+                                        attempts: index + 1u64,
                                         path_joins: 0u64
                                     },
                                 false -> {
                                     transition (classified_is_dir && identity_matches) {
                                         true -> StageAllocationPlan {
                                                 status: STAGE_ALLOC_OK,
-                                                attempts: idx + 1u64,
+                                                attempts: index + 1u64,
                                                 path_joins: 1u64
                                             },
                                         false -> StageAllocationPlan {
                                                 status: STAGE_ALLOC_ERR_CHANGED,
-                                                attempts: idx + 1u64,
+                                                attempts: index + 1u64,
                                                 path_joins: 1u64
                                             }
                                     }

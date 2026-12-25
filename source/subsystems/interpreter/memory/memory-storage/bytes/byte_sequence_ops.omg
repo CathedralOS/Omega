@@ -250,16 +250,16 @@ public machine scalar_byte_checked(
 
 machine validate_byte_cells_step(
     cells: @[ByteCellValue],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= cells.length
-    terminates by cells.length - idx {
-    match idx == cells.length {
+    requires index <= cells.length
+    terminates by cells.length - index {
+    match index == cells.length {
         true -> BSO_OK,
         false -> {
-            let check: ByteReadOutcome = scalar_byte_checked(cells[idx]);
+            let check: ByteReadOutcome = scalar_byte_checked(cells[index]);
             match check.status == BSO_OK {
-                true -> validate_byte_cells_step(cells, idx + 1u64),
+                true -> validate_byte_cells_step(cells, index + 1u64),
                 false -> BSO_ERR_MALFORMED
             }
         }
@@ -294,46 +294,46 @@ public machine byte_read_at_cells(
 }
 
 machine copy_u8_slice_step(
-    src: @[u8],
-    dst: @mutable [u8],
-    idx: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    index: u64
 ) -> u32
-    requires src.length == dst.length && idx <= src.length
-    terminates by src.length - idx {
-    match idx == src.length {
+    requires source.length == destination.length && index <= source.length
+    terminates by source.length - index {
+    match index == source.length {
         true -> BSO_OK,
         false -> {
-            dst[idx] = src[idx];
-            copy_u8_slice_step(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_u8_slice_step(source, destination, index + 1u64)
         }
     }
 }
 
 public machine byte_read_copy_contiguous(
-    src: @[u8],
-    dst: @mutable [u8]
+    source: @[u8],
+    destination: @mutable [u8]
 ) -> u32 {
-    match dst.length == src.length {
-        true -> copy_u8_slice_step(src, dst, 0u64),
+    match destination.length == source.length {
+        true -> copy_u8_slice_step(source, destination, 0u64),
         false -> BSO_ERR_MALFORMED
     }
 }
 
 machine copy_cells_to_u8_step(
     cells: @[ByteCellValue],
-    dst: @mutable [u8],
-    idx: u64
+    destination: @mutable [u8],
+    index: u64
 ) -> u32
-    requires cells.length == dst.length && idx <= cells.length
-    terminates by cells.length - idx {
-    match idx == cells.length {
+    requires cells.length == destination.length && index <= cells.length
+    terminates by cells.length - index {
+    match index == cells.length {
         true -> BSO_OK,
         false -> {
-            let item: ByteReadOutcome = scalar_byte_checked(cells[idx]);
+            let item: ByteReadOutcome = scalar_byte_checked(cells[index]);
             match item.status == BSO_OK {
                 true -> {
-                    dst[idx] = item.byte_value;
-                    copy_cells_to_u8_step(cells, dst, idx + 1u64)
+                    destination[index] = item.byte_value;
+                    copy_cells_to_u8_step(cells, destination, index + 1u64)
                 },
                 false -> BSO_ERR_MALFORMED
             }
@@ -343,13 +343,13 @@ machine copy_cells_to_u8_step(
 
 public machine byte_read_copy_cells(
     cells: @[ByteCellValue],
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u32 {
-    match dst.length == cells.length {
+    match destination.length == cells.length {
         false -> BSO_ERR_MALFORMED,
         true ->
             match validate_byte_cells(cells) == BSO_OK {
-                true -> copy_cells_to_u8_step(cells, dst, 0u64),
+                true -> copy_cells_to_u8_step(cells, destination, 0u64),
                 false -> BSO_ERR_MALFORMED
             }
     }
@@ -358,15 +358,15 @@ public machine byte_read_copy_cells(
 machine bytes_equal_step(
     left: @[u8],
     right: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx {
-    match idx == left.length {
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index == left.length {
         true -> true,
         false ->
-            match left[idx] == right[idx] {
-                true -> bytes_equal_step(left, right, idx + 1u64),
+            match left[index] == right[index] {
+                true -> bytes_equal_step(left, right, index + 1u64),
                 false -> false
             }
     }
@@ -386,16 +386,16 @@ public machine byte_read_equal_contiguous(
 machine bytes_equal_cells_step(
     bytes: @[u8],
     cells: @[ByteCellValue],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires bytes.length == cells.length && idx <= bytes.length
-    terminates by bytes.length - idx {
-    match idx == bytes.length {
+    requires bytes.length == cells.length && index <= bytes.length
+    terminates by bytes.length - index {
+    match index == bytes.length {
         true -> true,
         false -> {
-            let cell_byte: ByteReadOutcome = scalar_byte_checked(cells[idx]);
-            match cell_byte.status == BSO_OK && bytes[idx] == cell_byte.byte_value {
-                true -> bytes_equal_cells_step(bytes, cells, idx + 1u64),
+            let cell_byte: ByteReadOutcome = scalar_byte_checked(cells[index]);
+            match cell_byte.status == BSO_OK && bytes[index] == cell_byte.byte_value {
+                true -> bytes_equal_cells_step(bytes, cells, index + 1u64),
                 false -> false
             }
         }
@@ -505,18 +505,18 @@ public machine plan_cow_replace_byte(
 }
 
 machine copy_into_offset_step(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_base: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires dst_base <= dst.length && src.length <= dst.length - dst_base && idx <= src.length
-    terminates by src.length - idx {
-    match idx == src.length {
+    requires dst_base <= destination.length && source.length <= destination.length - dst_base && index <= source.length
+    terminates by source.length - index {
+    match index == source.length {
         true -> BSO_OK,
         false -> {
-            dst[dst_base + idx] = src[idx];
-            copy_into_offset_step(src, dst, dst_base, idx + 1u64)
+            destination[dst_base + index] = source[index];
+            copy_into_offset_step(source, destination, dst_base, index + 1u64)
         }
     }
 }
@@ -526,13 +526,13 @@ public machine byte_sequence_concat(
     left: @[u8],
     right: @[u8],
     capacity: u64,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> ConcatOutcome {
-    match left.length <= capacity && right.length <= capacity - left.length && left.length <= dst.length && right.length <= dst.length - left.length {
+    match left.length <= capacity && right.length <= capacity - left.length && left.length <= destination.length && right.length <= destination.length - left.length {
         false -> ConcatOutcome { status: BSO_ERR_MALFORMED, total_length: 0u64 },
         true -> {
-            _ = copy_into_offset_step(left, dst, 0u64, 0u64);
-            _ = copy_into_offset_step(right, dst, left.length, 0u64);
+            _ = copy_into_offset_step(left, destination, 0u64, 0u64);
+            _ = copy_into_offset_step(right, destination, left.length, 0u64);
             ConcatOutcome { status: BSO_OK, total_length: left.length + right.length }
         }
     }
@@ -873,16 +873,16 @@ public machine admit_byte_sequence_store(
 machine field_identity_exists_step(
     field_identities: @[u32],
     target_identity: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= field_identities.length
-    terminates by field_identities.length - idx {
-    match idx == field_identities.length {
+    requires index <= field_identities.length
+    terminates by field_identities.length - index {
+    match index == field_identities.length {
         true -> false,
         false ->
-            match field_identities[idx] == target_identity {
+            match field_identities[index] == target_identity {
                 true -> true,
-                false -> field_identity_exists_step(field_identities, target_identity, idx + 1u64)
+                false -> field_identity_exists_step(field_identities, target_identity, index + 1u64)
             }
     }
 }
@@ -905,16 +905,16 @@ machine all_root_claims_disjoint_step(
     field_identities: @[u32],
     releasing_identity: u32,
     claims: @[LiveClaimSummary],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx == claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index == claims.length {
         true -> true,
         false -> {
-            let c: LiveClaimSummary = claims[idx];
-            match !c.matches_root || disjoint_field_claim(field_identities, releasing_identity, c.first_is_field, c.first_field_identity) {
-                true -> all_root_claims_disjoint_step(field_identities, releasing_identity, claims, idx + 1u64),
+            let count: LiveClaimSummary = claims[index];
+            match !count.matches_root || disjoint_field_claim(field_identities, releasing_identity, count.first_is_field, count.first_field_identity) {
+                true -> all_root_claims_disjoint_step(field_identities, releasing_identity, claims, index + 1u64),
                 false -> false
             }
         }

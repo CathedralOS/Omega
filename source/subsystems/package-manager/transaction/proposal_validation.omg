@@ -87,11 +87,11 @@ machine binary_search_u64_step(
             match half <= span_minus_one && half < sorted.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = sorted[mid];
-                    match cur == needle {
+                    let current: u64 = sorted[mid];
+                    match current == needle {
                         true -> true,
                         false ->
-                            match cur < needle {
+                            match current < needle {
                                 true -> binary_search_u64_step(sorted, mid + 1u64, span_minus_one - half, needle),
                                 false -> binary_search_u64_step(sorted, lo, half, needle)
                             }
@@ -105,18 +105,18 @@ machine binary_search_u64_step(
 
 machine slice_contains_u64(
     values: @[u64],
-    len: u64,
+    byte_length: u64,
     index: u64,
     needle: u64
 ) -> bool8
-    requires len <= values.length && index <= len
-    terminates by len - index {
-    transition index < len {
+    requires byte_length <= values.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
-                false -> slice_contains_u64(values, len, index + 1u64, needle)
+                false -> slice_contains_u64(values, byte_length, index + 1u64, needle)
             }
     }
 }
@@ -237,11 +237,11 @@ machine binary_search_u64_index(
             match half <= span_minus_one && half < sorted.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = sorted[mid];
-                    match cur == needle {
+                    let current: u64 = sorted[mid];
+                    match current == needle {
                         true -> mid,
                         false ->
-                            match cur < needle {
+                            match current < needle {
                                 true -> binary_search_u64_index(sorted, mid + 1u64, span_minus_one - half, needle),
                                 false -> binary_search_u64_index(sorted, lo, half, needle)
                             }
@@ -256,15 +256,15 @@ machine binary_search_u64_index(
 machine clear_bools(
     flags: @mutable [bool8],
     bound: u64,
-    idx: u64
+    index: u64
 )
-    requires bound <= flags.length && idx <= bound
-    terminates by bound - idx {
-    transition idx < bound {
+    requires bound <= flags.length && index <= bound
+    terminates by bound - index {
+    transition index < bound {
         false -> {},
         true -> {
-            flags[idx] = false;
-            clear_bools(flags, bound, idx + 1u64)
+            flags[index] = false;
+            clear_bools(flags, bound, index + 1u64)
         }
     }
 }

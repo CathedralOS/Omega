@@ -77,13 +77,13 @@ machine mark(
     transition {
         first.machine_id != last.machine_id || first.operation_id >= last.operation_id || first.boundary_id == last.boundary_id -> false,
         _ -> {
-            let a: u64 = find(sites, first, 0, sites.length);
-            let b: u64 = find(sites, last, 0, sites.length);
+            let left: u64 = find(sites, first, 0, sites.length);
+            let right: u64 = find(sites, last, 0, sites.length);
             transition {
-                a >= b || a >= paired.length || b >= paired.length || paired[a] || paired[b] -> false,
+                left >= right || left >= paired.length || right >= paired.length || paired[left] || paired[right] -> false,
                 _ -> {
-                    paired[a] = true;
-                    paired[b] = true;
+                    paired[left] = true;
+                    paired[right] = true;
                     true
                 }
             }

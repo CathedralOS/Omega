@@ -1406,33 +1406,33 @@ public machine bi_square(
         limb_len: u64
     ) -> BigInt
         requires limb_len >= 2u64 && limb_len <= 8u64 {
-        mutable acc: BigInt = bi_zero();
+        mutable accumulator: BigInt = bi_zero();
         let out_len: u64 = limb_len * 2u64;
-        cross_outer(value, @mutable acc, 0u64, limb_len);
-        double_acc(@mutable acc, 0u64, out_len, 0u64);
-        add_diagonals(value, @mutable acc, 0u64, limb_len, 0u64);
-        acc.len = out_len as u16;
-        bi_normalize(@mutable acc);
-        acc
+        cross_outer(value, @mutable accumulator, 0u64, limb_len);
+        double_acc(@mutable accumulator, 0u64, out_len, 0u64);
+        add_diagonals(value, @mutable accumulator, 0u64, limb_len, 0u64);
+        accumulator.len = out_len as u16;
+        bi_normalize(@mutable accumulator);
+        accumulator
     }
 
     machine cross_outer(
         value: BigInt,
-        acc: @mutable BigInt,
-        i: u64,
+        accumulator: @mutable BigInt,
+        index: u64,
         limb_len: u64
     )
-        requires limb_len <= 8u64 && i <= limb_len
-        terminates by limb_len - i {
-        transition i < limb_len {
+        requires limb_len <= 8u64 && index <= limb_len
+        terminates by limb_len - index {
+        transition index < limb_len {
             false -> {},
             true -> {
-                let ai: u64 = value.limbs[i];
+                let ai: u64 = value.limbs[index];
                 transition ai == 0u64 {
-                    true -> cross_outer(value, acc, i + 1u64, limb_len),
+                    true -> cross_outer(value, accumulator, index + 1u64, limb_len),
                     _ -> {
-                        cross_inner(ai, value, acc, i, i + 1u64, limb_len, 0u64);
-                        cross_outer(value, acc, i + 1u64, limb_len)
+                        cross_inner(ai, value, accumulator, index, index + 1u64, limb_len, 0u64);
+                        cross_outer(value, accumulator, index + 1u64, limb_len)
                     }
                 }
             }
@@ -1442,25 +1442,25 @@ public machine bi_square(
     machine cross_inner(
         ai: u64,
         value: BigInt,
-        acc: @mutable BigInt,
-        i: u64,
-        j: u64,
+        accumulator: @mutable BigInt,
+        index: u64,
+        inner_index: u64,
         limb_len: u64,
         carry: u64
     )
-        requires limb_len <= 8u64 && i < limb_len && j <= limb_len
-        terminates by limb_len - j {
-        transition j < limb_len {
+        requires limb_len <= 8u64 && index < limb_len && inner_index <= limb_len
+        terminates by limb_len - inner_index {
+        transition inner_index < limb_len {
             false -> {
-                let end_pos: u64 = i + limb_len;
-                propagate_sq_carry(acc, end_pos, carry)
+                let end_pos: u64 = index + limb_len;
+                propagate_sq_carry(accumulator, end_pos, carry)
             },
             true -> {
-                let prod: Mul64Pair = u64_mul_wide(ai, value.limbs[j]);
-                let dest: u64 = i + j;
-                let cur: u64 = acc.limbs[dest];
-                let s0: u64 = u64_wrap_add(cur, prod.lo);
-                let c0: u64 = match s0 < cur {
+                let prod: Mul64Pair = u64_mul_wide(ai, value.limbs[inner_index]);
+                let dest: u64 = index + inner_index;
+                let current: u64 = accumulator.limbs[dest];
+                let s0: u64 = u64_wrap_add(current, prod.lo);
+                let c0: u64 = match s0 < current {
                     true -> 1u64,
                     _ -> 0u64
                 };
@@ -1469,28 +1469,28 @@ public machine bi_square(
                     true -> 1u64,
                     _ -> 0u64
                 };
-                acc.limbs[dest] = s1;
+                accumulator.limbs[dest] = s1;
                 let next_carry: u64 = u64_wrap_add(prod.hi, c0 + c1);
-                cross_inner(ai, value, acc, i, j + 1u64, limb_len, next_carry)
+                cross_inner(ai, value, accumulator, index, inner_index + 1u64, limb_len, next_carry)
             }
         }
     }
 
     machine propagate_sq_carry(
-        acc: @mutable BigInt,
-        pos: u64,
+        accumulator: @mutable BigInt,
+        position: u64,
         carry: u64
     )
-        requires pos <= 16u64
-        terminates by 16u64 - pos {
-        transition carry == 0u64 || pos >= 16u64 {
+        requires position <= 16u64
+        terminates by 16u64 - position {
+        transition carry == 0u64 || position >= 16u64 {
             true -> {},
             _ -> {
-                let cur: u64 = acc.limbs[pos];
-                let sum: u64 = u64_wrap_add(cur, carry);
-                acc.limbs[pos] = sum;
-                transition sum < cur {
-                    true -> propagate_sq_carry(acc, pos + 1u64, 1u64),
+                let current: u64 = accumulator.limbs[position];
+                let sum: u64 = u64_wrap_add(current, carry);
+                accumulator.limbs[position] = sum;
+                transition sum < current {
+                    true -> propagate_sq_carry(accumulator, position + 1u64, 1u64),
                     _ -> {}
                 }
             }
@@ -1498,41 +1498,41 @@ public machine bi_square(
     }
 
     machine double_acc(
-        acc: @mutable BigInt,
-        k: u64,
+        accumulator: @mutable BigInt,
+        key: u64,
         out_len: u64,
         bit_carry: u64
     )
-        requires out_len <= 16u64 && k <= out_len
-        terminates by out_len - k {
-        transition k < out_len {
+        requires out_len <= 16u64 && key <= out_len
+        terminates by out_len - key {
+        transition key < out_len {
             false -> {},
             true -> {
-                let w: u64 = acc.limbs[k];
-                acc.limbs[k] = u64_wrap_add(w, w) | bit_carry;
-                double_acc(acc, k + 1u64, out_len, w >> 63u64)
+                let width: u64 = accumulator.limbs[key];
+                accumulator.limbs[key] = u64_wrap_add(width, width) | bit_carry;
+                double_acc(accumulator, key + 1u64, out_len, width >> 63u64)
             }
         }
     }
 
     machine add_diagonals(
         value: BigInt,
-        acc: @mutable BigInt,
-        i: u64,
+        accumulator: @mutable BigInt,
+        index: u64,
         limb_len: u64,
         carry: u64
     )
-        requires limb_len <= 8u64 && i <= limb_len
-        terminates by limb_len - i {
-        transition i < limb_len {
+        requires limb_len <= 8u64 && index <= limb_len
+        terminates by limb_len - index {
+        transition index < limb_len {
             false -> {},
             true -> {
-                let ai: u64 = value.limbs[i];
+                let ai: u64 = value.limbs[index];
                 let sq: Mul64Pair = u64_mul_wide(ai, ai);
-                let lo_pos: u64 = i * 2u64;
+                let lo_pos: u64 = index * 2u64;
                 let hi_pos: u64 = lo_pos + 1u64;
 
-                let cur_lo: u64 = acc.limbs[lo_pos];
+                let cur_lo: u64 = accumulator.limbs[lo_pos];
                 let lo0: u64 = u64_wrap_add(cur_lo, sq.lo);
                 let c0: u64 = match lo0 < cur_lo {
                     true -> 1u64,
@@ -1543,10 +1543,10 @@ public machine bi_square(
                     true -> 1u64,
                     _ -> 0u64
                 };
-                acc.limbs[lo_pos] = lo1;
+                accumulator.limbs[lo_pos] = lo1;
                 let mid_carry: u64 = c0 + c1;
 
-                let cur_hi: u64 = acc.limbs[hi_pos];
+                let cur_hi: u64 = accumulator.limbs[hi_pos];
                 let hi0: u64 = u64_wrap_add(cur_hi, sq.hi);
                 let d0: u64 = match hi0 < cur_hi {
                     true -> 1u64,
@@ -1557,8 +1557,8 @@ public machine bi_square(
                     true -> 1u64,
                     _ -> 0u64
                 };
-                acc.limbs[hi_pos] = hi1;
-                add_diagonals(value, acc, i + 1u64, limb_len, d0 + d1)
+                accumulator.limbs[hi_pos] = hi1;
+                add_diagonals(value, accumulator, index + 1u64, limb_len, d0 + d1)
             }
         }
     }
@@ -1999,27 +1999,27 @@ public machine bi_div_rem(
     }
 
     machine unpack_u32_words(
-        src: BigInt,
-        dst: @mutable [u32]
+        source: BigInt,
+        destination: @mutable [u32]
     ) -> u64
-        requires src.len > 0 && src.len <= 16 && dst.length >= 32
+        requires source.len > 0 && source.len <= 16 && destination.length >= 32
         ensures result <= 32 {
-        fill_words(src, dst, 0);
-        trim_words(dst, (src.len as u64) * 2)
+        fill_words(source, destination, 0);
+        trim_words(destination, (source.len as u64) * 2)
 
         machine fill_words(
-            src: BigInt,
-            dst: @mutable [u32],
+            source: BigInt,
+            destination: @mutable [u32],
             limb_index: u64
         )
-            requires src.len <= 16 && dst.length >= 32 && limb_index <= 16
+            requires source.len <= 16 && destination.length >= 32 && limb_index <= 16
             terminates by 16 - limb_index {
-            transition limb_index < (src.len as u64) && limb_index < 16 {
+            transition limb_index < (source.len as u64) && limb_index < 16 {
                 true -> {
-                    let limb: u64 = src.limbs[limb_index];
-                    dst[limb_index * 2] = (limb & 4294967295u64) as u32;
-                    dst[limb_index * 2 + 1] = (limb >> 32) as u32;
-                    fill_words(src, dst, limb_index + 1)
+                    let limb: u64 = source.limbs[limb_index];
+                    destination[limb_index * 2] = (limb & 4294967295u64) as u32;
+                    destination[limb_index * 2 + 1] = (limb >> 32) as u32;
+                    fill_words(source, destination, limb_index + 1)
                 },
                 _ -> {}
             }
@@ -2169,7 +2169,7 @@ public machine bi_div_rem(
         divisor_word: u64,
         q_words: @mutable [u32],
         index: u64,
-        rem: u64
+        remaining: u64
     ) -> u64
         requires u_len <= 32
             && u_len <= u_words.length
@@ -2177,15 +2177,15 @@ public machine bi_div_rem(
             && divisor_word > 0
             && divisor_word <= 4294967295u64
             && index <= u_len
-            && rem < divisor_word
+            && remaining < divisor_word
         terminates by index {
         transition index == 0 {
-            true -> rem,
+            true -> remaining,
             _ -> {
                 let word_index: u64 = index - 1;
-                let cur: u64 = ((rem & 4294967295u64) << 32) | (u_words[word_index] as u64);
-                q_words[word_index] = ((cur / divisor_word) & 4294967295u64) as u32;
-                div_single_u32(u_words, u_len, divisor_word, q_words, word_index, cur % divisor_word)
+                let current: u64 = ((remaining & 4294967295u64) << 32) | (u_words[word_index] as u64);
+                q_words[word_index] = ((current / divisor_word) & 4294967295u64) as u32;
+                div_single_u32(u_words, u_len, divisor_word, q_words, word_index, current % divisor_word)
             }
         }
     }
@@ -2335,11 +2335,11 @@ public machine bi_div_rem(
         transition step_plus_one == 0 {
             true -> {},
             _ -> {
-                let j: u64 = step_plus_one - 1;
-                let hi_idx: u64 = j + v_len;
+                let inner_index: u64 = step_plus_one - 1;
+                let hi_idx: u64 = inner_index + v_len;
                 let mid_idx: u64 = hi_idx - 1;
                 let lo_idx: u64 = hi_idx - 2;
-                transition hi_idx < u_words.length && mid_idx < u_words.length && lo_idx < u_words.length && j + v_len < u_words.length {
+                transition hi_idx < u_words.length && mid_idx < u_words.length && lo_idx < u_words.length && inner_index + v_len < u_words.length {
                     true -> {
                         let u_hi: u64 = u_words[hi_idx] as u64;
                         let u_mid: u64 = u_words[mid_idx] as u64;
@@ -2357,16 +2357,16 @@ public machine bi_div_rem(
                         };
                         refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
                         refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
-                        let underflow: bool8 = mul_sub_words(u_words, v_words, j, v_len, q_hat & 4294967295u64);
+                        let underflow: bool8 = mul_sub_words(u_words, v_words, inner_index, v_len, q_hat & 4294967295u64);
                         match underflow && q_hat > 0 {
                             true -> {
                                 q_hat = q_hat - 1;
-                                add_back_words(u_words, v_words, j, v_len);
+                                add_back_words(u_words, v_words, inner_index, v_len);
                             },
                             _ -> {}
                         };
-                        q_words[j] = (q_hat & 4294967295u64) as u32;
-                        knuth_loop(u_words, v_words, q_words, v_len, v_hi, v_second, j)
+                        q_words[inner_index] = (q_hat & 4294967295u64) as u32;
+                        knuth_loop(u_words, v_words, q_words, v_len, v_hi, v_second, inner_index)
                     },
                     _ -> {}
                 }
@@ -2643,31 +2643,31 @@ public machine br_from_i64(
 }
 
 public machine br_new(
-    num: BigInt,
+    number: BigInt,
     den: BigInt
 ) -> BigRational {
-    transition !bi_is_valid_inline(num) || !bi_is_valid_inline(den) || den.len == 0 {
+    transition !bi_is_valid_inline(number) || !bi_is_valid_inline(den) || den.len == 0 {
         true -> br_invalid(),
-        _ -> reduce(num, den)
+        _ -> reduce(number, den)
     }
 
     machine reduce(
-        num: BigInt,
+        number: BigInt,
         den: BigInt
     ) -> BigRational {
-        transition num.len == 0 {
+        transition number.len == 0 {
             true -> br_zero(),
-            _ -> normalize_sign(num, den)
+            _ -> normalize_sign(number, den)
         }
     }
 
     machine normalize_sign(
-        num: BigInt,
+        number: BigInt,
         den: BigInt
     ) -> BigRational {
         let signed_num: BigInt = match den.neg != 0 {
-            true -> bi_negate(num),
-            _ -> num
+            true -> bi_negate(number),
+            _ -> number
         };
         let abs_den: BigInt = bi_abs(den);
         transition bi_is_one(abs_den) {
@@ -2920,15 +2920,15 @@ public machine br_eq(
 }
 
 machine br_from_reduced_parts(
-    num: BigInt,
+    number: BigInt,
     den: BigInt
 ) -> BigRational {
-    transition num.overflow != 0 || den.overflow != 0 || den.len == 0 {
+    transition number.overflow != 0 || den.overflow != 0 || den.len == 0 {
         true -> br_invalid(),
         false ->
-            match num.len == 0 {
+            match number.len == 0 {
                 true -> br_zero(),
-                _ -> BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                _ -> BigRational { num: number, den: den, neg_zero: 0, valid: 1, _pad: 0 }
             }
     }
 }
@@ -2937,9 +2937,9 @@ machine br_add_coprime_denominators(
     left: BigRational,
     right: BigRational
 ) -> BigRational {
-    let num: BigInt = bi_add(bi_mul(left.num, right.den), bi_mul(right.num, left.den));
+    let number: BigInt = bi_add(bi_mul(left.num, right.den), bi_mul(right.num, left.den));
     let den: BigInt = bi_mul(left.den, right.den);
-    br_from_reduced_parts(num, den)
+    br_from_reduced_parts(number, den)
 }
 
 machine br_add_reduced_post_gcd(
@@ -3022,14 +3022,14 @@ machine br_add_distinct_denominators(
 ) -> BigRational {
     transition bi_is_one(left.den) {
         true -> {
-            let num: BigInt = bi_add(bi_mul(left.num, right.den), right.num);
-            br_from_reduced_parts(num, right.den)
+            let number: BigInt = bi_add(bi_mul(left.num, right.den), right.num);
+            br_from_reduced_parts(number, right.den)
         },
         false ->
             match bi_is_one(right.den) {
                 true -> {
-                    let num: BigInt = bi_add(left.num, bi_mul(right.num, left.den));
-                    br_from_reduced_parts(num, left.den)
+                    let numeric_value: BigInt = bi_add(left.num, bi_mul(right.num, left.den));
+                    br_from_reduced_parts(numeric_value, left.den)
                 },
                 false -> br_add_general_denominators(left, right)
             }
@@ -3082,10 +3082,10 @@ public machine br_mul(
                 _ ->
                     match bi_is_one(left.den) && bi_is_one(right.den) {
                         true -> {
-                            let num: BigInt = bi_mul(left.num, right.num);
-                            match num.overflow != 0 {
+                            let number: BigInt = bi_mul(left.num, right.num);
+                            match number.overflow != 0 {
                                 true -> br_invalid(),
-                                _ -> BigRational { num: num, den: bi_one(), neg_zero: 0, valid: 1, _pad: 0 }
+                                _ -> BigRational { num: number, den: bi_one(), neg_zero: 0, valid: 1, _pad: 0 }
                             }
                         },
                         _ -> {
@@ -3119,11 +3119,11 @@ public machine br_mul(
                                     match left_num_division.ok && right_den_division.ok && right_num_division.ok && left_den_division.ok {
                                         false -> br_invalid(),
                                         true -> {
-                                            let num: BigInt = bi_mul(left_num_division.q, right_num_division.q);
+                                            let numeric_value: BigInt = bi_mul(left_num_division.q, right_num_division.q);
                                             let den: BigInt = bi_mul(left_den_division.q, right_den_division.q);
-                                            match num.overflow != 0 || den.overflow != 0 || den.len == 0 {
+                                            match numeric_value.overflow != 0 || den.overflow != 0 || den.len == 0 {
                                                 true -> br_invalid(),
-                                                _ -> BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                                                _ -> BigRational { num: numeric_value, den: den, neg_zero: 0, valid: 1, _pad: 0 }
                                             }
                                         }
                                     }
@@ -3179,11 +3179,11 @@ public machine br_div(
                                     match raw_num.overflow != 0 || den.overflow != 0 || den.len == 0 {
                                         true -> br_invalid(),
                                         _ -> {
-                                            let num: BigInt = match neg_sign {
+                                            let number: BigInt = match neg_sign {
                                                 true -> bi_negate(raw_num),
                                                 _ -> raw_num
                                             };
-                                            BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                                            BigRational { num: number, den: den, neg_zero: 0, valid: 1, _pad: 0 }
                                         }
                                     }
                                 }
@@ -3216,7 +3216,7 @@ data RoundedQuotient [copy] {
 }
 
 machine rounded_scaled_quotient(
-    num: BigInt,
+    number: BigInt,
     den: BigInt,
     bin_shift: i64,
     negative: bool8,
@@ -3230,17 +3230,17 @@ machine rounded_scaled_quotient(
         _ -> 0
     };
     // The limb count gives a cheap conservative fit test for small inputs.
-    let headroom: u64 = match shift <= 1024 && (num.len as u64) * 64 <= 1024 - shift {
+    let headroom: u64 = match shift <= 1024 && (number.len as u64) * 64 <= 1024 - shift {
         true -> shift,
-        _ -> 1024 - bi_bit_length(num)
+        _ -> 1024 - bi_bit_length(number)
     };
     let extra: u64 = match shift > headroom {
         true -> shift - headroom,
         _ -> 0
     };
     let scaled: BigInt = match shift > headroom {
-        true -> bi_shl_bits(num, headroom),
-        _ -> bi_shl_bits(num, shift)
+        true -> bi_shl_bits(number, headroom),
+        _ -> bi_shl_bits(number, shift)
     };
     let divisor: BigInt = match bin_shift < 0 && bin_shift >= -4096 {
         true -> bi_shl_bits(den, (0 - bin_shift) as u64),
@@ -3315,17 +3315,17 @@ machine round_quotient(
 
 // Compute floor(log2(|num| / den)) as i64 for positive num, den.
 machine br_floor_log2(
-    num: BigInt,
+    number: BigInt,
     den: BigInt
 ) -> i64
     ensures result >= -2048, result <= 2048 {
-    let num_bits: i64 = bi_bit_length(num) as i64;
+    let num_bits: i64 = bi_bit_length(number) as i64;
     let den_bits: i64 = bi_bit_length(den) as i64;
     let estimated_exp: i64 = num_bits - den_bits;
     // Compare num vs den * 2^est
     let scaled_num: BigInt = match estimated_exp < 0 {
-        true -> bi_shl_bits(num, (0 - estimated_exp) as u64),
-        _ -> num
+        true -> bi_shl_bits(number, (0 - estimated_exp) as u64),
+        _ -> number
     };
     let scaled_den: BigInt = match estimated_exp > 0 {
         true -> bi_shl_bits(den, estimated_exp as u64),
@@ -3657,7 +3657,7 @@ machine ef_from_ieee_bits(
             true -> bi_negate(magnitude),
             _ -> magnitude
         };
-        let num: BigInt = match reduced_exp >= 0 {
+        let number: BigInt = match reduced_exp >= 0 {
             true -> bi_shl_bits(signed, reduced_exp as u64),
             _ -> signed
         };
@@ -3665,9 +3665,9 @@ machine ef_from_ieee_bits(
             true -> bi_shl_bits(bi_one(), (0 - reduced_exp) as u64),
             _ -> bi_one()
         };
-        match num.overflow != 0 || den.overflow != 0 {
+        match number.overflow != 0 || den.overflow != 0 {
             true -> ef_nan(),
-            _ -> ef_finite(BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 })
+            _ -> ef_finite(BigRational { num: number, den: den, neg_zero: 0, valid: 1, _pad: 0 })
         }
     }
 }
@@ -3953,10 +3953,10 @@ public machine ef_to_f64_bits(
 }
 
 public machine bignum_clz64(
-    x: u64
+    first_value: u64
 ) -> u64
     ensures result <= 64u64 {
-    clz64(x)
+    clz64(first_value)
 }
 
 public machine bignum_zero(
@@ -3965,10 +3965,10 @@ public machine bignum_zero(
 }
 
 public machine bignum_shr_bits(
-    a: BigInt,
+    left: BigInt,
     bits: u64
 ) -> BigInt {
-    |bo|::bi_shr_bits(a, bits)
+    |bo|::bi_shr_bits(left, bits)
 }
 
 public machine bignum_spill_pool_reset(

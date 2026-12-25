@@ -477,9 +477,9 @@ public machine format_git_revision_manual_patch(
                 true -> "In the Build that supplies ",
                 false -> "In the preparing Build that supplies "
             };
-            let p1: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, 0u64, owner_prefix);
-            let p2: |rendering|::WriteResult = match p1.ok && p1.len <= proposal_output.length {
-                true -> |rendering|::append_display_literal_bytes(proposal_output, p1.len, repository),
+            let second_param: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, 0u64, owner_prefix);
+            let p2: |rendering|::WriteResult = match second_param.ok && second_param.len <= proposal_output.length {
+                true -> |rendering|::append_display_literal_bytes(proposal_output, second_param.len, repository),
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
             };
             let p3: |rendering|::WriteResult = match p2.ok && p2.len <= proposal_output.length {
@@ -534,9 +534,9 @@ public machine format_manual_patch_diagnostic(
     proposed_statement: @[u8],
     output: @mutable [u8]
 ) -> |rendering|::WriteResult {
-    let p1: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "build.omg needs a manually placed dependency edit: ");
-    let p2: |rendering|::WriteResult = match p1.ok && p1.len <= output.length {
-        true -> |rendering|::append_bytes(output, p1.len, manual_reason_message(reason)),
+    let second_param: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "build.omg needs a manually placed dependency edit: ");
+    let p2: |rendering|::WriteResult = match second_param.ok && second_param.len <= output.length {
+        true -> |rendering|::append_bytes(output, second_param.len, manual_reason_message(reason)),
         false -> |rendering|::WriteResult { ok: false, len: 0u64 }
     };
     let p3: |rendering|::WriteResult = match p2.ok && p2.len <= output.length {

@@ -254,11 +254,11 @@ public machine emitter_slice_emit_byte(
         false -> {
             transition {
                 emitter.mode == EMIT_MODE_BUFFER -> {
-                    let pos: u64 = emitter.written_bytes;
-                    transition pos < emitter.maximum_bytes && pos < out_buf.length {
+                    let position: u64 = emitter.written_bytes;
+                    transition position < emitter.maximum_bytes && position < out_buf.length {
                         true -> {
-                            out_buf[pos] = byte;
-                            emitter.written_bytes = pos + 1u64;
+                            out_buf[position] = byte;
+                            emitter.written_bytes = position + 1u64;
                         },
                         false -> {
                             emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
@@ -266,10 +266,10 @@ public machine emitter_slice_emit_byte(
                     }
                 },
                 emitter.mode == EMIT_MODE_MEASURE -> {
-                    let pos: u64 = emitter.written_bytes;
-                    transition pos < emitter.maximum_bytes && pos < out_buf.length {
+                    let cursor_position: u64 = emitter.written_bytes;
+                    transition cursor_position < emitter.maximum_bytes && cursor_position < out_buf.length {
                         true -> {
-                            emitter.written_bytes = pos + 1u64;
+                            emitter.written_bytes = cursor_position + 1u64;
                         },
                         false -> {
                             emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
@@ -340,11 +340,11 @@ machine emit_byte(
         false -> {
             transition {
                 emitter.mode == EMIT_MODE_BUFFER -> {
-                    let pos: u64 = emitter.written_bytes;
-                    transition pos < emitter.maximum_bytes && pos < out_buf.length {
+                    let position: u64 = emitter.written_bytes;
+                    transition position < emitter.maximum_bytes && position < out_buf.length {
                         true -> {
-                            out_buf[pos] = byte;
-                            emitter.written_bytes = pos + 1u64;
+                            out_buf[position] = byte;
+                            emitter.written_bytes = position + 1u64;
                         },
                         false -> {
                             emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
@@ -352,10 +352,10 @@ machine emit_byte(
                     }
                 },
                 emitter.mode == EMIT_MODE_MEASURE -> {
-                    let pos: u64 = emitter.written_bytes;
-                    transition pos < emitter.maximum_bytes && pos < out_buf.length {
+                    let cursor_position: u64 = emitter.written_bytes;
+                    transition cursor_position < emitter.maximum_bytes && cursor_position < out_buf.length {
                         true -> {
-                            emitter.written_bytes = pos + 1u64;
+                            emitter.written_bytes = cursor_position + 1u64;
                         },
                         false -> {
                             emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
@@ -390,16 +390,16 @@ machine emit_bytes(
     machine step(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
-        src: @[u8],
+        source: @[u8],
         byte_index: u64
     )
-        requires byte_index <= src.length
+        requires byte_index <= source.length
         reaches none
-        terminates by src.length - byte_index {
-        transition byte_index < src.length && inner_emitter.status == |doc|::DOC_OK {
+        terminates by source.length - byte_index {
+        transition byte_index < source.length && inner_emitter.status == |doc|::DOC_OK {
             true -> {
-                emit_byte(inner_emitter, inner_out, src[byte_index]);
-                step(inner_emitter, inner_out, src, byte_index + 1u64)
+                emit_byte(inner_emitter, inner_out, source[byte_index]);
+                step(inner_emitter, inner_out, source, byte_index + 1u64)
             },
             false -> {}
         }
@@ -432,18 +432,18 @@ machine emit_hex_bytes(
     machine step(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
-        src: @[u8],
+        source: @[u8],
         byte_index: u64
     )
-        requires byte_index <= src.length
+        requires byte_index <= source.length
         reaches none
-        terminates by src.length - byte_index {
-        transition byte_index < src.length && inner_emitter.status == |doc|::DOC_OK {
+        terminates by source.length - byte_index {
+        transition byte_index < source.length && inner_emitter.status == |doc|::DOC_OK {
             true -> {
-                let value: u8 = src[byte_index];
+                let value: u8 = source[byte_index];
                 emit_byte(inner_emitter, inner_out, hex_nibble(value >> 4u8));
                 emit_byte(inner_emitter, inner_out, hex_nibble(value & 15u8));
-                step(inner_emitter, inner_out, src, byte_index + 1u64)
+                step(inner_emitter, inner_out, source, byte_index + 1u64)
             },
             false -> {}
         }
@@ -558,17 +558,17 @@ machine emit_escaped_bytes(
     machine step(
         inner_emitter: @mutable ReviewEmitter,
         inner_out: @mutable [u8],
-        src: @[u8],
+        source: @[u8],
         byte_index: u64,
         esc_sq: bool8
     )
-        requires byte_index <= src.length
+        requires byte_index <= source.length
         reaches none
-        terminates by src.length - byte_index {
-        transition byte_index < src.length && inner_emitter.status == |doc|::DOC_OK {
+        terminates by source.length - byte_index {
+        transition byte_index < source.length && inner_emitter.status == |doc|::DOC_OK {
             true -> {
-                emit_escaped_byte(inner_emitter, inner_out, src[byte_index], esc_sq);
-                step(inner_emitter, inner_out, src, byte_index + 1u64, esc_sq)
+                emit_escaped_byte(inner_emitter, inner_out, source[byte_index], esc_sq);
+                step(inner_emitter, inner_out, source, byte_index + 1u64, esc_sq)
             },
             false -> {}
         }
@@ -945,31 +945,31 @@ machine emit_resolution_line(
     verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     prefix: @[u8],
-    res: ReviewResolution
+    outcome: ReviewResolution
 )
     reaches none {
     emit_bytes(emitter, out_buf, prefix);
-    match res.kind {
+    match outcome.kind {
         0u8 -> emit_bytes(emitter, out_buf, " none"),
         1u8 -> {
             emit_bytes(emitter, out_buf, " git commit ");
-            emit_hex_bytes(emitter, out_buf, @res.git_commit[..]);
+            emit_hex_bytes(emitter, out_buf, @outcome.git_commit[..]);
             emit_bytes(emitter, out_buf, " tree ");
-            emit_hex_bytes(emitter, out_buf, @res.git_tree[..]);
+            emit_hex_bytes(emitter, out_buf, @outcome.git_tree[..]);
             emit_bytes(emitter, out_buf, " content ");
-            emit_hex_bytes(emitter, out_buf, @res.content[..]);
+            emit_hex_bytes(emitter, out_buf, @outcome.content[..]);
         },
         2u8 -> {
             emit_bytes(emitter, out_buf, " bundled content ");
-            emit_hex_bytes(emitter, out_buf, @res.content[..]);
+            emit_hex_bytes(emitter, out_buf, @outcome.content[..]);
         },
         3u8 -> {
             emit_bytes(emitter, out_buf, " workspace content ");
-            emit_hex_bytes(emitter, out_buf, @res.content[..]);
+            emit_hex_bytes(emitter, out_buf, @outcome.content[..]);
         },
         _ -> {
             emit_bytes(emitter, out_buf, " local content ");
-            emit_hex_bytes(emitter, out_buf, @res.content[..]);
+            emit_hex_bytes(emitter, out_buf, @outcome.content[..]);
         }
     };
     emit_newline(emitter, out_buf, verifier, actual_text)
@@ -1468,17 +1468,17 @@ machine emit_build_requests_loop(
 
 machine find_line_end(
     text: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= text.length
-    ensures result >= pos && result <= text.length
+    requires position <= text.length
+    ensures result >= position && result <= text.length
     reaches none
-    terminates by text.length - pos {
-    transition pos < text.length {
+    terminates by text.length - position {
+    transition position < text.length {
         true -> {
-            transition text[pos] == 10u8 {
-                true -> pos,
-                false -> find_line_end(text, pos + 1u64)
+            transition text[position] == 10u8 {
+                true -> position,
+                false -> find_line_end(text, position + 1u64)
             }
         },
         false -> text.length
@@ -1492,18 +1492,18 @@ machine emit_prefixed_policy_lines(
     actual_text: @[u8],
     prefix: @[u8],
     canonical_text: @[u8],
-    pos: u64,
+    position: u64,
     max_lines: u64
 )
-    requires pos <= canonical_text.length
+    requires position <= canonical_text.length
     reaches none
     terminates by max_lines {
-    transition pos < canonical_text.length && max_lines > 0u64 && emitter.status == |doc|::DOC_OK {
+    transition position < canonical_text.length && max_lines > 0u64 && emitter.status == |doc|::DOC_OK {
         true -> {
-            let line_end: u64 = find_line_end(canonical_text, pos);
+            let line_end: u64 = find_line_end(canonical_text, position);
             emit_bytes(emitter, out_buf, prefix);
             emit_byte(emitter, out_buf, 32u8);
-            emit_bytes(emitter, out_buf, @canonical_text[pos..line_end]);
+            emit_bytes(emitter, out_buf, @canonical_text[position..line_end]);
             emit_newline(emitter, out_buf, verifier, actual_text);
             transition line_end < canonical_text.length {
                 true -> emit_prefixed_policy_lines(emitter, out_buf, verifier, actual_text, prefix, canonical_text, line_end + 1u64, max_lines - 1u64),

@@ -41,11 +41,11 @@ public data FormatWorkspace {
 
 machine fail_fmt(
     code: u8,
-    pos: u64
+    position: u64
 ) -> FormatResult {
     FormatResult {
         out_len: 0,
-        err_pos: pos,
+        err_pos: position,
         err_code: code,
         changed: false,
         ok: false
@@ -67,7 +67,7 @@ machine map_stream_err(
 // Slice-based entry point for arbitrary file sizes (used by both `FormatWorkspace`
 // and the hosted CLI's growable slabs).
 public machine format_text_slices(
-    src: @[u8],
+    source: @[u8],
     rules: |rl|::FormatRules,
     tokens: @mutable [|st|::CodeToken],
     comments: @mutable [|st|::Comment],
@@ -80,20 +80,34 @@ public machine format_text_slices(
     verify_comments: @mutable [|st|::Comment],
     out: @mutable [u8]
 ) -> FormatResult {
-    let meta: |st|::TokenModelMeta = |st|::build_token_model(src, tokens, comments);
+    let meta: |st|::TokenModelMeta = |st|::build_token_model(source, tokens, comments);
     transition !meta.ok {
         true -> fail_fmt(map_stream_err(meta.err_code), meta.err_pos),
         _ -> {
             transition meta.token_count > delim_match.length || meta.token_count > generic_close.length {
                 true -> fail_fmt(FMT_ERR_TOKEN_CAP, 0),
                 _ ->
-                    run_print(src, rules, tokens, comments, meta, delim_match, generic_close, delim_stack, scratch, frames, verify_tokens, verify_comments, out)
+                    run_print(
+                        source,
+                        rules,
+                        tokens,
+                        comments,
+                        meta,
+                        delim_match,
+                        generic_close,
+                        delim_stack,
+                        scratch,
+                        frames,
+                        verify_tokens,
+                        verify_comments,
+                        out
+                    )
             }
         }
     }
 
     machine run_print(
-        src: @[u8],
+        source: @[u8],
         rules: |rl|::FormatRules,
         tokens: @mutable [|st|::CodeToken],
         comments: @[|st|::Comment],
@@ -112,7 +126,7 @@ public machine format_text_slices(
                 let matched_ok: bool8 = |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
                 match matched_ok {
                     true -> {
-                        |sc|::compute_generic_brackets(src, tokens, @delim_match[..], meta.token_count, generic_close);
+                        |sc|::compute_generic_brackets(source, tokens, @delim_match[..], meta.token_count, generic_close);
                         true
                     },
                     false -> false
@@ -123,17 +137,17 @@ public machine format_text_slices(
         transition !delim_ok {
             true -> fail_fmt(FMT_ERR_OUT_CAP, 0),
             false -> {
-                let pres: |pr|::PrintResult = |pr|::print(src, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
+                let pres: |pr|::PrintResult = |pr|::print(source, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
                 transition !pres.ok || pres.out_len > out.length {
                     true -> fail_fmt(FMT_ERR_OUT_CAP, pres.out_len),
-                    false -> run_verify(src, tokens, comments, meta, out, pres.out_len, verify_tokens, verify_comments)
+                    false -> run_verify(source, tokens, comments, meta, out, pres.out_len, verify_tokens, verify_comments)
                 }
             }
         }
     }
 
     machine run_verify(
-        src: @[u8],
+        source: @[u8],
         tokens: @[|st|::CodeToken],
         comments: @[|st|::Comment],
         meta: |st|::TokenModelMeta,
@@ -143,7 +157,7 @@ public machine format_text_slices(
         verify_comments: @mutable [|st|::Comment]
     ) -> FormatResult
         requires out_len <= out.length {
-        transition |st|::spans_eq(src, 0u64, src.length, out, 0u64, out_len) {
+        transition |st|::spans_eq(source, 0u64, source.length, out, 0u64, out_len) {
             true -> FormatResult {
                     out_len: out_len,
                     err_pos: 0,
@@ -152,7 +166,7 @@ public machine format_text_slices(
                     ok: true
                 },
             _ -> {
-                let vcode: u8 = |vf|::verify_preserved(src, tokens, comments, meta, @out[0..out_len], verify_tokens, verify_comments);
+                let vcode: u8 = |vf|::verify_preserved(source, tokens, comments, meta, @out[0..out_len], verify_tokens, verify_comments);
                 transition vcode != |vf|::VERIFY_OK {
                     true -> fail_fmt(FMT_ERR_VERIFY, vcode as u64),
                     _ -> FormatResult {
@@ -169,12 +183,12 @@ public machine format_text_slices(
 }
 
 public machine format_text(
-    src: @[u8],
+    source: @[u8],
     ws: @mutable FormatWorkspace,
     out: @mutable [u8]
 ) -> FormatResult {
     format_text_slices(
-        src,
+        source,
         |rl|::default_rules(),
         @mutable ws.tokens[..],
         @mutable ws.comments[..],

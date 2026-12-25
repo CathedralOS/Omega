@@ -18,11 +18,11 @@ public data DeploymentGrantSlice [copy] {
 }
 
 public machine digest32_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
-    requires a.length == 32u64 && b.length == 32u64 {
-    |ren|::bytes_eq(a, b)
+    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    |ren|::bytes_eq(left_slice, bytes)
 }
 
 // Mirrors `package_change.rs::verify_compiler_identity`.
@@ -80,38 +80,38 @@ public machine validate_propose_lock_target(
 }
 
 machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8 {
-    let min_len: u64 = match a.length <= b.length {
-        true -> a.length,
-        _ -> b.length
+    let min_len: u64 = match left_slice.length <= bytes.length {
+        true -> left_slice.length,
+        _ -> bytes.length
     };
-    scan(a, b, min_len, 0u64)
+    scan(left_slice, bytes, min_len, 0u64)
 
     machine scan(
-        a: @[u8],
-        b: @[u8],
-        n: u64,
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        count: u64,
+        index: u64
     ) -> i8
-        requires n <= a.length && n <= b.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= left_slice.length && count <= bytes.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match a[i] < b[i] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     _ ->
-                        match a[i] > b[i] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
-                            _ -> scan(a, b, n, i + 1u64)
+                            _ -> scan(left_slice, bytes, count, index + 1u64)
                         }
                 },
             _ ->
-                match a.length < b.length {
+                match left_slice.length < bytes.length {
                     true -> -1i8,
                     _ ->
-                        match a.length > b.length {
+                        match left_slice.length > bytes.length {
                             true -> 1i8,
                             _ -> 0i8
                         }
@@ -136,7 +136,7 @@ machine sorted_rows_contain(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
+                    let remaining: u64 = span - half;
                     match mid < rows.length {
                         false -> false,
                         true -> {
@@ -144,15 +144,15 @@ machine sorted_rows_contain(
                             match sp.start <= pool.length && sp.len <= pool.length - sp.start {
                                 false -> false,
                                 true -> {
-                                    let c: i8 = cmp_bytes(@pool[sp.start..sp.start + sp.len], target);
-                                    match c == 0i8 {
+                                    let count: i8 = cmp_bytes(@pool[sp.start..sp.start + sp.len], target);
+                                    match count == 0i8 {
                                         true -> true,
                                         _ ->
-                                            match c < 0i8 {
+                                            match count < 0i8 {
                                                 true ->
-                                                    match rem >= 1u64 {
+                                                    match remaining >= 1u64 {
                                                         false -> false,
-                                                        true -> sorted_rows_contain(pool, rows, target, mid + 1u64, rem - 1u64)
+                                                        true -> sorted_rows_contain(pool, rows, target, mid + 1u64, remaining - 1u64)
                                                     },
                                                 _ -> sorted_rows_contain(pool, rows, target, lo, half)
                                             }
@@ -243,19 +243,24 @@ public machine occurrence_build_grants_admits(
         acc_rows: @[|ren|::TextSpan],
         req_pool: @[u8],
         reqs: @[|ren|::TextSpan],
-        i: u64
+        index: u64
     ) -> bool8
-        requires deps.length == reqs.length && i <= deps.length
-        terminates by deps.length - i {
-        transition i < deps.length {
+        requires deps.length == reqs.length && index <= deps.length
+        terminates by deps.length - index {
+        transition index < deps.length {
             true -> {
-                let d: DeploymentGrantSlice = deps[i];
-                let req: |ren|::TextSpan = reqs[i];
-                match d.row_start <= acc_rows.length && d.row_count <= acc_rows.length - d.row_start && req.start <= req_pool.length && req.len <= req_pool.length - req.start {
+                let depth: DeploymentGrantSlice = deps[index];
+                let req: |ren|::TextSpan = reqs[index];
+                match depth.row_start <= acc_rows.length && depth.row_count <= acc_rows.length - depth.row_start && req.start <= req_pool.length
+                        && req.len <= req_pool.length - req.start {
                     false -> false,
                     _ ->
-                        match sorted_rows_contains_range(acc_pool, @acc_rows[d.row_start..d.row_start + d.row_count], @req_pool[req.start..req.start + req.len]) {
-                            true -> check_all(deps, acc_pool, acc_rows, req_pool, reqs, i + 1u64),
+                        match sorted_rows_contains_range(
+                                acc_pool,
+                                @acc_rows[depth.row_start..depth.row_start + depth.row_count],
+                                @req_pool[req.start..req.start + req.len]
+                            ) {
+                            true -> check_all(deps, acc_pool, acc_rows, req_pool, reqs, index + 1u64),
                             _ -> false
                         }
                 }

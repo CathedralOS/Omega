@@ -14,12 +14,12 @@ machine stage_scalar_field_loop(
     value: u64,
     byte_order: u8,
     destination: @mutable [u8],
-    idx: u64,
+    index: u64,
     matched: bool8
 ) -> u8
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entry_count || idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entry_count || index >= entries.length) {
         true -> {
             transition (matched) {
                 true -> |mat|::MAT_OK,
@@ -27,10 +27,10 @@ machine stage_scalar_field_loop(
             }
         },
         false -> {
-            let entry: |fw|::LayoutEntry = entries[idx];
+            let entry: |fw|::LayoutEntry = entries[index];
             transition (entry.field_key != field_key) {
                 true ->
-                    stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, value, byte_order, destination, idx + 1u64, matched),
+                    stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, value, byte_order, destination, index + 1u64, matched),
                 false -> {
                     let st: u8 = |mat|::apply_scalar_entry(destination, layout_byte_len, byte_order, entry, width_bits, value);
                     transition (st != |mat|::MAT_OK) {
@@ -45,7 +45,7 @@ machine stage_scalar_field_loop(
                                 value,
                                 byte_order,
                                 destination,
-                                idx + 1u64,
+                                index + 1u64,
                                 true
                             )
                     }
@@ -61,13 +61,13 @@ machine preflight_stage_scalar_field_loop(
     layout_byte_len: u64,
     field_key: u64,
     width_bits: u64,
-    idx: u64,
+    index: u64,
     matched: bool8
 ) -> u8
     requires entry_count <= entries.length
-    requires idx <= entry_count
-    terminates by entry_count - idx {
-    transition (idx >= entry_count) {
+    requires index <= entry_count
+    terminates by entry_count - index {
+    transition (index >= entry_count) {
         true -> {
             transition (matched) {
                 true -> |mat|::MAT_OK,
@@ -75,14 +75,14 @@ machine preflight_stage_scalar_field_loop(
             }
         },
         false -> {
-            let entry: |fw|::LayoutEntry = entries[idx];
+            let entry: |fw|::LayoutEntry = entries[index];
             transition (entry.field_key != field_key) {
-                true -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, idx + 1u64, matched),
+                true -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, index + 1u64, matched),
                 false -> {
                     let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
                     transition (!frag_res.ok || !|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
                         true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
-                        false -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, idx + 1u64, true)
+                        false -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, index + 1u64, true)
                     }
                 }
             }
@@ -150,17 +150,17 @@ machine scan_field_entries_loop(
     entries: @[|fw|::LayoutEntry],
     entry_count: u64,
     field_key: u64,
-    idx: u64,
+    index: u64,
     summary: FieldScanSummary
 ) -> FieldScanSummary
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entry_count || idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entry_count || index >= entries.length) {
         true -> summary,
         false -> {
-            let entry: |fw|::LayoutEntry = entries[idx];
+            let entry: |fw|::LayoutEntry = entries[index];
             transition (entry.field_key != field_key) {
-                true -> scan_field_entries_loop(entries, entry_count, field_key, idx + 1u64, summary),
+                true -> scan_field_entries_loop(entries, entry_count, field_key, index + 1u64, summary),
                 false -> {
                     transition (summary.match_count == |fw|::U64_MAX_VALUE) {
                         true -> summary,
@@ -177,7 +177,7 @@ machine scan_field_entries_loop(
                                         overflowed: summary.overflowed,
                                         single_at_offset: entry.offset_or_container
                                     };
-                                    scan_field_entries_loop(entries, entry_count, field_key, idx + 1u64, next_sum)
+                                    scan_field_entries_loop(entries, entry_count, field_key, index + 1u64, next_sum)
                                 },
                                 false -> {
                                     transition (entry.placement_kind != |fw|::PLACEMENT_BITS) {
@@ -215,7 +215,7 @@ machine scan_field_entries_loop(
                                                         overflowed: summary.overflowed,
                                                         single_at_offset: summary.single_at_offset
                                                     };
-                                                    scan_field_entries_loop(entries, entry_count, field_key, idx + 1u64, next_sum)
+                                                    scan_field_entries_loop(entries, entry_count, field_key, index + 1u64, next_sum)
                                                 }
                                             }
                                         }
@@ -231,12 +231,12 @@ machine scan_field_entries_loop(
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a >= b) {
-        true -> a,
-        false -> b
+    transition (left >= right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -244,26 +244,26 @@ machine collect_at_offsets_loop(
     entries: @[|fw|::LayoutEntry],
     entry_count: u64,
     field_key: u64,
-    idx: u64,
+    index: u64,
     offsets_out: @mutable [u64],
     written: u64
 ) -> u64
-    requires idx <= entries.length
+    requires index <= entries.length
     requires written <= offsets_out.length
     ensures result <= offsets_out.length
-    terminates by entries.length - idx {
-    transition (idx >= entry_count || idx >= entries.length) {
+    terminates by entries.length - index {
+    transition (index >= entry_count || index >= entries.length) {
         true -> written,
         false -> {
-            let entry: |fw|::LayoutEntry = entries[idx];
+            let entry: |fw|::LayoutEntry = entries[index];
             transition (entry.field_key != field_key) {
-                true -> collect_at_offsets_loop(entries, entry_count, field_key, idx + 1u64, offsets_out, written),
+                true -> collect_at_offsets_loop(entries, entry_count, field_key, index + 1u64, offsets_out, written),
                 false -> {
                     transition (written >= offsets_out.length) {
                         true -> written,
                         false -> {
                             offsets_out[written] = entry.offset_or_container;
-                            collect_at_offsets_loop(entries, entry_count, field_key, idx + 1u64, offsets_out, written + 1u64)
+                            collect_at_offsets_loop(entries, entry_count, field_key, index + 1u64, offsets_out, written + 1u64)
                         }
                     }
                 }
@@ -280,22 +280,22 @@ machine gather_chunks_loop(
     chunk_size: u64,
     destination: @mutable [u8],
     dst_pos: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= offsets.length
-    terminates by offsets.length - idx {
-    transition (idx >= offset_count || idx >= offsets.length) {
+    requires index <= offsets.length
+    terminates by offsets.length - index {
+    transition (index >= offset_count || index >= offsets.length) {
         true -> |mat|::MAT_OK,
         false -> {
-            let off: u64 = offsets[idx];
-            transition (off > |fw|::U64_MAX_VALUE - chunk_size || off + chunk_size > layout_byte_len) {
+            let offset: u64 = offsets[index];
+            transition (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
                 true -> |mat|::MAT_ERR_OUT_OF_BOUNDS,
                 false -> {
                     transition (dst_pos > |fw|::U64_MAX_VALUE - chunk_size || dst_pos + chunk_size > destination.length) {
                         true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
                         false -> {
-                            |mat|::copy_slice_loop(source, off, destination, dst_pos, chunk_size, 0u64);
-                            gather_chunks_loop(source, layout_byte_len, offsets, offset_count, chunk_size, destination, dst_pos + chunk_size, idx + 1u64)
+                            |mat|::copy_slice_loop(source, offset, destination, dst_pos, chunk_size, 0u64);
+                            gather_chunks_loop(source, layout_byte_len, offsets, offset_count, chunk_size, destination, dst_pos + chunk_size, index + 1u64)
                         }
                     }
                 }
@@ -309,18 +309,18 @@ machine preflight_gather_chunks_loop(
     offsets: @[u64],
     offset_count: u64,
     chunk_size: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires offset_count <= offsets.length
-    requires idx <= offset_count
-    terminates by offset_count - idx {
-    transition (idx >= offset_count) {
+    requires index <= offset_count
+    terminates by offset_count - index {
+    transition (index >= offset_count) {
         true -> true,
         false -> {
-            let off: u64 = offsets[idx];
-            transition (off > |fw|::U64_MAX_VALUE - chunk_size || off + chunk_size > layout_byte_len) {
+            let offset: u64 = offsets[index];
+            transition (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
                 true -> false,
-                false -> preflight_gather_chunks_loop(layout_byte_len, offsets, offset_count, chunk_size, idx + 1u64)
+                false -> preflight_gather_chunks_loop(layout_byte_len, offsets, offset_count, chunk_size, index + 1u64)
             }
         }
     }
@@ -452,11 +452,11 @@ machine decode_at_aggregate_field(
             // Fast path: single At placement (zero scratch offsets sort).
             transition (summary.match_count == 1u64) {
                 true -> {
-                    let off: u64 = summary.single_at_offset;
-                    transition (off > |fw|::U64_MAX_VALUE - field.byte_size || off + field.byte_size > layout_byte_len) {
+                    let offset: u64 = summary.single_at_offset;
+                    transition (offset > |fw|::U64_MAX_VALUE - field.byte_size || offset + field.byte_size > layout_byte_len) {
                         true -> |mat|::MAT_ERR_OUT_OF_BOUNDS,
                         false -> {
-                            |mat|::copy_slice_loop(source, off, destination, 0u64, field.byte_size, 0u64);
+                            |mat|::copy_slice_loop(source, offset, destination, 0u64, field.byte_size, 0u64);
                             |mat|::MAT_OK
                         }
                     }

@@ -203,22 +203,22 @@ machine settle_i64(
 }
 
 machine clamp_u64(
-    v: u64,
+    value: u64,
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi {
-    transition v <= hi {
-        true -> v,
+    ensures result <= value && result <= hi {
+    transition value <= hi {
+        true -> value,
         false -> hi
     }
 }
 
 machine fail_spawn(
-    err: i32
+    error: i32
 ) -> |raw_cp|::PosixSpawnRaw
     reaches none {
-    |raw_cp|::PosixSpawnRaw { pid: err, stdin_fd: -1, stdout_fd: -1, stderr_fd: -1 }
+    |raw_cp|::PosixSpawnRaw { pid: error, stdin_fd: -1, stdout_fd: -1, stderr_fd: -1 }
 }
 
 machine close_if_open<const Io: DarwinPosixConsoleProcessIo>(
@@ -268,31 +268,31 @@ public machine make_cloexec_pipe<const Io: DarwinPosixConsoleProcessIo>(
 }
 
 machine copy_nul_path(
-    src: @[u8],
-    dst: @mutable [u8; 4096]
+    source: @[u8],
+    destination: @mutable [u8; 4096]
 ) -> bool8
     reaches none {
-    transition src.length < PATH_BUF_CAP {
+    transition source.length < PATH_BUF_CAP {
         true -> {
-            copy_bytes(src, dst, src.length);
-            dst[src.length] = 0;
+            copy_bytes(source, destination, source.length);
+            destination[source.length] = 0;
             true
         },
         false -> false
     }
 
     machine copy_bytes(
-        src: @[u8],
-        dst: @mutable [u8; 4096],
+        source: @[u8],
+        destination: @mutable [u8; 4096],
         remaining: u64
     )
-        requires remaining <= src.length && src.length < PATH_BUF_CAP
+        requires remaining <= source.length && source.length < PATH_BUF_CAP
         terminates by remaining {
         transition remaining > 0 {
             true -> {
-                let idx: u64 = remaining - 1;
-                dst[idx] = src[idx];
-                copy_bytes(src, dst, idx)
+                let index: u64 = remaining - 1;
+                destination[index] = source[index];
+                copy_bytes(source, destination, index)
             },
             false -> {}
         }
@@ -322,39 +322,39 @@ machine measure_cstr_list(
 
 machine append_slab_cstr(
     slab: @mutable [u8],
-    pos: u64,
-    src: @[u8]
+    position: u64,
+    source: @[u8]
 ) -> PackState
-    requires slab.length <= SLAB_CAP && pos <= slab.length
+    requires slab.length <= SLAB_CAP && position <= slab.length
     reaches none {
-    let rem_cap: u64 = slab.length - pos;
-    transition src.length < rem_cap {
+    let rem_cap: u64 = slab.length - position;
+    transition source.length < rem_cap {
         true -> {
-            copy_in(slab, pos, src, 0, src.length);
-            slab[pos + src.length] = 0;
-            PackState { ok: true, pos: pos + src.length + 1 }
+            copy_in(slab, position, source, 0, source.length);
+            slab[position + source.length] = 0;
+            PackState { ok: true, pos: position + source.length + 1 }
         },
-        false -> PackState { ok: false, pos: pos }
+        false -> PackState { ok: false, pos: position }
     }
 
     machine copy_in(
         slab: @mutable [u8],
         dst_off: u64,
-        src: @[u8],
+        source: @[u8],
         entry_index: u64,
         count: u64
     )
         requires slab.length <= SLAB_CAP
             && dst_off <= slab.length
-            && count <= src.length
+            && count <= source.length
             && count <= SLAB_CAP
             && dst_off + count < slab.length
             && entry_index <= count
         terminates by count - entry_index {
         transition entry_index < count {
             true -> {
-                slab[dst_off + entry_index] = src[entry_index];
-                copy_in(slab, dst_off, src, entry_index + 1, count)
+                slab[dst_off + entry_index] = source[entry_index];
+                copy_in(slab, dst_off, source, entry_index + 1, count)
             },
             false -> {}
         }
@@ -381,30 +381,30 @@ machine pack_argv_ptrs(
     machine walk(
         slab: @mutable [u8],
         slab_base: u64,
-        pos: u64,
+        position: u64,
         arguments: @[@[u8]],
         ptrs: @mutable [u64; 129],
-        i: u64,
+        index: u64,
         remaining: u64
     ) -> PackState
-        requires slab.length <= SLAB_CAP && pos <= slab.length && slab_base <= MAX_SLAB_BASE
+        requires slab.length <= SLAB_CAP && position <= slab.length && slab_base <= MAX_SLAB_BASE
         terminates by remaining {
-        transition remaining > 0 && i < arguments.length && i < 127 {
+        transition remaining > 0 && index < arguments.length && index < 127 {
             true -> {
-                ptrs[i + 1] = slab_base + pos;
-                let step: PackState = append_slab_cstr(slab, pos, arguments[i]);
+                ptrs[index + 1] = slab_base + position;
+                let step: PackState = append_slab_cstr(slab, position, arguments[index]);
                 match step.ok && step.pos <= slab.length {
-                    true -> walk(slab, slab_base, step.pos, arguments, ptrs, i + 1, remaining - 1),
-                    false -> PackState { ok: false, pos: pos }
+                    true -> walk(slab, slab_base, step.pos, arguments, ptrs, index + 1, remaining - 1),
+                    false -> PackState { ok: false, pos: position }
                 }
             },
             false ->
-                match remaining == 0 && i <= 127 {
+                match remaining == 0 && index <= 127 {
                     true -> {
-                        ptrs[i + 1] = 0;
-                        PackState { ok: true, pos: pos }
+                        ptrs[index + 1] = 0;
+                        PackState { ok: true, pos: position }
                     },
-                    false -> PackState { ok: false, pos: pos }
+                    false -> PackState { ok: false, pos: position }
                 }
         }
     }
@@ -424,30 +424,30 @@ machine pack_envp_ptrs(
     machine walk(
         slab: @mutable [u8],
         slab_base: u64,
-        pos: u64,
+        position: u64,
         environment: @[@[u8]],
         ptrs: @mutable [u64; 65],
-        i: u64,
+        index: u64,
         remaining: u64
     ) -> PackState
-        requires slab.length <= SLAB_CAP && pos <= slab.length && slab_base <= MAX_SLAB_BASE
+        requires slab.length <= SLAB_CAP && position <= slab.length && slab_base <= MAX_SLAB_BASE
         terminates by remaining {
-        transition remaining > 0 && i < environment.length && i < 64 {
+        transition remaining > 0 && index < environment.length && index < 64 {
             true -> {
-                ptrs[i] = slab_base + pos;
-                let step: PackState = append_slab_cstr(slab, pos, environment[i]);
+                ptrs[index] = slab_base + position;
+                let step: PackState = append_slab_cstr(slab, position, environment[index]);
                 match step.ok && step.pos <= slab.length {
-                    true -> walk(slab, slab_base, step.pos, environment, ptrs, i + 1, remaining - 1),
-                    false -> PackState { ok: false, pos: pos }
+                    true -> walk(slab, slab_base, step.pos, environment, ptrs, index + 1, remaining - 1),
+                    false -> PackState { ok: false, pos: position }
                 }
             },
             false ->
-                match remaining == 0 && i <= 64 {
+                match remaining == 0 && index <= 64 {
                     true -> {
-                        ptrs[i] = 0;
-                        PackState { ok: true, pos: pos }
+                        ptrs[index] = 0;
+                        PackState { ok: true, pos: position }
                     },
-                    false -> PackState { ok: false, pos: pos }
+                    false -> PackState { ok: false, pos: position }
                 }
         }
     }
@@ -469,10 +469,10 @@ machine encode_neg_errno_le(
 }
 
 machine decode_neg_errno_le(
-    buf: @[u8; 4]
+    buffer: @[u8; 4]
 ) -> i32
     reaches none {
-    let mag: u64 = (buf[0] as u64) | ((buf[1] as u64) << 8) | ((buf[2] as u64) << 16) | ((buf[3] as u64) << 24);
+    let mag: u64 = (buffer[0] as u64) | ((buffer[1] as u64) << 8) | ((buffer[2] as u64) << 16) | ((buffer[3] as u64) << 24);
     transition mag > 0 && mag <= 4095 {
         true -> 0 - (mag as i32),
         false -> -5
@@ -518,9 +518,9 @@ machine child_wire_stream<const Io: DarwinPosixConsoleProcessIo>(
                     let dup_rc: i32 = match nfd == target_fd {
                         true -> 0,
                         false -> {
-                            let d: i32 = settle_i32(Io::dup2(nfd, target_fd));
+                            let depth: i32 = settle_i32(Io::dup2(nfd, target_fd));
                             _ = Io::close(nfd);
-                            d
+                            depth
                         }
                     };
                     match dup_rc >= 0 {
@@ -540,11 +540,11 @@ machine child_wire_stream<const Io: DarwinPosixConsoleProcessIo>(
                             0
                         },
                         false -> {
-                            let d: i32 = settle_i32(Io::dup2(pipe_fd, target_fd));
+                            let delta: i32 = settle_i32(Io::dup2(pipe_fd, target_fd));
                             _ = Io::close(pipe_fd);
-                            match d >= 0 {
+                            match delta >= 0 {
                                 true -> 0,
-                                false -> d
+                                false -> delta
                             }
                         }
                     },
@@ -584,17 +584,17 @@ machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
     close_if_open::<Io>(out_pipe[0]);
     close_if_open::<Io>(err_pipe[0]);
 
-    let r0: i32 = match policy_status == 0 {
+    let first_value: i32 = match policy_status == 0 {
         true -> child_wire_stream::<Io>(stdin_mode, 0, in_pipe[0], 0),
         false -> policy_status
     };
-    let r1: i32 = match r0 == 0 {
+    let second_value: i32 = match first_value == 0 {
         true -> child_wire_stream::<Io>(stdout_mode, 1, out_pipe[1], 1),
-        false -> r0
+        false -> first_value
     };
-    let r2: i32 = match r1 == 0 {
+    let r2: i32 = match second_value == 0 {
         true -> child_wire_stream::<Io>(stderr_mode, 2, err_pipe[1], 1),
-        false -> r1
+        false -> second_value
     };
     let r3: i32 = match r2 == 0 && has_cwd {
         true -> settle_i32(Io::chdir(cwd_buf)),
@@ -618,11 +618,11 @@ machine read_status_pipe<const Io: DarwinPosixConsoleProcessIo>(
     read_fd: i32
 ) -> i32
     reaches none {
-    mutable buf: [u8; 4];
-    let byte_count: i64 = Io::read(read_fd, @mutable buf[..]);
+    mutable buffer: [u8; 4];
+    let byte_count: i64 = Io::read(read_fd, @mutable buffer[..]);
     transition {
         byte_count == 0 -> 0,
-        byte_count == 4 -> decode_neg_errno_le(@buf),
+        byte_count == 4 -> decode_neg_errno_le(@buffer),
         _ -> -5
     }
 }

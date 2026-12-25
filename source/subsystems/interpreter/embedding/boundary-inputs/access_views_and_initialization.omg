@@ -481,41 +481,34 @@ machine check_establishment_aliasing_indexed_loop(
     match index == count {
         true -> ACCESS_VIEW_STATUS_OK,
         false -> {
-            let cur: AccessViewEstablishmentRow = establishments[index];
-            let ref_id_b: u64 = place_hash_id(cur.referent_place.opaque_identity);
-            let ref_conflict: bool8 = match cur.referent_place.segment_length == 0u64 {
-                true -> check_est_chain_loop(segments, establishments, cur, @ref_id_next[..], ref_id_head[ref_id_b] as u64, index, index),
+            let current: AccessViewEstablishmentRow = establishments[index];
+            let ref_id_b: u64 = place_hash_id(current.referent_place.opaque_identity);
+            let ref_conflict: bool8 = match current.referent_place.segment_length == 0u64 {
+                true -> check_est_chain_loop(segments, establishments, current, @ref_id_next[..], ref_id_head[ref_id_b] as u64, index, index),
                 false -> {
-                    let ref_seg0: u32 = est_place_first_seg(segments, cur.referent_place);
-                    let ref_root_b: u64 = place_hash_id_seg(cur.referent_place.opaque_identity, ref_seg0);
-                    check_est_chain_loop(segments, establishments, cur, @ref_root_next[..], ref_root_head[ref_root_b] as u64, index, index) || check_est_chain_loop(
-                        segments,
-                        establishments,
-                        cur,
-                        @ref_empty_next[..],
-                        ref_empty_head[ref_id_b] as u64,
-                        index,
-                        index
-                    )
+                    let ref_seg0: u32 = est_place_first_seg(segments, current.referent_place);
+                    let ref_root_b: u64 = place_hash_id_seg(current.referent_place.opaque_identity, ref_seg0);
+                    check_est_chain_loop(segments, establishments, current, @ref_root_next[..], ref_root_head[ref_root_b] as u64, index, index)
+                        || check_est_chain_loop(segments, establishments, current, @ref_empty_next[..], ref_empty_head[ref_id_b] as u64, index, index)
                 }
             };
-            let view_seg0: u32 = est_place_first_seg(segments, cur.view_place);
-            let view_b: u64 = place_hash_id_seg(cur.view_place.opaque_identity, view_seg0);
-            let view_conflict: bool8 = check_est_chain_loop(segments, establishments, cur, @view_next[..], view_head[view_b] as u64, index, index);
+            let view_seg0: u32 = est_place_first_seg(segments, current.view_place);
+            let view_b: u64 = place_hash_id_seg(current.view_place.opaque_identity, view_seg0);
+            let view_conflict: bool8 = check_est_chain_loop(segments, establishments, current, @view_next[..], view_head[view_b] as u64, index, index);
             match ref_conflict || view_conflict {
                 true -> ACCESS_VIEW_STATUS_ALIASING,
                 false -> {
                     let encoded: u16 = (index + 1u64) as u16;
                     ref_id_next[index] = ref_id_head[ref_id_b];
                     ref_id_head[ref_id_b] = encoded;
-                    match cur.referent_place.segment_length == 0u64 {
+                    match current.referent_place.segment_length == 0u64 {
                         true -> {
                             ref_empty_next[index] = ref_empty_head[ref_id_b];
                             ref_empty_head[ref_id_b] = encoded;
                         },
                         false -> {
-                            let ref_seg0: u32 = est_place_first_seg(segments, cur.referent_place);
-                            let ref_root_b: u64 = place_hash_id_seg(cur.referent_place.opaque_identity, ref_seg0);
+                            let ref_seg0: u32 = est_place_first_seg(segments, current.referent_place);
+                            let ref_root_b: u64 = place_hash_id_seg(current.referent_place.opaque_identity, ref_seg0);
                             ref_root_next[index] = ref_root_head[ref_root_b];
                             ref_root_head[ref_root_b] = encoded;
                         }
@@ -1106,18 +1099,18 @@ machine fill_other_place_buckets_loop(
     match index == count {
         true -> {},
         false -> {
-            let p: PathSliceRange = places[index];
+            let path: PathSliceRange = places[index];
             let encoded: u16 = (index + 1u64) as u16;
-            let id_b: u64 = place_hash_id(p.opaque_identity);
+            let id_b: u64 = place_hash_id(path.opaque_identity);
             id_next[index] = id_head[id_b];
             id_head[id_b] = encoded;
-            match p.segment_length == 0u64 {
+            match path.segment_length == 0u64 {
                 true -> {
                     empty_next[index] = empty_head[id_b];
                     empty_head[id_b] = encoded;
                 },
                 false -> {
-                    let root_b: u64 = place_hash_id_seg(p.opaque_identity, est_place_first_seg(segments, p));
+                    let root_b: u64 = place_hash_id_seg(path.opaque_identity, est_place_first_seg(segments, path));
                     root_next[index] = root_head[root_b];
                     root_head[root_b] = encoded;
                 }

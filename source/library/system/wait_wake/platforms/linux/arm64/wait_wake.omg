@@ -52,27 +52,27 @@ boundary trait LinuxArm64FutexIo: |abi|::Calling<|byte_views|::LinuxArm64ByteVie
 LinuxArm64FutexSyscalls satisfies |linux_wait|::FutexIo {
     machine futex_wait(
         uaddr: @u64,
-        op: i32,
-        val: u32,
+        operation: i32,
+        value: u32,
         timeout: u64,
         uaddr2: u64,
         val3: u32
     ) -> i64
         reaches |core_wait|::WaitWake
         blocks? {
-        blocks? LinuxArm64FutexIo::futex_wait(uaddr, op, val, timeout, uaddr2, val3)
+        blocks? LinuxArm64FutexIo::futex_wait(uaddr, operation, value, timeout, uaddr2, val3)
     }
 
     machine futex_wake(
         uaddr: @u64,
-        op: i32,
+        operation: i32,
         count: i32,
         timeout: u64,
         uaddr2: u64,
         val3: u32
     ) -> i64
         reaches |core_wait|::WaitWake {
-        LinuxArm64FutexIo::futex_wake(uaddr, op, count, timeout, uaddr2, val3)
+        LinuxArm64FutexIo::futex_wake(uaddr, operation, count, timeout, uaddr2, val3)
     }
 }
 

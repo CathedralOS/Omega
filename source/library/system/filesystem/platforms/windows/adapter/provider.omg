@@ -97,12 +97,12 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         from: @[u8] in |paths|::Path,
         to: @[u8] in |paths|::Path,
         buffer: @mutable [u8],
-        cap: u64
+        capacity: u64
     ) -> |filesystem|::IoResult
         blocks?
         terminates?
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery {
-        blocks? |copy|::windows_filesystem_copy(from, to, buffer, cap)
+        blocks? |copy|::windows_filesystem_copy(from, to, buffer, capacity)
     }
 
     machine exists(
@@ -360,12 +360,12 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine read_dir_nth(
         path: @[u8] in |paths|::Path,
-        n: u64
+        count: u64
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? |directory|::windows_filesystem_read_dir_nth(path, n)
+        blocks? |directory|::windows_filesystem_read_dir_nth(path, count)
     }
 
     machine remove_dir_all(

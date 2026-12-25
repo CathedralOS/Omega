@@ -186,9 +186,9 @@ machine poly_add(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let a: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
-                let b: u32 = (right.coeffs[coeff_index] as u32) % 3329u32;
-                output.coeffs[coeff_index] = add_mod_q(a, b) as u16;
+                let first: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
+                let second: u32 = (right.coeffs[coeff_index] as u32) % 3329u32;
+                output.coeffs[coeff_index] = add_mod_q(first, second) as u16;
                 add_loop(left, right, output, coeff_index + 1u64)
             },
             _ -> {}
@@ -215,9 +215,9 @@ machine poly_sub(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let a: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
-                let b: u32 = (right.coeffs[coeff_index] as u32) % 3329u32;
-                output.coeffs[coeff_index] = sub_mod_q(a, b) as u16;
+                let first: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
+                let second: u32 = (right.coeffs[coeff_index] as u32) % 3329u32;
+                output.coeffs[coeff_index] = sub_mod_q(first, second) as u16;
                 sub_loop(left, right, output, coeff_index + 1u64)
             },
             _ -> {}
@@ -430,19 +430,19 @@ machine ntt_mul_accumulate(
         terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
-                let idx0: u64 = 2u64 * pair_index;
-                let idx1: u64 = idx0 + 1u64;
-                let a0: u32 = (left.coeffs[idx0] as u32) % 3329u32;
-                let a1: u32 = (left.coeffs[idx1] as u32) % 3329u32;
-                let b0: u32 = (right.coeffs[idx0] as u32) % 3329u32;
-                let b1: u32 = (right.coeffs[idx1] as u32) % 3329u32;
+                let first_index: u64 = 2u64 * pair_index;
+                let second_index: u64 = first_index + 1u64;
+                let first_arg: u32 = (left.coeffs[first_index] as u32) % 3329u32;
+                let second_arg: u32 = (left.coeffs[second_index] as u32) % 3329u32;
+                let b0: u32 = (right.coeffs[first_index] as u32) % 3329u32;
+                let b1: u32 = (right.coeffs[second_index] as u32) % 3329u32;
                 let gamma: u32 = (tables.gammas[pair_index] as u32) % 3329u32;
-                let c0: u32 = add_mod_q(mul_mod_q(a0, b0), mul_mod_q(mul_mod_q(a1, b1), gamma));
-                let c1: u32 = add_mod_q(mul_mod_q(a0, b1), mul_mod_q(a1, b0));
-                let cur0: u32 = (accumulator.coeffs[idx0] as u32) % 3329u32;
-                let cur1: u32 = (accumulator.coeffs[idx1] as u32) % 3329u32;
-                accumulator.coeffs[idx0] = add_mod_q(cur0, c0) as u16;
-                accumulator.coeffs[idx1] = add_mod_q(cur1, c1) as u16;
+                let c0: u32 = add_mod_q(mul_mod_q(first_arg, b0), mul_mod_q(mul_mod_q(second_arg, b1), gamma));
+                let c1: u32 = add_mod_q(mul_mod_q(first_arg, b1), mul_mod_q(second_arg, b0));
+                let cur0: u32 = (accumulator.coeffs[first_index] as u32) % 3329u32;
+                let cur1: u32 = (accumulator.coeffs[second_index] as u32) % 3329u32;
+                accumulator.coeffs[first_index] = add_mod_q(cur0, c0) as u16;
+                accumulator.coeffs[second_index] = add_mod_q(cur1, c1) as u16;
                 pair_loop(left, right, tables, accumulator, pair_index + 1u64)
             },
             _ -> {}

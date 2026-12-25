@@ -41,10 +41,10 @@ public machine mappings_empty_header(
 }
 
 public machine mappings_header_is_empty(
-    h: @DirectoryMappingsHeader
+    handle: @DirectoryMappingsHeader
 ) -> bool8
     reaches none {
-    h.count == 0u64
+    handle.count == 0u64
 }
 
 // Validates UTF-8 byte sequence (RFC 3629).
@@ -81,27 +81,27 @@ public machine valid_components(
     }
 
     machine scan(
-        s: @[u8],
+        slice: @[u8],
         seg_start: u64,
-        i: u64,
+        index: u64,
         no_colon: bool8
     ) -> bool8
-        requires seg_start <= i && i <= s.length
-        terminates by s.length - i {
-        transition i < s.length {
-            false -> part_ok(@s[seg_start..s.length]),
+        requires seg_start <= index && index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
+            false -> part_ok(@slice[seg_start..slice.length]),
             true -> {
-                let b: u8 = s[i];
-                match b == 0u8 || b == 92u8 || (no_colon && b == 58u8) {
+                let byte: u8 = slice[index];
+                match byte == 0u8 || byte == 92u8 || (no_colon && byte == 58u8) {
                     true -> false,
                     false ->
-                        match b == 47u8 {
+                        match byte == 47u8 {
                             true ->
-                                match part_ok(@s[seg_start..i]) {
+                                match part_ok(@slice[seg_start..index]) {
                                     false -> false,
-                                    true -> scan(s, i + 1u64, i + 1u64, no_colon)
+                                    true -> scan(slice, index + 1u64, index + 1u64, no_colon)
                                 },
-                            false -> scan(s, seg_start, i + 1u64, no_colon)
+                            false -> scan(slice, seg_start, index + 1u64, no_colon)
                         }
                 }
             }
@@ -126,36 +126,36 @@ machine is_canonical_guest_path(
 
 // Lexicographic byte comparison: -1 (a < b), 0 (a == b), 1 (a > b).
 machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8
     reaches none {
-    step(a, b, 0u64)
+    step(left_slice, bytes, 0u64)
 
     machine step(
-        x: @[u8],
-        y: @[u8],
-        i: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> i8
-        requires i <= x.length && i <= y.length
-        terminates by x.length - i {
-        transition i < x.length && i < y.length {
+        requires index <= first_value.length && index <= second_value.length
+        terminates by first_value.length - index {
+        transition index < first_value.length && index < second_value.length {
             false ->
-                match x.length < y.length {
+                match first_value.length < second_value.length {
                     true -> -1i8,
                     false ->
-                        match x.length > y.length {
+                        match first_value.length > second_value.length {
                             true -> 1i8,
                             false -> 0i8
                         }
                 },
             true ->
-                match x[i] < y[i] {
+                match first_value[index] < second_value[index] {
                     true -> -1i8,
                     false ->
-                        match x[i] > y[i] {
+                        match first_value[index] > second_value[index] {
                             true -> 1i8,
-                            false -> step(x, y, i + 1u64)
+                            false -> step(first_value, second_value, index + 1u64)
                         }
                 }
         }
@@ -243,15 +243,15 @@ machine find_mount_bounded_slice(
                     false -> FindMountResult { found: false, index: lo },
                     true -> {
                         let mid: u64 = lo + half;
-                        let e: MountEntry = entries[mid];
-                        match e.guest_start <= pool.length && e.guest_len <= pool.length - e.guest_start {
+                        let entry: MountEntry = entries[mid];
+                        match entry.guest_start <= pool.length && entry.guest_len <= pool.length - entry.guest_start {
                             false -> FindMountResult { found: false, index: lo },
                             true -> {
-                                let c: i8 = cmp_bytes(@pool[e.guest_start..e.guest_start + e.guest_len], key);
-                                match c == 0i8 {
+                                let count: i8 = cmp_bytes(@pool[entry.guest_start..entry.guest_start + entry.guest_len], key);
+                                match count == 0i8 {
                                     true -> FindMountResult { found: true, index: mid },
                                     false ->
-                                        match c < 0i8 {
+                                        match count < 0i8 {
                                             true -> bsearch(entries, pool, key, mid + 1u64, span_m1 - half),
                                             false -> bsearch(entries, pool, key, lo, half)
                                         }
@@ -273,17 +273,17 @@ machine find_mount_slice(
     key: @[u8]
 ) -> FindMountResult
     reaches none {
-    let n: u64 = match count <= entries.length {
+    let total_count: u64 = match count <= entries.length {
         true -> count,
         false -> entries.length
     };
-    find_mount_bounded_slice(entries, pool, key, n)
+    find_mount_bounded_slice(entries, pool, key, total_count)
 }
 
 // Unbounded caller-slice mirror of `DirectoryMappings::insert`: validates canonical
 // absolute guest path, rejects duplicates, and keeps mounts sorted in canonical byte order.
 public machine mappings_insert_slice(
-    h: @mutable DirectoryMappingsHeader,
+    handle: @mutable DirectoryMappingsHeader,
     entries: @mutable [MountEntry],
     pool: @mutable [u8],
     guest: @[u8],
@@ -295,28 +295,28 @@ public machine mappings_insert_slice(
     match !is_canonical_guest_path(guest, reject_colon) || (access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE) {
         true -> MAP_ERR_INVALID_INPUT,
         false ->
-            match h.count >= entries.length || h.count >= 18446744073709551615u64 || h.pool_used > pool.length || guest.length > pool.length - h.pool_used {
+            match handle.count >= entries.length || handle.count >= 18446744073709551615u64 || handle.pool_used > pool.length || guest.length > pool.length - handle.pool_used {
                 true -> MAP_ERR_CAPACITY,
                 false -> {
-                    let pos: FindMountResult = find_mount_slice(@entries[..], @pool[..], h.count, guest);
-                    match pos.found {
+                    let position: FindMountResult = find_mount_slice(@entries[..], @pool[..], handle.count, guest);
+                    match position.found {
                         true -> MAP_ERR_ALREADY_EXISTS,
                         false -> {
-                            let count: u64 = h.count;
-                            match pos.index <= count && count < entries.length && count < 18446744073709551615u64 {
+                            let count: u64 = handle.count;
+                            match position.index <= count && count < entries.length && count < 18446744073709551615u64 {
                                 false -> MAP_ERR_CAPACITY,
                                 true -> {
-                                    let start: u64 = h.pool_used;
+                                    let start: u64 = handle.pool_used;
                                     copy_into_pool_slice(pool, start, guest, 0u64);
-                                    h.pool_used = start + guest.length;
-                                    shift_right_slice(entries, pos.index, count);
-                                    entries[pos.index] = MountEntry {
+                                    handle.pool_used = start + guest.length;
+                                    shift_right_slice(entries, position.index, count);
+                                    entries[position.index] = MountEntry {
                                         guest_start: start,
                                         guest_len: guest.length,
                                         backing_id: backing_id,
                                         access: access
                                     };
-                                    h.count = count + 1u64;
+                                    handle.count = count + 1u64;
                                     MAP_OK
                                 }
                             }
@@ -329,17 +329,17 @@ public machine mappings_insert_slice(
     machine copy_into_pool_slice(
         pool: @mutable [u8],
         base: u64,
-        src: @[u8],
-        i: u64
+        source: @[u8],
+        index: u64
     )
-        requires i <= src.length && base <= pool.length && src.length <= pool.length - base
+        requires index <= source.length && base <= pool.length && source.length <= pool.length - base
         reaches none
-        terminates by src.length - i {
-        transition i < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             false -> {},
             true -> {
-                pool[base + i] = src[i];
-                copy_into_pool_slice(pool, base, src, i + 1u64)
+                pool[base + index] = source[index];
+                copy_into_pool_slice(pool, base, source, index + 1u64)
             }
         }
     }
@@ -347,16 +347,16 @@ public machine mappings_insert_slice(
     machine shift_right_slice(
         entries: @mutable [MountEntry],
         insert_at: u64,
-        k: u64
+        key: u64
     )
-        requires insert_at <= k && k < entries.length
+        requires insert_at <= key && key < entries.length
         reaches none
-        terminates by k - insert_at {
-        transition k > insert_at {
+        terminates by key - insert_at {
+        transition key > insert_at {
             false -> {},
             true -> {
-                entries[k] = entries[k - 1u64];
-                shift_right_slice(entries, insert_at, k - 1u64)
+                entries[key] = entries[key - 1u64];
+                shift_right_slice(entries, insert_at, key - 1u64)
             }
         }
     }
@@ -364,7 +364,7 @@ public machine mappings_insert_slice(
 
 // Unbounded caller-slice mirror of `DirectoryMappings::resolve_entry`: longest-prefix mount match over sorted mounts.
 public machine mappings_resolve_entry_slice(
-    h: @DirectoryMappingsHeader,
+    handle: @DirectoryMappingsHeader,
     entries: @[MountEntry],
     pool: @[u8],
     path: @[u8],
@@ -388,14 +388,14 @@ public machine mappings_resolve_entry_slice(
     match !is_canonical_guest_path(path, reject_colon) {
         true -> fail_invalid,
         false -> {
-            let exact: FindMountResult = find_mount_slice(entries, pool, h.count, path);
+            let exact: FindMountResult = find_mount_slice(entries, pool, handle.count, path);
             match exact.found && exact.index < entries.length {
                 true -> {
-                    let e: MountEntry = entries[exact.index];
+                    let entry: MountEntry = entries[exact.index];
                     ResolveResult {
                         status: MAP_OK,
-                        backing_id: e.backing_id,
-                        access: e.access,
+                        backing_id: entry.backing_id,
+                        access: entry.access,
                         rel_start: path.length,
                         rel_len: 0u64
                     }
@@ -453,42 +453,42 @@ public machine mappings_resolve_entry_slice(
     machine scan_parents_slice(
         entries: @[MountEntry],
         pool: @[u8],
-        p: @[u8],
-        pos: u64,
+        position: @[u8],
+        cursor_position: u64,
         upper_bound: u64,
         denied: ResolveResult
     ) -> ResolveResult
-        requires pos <= p.length && upper_bound <= entries.length
+        requires cursor_position <= position.length && upper_bound <= entries.length
         reaches none
-        terminates by pos {
-        transition pos > 0u64 && upper_bound > 0u64 {
+        terminates by cursor_position {
+        transition cursor_position > 0u64 && upper_bound > 0u64 {
             false -> denied,
             true -> {
-                let idx: u64 = pos - 1u64;
-                match p[idx] != 47u8 {
-                    true -> scan_parents_slice(entries, pool, p, idx, upper_bound, denied),
+                let entry_index: u64 = cursor_position - 1u64;
+                match position[entry_index] != 47u8 {
+                    true -> scan_parents_slice(entries, pool, position, entry_index, upper_bound, denied),
                     false -> {
-                        let mount_end: u64 = match idx == 0u64 {
+                        let mount_end: u64 = match entry_index == 0u64 {
                             true -> 1u64,
-                            false -> idx
+                            false -> entry_index
                         };
-                        let lk: FindMountResult = find_mount_bounded_slice(entries, pool, @p[0..mount_end], upper_bound);
+                        let lk: FindMountResult = find_mount_bounded_slice(entries, pool, @position[0..mount_end], upper_bound);
                         match lk.found && lk.index < entries.length {
                             true -> {
-                                let e: MountEntry = entries[lk.index];
-                                let rel_start: u64 = idx + 1u64;
+                                let entry: MountEntry = entries[lk.index];
+                                let rel_start: u64 = entry_index + 1u64;
                                 ResolveResult {
                                     status: MAP_OK,
-                                    backing_id: e.backing_id,
-                                    access: e.access,
+                                    backing_id: entry.backing_id,
+                                    access: entry.access,
                                     rel_start: rel_start,
-                                    rel_len: p.length - rel_start
+                                    rel_len: position.length - rel_start
                                 }
                             },
                             false ->
                                 match lk.index <= upper_bound {
-                                    true -> scan_parents_slice(entries, pool, p, idx, lk.index, denied),
-                                    false -> scan_parents_slice(entries, pool, p, idx, upper_bound, denied)
+                                    true -> scan_parents_slice(entries, pool, position, entry_index, lk.index, denied),
+                                    false -> scan_parents_slice(entries, pool, position, entry_index, upper_bound, denied)
                                 }
                         }
                     }
@@ -500,18 +500,18 @@ public machine mappings_resolve_entry_slice(
 
 // Unbounded caller-slice mirror of `DirectoryMappings::resolve_file`: rejects empty relative suffix (`IsADirectory`).
 public machine mappings_resolve_file_slice(
-    h: @DirectoryMappingsHeader,
+    handle: @DirectoryMappingsHeader,
     entries: @[MountEntry],
     pool: @[u8],
     path: @[u8],
     reject_colon: bool8
 ) -> ResolveResult
     reaches none {
-    let res: ResolveResult = mappings_resolve_entry_slice(h, entries, pool, path, reject_colon);
-    match res.status != MAP_OK {
-        true -> res,
+    let outcome: ResolveResult = mappings_resolve_entry_slice(handle, entries, pool, path, reject_colon);
+    match outcome.status != MAP_OK {
+        true -> outcome,
         false ->
-            match res.rel_len == 0u64 {
+            match outcome.rel_len == 0u64 {
                 true -> ResolveResult {
                         status: MAP_ERR_IS_A_DIRECTORY,
                         backing_id: 0u64,
@@ -519,40 +519,40 @@ public machine mappings_resolve_file_slice(
                         rel_start: 0u64,
                         rel_len: 0u64
                     },
-                false -> res
+                false -> outcome
             }
     }
 }
 
 machine trim_trailing_slashes(
-    s: @[u8]
+    slice: @[u8]
 ) -> u64
-    ensures result <= s.length
+    ensures result <= slice.length
     reaches none {
-    step(s, s.length)
+    step(slice, slice.length)
 
     machine step(
-        p: @[u8],
-        n: u64
+        position: @[u8],
+        count: u64
     ) -> u64
-        requires n <= p.length
-        ensures result <= p.length
-        terminates by n {
-        transition n > 0u64 && p[n - 1u64] == 47u8 {
-            false -> n,
-            true -> step(p, n - 1u64)
+        requires count <= position.length
+        ensures result <= position.length
+        terminates by count {
+        transition count > 0u64 && position[count - 1u64] == 47u8 {
+            false -> count,
+            true -> step(position, count - 1u64)
         }
     }
 }
 
 machine has_prefix_bytes(
-    s: @[u8],
+    slice: @[u8],
     pref: @[u8]
 ) -> bool8
     reaches none {
-    match s.length < pref.length {
+    match slice.length < pref.length {
         true -> false,
-        false -> cmp_bytes(@s[0..pref.length], pref) == 0i8
+        false -> cmp_bytes(@slice[0..pref.length], pref) == 0i8
     }
 }
 
@@ -628,17 +628,17 @@ public machine mappings_remount_slice(
     machine copy_slice_buf(
         out: @mutable [u8],
         base: u64,
-        s: @[u8],
-        i: u64
+        slice: @[u8],
+        index: u64
     )
-        requires i <= s.length && base <= out.length && s.length <= out.length - base
+        requires index <= slice.length && base <= out.length && slice.length <= out.length - base
         reaches none
-        terminates by s.length - i {
-        transition i < s.length {
+        terminates by slice.length - index {
+        transition index < slice.length {
             false -> {},
             true -> {
-                out[base + i] = s[i];
-                copy_slice_buf(out, base, s, i + 1u64)
+                out[base + index] = slice[index];
+                copy_slice_buf(out, base, slice, index + 1u64)
             }
         }
     }
@@ -654,20 +654,20 @@ public machine mappings_remount_slice(
         dst_entries: @mutable [MountEntry],
         dst_pool: @mutable [u8],
         scratch_path: @mutable [u8],
-        idx: u64,
-        n: u64
+        index: u64,
+        count: u64
     ) -> u8
-        requires idx <= n && n <= src_entries.length
+        requires index <= count && count <= src_entries.length
         reaches none
-        terminates by n - idx {
-        transition idx < n {
+        terminates by count - index {
+        transition index < count {
             false -> MAP_OK,
             true -> {
-                let e: MountEntry = src_entries[idx];
-                match e.guest_start <= src_pool.length && e.guest_len <= src_pool.length - e.guest_start {
+                let entry: MountEntry = src_entries[index];
+                match entry.guest_start <= src_pool.length && entry.guest_len <= src_pool.length - entry.guest_start {
                     false -> MAP_ERR_INVALID_INPUT,
                     true -> {
-                        let name: @[u8] = @src_pool[e.guest_start..e.guest_start + e.guest_len];
+                        let name: @[u8] = @src_pool[entry.guest_start..entry.guest_start + entry.guest_len];
                         let is_desc: bool8 = has_prefix_bytes(name, from_pref) && name.length > from_pref.length && name.length - from_pref.length > 1u64
                             && name[from_pref.length] == 47u8;
                         match !is_desc {
@@ -683,8 +683,8 @@ public machine mappings_remount_slice(
                                     dst_entries,
                                     dst_pool,
                                     scratch_path,
-                                    idx + 1u64,
-                                    n
+                                    index + 1u64,
+                                    count
                                 ),
                             false -> {
                                 let suf_start: u64 = from_pref.length + 1u64;
@@ -700,8 +700,8 @@ public machine mappings_remount_slice(
                                             true -> {
                                                 let sep_end: u64 = to_len + 1u64;
                                                 let suf_len: u64 = suf.length;
-                                                let rem: u64 = scratch_len - sep_end;
-                                                transition suf_len <= rem && sep_end <= 4611686018427387903u64 && suf_len <= 4611686018427387903u64 {
+                                                let remaining: u64 = scratch_len - sep_end;
+                                                transition suf_len <= remaining && sep_end <= 4611686018427387903u64 && suf_len <= 4611686018427387903u64 {
                                                     false -> MAP_ERR_CAPACITY,
                                                     true -> {
                                                         let total_len: u64 = sep_end + suf_len;
@@ -710,14 +710,14 @@ public machine mappings_remount_slice(
                                                         copy_slice_buf(scratch_path, sep_end, suf, 0u64);
                                                         let child_access: u8 = match parent_access == ACCESS_READ_ONLY {
                                                             true -> ACCESS_READ_ONLY,
-                                                            false -> e.access
+                                                            false -> entry.access
                                                         };
                                                         let st: u8 = mappings_insert_slice(
                                                             dst_h,
                                                             dst_entries,
                                                             dst_pool,
                                                             @scratch_path[0u64..total_len],
-                                                            e.backing_id,
+                                                            entry.backing_id,
                                                             child_access,
                                                             reject_colon
                                                         );
@@ -735,8 +735,8 @@ public machine mappings_remount_slice(
                                                                     dst_entries,
                                                                     dst_pool,
                                                                     scratch_path,
-                                                                    idx + 1u64,
-                                                                    n
+                                                                    index + 1u64,
+                                                                    count
                                                                 )
                                                         }
                                                     }

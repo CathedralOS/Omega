@@ -328,36 +328,36 @@ public machine is_eligible_bundled_review_context(
 
 // Mirrors `bundled_review_store.rs::matches_occurrence` 1:1.
 public machine matches_bundled_review_occurrence(
-    m: BundledReviewOccurrenceMatch
+    mask: BundledReviewOccurrenceMatch
 ) -> bool8 {
-    let eligible: bool8 = m.restricted_build_requests_empty && m.preparations_empty;
-    let id_ok: bool8 = m.record_package_identity == m.expected_package_identity && m.record_package_name_digest == m.expected_package_name_digest
-        && m.record_resolution_digest == m.expected_resolution_digest;
-    let exec_ok: bool8 = m.handoff_has_exec_profile == m.expected_has_exec_profile && (!m.handoff_has_exec_profile || m.handoff_exec_profile == m.expected_exec_profile);
-    let is_product: bool8 = m.expected_purpose == OCC_PURPOSE_PRODUCT;
-    let handoff_ok: bool8 = m.handoff_package == m.inputs_root && m.handoff_purpose == m.expected_purpose && m.handoff_target == m.expected_target
-        && exec_ok && m.handoff_source_commitment == m.record_handoff_commitment && (!is_product || m.record_handoff_commitment == m.record_source_commitment);
-    let obs_ok: bool8 = m.observation_summary_matches && (!m.handoff_has_selection_obs || (m.build_has_obs_summary && m.selection_obs_matches_build));
-    let policy_ok: bool8 = m.policy_package == m.inputs_root && m.policy_target == m.expected_target;
-    eligible && id_ok && handoff_ok && obs_ok && m.semantic_bindings_match && policy_ok
+    let eligible: bool8 = mask.restricted_build_requests_empty && mask.preparations_empty;
+    let id_ok: bool8 = mask.record_package_identity == mask.expected_package_identity && mask.record_package_name_digest == mask.expected_package_name_digest
+        && mask.record_resolution_digest == mask.expected_resolution_digest;
+    let exec_ok: bool8 = mask.handoff_has_exec_profile == mask.expected_has_exec_profile && (!mask.handoff_has_exec_profile || mask.handoff_exec_profile == mask.expected_exec_profile);
+    let is_product: bool8 = mask.expected_purpose == OCC_PURPOSE_PRODUCT;
+    let handoff_ok: bool8 = mask.handoff_package == mask.inputs_root && mask.handoff_purpose == mask.expected_purpose && mask.handoff_target == mask.expected_target
+        && exec_ok && mask.handoff_source_commitment == mask.record_handoff_commitment && (!is_product || mask.record_handoff_commitment == mask.record_source_commitment);
+    let obs_ok: bool8 = mask.observation_summary_matches && (!mask.handoff_has_selection_obs || (mask.build_has_obs_summary && mask.selection_obs_matches_build));
+    let policy_ok: bool8 = mask.policy_package == mask.inputs_root && mask.policy_target == mask.expected_target;
+    eligible && id_ok && handoff_ok && obs_ok && mask.semantic_bindings_match && policy_ok
 }
 
 machine put_u64_le_loop(
-    dst: @mutable [u8],
-    pos: u64,
-    rem: u64,
-    v: u64
+    destination: @mutable [u8],
+    position: u64,
+    remaining: u64,
+    value: u64
 )
-    requires pos <= dst.length && rem <= 8u64
-    terminates by rem {
-    transition rem > 0u64 {
+    requires position <= destination.length && remaining <= 8u64
+    terminates by remaining {
+    transition remaining > 0u64 {
         false -> {},
         true -> {
-            transition pos < dst.length {
+            transition position < destination.length {
                 false -> {},
                 true -> {
-                    dst[pos] = (v & 255u64) as u8;
-                    put_u64_le_loop(dst, pos + 1u64, rem - 1u64, v >> 8u8)
+                    destination[position] = (value & 255u64) as u8;
+                    put_u64_le_loop(destination, position + 1u64, remaining - 1u64, value >> 8u8)
                 }
             }
         }
@@ -365,31 +365,31 @@ machine put_u64_le_loop(
 }
 
 machine put_u64_le_at(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     offset: u64,
-    v: u64
+    value: u64
 )
-    requires offset <= dst.length {
-    put_u64_le_loop(dst, offset, 8u64, v);
+    requires offset <= destination.length {
+    put_u64_le_loop(destination, offset, 8u64, value);
 }
 
 machine read_u64_le_loop(
-    src: @[u8],
-    pos: u64,
+    source: @[u8],
+    position: u64,
     byte_idx: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires pos <= src.length && byte_idx <= 8u64
+    requires position <= source.length && byte_idx <= 8u64
     terminates by 8u64 - byte_idx {
     transition byte_idx < 8u64 {
-        false -> acc,
+        false -> accumulator,
         true -> {
-            transition pos < src.length {
-                false -> acc,
+            transition position < source.length {
+                false -> accumulator,
                 true -> {
                     let shift_bits: u8 = (byte_idx * 8u64) as u8;
-                    let part: u64 = (src[pos] as u64) << shift_bits;
-                    read_u64_le_loop(src, pos + 1u64, byte_idx + 1u64, acc | part)
+                    let part: u64 = (source[position] as u64) << shift_bits;
+                    read_u64_le_loop(source, position + 1u64, byte_idx + 1u64, accumulator | part)
                 }
             }
         }
@@ -397,30 +397,30 @@ machine read_u64_le_loop(
 }
 
 machine read_u64_le_at(
-    src: @[u8],
+    source: @[u8],
     offset: u64
 ) -> u64
-    requires offset <= src.length {
-    read_u64_le_loop(src, offset, 0u64, 0u64)
+    requires offset <= source.length {
+    read_u64_le_loop(source, offset, 0u64, 0u64)
 }
 
 machine copy_bytes_at_loop(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_pos: u64,
-    idx: u64
+    index: u64
 )
-    requires dst_pos <= dst.length
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires dst_pos <= destination.length
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            transition dst_pos < dst.length {
+            transition dst_pos < destination.length {
                 false -> {},
                 true -> {
-                    dst[dst_pos] = src[idx];
-                    copy_bytes_at_loop(src, dst, dst_pos + 1u64, idx + 1u64)
+                    destination[dst_pos] = source[index];
+                    copy_bytes_at_loop(source, destination, dst_pos + 1u64, index + 1u64)
                 }
             }
         }
@@ -429,20 +429,20 @@ machine copy_bytes_at_loop(
 
 machine bytes32_match_at_loop(
     expected: @[u8; 32],
-    buf: @[u8],
+    buffer: @[u8],
     buf_pos: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires buf_pos <= buf.length && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires buf_pos <= buffer.length && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> true,
         true -> {
-            transition buf_pos < buf.length {
+            transition buf_pos < buffer.length {
                 false -> false,
                 true ->
-                    match buf[buf_pos] == expected[idx] {
-                        true -> bytes32_match_at_loop(expected, buf, buf_pos + 1u64, idx + 1u64),
+                    match buffer[buf_pos] == expected[index] {
+                        true -> bytes32_match_at_loop(expected, buffer, buf_pos + 1u64, index + 1u64),
                         false -> false
                     }
             }
@@ -581,21 +581,21 @@ data ReviewSlotLookup [copy] {
 
 machine retained_review_bsearch_loop(
     entries: @[RetainedReviewEntry],
-    len: u64,
+    byte_length: u64,
     key_digest: u64,
     lo: u64,
     span: u64
 ) -> ReviewSlotLookup
-    requires len <= entries.length && lo <= len && span <= len - lo
-    ensures result.slot <= len
-    ensures !result.found || result.slot < len
+    requires byte_length <= entries.length && lo <= byte_length && span <= byte_length - lo
+    ensures result.slot <= byte_length
+    ensures !result.found || result.slot < byte_length
     terminates by span {
     transition span == 0u64 {
         true -> ReviewSlotLookup { found: false, slot: lo },
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < len - lo {
+            transition half <= span_m1 && half < byte_length - lo {
                 false -> ReviewSlotLookup { found: false, slot: lo },
                 true -> {
                     let mid: u64 = lo + half;
@@ -604,8 +604,8 @@ machine retained_review_bsearch_loop(
                         true -> ReviewSlotLookup { found: true, slot: mid },
                         false ->
                             match mid_key < key_digest {
-                                true -> retained_review_bsearch_loop(entries, len, key_digest, mid + 1u64, span_m1 - half),
-                                false -> retained_review_bsearch_loop(entries, len, key_digest, lo, half)
+                                true -> retained_review_bsearch_loop(entries, byte_length, key_digest, mid + 1u64, span_m1 - half),
+                                false -> retained_review_bsearch_loop(entries, byte_length, key_digest, lo, half)
                             }
                     }
                 }
@@ -616,19 +616,19 @@ machine retained_review_bsearch_loop(
 
 machine retained_reviews_lookup_slot(
     entries: @[RetainedReviewEntry],
-    len: u64,
+    byte_length: u64,
     key_digest: u64
 ) -> ReviewSlotLookup
-    requires len <= entries.length
-    ensures result.slot <= len
-    ensures !result.found || result.slot < len {
-    transition len == 0u64 {
+    requires byte_length <= entries.length
+    ensures result.slot <= byte_length
+    ensures !result.found || result.slot < byte_length {
+    transition byte_length == 0u64 {
         true -> ReviewSlotLookup { found: false, slot: 0u64 },
         false -> {
-            let last_idx: u64 = len - 1u64;
+            let last_idx: u64 = byte_length - 1u64;
             let last_key: u64 = entries[last_idx].key_digest;
             match last_key < key_digest {
-                true -> ReviewSlotLookup { found: false, slot: len },
+                true -> ReviewSlotLookup { found: false, slot: byte_length },
                 false ->
                     match last_key == key_digest {
                         true -> ReviewSlotLookup { found: true, slot: last_idx },
@@ -645,7 +645,7 @@ machine retained_reviews_lookup_slot(
                                                 false -> {
                                                     transition last_idx == 1u64 {
                                                         true -> ReviewSlotLookup { found: false, slot: 1u64 },
-                                                        false -> retained_review_bsearch_loop(entries, len, key_digest, 1u64, last_idx - 1u64)
+                                                        false -> retained_review_bsearch_loop(entries, byte_length, key_digest, 1u64, last_idx - 1u64)
                                                     }
                                                 }
                                             }
@@ -661,11 +661,11 @@ machine retained_reviews_lookup_slot(
 
 public machine retained_reviews_get(
     entries: @[RetainedReviewEntry],
-    len: u64,
+    byte_length: u64,
     key_digest: u64
 ) -> RetainedReviewLookup
-    requires len <= entries.length {
-    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(entries, len, key_digest);
+    requires byte_length <= entries.length {
+    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(entries, byte_length, key_digest);
     match lk.found {
         true -> RetainedReviewLookup { found: true, value: entries[lk.slot].record_id },
         false -> RetainedReviewLookup { found: false, value: 0u64 }
@@ -674,41 +674,41 @@ public machine retained_reviews_get(
 
 machine shift_retained_reviews_right_loop(
     entries: @mutable [RetainedReviewEntry],
-    dst: u64,
+    destination: u64,
     slot: u64
 )
-    requires slot <= dst && dst < entries.length
-    terminates by dst - slot {
-    transition dst > slot {
+    requires slot <= destination && destination < entries.length
+    terminates by destination - slot {
+    transition destination > slot {
         false -> {},
         true -> {
-            entries[dst] = entries[dst - 1u64];
-            shift_retained_reviews_right_loop(entries, dst - 1u64, slot)
+            entries[destination] = entries[destination - 1u64];
+            shift_retained_reviews_right_loop(entries, destination - 1u64, slot)
         }
     }
 }
 
 public machine retained_reviews_upsert(
     entries: @mutable [RetainedReviewEntry],
-    len: u64,
+    byte_length: u64,
     key_digest: u64,
     record_id: u64
 ) -> RetainedReviewUpsert
-    requires len <= entries.length
+    requires byte_length <= entries.length
     ensures result.len <= entries.length {
-    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(@entries[..], len, key_digest);
+    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(@entries[..], byte_length, key_digest);
     match lk.found {
         true -> {
             entries[lk.slot].record_id = record_id;
-            RetainedReviewUpsert { ok: true, len: len }
+            RetainedReviewUpsert { ok: true, len: byte_length }
         },
         false -> {
-            transition len < entries.length {
-                false -> RetainedReviewUpsert { ok: false, len: len },
+            transition byte_length < entries.length {
+                false -> RetainedReviewUpsert { ok: false, len: byte_length },
                 true -> {
-                    shift_retained_reviews_right_loop(entries, len, lk.slot);
+                    shift_retained_reviews_right_loop(entries, byte_length, lk.slot);
                     entries[lk.slot] = RetainedReviewEntry { key_digest: key_digest, record_id: record_id };
-                    RetainedReviewUpsert { ok: true, len: len + 1u64 }
+                    RetainedReviewUpsert { ok: true, len: byte_length + 1u64 }
                 }
             }
         }

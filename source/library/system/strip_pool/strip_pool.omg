@@ -54,8 +54,8 @@ public machine create_pool(
 ) -> StripPool
     reaches |vmem|::OsPageMemory
     crashes? Trap {
-    let r0: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r1: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let first_value: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let second_value: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
@@ -63,8 +63,8 @@ public machine create_pool(
     let r6: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r7: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     StripPool {
-        s0: move r0,
-        s1: move r1,
+        s0: move first_value,
+        s1: move second_value,
         s2: move r2,
         s3: move r3,
         s4: move r4,
@@ -221,14 +221,14 @@ public machine dispatch_strips(
         workers: u64,
         base_units: u64,
         rem_units: u64,
-        idx: u64,
-        pos: u64
+        index: u64,
+        position: u64
     )
-        requires workers >= 1u64, workers <= 8u64, idx <= workers
-        terminates by 2 * (workers - idx) + 1
+        requires workers >= 1u64, workers <= 8u64, index <= workers
+        terminates by 2 * (workers - index) + 1
         reaches none {
-        transition idx < workers {
-            true -> step(starts, counts, workers, base_units, rem_units, idx, pos),
+        transition index < workers {
+            true -> step(starts, counts, workers, base_units, rem_units, index, position),
             false -> noop()
         }
 
@@ -238,70 +238,70 @@ public machine dispatch_strips(
             workers: u64,
             base_units: u64,
             rem_units: u64,
-            idx: u64,
-            pos: u64
+            index: u64,
+            position: u64
         )
-            requires workers >= 1u64, workers <= 8u64, idx < workers
-            terminates by 2 * (workers - idx)
+            requires workers >= 1u64, workers <= 8u64, index < workers
+            terminates by 2 * (workers - index)
             reaches none {
-            let extra: u64 = match idx < rem_units {
+            let extra: u64 = match index < rem_units {
                 true -> 1u64,
                 false -> 0u64
             };
-            let cnt: u64 = base_units +% extra;
-            starts[idx] = pos;
-            counts[idx] = cnt;
-            fill_ranges(starts, counts, workers, base_units, rem_units, idx + 1u64, pos +% cnt)
+            let count: u64 = base_units +% extra;
+            starts[index] = position;
+            counts[index] = count;
+            fill_ranges(starts, counts, workers, base_units, rem_units, index + 1u64, position +% count)
         }
     }
 
     machine copy_slice_words(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_off: u64,
-        src: @[u8],
+        source: @[u8],
         src_off: u64,
         remaining: u64
     )
-        requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+        requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
         terminates by remaining
         reaches none {
-        transition remaining >= 32u64 && dst.length >= 32u64 && dst_off <= dst.length - 32u64 && src.length >= 32u64 && src_off <= src.length - 32u64 {
+        transition remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
             true -> {
-                let word0: u64 = |byte_obs|::load_u64_le(src, src_off);
-                let word1: u64 = |byte_obs|::load_u64_le(src, src_off + 8u64);
-                let word2: u64 = |byte_obs|::load_u64_le(src, src_off + 16u64);
-                let word3: u64 = |byte_obs|::load_u64_le(src, src_off + 24u64);
-                |byte_obs|::store_u64_le(dst, dst_off, word0);
-                |byte_obs|::store_u64_le(dst, dst_off + 8u64, word1);
-                |byte_obs|::store_u64_le(dst, dst_off + 16u64, word2);
-                |byte_obs|::store_u64_le(dst, dst_off + 24u64, word3);
-                copy_slice_words(dst, dst_off + 32u64, src, src_off + 32u64, remaining - 32u64)
+                let word0: u64 = |byte_obs|::load_u64_le(source, src_off);
+                let word1: u64 = |byte_obs|::load_u64_le(source, src_off + 8u64);
+                let word2: u64 = |byte_obs|::load_u64_le(source, src_off + 16u64);
+                let word3: u64 = |byte_obs|::load_u64_le(source, src_off + 24u64);
+                |byte_obs|::store_u64_le(destination, dst_off, word0);
+                |byte_obs|::store_u64_le(destination, dst_off + 8u64, word1);
+                |byte_obs|::store_u64_le(destination, dst_off + 16u64, word2);
+                |byte_obs|::store_u64_le(destination, dst_off + 24u64, word3);
+                copy_slice_words(destination, dst_off + 32u64, source, src_off + 32u64, remaining - 32u64)
             },
-            false -> copy_slice_tail(dst, dst_off, src, src_off, remaining)
+            false -> copy_slice_tail(destination, dst_off, source, src_off, remaining)
         }
 
         machine copy_slice_tail(
-            dst: @mutable [u8],
+            destination: @mutable [u8],
             dst_off: u64,
-            src: @[u8],
+            source: @[u8],
             src_off: u64,
             remaining: u64
         )
-            requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+            requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
             terminates by remaining
             reaches none {
             transition {
-                remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 -> {
-                    |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
-                    copy_slice_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
+                remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 -> {
+                    |byte_obs|::store_u64_le(destination, dst_off, |byte_obs|::load_u64_le(source, src_off));
+                    copy_slice_tail(destination, dst_off + 8u64, source, src_off + 8u64, remaining - 8u64)
                 },
-                remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 -> {
-                    |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
-                    copy_slice_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+                remaining >= 4u64 && destination.length >= 4u64 && dst_off <= destination.length - 4u64 && source.length >= 4u64 && src_off <= source.length - 4u64 -> {
+                    |byte_obs|::store_u32_le(destination, dst_off, |byte_obs|::load_u32_le(source, src_off));
+                    copy_slice_tail(destination, dst_off + 4u64, source, src_off + 4u64, remaining - 4u64)
                 },
-                remaining > 0u64 && dst_off < dst.length && src_off < src.length -> {
-                    dst[dst_off] = src[src_off];
-                    copy_slice_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+                remaining > 0u64 && dst_off < destination.length && src_off < source.length -> {
+                    destination[dst_off] = source[src_off];
+                    copy_slice_tail(destination, dst_off + 1u64, source, src_off + 1u64, remaining - 1u64)
                 },
                 _ -> noop()
             }
@@ -309,37 +309,37 @@ public machine dispatch_strips(
     }
 
     machine copy_bytes_in(
-        dst: @mutable [u8; 1048576],
-        src: @[u8],
+        destination: @mutable [u8; 1048576],
+        source: @[u8],
         src_off: u64,
-        n: u64
+        count: u64
     )
-        requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off
+        requires count <= 1048576u64, src_off <= source.length, count <= source.length - src_off
         reaches none {
-        copy_slice_words(@mutable dst[..], 0u64, src, src_off, n);
+        copy_slice_words(@mutable destination[..], 0u64, source, src_off, count);
     }
 
     machine copy_bytes_out(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_off: u64,
-        src: @[u8; 1048576],
-        n: u64
+        source: @[u8; 1048576],
+        count: u64
     )
-        requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off
+        requires count <= 1048576u64, dst_off <= destination.length, count <= destination.length - dst_off
         reaches none {
-        copy_slice_words(dst, dst_off, @src[..], 0u64, n);
+        copy_slice_words(destination, dst_off, @source[..], 0u64, count);
     }
 
     machine checked_mul_u64(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> CheckedProduct
         reaches none {
-        transition a == 0u64 || b == 0u64 {
+        transition left == 0u64 || right == 0u64 {
             true -> CheckedProduct { ok: true, value: 0u64 },
             false -> {
-                transition a <= 18446744073709551615u64 / b {
-                    true -> CheckedProduct { ok: true, value: a *% b },
+                transition left <= 18446744073709551615u64 / right {
+                    true -> CheckedProduct { ok: true, value: left *% right },
                     false -> CheckedProduct { ok: false, value: 0u64 }
                 }
             }
@@ -381,12 +381,12 @@ public machine dispatch_strips(
 
         machine fail_prepare(
             slot: @mutable |strip_state|::StripWorkerSlot,
-            err: u64
+            error: u64
         ) -> bool8
             reaches none {
             slot.in_len = 0u64;
             slot.out_cap = 0u64;
-            slot.status = err;
+            slot.status = error;
             false
         }
 
@@ -443,10 +443,10 @@ public machine dispatch_strips(
             transition prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params) {
                 false -> 0u64,
                 true -> {
-                    let h: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
-                    transition h == 0u64 {
+                    let handle: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
+                    transition handle == 0u64 {
                         true -> run_fallback(slot),
-                        false -> h
+                        false -> handle
                     }
                 }
             }
@@ -541,17 +541,17 @@ public machine dispatch_strips(
                 true -> prev_st,
                 false -> slot.status
             };
-            let cur: u64 = $cursor;
+            let current: u64 = $cursor;
             transition slot.result_len > 1048576u64 {
                 true -> fail_gather(wid, base_st, lens, offs, status),
                 false -> {
                     let rlen: u64 = slot.result_len;
                     transition pack_output {
-                        true -> copy_gathered(slot, wid, cur, rlen, cur, base_st, output, lens, offs, cursor, status),
+                        true -> copy_gathered(slot, wid, current, rlen, current, base_st, output, lens, offs, cursor, status),
                         false -> {
                             let dst_prod: CheckedProduct = checked_mul_u64(strip_start, out_stride);
                             transition dst_prod.ok {
-                                true -> copy_gathered(slot, wid, dst_prod.value, rlen, cur, base_st, output, lens, offs, cursor, status),
+                                true -> copy_gathered(slot, wid, dst_prod.value, rlen, current, base_st, output, lens, offs, cursor, status),
                                 false -> fail_gather(wid, base_st, lens, offs, status)
                             }
                         }
@@ -581,7 +581,7 @@ public machine dispatch_strips(
                 wid: u64,
                 dst_off: u64,
                 rlen: u64,
-                cur: u64,
+                current: u64,
                 base_st: u64,
                 output: @mutable [u8],
                 lens: @mutable [u64; 8],
@@ -591,11 +591,11 @@ public machine dispatch_strips(
             )
                 requires wid < 8u64, rlen <= 1048576u64
                 reaches none {
-                transition dst_off <= output.length && rlen <= output.length - dst_off && rlen <= 18446744073709551615u64 - cur {
+                transition dst_off <= output.length && rlen <= output.length - dst_off && rlen <= 18446744073709551615u64 - current {
                     true -> {
                         lens[wid] = rlen;
                         offs[wid] = dst_off;
-                        $cursor = cur + rlen;
+                        $cursor = current + rlen;
                         $status = base_st;
                         copy_bytes_out(output, dst_off, @slot.out_buf, rlen)
                     },

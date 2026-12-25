@@ -22,68 +22,68 @@ use instructions/values.omg as vals;
 
 machine exec_scalar_binary_arith(
     op_tag: u8,
-    a: |vals|::ScalarVal,
-    b: |vals|::ScalarVal,
+    left: |vals|::ScalarVal,
+    right: |vals|::ScalarVal,
     res_ty: |places|::ScalarTypeWire
 ) -> |vals|::ArithResult {
     let sign: u8 = res_ty.sub_tag;
     let needs_int_carrier: bool8 = op_tag != 10u8 && op_tag != 11u8 && op_tag != 12u8 && op_tag != 13u8;
-    let operands_supported: bool8 = (a.tag != |vals|::VAL_INT || |vals|::is_supported_int_carrier(a.sign, a.width_bits)) && (b.tag != |vals|::VAL_INT
-        || |vals|::is_supported_int_carrier(b.sign, b.width_bits));
+    let operands_supported: bool8 = (left.tag != |vals|::VAL_INT || |vals|::is_supported_int_carrier(left.sign, left.width_bits)) && (right.tag != |vals|::VAL_INT
+        || |vals|::is_supported_int_carrier(right.sign, right.width_bits));
     let result_supported: bool8 = !needs_int_carrier || |vals|::is_supported_int_carrier(sign, res_ty.width_bits);
     transition !operands_supported || !result_supported {
         true -> |vals|::ArithResult { status: |vals|::ARITH_UNAVAILABLE, val: |vals|::zero_val() },
         false -> {
-            let w: u16 = |vals|::effective_width(sign, res_ty.width_bits);
+            let width: u16 = |vals|::effective_width(sign, res_ty.width_bits);
             match op_tag {
-                3u8 -> |vals|::int_add(a, b, sign, w, 0u8),
-                4u8 -> |vals|::int_add(a, b, sign, w, 1u8),
-                5u8 -> |vals|::int_sub(a, b, sign, w, 0u8),
-                6u8 -> |vals|::int_sub(a, b, sign, w, 1u8),
-                7u8 -> |vals|::int_mul(a, b, sign, w, 0u8),
-                8u8 -> |vals|::int_mul(a, b, sign, w, 1u8),
+                3u8 -> |vals|::int_add(left, right, sign, width, 0u8),
+                4u8 -> |vals|::int_add(left, right, sign, width, 1u8),
+                5u8 -> |vals|::int_sub(left, right, sign, width, 0u8),
+                6u8 -> |vals|::int_sub(left, right, sign, width, 1u8),
+                7u8 -> |vals|::int_mul(left, right, sign, width, 0u8),
+                8u8 -> |vals|::int_mul(left, right, sign, width, 1u8),
                 10u8 ->
                     |vals|::ArithResult {
                         status: |vals|::ARITH_OK,
-                        val: |vals|::bool_val_from_type(res_ty, (a.lo != 0 || a.hi != 0) == (b.lo != 0 || b.hi != 0))
+                        val: |vals|::bool_val_from_type(res_ty, (left.lo != 0 || left.hi != 0) == (right.lo != 0 || right.hi != 0))
                     },
                 11u8 -> |vals|::ArithResult {
                         status: |vals|::ARITH_OK,
-                        val: |vals|::bool_val_from_type(res_ty, |vals|::int_eq(a, b))
+                        val: |vals|::bool_val_from_type(res_ty, |vals|::int_eq(left, right))
                     },
                 12u8 -> |vals|::ArithResult {
                         status: |vals|::ARITH_OK,
-                        val: |vals|::bool_val_from_type(res_ty, |vals|::int_lt(a, b))
+                        val: |vals|::bool_val_from_type(res_ty, |vals|::int_lt(left, right))
                     },
                 13u8 -> |vals|::ArithResult {
                         status: |vals|::ARITH_OK,
-                        val: |vals|::bool_val_from_type(res_ty, |vals|::int_le(a, b))
+                        val: |vals|::bool_val_from_type(res_ty, |vals|::int_le(left, right))
                     },
                 14u8 -> |vals|::ArithResult {
                         status: |vals|::ARITH_OK,
-                        val: |vals|::int_bitwise(a, b, sign, w, 0u8)
+                        val: |vals|::int_bitwise(left, right, sign, width, 0u8)
                     },
                 15u8 -> |vals|::ArithResult {
                         status: |vals|::ARITH_OK,
-                        val: |vals|::int_bitwise(a, b, sign, w, 1u8)
+                        val: |vals|::int_bitwise(left, right, sign, width, 1u8)
                     },
                 16u8 -> |vals|::ArithResult {
                         status: |vals|::ARITH_OK,
-                        val: |vals|::int_bitwise(a, b, sign, w, 2u8)
+                        val: |vals|::int_bitwise(left, right, sign, width, 2u8)
                     },
-                17u8 -> |vals|::int_shift(a, b, sign, w, false, true),
-                18u8 -> |vals|::int_shift(a, b, sign, w, true, true),
-                22u8 -> |vals|::int_shift(a, b, sign, w, true, false),
-                23u8 -> |vals|::int_shift(a, b, sign, w, false, false),
-                24u8 -> |vals|::int_add(a, b, sign, w, 2u8),
-                25u8 -> |vals|::int_sub(a, b, sign, w, 2u8),
-                26u8 -> |vals|::int_mul(a, b, sign, w, 2u8),
-                27u8 -> |vals|::int_divrem(a, b, sign, w, false, 2u8),
-                28u8 -> |vals|::int_divrem(a, b, sign, w, true, 2u8),
-                29u8 -> |vals|::int_divrem(a, b, sign, w, false, 0u8),
-                30u8 -> |vals|::int_divrem(a, b, sign, w, true, 0u8),
-                31u8 -> |vals|::int_divrem(a, b, sign, w, false, 1u8),
-                32u8 -> |vals|::int_divrem(a, b, sign, w, true, 1u8),
+                17u8 -> |vals|::int_shift(left, right, sign, width, false, true),
+                18u8 -> |vals|::int_shift(left, right, sign, width, true, true),
+                22u8 -> |vals|::int_shift(left, right, sign, width, true, false),
+                23u8 -> |vals|::int_shift(left, right, sign, width, false, false),
+                24u8 -> |vals|::int_add(left, right, sign, width, 2u8),
+                25u8 -> |vals|::int_sub(left, right, sign, width, 2u8),
+                26u8 -> |vals|::int_mul(left, right, sign, width, 2u8),
+                27u8 -> |vals|::int_divrem(left, right, sign, width, false, 2u8),
+                28u8 -> |vals|::int_divrem(left, right, sign, width, true, 2u8),
+                29u8 -> |vals|::int_divrem(left, right, sign, width, false, 0u8),
+                30u8 -> |vals|::int_divrem(left, right, sign, width, true, 0u8),
+                31u8 -> |vals|::int_divrem(left, right, sign, width, false, 1u8),
+                32u8 -> |vals|::int_divrem(left, right, sign, width, true, 1u8),
                 _ -> |vals|::ArithResult { status: |vals|::ARITH_ERR, val: |vals|::zero_val() }
             }
         }
@@ -219,20 +219,20 @@ machine exec_cpu_supports(
 }
 
 machine exec_ieee_float_fma(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
     has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    let left_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let left_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let right_id: |wire|::ReadU64Result = match left_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: left_id.status, value: 0u64 }
     };
     let addend_id: |wire|::ReadU64Result = match right_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: right_id.status, value: 0u64 }
     };
     let left_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, left_id.value);
@@ -271,20 +271,20 @@ machine exec_ieee_float_fma(
 }
 
 machine exec_ieee_float_compare(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
     has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    let comparison_tag: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+    let comparison_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
     let left_id: |wire|::ReadU64Result = match comparison_tag.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: comparison_tag.status, value: 0u64 }
     };
     let right_id: |wire|::ReadU64Result = match left_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: left_id.status, value: 0u64 }
     };
     let left_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, left_id.value);
@@ -314,16 +314,16 @@ machine exec_ieee_float_compare(
 }
 
 machine exec_float_result_policy(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
     has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    let policy_tag: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+    let policy_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
     let raw_id: |wire|::ReadU64Result = match policy_tag.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: policy_tag.status, value: 0u64 }
     };
     let raw_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, raw_id.value);
@@ -344,7 +344,7 @@ machine exec_float_result_policy(
                     }
                 },
                 4u8 -> {
-                    let eligible_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let eligible_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let eligible_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, eligible_id.value);
                     transition eligible_id.status == |codec|::CODEC_OK && eligible_val.found && eligible_val.val.tag == |vals|::VAL_BOOL {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 157u8 }),
@@ -408,7 +408,7 @@ machine atomic_rmw_op_from_wire(
 }
 
 machine exec_atomic_access_op(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -420,16 +420,16 @@ machine exec_atomic_access_op(
     pres_id: u64
 ) -> |eng|::OpOutcome {
     let obligation_status: u8 = match is_restricted {
-        true -> |wire|::read_id(r, semantic).status,
+        true -> |wire|::read_id(reader, semantic).status,
         false -> |codec|::CODEC_OK
     };
     let place_id: |wire|::ReadU64Result = match obligation_status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: obligation_status, value: 0u64 }
     };
     let place_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, place_id.value);
     let path_read: |paths|::PathRead = match place_id.status == |codec|::CODEC_OK && place_lookup.found {
-        true -> |paths|::eval_structural_path(r, semantic, stypes, vm, place_lookup.binding.type_id),
+        true -> |paths|::eval_structural_path(reader, semantic, stypes, vm, place_lookup.binding.type_id),
         false -> |paths|::PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 path: |st|::empty_path(),
@@ -437,7 +437,7 @@ machine exec_atomic_access_op(
             }
     };
     let event_tag: |wire|::ReadU8Result = match path_read.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(r, semantic),
+        true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: path_read.status, value: 0u8 }
     };
     transition event_tag.status == |codec|::CODEC_OK && place_lookup.found {
@@ -451,7 +451,7 @@ machine exec_atomic_access_op(
             };
             match event_tag.value {
                 1u8 -> {
-                    let ordering: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+                    let ordering: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
                     let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_load_ordering_legal(ordering.value);
                     let outcome: |atomics|::AtomicOutcome = |atomics|::execute_atomic_u64(
                         |atomics|::ACCESS_OWNED,
@@ -478,9 +478,9 @@ machine exec_atomic_access_op(
                     }
                 },
                 2u8 -> {
-                    let val_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let val_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let ordering: |wire|::ReadU8Result = match val_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic),
+                        true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: val_id.status, value: 0u8 }
                     };
                     let val_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
@@ -505,13 +505,13 @@ machine exec_atomic_access_op(
                     }
                 },
                 3u8 -> {
-                    let rmw_tag: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+                    let rmw_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
                     let op_id: |wire|::ReadU64Result = match rmw_tag.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(r, semantic),
+                        true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: rmw_tag.status, value: 0u64 }
                     };
                     let ordering: |wire|::ReadU8Result = match op_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic),
+                        true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: op_id.status, value: 0u8 }
                     };
                     let op_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, op_id.value);
@@ -540,9 +540,9 @@ machine exec_atomic_access_op(
                     }
                 },
                 4u8 -> {
-                    let val_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let val_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let ordering: |wire|::ReadU8Result = match val_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic),
+                        true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: val_id.status, value: 0u8 }
                     };
                     let val_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
@@ -572,17 +572,17 @@ machine exec_atomic_access_op(
                     }
                 },
                 5u8 -> {
-                    let exp_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let exp_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let rep_id: |wire|::ReadU64Result = match exp_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(r, semantic),
+                        true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: exp_id.status, value: 0u64 }
                     };
                     let succ_ord: |wire|::ReadU8Result = match rep_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic),
+                        true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: rep_id.status, value: 0u8 }
                     };
                     let fail_ord: |wire|::ReadU8Result = match succ_ord.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic),
+                        true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: succ_ord.status, value: 0u8 }
                     };
                     let exp_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, exp_id.value);
@@ -618,29 +618,29 @@ machine exec_atomic_access_op(
                     }
                 },
                 6u8 -> {
-                    let s0: u8 = |wire|::read_u8(r, semantic).status;
+                    let s0: u8 = |wire|::read_u8(reader, semantic).status;
                     let s1: u8 = match s0 == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic).status,
+                        true -> |wire|::read_u8(reader, semantic).status,
                         false -> s0
                     };
                     let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic).status,
+                        true -> |wire|::read_u8(reader, semantic).status,
                         false -> s1
                     };
                     let exp_id: |wire|::ReadU64Result = match s2 == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(r, semantic),
+                        true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: s2, value: 0u64 }
                     };
                     let rep_id: |wire|::ReadU64Result = match exp_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(r, semantic),
+                        true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: exp_id.status, value: 0u64 }
                     };
                     let succ_ord: |wire|::ReadU8Result = match rep_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic),
+                        true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: rep_id.status, value: 0u8 }
                     };
                     let fail_ord: |wire|::ReadU8Result = match succ_ord.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(r, semantic),
+                        true -> |wire|::read_u8(reader, semantic),
                         false -> |wire|::ReadU8Result { status: succ_ord.status, value: 0u8 }
                     };
                     transition fail_ord.status == |codec|::CODEC_OK && atomic_cmpxchg_ordering_legal(fail_ord.value, succ_ord.value) && has_pres
@@ -690,7 +690,7 @@ machine convert_f16_lanes_loop(
 }
 
 machine exec_packed_float_unary(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -698,17 +698,17 @@ machine exec_packed_float_unary(
     pres_id: u64,
     pres_ty: u64
 ) -> |eng|::OpOutcome {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
+    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
     let mask_status: u8 = match selector.status == |codec|::CODEC_OK {
         false -> selector.status,
         true ->
             match selector.value == 7u8 {
-                true -> |wire|::read_u8(r, semantic).status,
+                true -> |wire|::read_u8(reader, semantic).status,
                 false -> |codec|::CODEC_OK
             }
     };
     let source_arg: |paths|::StructArgRead = match mask_status == |codec|::CODEC_OK {
-        true -> |paths|::eval_structural_argument(r, semantic, stypes, vm),
+        true -> |paths|::eval_structural_argument(reader, semantic, stypes, vm),
         false -> |paths|::StructArgRead { status: mask_status, binding: |st|::empty_place() }
     };
     transition source_arg.status == |codec|::CODEC_OK && has_pres {

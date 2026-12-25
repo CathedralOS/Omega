@@ -115,7 +115,7 @@ public machine wire_sha1_init(
 
 // 11. hashes/sha256.omg
 public machine wire_sha256_init(
-    h: @mutable |sha256|::Sha256
+    handle: @mutable |sha256|::Sha256
 ) {
-    |sha256|::sha256_init(h);
+    |sha256|::sha256_init(handle);
 }

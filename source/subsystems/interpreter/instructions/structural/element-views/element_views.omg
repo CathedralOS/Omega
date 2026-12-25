@@ -90,9 +90,9 @@ public machine element_view_indexed_position(
     has_leading_fixed_index: bool8,
     index: u64
 ) -> IndexedResult {
-    let len: u64 = element_view_len(view);
+    let length: u64 = element_view_len(view);
     let ws: u64 = view.window_start;
-    transition (!has_leading_fixed_index || index >= len || ws > U64_MAX_EV - index) {
+    transition (!has_leading_fixed_index || index >= length || ws > U64_MAX_EV - index) {
         true -> IndexedResult { ok: false, position: 0u64 },
         false -> IndexedResult { ok: true, position: ws + index }
     }
@@ -106,9 +106,9 @@ public machine element_view_subslice(
     end: u64,
     access: u8
 ) -> SubsliceResult {
-    let len: u64 = element_view_len(view);
+    let length: u64 = element_view_len(view);
     let ws: u64 = view.window_start;
-    transition view.window_end < view.window_start || !|referent|::subslice_in_bounds(start, end, len) || !access_admits_referent(access, view.access)
+    transition view.window_end < view.window_start || !|referent|::subslice_in_bounds(start, end, length) || !access_admits_referent(access, view.access)
             || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end {
         true -> SubsliceResult { ok: false, view: view },
         false ->

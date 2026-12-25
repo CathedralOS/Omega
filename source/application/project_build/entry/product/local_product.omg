@@ -75,15 +75,15 @@ public machine capture_modes(
 machine modes(
     items: @[|machines|::StateParameterNode],
     output: @mutable [bool8],
-    i: u64
+    index: u64
 )
-    requires i <= items.length && items.length == output.length
-    terminates by items.length - i {
-    transition i == items.length {
+    requires index <= items.length && items.length == output.length
+    terminates by items.length - index {
+    transition index == items.length {
         true -> {},
         false -> {
-            output[i] = items[i].is_mutable || items[i].is_const || items[i].is_erased;
-            modes(items, output, i + 1)
+            output[index] = items[index].is_mutable || items[index].is_const || items[index].is_erased;
+            modes(items, output, index + 1)
         }
     }
 }
@@ -837,14 +837,14 @@ public machine slot_error(
         roots.count != planning.manifest.authored_binding_count || roots.count > roots.rows.length -> 0,
         planning.validated.status != |planner|::PLAN_OK || !primary.exists || count == 1 || count > plan_indices.length -> 0,
         _ -> {
-            let a: |wire|::WriteResult = |wire|::write_bytes(output, 0, "selected target `");
-            let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, |targets|::profile_target_name(target));
+            let left: |wire|::WriteResult = |wire|::write_bytes(output, 0, "selected target `");
+            let right: |wire|::WriteResult = |wire|::write_bytes(output, left.next_pos, |targets|::profile_target_name(target));
             transition {
-                !a.ok || !b.ok -> 0,
-                count == 0 -> write_slot(output, b.next_pos, "` has no bound required root slot `", primary),
+                !left.ok || !right.ok -> 0,
+                count == 0 -> write_slot(output, right.next_pos, "` has no bound required root slot `", primary),
                 _ -> {
                     let indices: @[u64] = @plan_indices[..count];
-                    let start: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, "` binds mutually exclusive entry root slots (");
+                    let start: |wire|::WriteResult = |wire|::write_bytes(output, right.next_pos, "` binds mutually exclusive entry root slots (");
                     transition start.ok {
                         false -> 0,
                         true -> write_conflicts(@planning.manifest, manifest_bindings, roots, indices, 0, output, start.next_pos, repeated)
@@ -861,13 +861,13 @@ machine write_slot(
     prefix: @[u8],
     slot: |targets|::EntrySlotInfo
 ) -> u64 {
-    let a: |wire|::WriteResult = |wire|::write_bytes(output, cursor, prefix);
-    let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, |targets|::profile_root_slot_owner_name(slot.owner));
-    let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, "::");
-    let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, |targets|::entry_slot_name(slot));
-    let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, "`");
-    match a.ok && b.ok && c.ok && d.ok && e.ok {
-        true -> e.next_pos,
+    let left: |wire|::WriteResult = |wire|::write_bytes(output, cursor, prefix);
+    let right: |wire|::WriteResult = |wire|::write_bytes(output, left.next_pos, |targets|::profile_root_slot_owner_name(slot.owner));
+    let count: |wire|::WriteResult = |wire|::write_bytes(output, right.next_pos, "::");
+    let depth: |wire|::WriteResult = |wire|::write_bytes(output, count.next_pos, |targets|::entry_slot_name(slot));
+    let entry: |wire|::WriteResult = |wire|::write_bytes(output, depth.next_pos, "`");
+    match left.ok && right.ok && count.ok && depth.ok && entry.ok {
+        true -> entry.next_pos,
         false -> 0
     }
 }
@@ -947,17 +947,17 @@ machine duplicate(
             let original: @[u8] = |executed|::path(@roots.names, roots.rows[first].implementation);
             let other: @[u8] = |executed|::path(@roots.names, roots.rows[second].implementation);
             let prefix: u64 = write_slot(output, 0, "root slot `", slot);
-            let a: |wire|::WriteResult = |wire|::write_bytes(output, prefix, " is already bound to `");
-            let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, original);
-            let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, "`; it cannot also bind `");
-            let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, other);
-            let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, "`");
-            match original.length > 0 && other.length > 0 && prefix != 0 && a.ok && b.ok && c.ok && d.ok && e.ok && roots.rows[second].start <= 4294967295u64
+            let left: |wire|::WriteResult = |wire|::write_bytes(output, prefix, " is already bound to `");
+            let right: |wire|::WriteResult = |wire|::write_bytes(output, left.next_pos, original);
+            let third: |wire|::WriteResult = |wire|::write_bytes(output, right.next_pos, "`; it cannot also bind `");
+            let depth: |wire|::WriteResult = |wire|::write_bytes(output, third.next_pos, other);
+            let entry: |wire|::WriteResult = |wire|::write_bytes(output, depth.next_pos, "`");
+            match original.length > 0 && other.length > 0 && prefix != 0 && left.ok && right.ok && third.ok && depth.ok && entry.ok && roots.rows[second].start <= 4294967295u64
                     && roots.rows[second].end <= 4294967295u64 {
                 true -> {
                     repeated.start = roots.rows[second].start as u32;
                     repeated.end = roots.rows[second].end as u32;
-                    e.next_pos
+                    entry.next_pos
                 },
                 false -> 0
             }

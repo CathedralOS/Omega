@@ -113,15 +113,15 @@ machine windows_reparse_target_span(
         count: u64,
         relative: bool8,
         position: u64,
-        rem: u64
+        remaining: u64
     ) -> ReparseTargetSpan
-        requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position <= count && rem == count - position
-        terminates by rem {
-        transition position < count && rem > 0 {
+        requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position <= count && remaining == count - position
+        terminates by remaining {
+        transition position < count && remaining > 0 {
             true ->
                 match data.rest[start + position] == 0 {
                     true -> fail(-31),
-                    false -> validate_no_nul(data, start, count, relative, position + 1, rem - 1)
+                    false -> validate_no_nul(data, start, count, relative, position + 1, remaining - 1)
                 },
             false -> finish(data, start, count, relative)
         }

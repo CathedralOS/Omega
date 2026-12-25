@@ -162,18 +162,18 @@ machine strictly_ascending_targets_loop(
 }
 
 machine copy_u64_loop(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     index: u64
 )
-    requires src.length <= dst.length
-    requires index <= src.length
-    terminates by src.length - index {
-    transition index < src.length {
+    requires source.length <= destination.length
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            dst[index] = src[index];
-            copy_u64_loop(src, dst, index + 1u64)
+            destination[index] = source[index];
+            copy_u64_loop(source, destination, index + 1u64)
         }
     }
 }
@@ -290,21 +290,21 @@ machine heapsort_u64_prefix(
 }
 
 machine has_duplicate_sorted_loop(
-    buf: @[u64],
+    buffer: @[u64],
     count: u64,
     index: u64
 ) -> bool8
-    requires count <= buf.length
+    requires count <= buffer.length
     requires index <= count
     terminates by count - index {
     transition count > 1u64 && index < count - 1u64 {
         false -> false,
         true -> {
-            let left: u64 = buf[index];
-            let right: u64 = buf[index + 1u64];
+            let left: u64 = buffer[index];
+            let right: u64 = buffer[index + 1u64];
             match left == right {
                 true -> true,
-                false -> has_duplicate_sorted_loop(buf, count, index + 1u64)
+                false -> has_duplicate_sorted_loop(buffer, count, index + 1u64)
             }
         }
     }
@@ -396,11 +396,11 @@ machine fits_merged_targets_loop(
             transition remaining > 0u64 {
                 false -> false,
                 true -> {
-                    let r: u64 = requested[req_index];
-                    let a: u64 = accepted[acc_index];
+                    let range_value: u64 = requested[req_index];
+                    let left: u64 = accepted[acc_index];
                     transition {
-                        r < a -> fits_merged_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index, remaining - 1u64),
-                        a < r -> fits_merged_targets_loop(requested, req_count, req_index, accepted, acc_index + 1u64, remaining - 1u64),
+                        range_value < left -> fits_merged_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index, remaining - 1u64),
+                        left < range_value -> fits_merged_targets_loop(requested, req_count, req_index, accepted, acc_index + 1u64, remaining - 1u64),
                         _ -> fits_merged_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index + 1u64, remaining - 1u64)
                     }
                 }
@@ -531,20 +531,20 @@ public machine restricted_build_pending_report_bytes(
 }
 
 machine copy_bytes_into_loop(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_offset: u64,
     byte_index: u64
 )
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires byte_index <= src.length
-    terminates by src.length - byte_index {
-    transition byte_index < src.length {
+    requires dst_offset <= destination.length
+    requires source.length <= destination.length - dst_offset
+    requires byte_index <= source.length
+    terminates by source.length - byte_index {
+    transition byte_index < source.length {
         false -> {},
         true -> {
-            dst[dst_offset + byte_index] = src[byte_index];
-            copy_bytes_into_loop(src, dst, dst_offset, byte_index + 1u64)
+            destination[dst_offset + byte_index] = source[byte_index];
+            copy_bytes_into_loop(source, destination, dst_offset, byte_index + 1u64)
         }
     }
 }
@@ -567,18 +567,18 @@ machine append_bytes(
 
 machine format_u64_digits_loop(
     remaining: u64,
-    buf: @mutable [u8; 20],
-    pos: u64
+    buffer: @mutable [u8; 20],
+    position: u64
 ) -> u64
-    requires pos <= 20u64
-    terminates by pos
+    requires position <= 20u64
+    terminates by position
     ensures result <= 20u64 {
-    transition remaining == 0u64 || pos == 0u64 {
-        true -> pos,
+    transition remaining == 0u64 || position == 0u64 {
+        true -> position,
         false -> {
             let digit: u8 = (remaining % 10u64) as u8;
-            buf[pos - 1u64] = 48u8 + digit;
-            format_u64_digits_loop(remaining / 10u64, buf, pos - 1u64)
+            buffer[position - 1u64] = 48u8 + digit;
+            format_u64_digits_loop(remaining / 10u64, buffer, position - 1u64)
         }
     }
 }

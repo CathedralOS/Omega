@@ -56,17 +56,17 @@ data MatchEqResult [copy] {
 }
 
 machine review_key_cmp(
-    a: @CandidateReviewHeader,
-    b: @CandidateReviewHeader
+    left: @CandidateReviewHeader,
+    right: @CandidateReviewHeader
 ) -> i8 {
-    let c0: i8 = |rep|::digest32_cmp(@a.key_digest, @b.key_digest);
+    let c0: i8 = |rep|::digest32_cmp(@left.key_digest, @right.key_digest);
     match c0 != 0i8 {
         true -> c0,
         _ ->
-            match a.context.purpose < b.context.purpose {
+            match left.context.purpose < right.context.purpose {
                 true -> -1i8,
                 _ ->
-                    match a.context.purpose > b.context.purpose {
+                    match left.context.purpose > right.context.purpose {
                         true -> 1i8,
                         _ -> 0i8
                     }
@@ -81,8 +81,8 @@ machine review_idx_lt(
 ) -> bool8 {
     match a_idx < reviews.length && b_idx < reviews.length {
         true -> {
-            let c: i8 = review_key_cmp(@reviews[a_idx], @reviews[b_idx]);
-            c < 0i8 || (c == 0i8 && a_idx < b_idx)
+            let count: i8 = review_key_cmp(@reviews[a_idx], @reviews[b_idx]);
+            count < 0i8 || (count == 0i8 && a_idx < b_idx)
         },
         _ -> a_idx < b_idx
     }
@@ -90,30 +90,30 @@ machine review_idx_lt(
 
 machine sort_review_indices(
     reviews: @[CandidateReviewHeader],
-    n: u64,
+    count: u64,
     order: @mutable [u64]
 )
-    requires n <= reviews.length && n <= order.length {
-    init_order(order, n, 0u64);
-    match n > 1u64 {
+    requires count <= reviews.length && count <= order.length {
+    init_order(order, count, 0u64);
+    match count > 1u64 {
         true -> {
-            build_heap(reviews, order, n, n / 2u64);
-            drain_heap(reviews, order, n);
+            build_heap(reviews, order, count, count / 2u64);
+            drain_heap(reviews, order, count);
         },
         _ -> {}
     };
 
     machine init_order(
         order: @mutable [u64],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     )
-        requires n <= order.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= order.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                order[i] = i;
-                init_order(order, n, i + 1u64)
+                order[index] = index;
+                init_order(order, count, index + 1u64)
             },
             _ -> {}
         }
@@ -144,9 +144,9 @@ machine sort_review_indices(
                 };
                 transition best > root && end - best < end - root && review_idx_lt(reviews, order[root], order[best]) {
                     true -> {
-                        let tmp: u64 = order[root];
+                        let temporary: u64 = order[root];
                         order[root] = order[best];
-                        order[best] = tmp;
+                        order[best] = temporary;
                         sift_down(reviews, order, best, end)
                     },
                     _ -> {}
@@ -159,15 +159,15 @@ machine sort_review_indices(
     machine build_heap(
         reviews: @[CandidateReviewHeader],
         order: @mutable [u64],
-        n: u64,
-        pos: u64
+        count: u64,
+        position: u64
     )
-        requires n <= order.length && pos <= n
-        terminates by pos {
-        transition pos > 0u64 {
+        requires count <= order.length && position <= count
+        terminates by position {
+        transition position > 0u64 {
             true -> {
-                sift_down(reviews, order, pos - 1u64, n);
-                build_heap(reviews, order, n, pos - 1u64)
+                sift_down(reviews, order, position - 1u64, count);
+                build_heap(reviews, order, count, position - 1u64)
             },
             _ -> {}
         }
@@ -183,9 +183,9 @@ machine sort_review_indices(
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: u64 = order[0u64];
+                let temporary: u64 = order[0u64];
                 order[0u64] = order[last];
-                order[last] = tmp;
+                order[last] = temporary;
                 sift_down(reviews, order, 0u64, last);
                 drain_heap(reviews, order, last)
             },
@@ -201,8 +201,8 @@ machine custody_idx_lt(
 ) -> bool8 {
     match a_idx < custodies.length && b_idx < custodies.length {
         true -> {
-            let c: i8 = |rep|::digest32_cmp(@custodies[a_idx].key_digest, @custodies[b_idx].key_digest);
-            c < 0i8 || (c == 0i8 && a_idx < b_idx)
+            let count: i8 = |rep|::digest32_cmp(@custodies[a_idx].key_digest, @custodies[b_idx].key_digest);
+            count < 0i8 || (count == 0i8 && a_idx < b_idx)
         },
         _ -> a_idx < b_idx
     }
@@ -210,30 +210,30 @@ machine custody_idx_lt(
 
 machine sort_custody_indices(
     custodies: @[CustodyHeader],
-    n: u64,
+    count: u64,
     order: @mutable [u64]
 )
-    requires n <= custodies.length && n <= order.length {
-    init_order(order, n, 0u64);
-    match n > 1u64 {
+    requires count <= custodies.length && count <= order.length {
+    init_order(order, count, 0u64);
+    match count > 1u64 {
         true -> {
-            build_heap(custodies, order, n, n / 2u64);
-            drain_heap(custodies, order, n);
+            build_heap(custodies, order, count, count / 2u64);
+            drain_heap(custodies, order, count);
         },
         _ -> {}
     };
 
     machine init_order(
         order: @mutable [u64],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     )
-        requires n <= order.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= order.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                order[i] = i;
-                init_order(order, n, i + 1u64)
+                order[index] = index;
+                init_order(order, count, index + 1u64)
             },
             _ -> {}
         }
@@ -264,9 +264,9 @@ machine sort_custody_indices(
                 };
                 transition best > root && end - best < end - root && custody_idx_lt(custodies, order[root], order[best]) {
                     true -> {
-                        let tmp: u64 = order[root];
+                        let temporary: u64 = order[root];
                         order[root] = order[best];
-                        order[best] = tmp;
+                        order[best] = temporary;
                         sift_down(custodies, order, best, end)
                     },
                     _ -> {}
@@ -279,15 +279,15 @@ machine sort_custody_indices(
     machine build_heap(
         custodies: @[CustodyHeader],
         order: @mutable [u64],
-        n: u64,
-        pos: u64
+        count: u64,
+        position: u64
     )
-        requires n <= order.length && pos <= n
-        terminates by pos {
-        transition pos > 0u64 {
+        requires count <= order.length && position <= count
+        terminates by position {
+        transition position > 0u64 {
             true -> {
-                sift_down(custodies, order, pos - 1u64, n);
-                build_heap(custodies, order, n, pos - 1u64)
+                sift_down(custodies, order, position - 1u64, count);
+                build_heap(custodies, order, count, position - 1u64)
             },
             _ -> {}
         }
@@ -303,9 +303,9 @@ machine sort_custody_indices(
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: u64 = order[0u64];
+                let temporary: u64 = order[0u64];
                 order[0u64] = order[last];
-                order[last] = tmp;
+                order[last] = temporary;
                 sift_down(custodies, order, 0u64, last);
                 drain_heap(custodies, order, last)
             },
@@ -337,14 +337,14 @@ machine roster_key_cmp(
 
 machine is_roster_sorted(
     roster: @[RosterOccurrence],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= roster.length
-    terminates by roster.length - i {
-    transition i < roster.length && i > 0u64 {
+    requires index <= roster.length
+    terminates by roster.length - index {
+    transition index < roster.length && index > 0u64 {
         true ->
-            match roster_key_cmp(@roster[i - 1u64].key_digest, roster[i - 1u64].purpose, @roster[i].key_digest, roster[i].purpose) <= 0i8 {
-                true -> is_roster_sorted(roster, i + 1u64),
+            match roster_key_cmp(@roster[index - 1u64].key_digest, roster[index - 1u64].purpose, @roster[index].key_digest, roster[index].purpose) <= 0i8 {
+                true -> is_roster_sorted(roster, index + 1u64),
                 _ -> false
             },
         _ -> true
@@ -366,11 +366,11 @@ machine roster_contains_bsearch(
             match half_span < remaining_span && half_span < roster.length - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let c: i8 = roster_key_cmp(@roster[mid].key_digest, roster[mid].purpose, key, purpose);
-                    match c == 0i8 {
+                    let count: i8 = roster_key_cmp(@roster[mid].key_digest, roster[mid].purpose, key, purpose);
+                    match count == 0i8 {
                         true -> true,
                         _ ->
-                            match c < 0i8 {
+                            match count < 0i8 {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
@@ -405,15 +405,15 @@ machine roster_contains(
         roster: @[RosterOccurrence],
         key: @[u8; 32],
         purpose: u8,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= roster.length
-        terminates by roster.length - i {
-        transition i < roster.length {
+        requires index <= roster.length
+        terminates by roster.length - index {
+        transition index < roster.length {
             true ->
-                match roster[i].purpose == purpose && |rep|::digest32_cmp(@roster[i].key_digest, key) == 0i8 {
+                match roster[index].purpose == purpose && |rep|::digest32_cmp(@roster[index].key_digest, key) == 0i8 {
                     true -> true,
-                    _ -> scan(roster, key, purpose, i + 1u64)
+                    _ -> scan(roster, key, purpose, index + 1u64)
                 },
             _ -> false
         }
@@ -421,14 +421,14 @@ machine roster_contains(
 }
 
 machine build_profile_eq(
-    a: @|mrg|::CheckedContextSummary,
-    b: @|mrg|::CheckedContextSummary
+    left: @|mrg|::CheckedContextSummary,
+    right: @|mrg|::CheckedContextSummary
 ) -> bool8 {
-    a.has_build_profile == b.has_build_profile && (!a.has_build_profile || |mrg|::bytes_cmp_bounded(
-        @a.build_profile[..],
-        a.build_profile_len,
-        @b.build_profile[..],
-        b.build_profile_len
+    left.has_build_profile == right.has_build_profile && (!left.has_build_profile || |mrg|::bytes_cmp_bounded(
+        @left.build_profile[..],
+        left.build_profile_len,
+        @right.build_profile[..],
+        right.build_profile_len
     ) == 0i8)
 }
 
@@ -541,25 +541,29 @@ public machine validate_candidate_reviews_unbounded(
     machine check_duplicates(
         reviews: @[CandidateReviewHeader],
         order: @[u64],
-        n: u64,
-        i: u64
+        total_count: u64,
+        index: u64
     ) -> CandidateProjectionResult
-        requires n <= reviews.length && n <= order.length && i <= n
-        terminates by n - i {
-        transition n >= 2u64 && i < n - 1u64 {
+        requires total_count <= reviews.length && total_count <= order.length && index <= total_count
+        terminates by total_count - index {
+        transition total_count >= 2u64 && index < total_count - 1u64 {
             true -> {
-                let a_idx: u64 = order[i];
-                let b_idx: u64 = order[i + 1u64];
+                let a_idx: u64 = order[index];
+                let b_idx: u64 = order[index + 1u64];
                 match a_idx < reviews.length && b_idx < reviews.length && review_key_cmp(@reviews[a_idx], @reviews[b_idx]) == 0i8 {
                     true -> CandidateProjectionResult {
                             status: PROJ_ERR_DUPLICATE_OCCURRENCE,
                             count: 0u64,
                             offending_index: a_idx
                         },
-                    _ -> check_duplicates(reviews, order, n, i + 1u64)
+                    _ -> check_duplicates(reviews, order, total_count, index + 1u64)
                 }
             },
-            _ -> CandidateProjectionResult { status: |lim|::CMP_OK, count: n, offending_index: 0u64 }
+            _ -> CandidateProjectionResult {
+                    status: |lim|::CMP_OK,
+                    count: total_count,
+                    offending_index: 0u64
+                }
         }
     }
 
@@ -571,13 +575,13 @@ public machine validate_candidate_reviews_unbounded(
         product_target: @[u8],
         first_ctx: @|mrg|::CheckedContextSummary,
         budget: @mutable |lim|::Budget,
-        i: u64
+        index: u64
     ) -> CandidateProjectionResult
-        requires reviews.length <= order.length && i <= reviews.length
-        terminates by reviews.length - i {
-        transition i < reviews.length {
+        requires reviews.length <= order.length && index <= reviews.length
+        terminates by reviews.length - index {
+        transition index < reviews.length {
             true -> {
-                let r_idx: u64 = order[i];
+                let r_idx: u64 = order[index];
                 match r_idx < reviews.length {
                     false -> CandidateProjectionResult {
                             status: |lim|::CMP_ERR_CAPACITY,
@@ -649,7 +653,7 @@ public machine validate_candidate_reviews_unbounded(
                                                                     product_target,
                                                                     first_ctx,
                                                                     budget,
-                                                                    i + 1u64
+                                                                    index + 1u64
                                                                 )
                                                         }
                                                 }

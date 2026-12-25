@@ -35,17 +35,17 @@ machine is_edge_slice_sorted(
         nodes: @[PackageGraphNode],
         node_count: u64,
         edges: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires node_count <= nodes.length && i <= edges.length && i >= 1u64
-        terminates by edges.length - i {
-        transition i < edges.length {
+        requires node_count <= nodes.length && index <= edges.length && index >= 1u64
+        terminates by edges.length - index {
+        transition index < edges.length {
             true -> {
-                let prev_pos: u64 = edges[i - 1u64];
-                let curr_pos: u64 = edges[i];
+                let prev_pos: u64 = edges[index - 1u64];
+                let curr_pos: u64 = edges[index];
                 let in_order: bool8 = !(curr_pos < node_count && prev_pos < node_count && curr_pos < nodes.length && prev_pos < nodes.length && nodes[curr_pos].package_key < nodes[prev_pos].package_key);
                 match in_order {
-                    true -> check(nodes, node_count, edges, i + 1u64),
+                    true -> check(nodes, node_count, edges, index + 1u64),
                     _ -> false
                 }
             },
@@ -165,17 +165,17 @@ machine sort_edge_slice_if_needed(
 }
 
 machine copy_edges(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_edges(src, dst, count, i + 1u64)
+            destination[index] = source[index];
+            copy_edges(source, destination, count, index + 1u64)
         },
         _ -> {}
     }
@@ -183,14 +183,14 @@ machine copy_edges(
 
 machine zero_visited(
     visited: @mutable [bool8],
-    i: u64
+    index: u64
 )
-    requires i <= visited.length
-    terminates by visited.length - i {
-    transition i < visited.length {
+    requires index <= visited.length
+    terminates by visited.length - index {
+    transition index < visited.length {
         true -> {
-            visited[i] = false;
-            zero_visited(visited, i + 1u64)
+            visited[index] = false;
+            zero_visited(visited, index + 1u64)
         },
         _ -> {}
     }
@@ -202,10 +202,10 @@ machine sort_node_edges_if_needed(
     node_pos: u64
 ) -> bool8
     requires sorted_edges.length <= 2147483648u64 && node_pos < nodes.length {
-    let n: PackageGraphNode = nodes[node_pos];
-    match n.edge_count > 1u64 && n.edge_start <= sorted_edges.length && n.edge_count <= sorted_edges.length - n.edge_start {
+    let count: PackageGraphNode = nodes[node_pos];
+    match count.edge_count > 1u64 && count.edge_start <= sorted_edges.length && count.edge_count <= sorted_edges.length - count.edge_start {
         true -> {
-            let sub: @mutable [u64] = @mutable sorted_edges[n.edge_start..n.edge_start + n.edge_count];
+            let sub: @mutable [u64] = @mutable sorted_edges[count.edge_start..count.edge_start + count.edge_count];
             sort_edge_slice_if_needed(nodes, nodes.length, sub)
         },
         _ -> false
@@ -349,16 +349,16 @@ public machine dependency_first_package_order_with_scratch(
                         },
                     _ -> {
                         let frame: u64 = top - 1u64;
-                        let pos: u64 = stack_node[frame];
+                        let position: u64 = stack_node[frame];
                         let c_off: u64 = stack_child[frame];
-                        match pos < nodes.length {
+                        match position < nodes.length {
                             false -> PackageOrderStats {
                                     status: ORDER_ERR_INVALID_ROOT,
                                     count: 0u64,
                                     sorts_performed: sorts_performed
                                 },
                             _ -> {
-                                let node: PackageGraphNode = nodes[pos];
+                                let node: PackageGraphNode = nodes[position];
                                 match c_off < node.edge_count {
                                     true ->
                                         match node.edge_start <= sorted_edges.length && node.edge_count <= sorted_edges.length - node.edge_start {

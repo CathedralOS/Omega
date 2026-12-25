@@ -505,10 +505,10 @@ public machine package_manager_validate_boundary_realization(
 
 public machine package_manager_targets_already_canonical(
     targets: @[u32],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= targets.length {
-    |pm_sub_91|::targets_already_canonical(targets, len)
+    requires byte_length <= targets.length {
+    |pm_sub_91|::targets_already_canonical(targets, byte_length)
 }
 
 public machine verify_all_package_manager_submodules_wired(

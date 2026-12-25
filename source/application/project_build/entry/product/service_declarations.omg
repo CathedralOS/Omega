@@ -88,17 +88,17 @@ machine capture_file(
                     false,
                 _ -> {
                     let start: u64 = table.used;
-                    let a: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], start, @source[root..stop]);
-                    let b: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], a.next_pos, @arena.owned_bytes[..arena.owned_len]);
-                    transition !a.ok || !b.ok {
+                    let left: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], start, @source[root..stop]);
+                    let buffer: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], left.next_pos, @arena.owned_bytes[..arena.owned_len]);
+                    transition !left.ok || !buffer.ok {
                         true -> false,
                         false -> {
                             table.services[index].identity = |ceilings|::Identity::Imported {
                                 root: |views|::FieldSpan { offset: start, length: stop - root },
-                                stem: |views|::FieldSpan { offset: a.next_pos, length: arena.owned_len },
+                                stem: |views|::FieldSpan { offset: left.next_pos, length: arena.owned_len },
                                 member: |views|::FieldSpan { offset: end - length, length: length }
                             };
-                            table.used = b.next_pos;
+                            table.used = buffer.next_pos;
                             true
                         }
                     }
@@ -208,13 +208,13 @@ machine reserve_file(
     machine issuer(
         edges: @[|graph|::PackageDependencyEdge],
         offset: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= edges.length
-        terminates by edges.length - i {
+        requires index <= edges.length
+        terminates by edges.length - index {
         transition {
-            i == edges.length || edges[i].alias_offset == offset -> i,
-            _ -> issuer(edges, offset, i + 1)
+            index == edges.length || edges[index].alias_offset == offset -> index,
+            _ -> issuer(edges, offset, index + 1)
         }
     }
 }

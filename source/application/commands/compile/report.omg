@@ -205,19 +205,19 @@ machine write_check(
         false -> false,
         true -> {
             mutable text: [u8; 4608];
-            let a: u64 = |src|::append_bytes(@mutable text[..], 0, "validation subject: ");
-            let b: u64 = |src|::append_bytes(@mutable text[..], a, entry);
-            let c: u64 = |src|::append_bytes(@mutable text[..], b, "\nproduct: check\ntarget: ");
-            let d: u64 = |src|::append_bytes(@mutable text[..], c, target_name);
-            let e: u64 = match floor_only {
-                true -> |src|::append_bytes(@mutable text[..], d, "\ndischarge-mode: floor-only"),
-                false -> d
+            let left: u64 = |src|::append_bytes(@mutable text[..], 0, "validation subject: ");
+            let right: u64 = |src|::append_bytes(@mutable text[..], left, entry);
+            let count: u64 = |src|::append_bytes(@mutable text[..], right, "\nproduct: check\ntarget: ");
+            let depth: u64 = |src|::append_bytes(@mutable text[..], count, target_name);
+            let element: u64 = match floor_only {
+                true -> |src|::append_bytes(@mutable text[..], depth, "\ndischarge-mode: floor-only"),
+                false -> depth
             };
-            let f: u64 = match verify {
-                true -> |src|::append_bytes(@mutable text[..], e, "\nsource-verification: locked"),
-                false -> e
+            let field_value: u64 = match verify {
+                true -> |src|::append_bytes(@mutable text[..], element, "\nsource-verification: locked"),
+                false -> element
             };
-            let end: u64 = |src|::append_bytes(@mutable text[..], f, "\n");
+            let end: u64 = |src|::append_bytes(@mutable text[..], field_value, "\n");
             transition end < text.length && blocks? |files|::write_all(file, @text[..end], 0) {
                 false -> false,
                 true -> {
@@ -273,20 +273,20 @@ machine write_psi(
         false -> false,
         true -> {
             mutable text: [u8; 9216];
-            let a: u64 = |src|::append_bytes(@mutable text[..], 0, "product: Psi\ntarget: ");
-            let b: u64 = |src|::append_bytes(@mutable text[..], a, target_name);
-            let c: u64 = |src|::append_bytes(@mutable text[..], b, "\ncompiled source from ");
-            let d: u64 = |src|::append_bytes(@mutable text[..], c, entry);
-            let e: u64 = |src|::append_bytes(@mutable text[..], d, "\npublished Psi output to ");
-            let f: u64 = |src|::append_bytes(@mutable text[..], e, psi_path);
-            let g: u64 = match portable_manifest.length == 32 {
+            let left: u64 = |src|::append_bytes(@mutable text[..], 0, "product: Psi\ntarget: ");
+            let right: u64 = |src|::append_bytes(@mutable text[..], left, target_name);
+            let count: u64 = |src|::append_bytes(@mutable text[..], right, "\ncompiled source from ");
+            let depth: u64 = |src|::append_bytes(@mutable text[..], count, entry);
+            let element: u64 = |src|::append_bytes(@mutable text[..], depth, "\npublished Psi output to ");
+            let field_value: u64 = |src|::append_bytes(@mutable text[..], element, psi_path);
+            let group: u64 = match portable_manifest.length == 32 {
                 true -> {
-                    let prefix: u64 = |src|::append_bytes(@mutable text[..], f, "\nPsi manifest ");
+                    let prefix: u64 = |src|::append_bytes(@mutable text[..], field_value, "\nPsi manifest ");
                     append_hex_digest(@mutable text[..], prefix, portable_manifest, 0)
                 },
-                false -> f
+                false -> field_value
             };
-            let length: u64 = |src|::append_bytes(@mutable text[..], g, "\n");
+            let length: u64 = |src|::append_bytes(@mutable text[..], group, "\n");
             transition length < text.length {
                 true -> blocks? |files|::write_all(file, @text[..length], 0),
                 false -> false
@@ -350,14 +350,14 @@ machine describe_trap(
                 true -> "signal ",
                 false -> "exit "
             };
-            let pos: u64 = |src|::append_bytes(text, start, prefix);
+            let position: u64 = |src|::append_bytes(text, start, prefix);
             let code: i64 = trap.obs.value as i64;
             transition code < 0i64 {
                 true -> {
-                    let sign: u64 = |src|::append_bytes(text, pos, "-");
+                    let sign: u64 = |src|::append_bytes(text, position, "-");
                     |src|::append_u64_decimal(text, sign, (0i64 - code) as u64)
                 },
-                false -> |src|::append_u64_decimal(text, pos, code as u64)
+                false -> |src|::append_u64_decimal(text, position, code as u64)
             }
         }
     }

@@ -27,11 +27,11 @@ public data SelectionResult [copy] {
 }
 
 machine to_ascii_lower(
-    b: u8
+    byte: u8
 ) -> u8 {
-    match b >= 65u8 && b <= 90u8 {
-        true -> b + 32u8,
-        false -> b
+    match byte >= 65u8 && byte <= 90u8 {
+        true -> byte + 32u8,
+        false -> byte
     }
 }
 
@@ -78,14 +78,14 @@ machine contains_scp_at_colon_step(
     match index >= count || index >= text.length {
         true -> false,
         false -> {
-            let b: u8 = text[index];
+            let byte: u8 = text[index];
             match saw_at {
                 true ->
-                    match b == 58u8 {
+                    match byte == 58u8 {
                         true -> true,
                         false -> contains_scp_at_colon_step(text, count, index + 1u64, true)
                     },
-                false -> contains_scp_at_colon_step(text, count, index + 1u64, b == 64u8)
+                false -> contains_scp_at_colon_step(text, count, index + 1u64, byte == 64u8)
             }
         }
     }

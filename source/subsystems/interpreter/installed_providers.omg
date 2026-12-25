@@ -19,16 +19,16 @@ public machine install(
     tables: @|catalog|::ModuleCatalogTables,
     bodies: @mutable [u64]
 ) -> bool8 {
-    let n: u64 = counts.boundary_machine_count;
+    let count: u64 = counts.boundary_machine_count;
     let selections: u64 = counts.provider_selection_count;
     let candidates: u64 = counts.provider_candidate_count;
     let machines: u64 = counts.machine_count;
     transition {
-        target.length == 0 || n == 0 || n > tables.boundary_machines.length || n > bodies.length -> false,
-        selections == 0 || selections > tables.provider_selections.length || candidates < n || candidates > tables.provider_candidates.length -> false,
+        target.length == 0 || count == 0 || count > tables.boundary_machines.length || count > bodies.length -> false,
+        selections == 0 || selections > tables.provider_selections.length || candidates < count || candidates > tables.provider_candidates.length -> false,
         machines == 0 || machines > tables.machines.length -> false,
         counts.external_provider_count != 0 || counts.provider_export_count != 0 || counts.provider_instance_requirements_count != 0 -> false,
-        _ -> bind(semantic, target, tables, counts, @mutable bodies[..n], 0)
+        _ -> bind(semantic, target, tables, counts, @mutable bodies[..count], 0)
     }
 }
 

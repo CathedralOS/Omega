@@ -2049,12 +2049,12 @@ public machine write_out_buf_to_place(
             transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, next_arena) {
                 false -> invalid,
                 true -> {
-                    let src: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-                    let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-                    transition byte_count <= src.length && arena_pos <= dst.length && byte_count <= dst.length - arena_pos {
+                    let source: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
+                    let destination_value: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+                    transition byte_count <= source.length && arena_pos <= destination_value.length && byte_count <= destination_value.length - arena_pos {
                         false -> invalid,
                         true -> {
-                            copy_region_words(dst, arena_pos, src, 0u64, byte_count);
+                            copy_region_words(destination_value, arena_pos, source, 0u64, byte_count);
                             vm.byte_arena_used = next_arena;
                             mutable updated: PlaceBinding = destination;
                             updated.kind = PLACE_BYTES_ARENA;
@@ -2084,12 +2084,12 @@ public machine stage_place_bytes_into_buffer(
             transition |dyn|::ensure_len_zeroed_in_place::<u8>(destination, count) {
                 false -> false,
                 true -> {
-                    let src: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-                    let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(destination);
-                    transition count <= src.length && count <= dst.length {
+                    let source: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
+                    let destination_value: @mutable [u8] = |dyn|::as_mut_slice::<u8>(destination);
+                    transition count <= source.length && count <= destination_value.length {
                         false -> false,
                         true -> {
-                            copy_region_words(dst, 0u64, src, 0u64, count);
+                            copy_region_words(destination_value, 0u64, source, 0u64, count);
                             true
                         }
                     }
@@ -2401,14 +2401,14 @@ public machine path_append(
     seg_tag: u8,
     seg_id: u64
 ) -> PathKey {
-    let idx: u64 = base.len as u64;
-    transition idx < MAX_PATH_DEPTH {
+    let index: u64 = base.len as u64;
+    transition index < MAX_PATH_DEPTH {
         false -> base,
         true -> {
             mutable out: PathKey = base;
-            let shift: u8 = ((idx * 8u64) & 63u64) as u8;
+            let shift: u8 = ((index * 8u64) & 63u64) as u8;
             out.tags = (base.tags & ~|vals|::wshl64(255u64, shift)) | |vals|::wshl64(seg_tag as u64, shift);
-            out.ids[idx] = seg_id;
+            out.ids[index] = seg_id;
             out.len = base.len + 1u8;
             out
         }
@@ -2416,64 +2416,64 @@ public machine path_append(
 }
 
 public machine path_concat_loop(
-    a: PathKey,
-    b: PathKey,
-    i: u64
+    left: PathKey,
+    right: PathKey,
+    index: u64
 ) -> PathKey
-    requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i {
-    transition i >= (b.len as u64) || i >= MAX_PATH_DEPTH {
-        true -> a,
-        false -> path_concat_loop(path_append(a, path_tag(b.tags, i), b.ids[i]), b, i + 1u64)
+    requires index <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - index {
+    transition index >= (right.len as u64) || index >= MAX_PATH_DEPTH {
+        true -> left,
+        false -> path_concat_loop(path_append(left, path_tag(right.tags, index), right.ids[index]), right, index + 1u64)
     }
 }
 
 public machine path_equal_loop(
-    a: PathKey,
-    b: PathKey,
-    i: u64
+    left: PathKey,
+    right: PathKey,
+    index: u64
 ) -> bool8
-    requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i {
-    transition i >= (a.len as u64) || i >= MAX_PATH_DEPTH {
+    requires index <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - index {
+    transition index >= (left.len as u64) || index >= MAX_PATH_DEPTH {
         true -> true,
         false ->
-            match path_tag(a.tags, i) == path_tag(b.tags, i) && a.ids[i] == b.ids[i] {
+            match path_tag(left.tags, index) == path_tag(right.tags, index) && left.ids[index] == right.ids[index] {
                 false -> false,
-                true -> path_equal_loop(a, b, i + 1u64)
+                true -> path_equal_loop(left, right, index + 1u64)
             }
     }
 }
 
 machine path_equal_ref_loop(
-    a: @PathKey,
-    b: @PathKey,
-    i: u64
+    left: @PathKey,
+    right: @PathKey,
+    index: u64
 ) -> bool8
-    requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i {
-    transition i >= (a.len as u64) || i >= MAX_PATH_DEPTH {
+    requires index <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - index {
+    transition index >= (left.len as u64) || index >= MAX_PATH_DEPTH {
         true -> true,
         false ->
-            match path_tag(a.tags, i) == path_tag(b.tags, i) && a.ids[i] == b.ids[i] {
+            match path_tag(left.tags, index) == path_tag(right.tags, index) && left.ids[index] == right.ids[index] {
                 false -> false,
-                true -> path_equal_ref_loop(a, b, i + 1u64)
+                true -> path_equal_ref_loop(left, right, index + 1u64)
             }
     }
 }
 
 public machine path_equal_ref(
-    a: @PathKey,
-    b: @PathKey
+    left: @PathKey,
+    right: @PathKey
 ) -> bool8 {
-    a.len == b.len && path_equal_ref_loop(a, b, 0u64)
+    left.len == right.len && path_equal_ref_loop(left, right, 0u64)
 }
 
 public machine path_equal(
-    a: PathKey,
-    b: PathKey
+    left: PathKey,
+    right: PathKey
 ) -> bool8 {
-    path_equal_ref(@a, @b)
+    path_equal_ref(@left, @right)
 }
 
 // ============================================================================
@@ -2483,16 +2483,16 @@ public machine path_equal(
 machine find_machine_loop(
     machines: @[|catalog|::MachineEntryRow],
     machine_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> IndexLookupResult
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition idx >= machines.length {
+    requires entry_index <= machines.length
+    terminates by machines.length - entry_index {
+    transition entry_index >= machines.length {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match machines[idx].body.machine_id == machine_id {
-                true -> IndexLookupResult { found: true, index: idx },
-                false -> find_machine_loop(machines, machine_id, idx + 1u64)
+            match machines[entry_index].body.machine_id == machine_id {
+                true -> IndexLookupResult { found: true, index: entry_index },
+                false -> find_machine_loop(machines, machine_id, entry_index + 1u64)
             }
     }
 }
@@ -2511,17 +2511,17 @@ machine find_block_loop(
     block_ids: @[u64],
     block_offsets: @[u64],
     block_id: u64,
-    idx: u64,
+    index: u64,
     end: u64
 ) -> OffsetLookupResult
-    requires idx <= end && end <= block_ids.length && end <= block_offsets.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= block_ids.length && end <= block_offsets.length
+    terminates by end - index {
+    transition index >= end {
         true -> OffsetLookupResult { found: false, offset: 0u64 },
         false ->
-            match block_ids[idx] == block_id {
-                true -> OffsetLookupResult { found: true, offset: block_offsets[idx] },
-                false -> find_block_loop(block_ids, block_offsets, block_id, idx + 1u64, end)
+            match block_ids[index] == block_id {
+                true -> OffsetLookupResult { found: true, offset: block_offsets[index] },
+                false -> find_block_loop(block_ids, block_offsets, block_id, index + 1u64, end)
             }
     }
 }
@@ -2600,12 +2600,12 @@ public machine field_scan_range(
 
 machine direct_frame_slot(
     base: u64,
-    cnt: u64,
+    count: u64,
     limit: u64,
     item_id: u64
 ) -> u64
-    requires base <= limit && cnt <= limit - base {
-    match item_id > 0u64 && item_id <= cnt {
+    requires base <= limit && count <= limit - base {
+    match item_id > 0u64 && item_id <= count {
         true -> base + (item_id - 1u64),
         false -> limit
     }
@@ -2615,17 +2615,17 @@ machine frame_get_scalar_loop(
     scalar_ids: @[u64],
     scalar_vals: @[|vals|::ScalarVal],
     value_id: u64,
-    idx: u64,
+    index: u64,
     end: u64
 ) -> ScalarLookupResult
-    requires idx <= end && end <= scalar_ids.length && end <= scalar_vals.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= scalar_ids.length && end <= scalar_vals.length
+    terminates by end - index {
+    transition index >= end {
         true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         false ->
-            match scalar_ids[idx] == value_id {
-                true -> ScalarLookupResult { found: true, val: scalar_vals[idx] },
-                false -> frame_get_scalar_loop(scalar_ids, scalar_vals, value_id, idx + 1u64, end)
+            match scalar_ids[index] == value_id {
+                true -> ScalarLookupResult { found: true, val: scalar_vals[index] },
+                false -> frame_get_scalar_loop(scalar_ids, scalar_vals, value_id, index + 1u64, end)
             }
     }
 }
@@ -2640,21 +2640,21 @@ public machine frame_get_scalar(
     transition vm.frame_depth > 0u64 && vm.frame_depth <= frames.length {
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
-            let f: CallFrame = frames[vm.frame_depth - 1u64];
-            let base: u64 = f.scalar_base;
-            let cnt: u64 = f.scalar_count;
+            let field_value: CallFrame = frames[vm.frame_depth - 1u64];
+            let base: u64 = field_value.scalar_base;
+            let count: u64 = field_value.scalar_count;
             let limit: u64 = match scalar_ids.length <= scalar_vals.length {
                 true -> scalar_ids.length,
                 false -> scalar_vals.length
             };
-            transition base <= limit && cnt <= limit - base {
+            transition base <= limit && count <= limit - base {
                 false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
                 true -> {
-                    let end: u64 = base + cnt;
-                    transition value_id > 0u64 && value_id <= cnt {
+                    let end: u64 = base + count;
+                    transition value_id > 0u64 && value_id <= count {
                         true -> {
                             let offset: u64 = value_id - 1u64;
-                            transition offset < cnt && offset < limit - base && base <= MAX_U64 - offset {
+                            transition offset < count && offset < limit - base && base <= MAX_U64 - offset {
                                 true -> {
                                     let direct: u64 = base + offset;
                                     transition direct < scalar_ids.length && direct < scalar_vals.length {
@@ -2680,17 +2680,17 @@ public machine frame_get_scalar(
 machine frame_find_scalar_slot(
     scalar_ids: @[u64],
     value_id: u64,
-    idx: u64,
+    entry_index: u64,
     end: u64
 ) -> IndexLookupResult
-    requires idx <= end && end <= scalar_ids.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires entry_index <= end && end <= scalar_ids.length
+    terminates by end - entry_index {
+    transition entry_index >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match scalar_ids[idx] == value_id {
-                true -> IndexLookupResult { found: true, index: idx },
-                false -> frame_find_scalar_slot(scalar_ids, value_id, idx + 1u64, end)
+            match scalar_ids[entry_index] == value_id {
+                true -> IndexLookupResult { found: true, index: entry_index },
+                false -> frame_find_scalar_slot(scalar_ids, value_id, entry_index + 1u64, end)
             }
     }
 }
@@ -2698,7 +2698,7 @@ machine frame_find_scalar_slot(
 public machine frame_set_scalar(
     vm: @mutable InterpreterState,
     value_id: u64,
-    val: |vals|::ScalarVal
+    value: |vals|::ScalarVal
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     let frame_depth: u64 = vm.frame_depth;
@@ -2708,17 +2708,17 @@ public machine frame_set_scalar(
         true -> {
             let fidx: u64 = frame_depth - 1u64;
             let base: u64 = frames_ro[fidx].scalar_base;
-            let cnt: u64 = frames_ro[fidx].scalar_count;
-            transition base <= MAX_U64 - cnt {
+            let count: u64 = frames_ro[fidx].scalar_count;
+            transition base <= MAX_U64 - count {
                 false -> false,
                 true -> {
-                    let end: u64 = base + cnt;
+                    let end: u64 = base + count;
                     let ids_len: u64 = |dyn|::len::<u64>(@vm.scalar_ids);
                     let vals_len: u64 = |dyn|::len::<|vals|::ScalarVal>(@vm.scalar_vals);
                     transition end <= ids_len && end <= vals_len {
                         false -> false,
                         true -> {
-                            let direct_idx: u64 = direct_frame_slot(base, cnt, ids_len, value_id);
+                            let direct_idx: u64 = direct_frame_slot(base, count, ids_len, value_id);
                             let ids_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.scalar_ids);
                             let found: IndexLookupResult = match direct_idx < ids_ro.length && ids_ro[direct_idx] == value_id {
                                 true -> IndexLookupResult { found: true, index: direct_idx },
@@ -2730,17 +2730,17 @@ public machine frame_set_scalar(
                                     transition found.index < vals_mut.length {
                                         false -> false,
                                         true -> {
-                                            vals_mut[found.index] = val;
+                                            vals_mut[found.index] = value;
                                             true
                                         }
                                     }
                                 },
                                 false -> {
-                                    transition end < MAX_U64 && cnt < MAX_U64 {
+                                    transition end < MAX_U64 && count < MAX_U64 {
                                         false -> false,
                                         true -> {
                                             let next_end: u64 = end + 1u64;
-                                            let next_cnt: u64 = cnt + 1u64;
+                                            let next_cnt: u64 = count + 1u64;
                                             transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.scalar_ids, next_end) && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(
                                                     @mutable vm.scalar_vals,
                                                     next_end
@@ -2754,7 +2754,7 @@ public machine frame_set_scalar(
                                                         false -> false,
                                                         true -> {
                                                             ids_mut[end] = value_id;
-                                                            vals_mut[end] = val;
+                                                            vals_mut[end] = value;
                                                             frames_mut[fidx].scalar_count = next_cnt;
                                                             vm.scalar_top = next_end;
                                                             true
@@ -2778,17 +2778,17 @@ machine frame_get_place_loop(
     place_ids: @[u64],
     place_bindings: @[PlaceBinding],
     place_id: u64,
-    idx: u64,
+    index: u64,
     end: u64
 ) -> PlaceLookupResult
-    requires idx <= end && end <= place_ids.length && end <= place_bindings.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= place_ids.length && end <= place_bindings.length
+    terminates by end - index {
+    transition index >= end {
         true -> PlaceLookupResult { found: false, binding: empty_place() },
         false ->
-            match place_ids[idx] == place_id {
-                true -> PlaceLookupResult { found: true, binding: place_bindings[idx] },
-                false -> frame_get_place_loop(place_ids, place_bindings, place_id, idx + 1u64, end)
+            match place_ids[index] == place_id {
+                true -> PlaceLookupResult { found: true, binding: place_bindings[index] },
+                false -> frame_get_place_loop(place_ids, place_bindings, place_id, index + 1u64, end)
             }
     }
 }
@@ -2803,21 +2803,21 @@ public machine frame_get_place(
     transition vm.frame_depth > 0u64 && vm.frame_depth <= frames.length {
         false -> PlaceLookupResult { found: false, binding: empty_place() },
         true -> {
-            let f: CallFrame = frames[vm.frame_depth - 1u64];
-            let base: u64 = f.place_base;
-            let cnt: u64 = f.place_count;
+            let field_value: CallFrame = frames[vm.frame_depth - 1u64];
+            let base: u64 = field_value.place_base;
+            let count: u64 = field_value.place_count;
             let limit: u64 = match place_ids.length <= place_bindings.length {
                 true -> place_ids.length,
                 false -> place_bindings.length
             };
-            transition base <= limit && cnt <= limit - base {
+            transition base <= limit && count <= limit - base {
                 false -> PlaceLookupResult { found: false, binding: empty_place() },
                 true -> {
-                    let end: u64 = base + cnt;
-                    transition place_id > 0u64 && place_id <= cnt {
+                    let end: u64 = base + count;
+                    transition place_id > 0u64 && place_id <= count {
                         true -> {
                             let offset: u64 = place_id - 1u64;
-                            transition offset < cnt && offset < limit - base && base <= MAX_U64 - offset {
+                            transition offset < count && offset < limit - base && base <= MAX_U64 - offset {
                                 true -> {
                                     let direct: u64 = base + offset;
                                     transition direct < place_ids.length && direct < place_bindings.length {
@@ -2843,17 +2843,17 @@ public machine frame_get_place(
 machine frame_find_place_slot(
     place_ids: @[u64],
     place_id: u64,
-    idx: u64,
+    entry_index: u64,
     end: u64
 ) -> IndexLookupResult
-    requires idx <= end && end <= place_ids.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires entry_index <= end && end <= place_ids.length
+    terminates by end - entry_index {
+    transition entry_index >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match place_ids[idx] == place_id {
-                true -> IndexLookupResult { found: true, index: idx },
-                false -> frame_find_place_slot(place_ids, place_id, idx + 1u64, end)
+            match place_ids[entry_index] == place_id {
+                true -> IndexLookupResult { found: true, index: entry_index },
+                false -> frame_find_place_slot(place_ids, place_id, entry_index + 1u64, end)
             }
     }
 }
@@ -2923,11 +2923,11 @@ public machine frame_set_place(
         true -> {
             let fidx: u64 = depth - 1u64;
             let base: u64 = frames_ro[fidx].place_base;
-            let cnt: u64 = frames_ro[fidx].place_count;
-            transition base <= MAX_U64 - cnt {
+            let count: u64 = frames_ro[fidx].place_count;
+            transition base <= MAX_U64 - count {
                 false -> false,
                 true -> {
-                    let end: u64 = base + cnt;
+                    let end: u64 = base + count;
                     let ids_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.place_ids);
                     let bindings_len: u64 = |dyn|::len::<PlaceBinding>(@vm.place_bindings);
                     let qs_len: u64 = |dyn|::len::<u64>(@vm.place_qual_start);
@@ -2937,7 +2937,7 @@ public machine frame_set_place(
                     transition end <= ids_ro.length && end <= bindings_len && end <= qs_len && end <= qe_len && end <= pqs_len && end <= pqe_len {
                         false -> false,
                         true -> {
-                            let direct_idx: u64 = direct_frame_slot(base, cnt, ids_ro.length, place_id);
+                            let direct_idx: u64 = direct_frame_slot(base, count, ids_ro.length, place_id);
                             let found: IndexLookupResult = match direct_idx < ids_ro.length && ids_ro[direct_idx] == place_id {
                                 true -> IndexLookupResult { found: true, index: direct_idx },
                                 false -> frame_find_place_slot(ids_ro, place_id, base, end)
@@ -2963,11 +2963,11 @@ public machine frame_set_place(
                                     }
                                 },
                                 false -> {
-                                    transition end < MAX_U64 && cnt < MAX_U64 {
+                                    transition end < MAX_U64 && count < MAX_U64 {
                                         false -> false,
                                         true -> {
                                             let next_end: u64 = end + 1u64;
-                                            let next_cnt: u64 = cnt + 1u64;
+                                            let next_cnt: u64 = count + 1u64;
                                             transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.place_ids, next_end) && |dyn|::ensure_len_zeroed_in_place::<PlaceBinding>(
                                                     @mutable vm.place_bindings,
                                                     next_end
@@ -3218,17 +3218,17 @@ machine cell_find_loop(
     cells: @[LeafCell],
     root_id: u64,
     path: @PathKey,
-    idx: u64,
+    entry_index: u64,
     count: u64
 ) -> IndexLookupResult
-    requires idx <= count && count <= cells.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires entry_index <= count && count <= cells.length
+    terminates by count - entry_index {
+    transition entry_index >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match cells[idx].root_id == root_id && path_equal_ref(@cells[idx].path, path) {
-                true -> IndexLookupResult { found: true, index: idx },
-                false -> cell_find_loop(cells, root_id, path, idx + 1u64, count)
+            match cells[entry_index].root_id == root_id && path_equal_ref(@cells[entry_index].path, path) {
+                true -> IndexLookupResult { found: true, index: entry_index },
+                false -> cell_find_loop(cells, root_id, path, entry_index + 1u64, count)
             }
     }
 }
@@ -3278,12 +3278,12 @@ public machine append_initial_scalar(
     vm: @mutable InterpreterState,
     root_id: u64,
     path: PathKey,
-    val: |vals|::ScalarVal
+    value: |vals|::ScalarVal
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= MAX_PATH_DEPTH && append_leaf(
         vm,
-        LeafCell { root_id: root_id, path: path, val: val, .. }
+        LeafCell { root_id: root_id, path: path, val: value, .. }
     )
 }
 
@@ -3304,10 +3304,10 @@ public machine cell_set(
     vm: @mutable InterpreterState,
     root_id: u64,
     path: PathKey,
-    val: |vals|::ScalarVal
+    value: |vals|::ScalarVal
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    write_leaf(vm, LeafCell { root_id: root_id, path: path, val: val,.. })
+    write_leaf(vm, LeafCell { root_id: root_id, path: path, val: value,.. })
 }
 
 machine write_leaf(
@@ -3562,17 +3562,17 @@ machine case_find_loop(
     cases: @[CaseCell],
     root_id: u64,
     path: @PathKey,
-    idx: u64,
+    entry_index: u64,
     count: u64
 ) -> IndexLookupResult
-    requires idx <= count && count <= cases.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires entry_index <= count && count <= cases.length
+    terminates by count - entry_index {
+    transition entry_index >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match cases[idx].root_id == root_id && path_equal_ref(@cases[idx].path, path) {
-                true -> IndexLookupResult { found: true, index: idx },
-                false -> case_find_loop(cases, root_id, path, idx + 1u64, count)
+            match cases[entry_index].root_id == root_id && path_equal_ref(@cases[entry_index].path, path) {
+                true -> IndexLookupResult { found: true, index: entry_index },
+                false -> case_find_loop(cases, root_id, path, entry_index + 1u64, count)
             }
     }
 }
@@ -3718,54 +3718,54 @@ public machine arena_alloc(
 }
 
 machine copy_region_words(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
     remaining: u64
 )
-    requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+    requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
     terminates by remaining {
-    transition remaining >= 32u64 && dst.length >= 32u64 && dst_off <= dst.length - 32u64 && src.length >= 32u64 && src_off <= src.length - 32u64 {
+    transition remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
         true -> {
-            let word0: u64 = |byte_obs|::load_u64_le(src, src_off);
-            let word1: u64 = |byte_obs|::load_u64_le(src, src_off + 8u64);
-            let word2: u64 = |byte_obs|::load_u64_le(src, src_off + 16u64);
-            let word3: u64 = |byte_obs|::load_u64_le(src, src_off + 24u64);
-            |byte_obs|::store_u64_le(dst, dst_off, word0);
-            |byte_obs|::store_u64_le(dst, dst_off + 8u64, word1);
-            |byte_obs|::store_u64_le(dst, dst_off + 16u64, word2);
-            |byte_obs|::store_u64_le(dst, dst_off + 24u64, word3);
-            copy_region_words(dst, dst_off + 32u64, src, src_off + 32u64, remaining - 32u64)
+            let word0: u64 = |byte_obs|::load_u64_le(source, src_off);
+            let word1: u64 = |byte_obs|::load_u64_le(source, src_off + 8u64);
+            let word2: u64 = |byte_obs|::load_u64_le(source, src_off + 16u64);
+            let word3: u64 = |byte_obs|::load_u64_le(source, src_off + 24u64);
+            |byte_obs|::store_u64_le(destination, dst_off, word0);
+            |byte_obs|::store_u64_le(destination, dst_off + 8u64, word1);
+            |byte_obs|::store_u64_le(destination, dst_off + 16u64, word2);
+            |byte_obs|::store_u64_le(destination, dst_off + 24u64, word3);
+            copy_region_words(destination, dst_off + 32u64, source, src_off + 32u64, remaining - 32u64)
         },
-        false -> copy_region_tail(dst, dst_off, src, src_off, remaining)
+        false -> copy_region_tail(destination, dst_off, source, src_off, remaining)
     }
 
     machine copy_region_tail(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_off: u64,
-        src: @[u8],
+        source: @[u8],
         src_off: u64,
         remaining: u64
     )
-        requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+        requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
         terminates by remaining {
-        transition remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 {
+        transition remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
-                copy_region_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
+                |byte_obs|::store_u64_le(destination, dst_off, |byte_obs|::load_u64_le(source, src_off));
+                copy_region_tail(destination, dst_off + 8u64, source, src_off + 8u64, remaining - 8u64)
             },
             false ->
-                match remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 {
+                match remaining >= 4u64 && destination.length >= 4u64 && dst_off <= destination.length - 4u64 && source.length >= 4u64 && src_off <= source.length - 4u64 {
                     true -> {
-                        |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
-                        copy_region_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+                        |byte_obs|::store_u32_le(destination, dst_off, |byte_obs|::load_u32_le(source, src_off));
+                        copy_region_tail(destination, dst_off + 4u64, source, src_off + 4u64, remaining - 4u64)
                     },
                     false ->
-                        match remaining > 0u64 && dst_off < dst.length && src_off < src.length {
+                        match remaining > 0u64 && dst_off < destination.length && src_off < source.length {
                             true -> {
-                                dst[dst_off] = src[src_off];
-                                copy_region_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+                                destination[dst_off] = source[src_off];
+                                copy_region_tail(destination, dst_off + 1u64, source, src_off + 1u64, remaining - 1u64)
                             },
                             false -> {}
                         }
@@ -3775,16 +3775,16 @@ machine copy_region_words(
 }
 
 public machine copy_slice_to_out(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    idx: u64
+    index: u64
 )
-    requires dst_off <= dst.length, src.length <= dst.length - dst_off, idx <= src.length {
-    let dst_pos: u64 = dst_off + idx;
-    let rem: u64 = src.length - idx;
-    transition dst_pos <= dst.length && rem <= dst.length - dst_pos && idx <= src.length && rem <= src.length - idx {
-        true -> copy_region_words(dst, dst_pos, src, idx, rem),
+    requires dst_off <= destination.length, source.length <= destination.length - dst_off, index <= source.length {
+    let dst_pos: u64 = dst_off + index;
+    let remaining: u64 = source.length - index;
+    transition dst_pos <= destination.length && remaining <= destination.length - dst_pos && index <= source.length && remaining <= source.length - index {
+        true -> copy_region_words(destination, dst_pos, source, index, remaining),
         false -> {}
     }
 }
@@ -3792,19 +3792,20 @@ public machine copy_slice_to_out(
 public machine copy_arena_to_out(
     vm: @mutable InterpreterState,
     src_off: u64,
-    len: u64,
+    byte_length: u64,
     dst_off: u64,
-    idx: u64
+    index: u64
 ) {
-    let src: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
-    let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-    transition src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && idx <= len {
+    let source: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
+    let destination: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
+    transition src_off <= source.length && byte_length <= source.length - src_off && dst_off <= destination.length && byte_length <= destination.length - dst_off
+            && index <= byte_length {
         true -> {
-            let dst_pos: u64 = dst_off + idx;
-            let src_pos: u64 = src_off + idx;
-            let remaining: u64 = len - idx;
-            transition dst_pos <= dst.length && remaining <= dst.length - dst_pos && src_pos <= src.length && remaining <= src.length - src_pos {
-                true -> copy_region_words(dst, dst_pos, src, src_pos, remaining),
+            let dst_pos: u64 = dst_off + index;
+            let src_pos: u64 = src_off + index;
+            let remaining: u64 = byte_length - index;
+            transition dst_pos <= destination.length && remaining <= destination.length - dst_pos && src_pos <= source.length && remaining <= source.length - src_pos {
+                true -> copy_region_words(destination, dst_pos, source, src_pos, remaining),
                 false -> {}
             }
         },
@@ -3815,16 +3816,16 @@ public machine copy_arena_to_out(
 machine path_has_prefix_ref_loop(
     full: @PathKey,
     prefix: @PathKey,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i {
-    transition i >= (prefix.len as u64) || i >= MAX_PATH_DEPTH {
+    requires index <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - index {
+    transition index >= (prefix.len as u64) || index >= MAX_PATH_DEPTH {
         true -> true,
         false ->
-            match path_tag(full.tags, i) == path_tag(prefix.tags, i) && full.ids[i] == prefix.ids[i] {
+            match path_tag(full.tags, index) == path_tag(prefix.tags, index) && full.ids[index] == prefix.ids[index] {
                 false -> false,
-                true -> path_has_prefix_ref_loop(full, prefix, i + 1u64)
+                true -> path_has_prefix_ref_loop(full, prefix, index + 1u64)
             }
     }
 }
@@ -3832,11 +3833,11 @@ machine path_has_prefix_ref_loop(
 machine path_has_prefix_loop(
     full: PathKey,
     prefix: PathKey,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i {
-    path_has_prefix_ref_loop(@full, @prefix, i)
+    requires index <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - index {
+    path_has_prefix_ref_loop(@full, @prefix, index)
 }
 
 // path_append stops at the last representable segment. A copy must
@@ -3852,13 +3853,13 @@ machine fits_at_destination_ref(
 machine path_append_suffix_ref_loop(
     dst_base: PathKey,
     full: @PathKey,
-    i: u64
+    index: u64
 ) -> PathKey
-    requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i {
-    transition i >= (full.len as u64) || i >= MAX_PATH_DEPTH {
+    requires index <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - index {
+    transition index >= (full.len as u64) || index >= MAX_PATH_DEPTH {
         true -> dst_base,
-        false -> path_append_suffix_ref_loop(path_append(dst_base, path_tag(full.tags, i), full.ids[i]), full, i + 1u64)
+        false -> path_append_suffix_ref_loop(path_append(dst_base, path_tag(full.tags, index), full.ids[index]), full, index + 1u64)
     }
 }
 
@@ -3869,27 +3870,27 @@ machine copy_subtree_cells_loop(
     dst_root: u64,
     dst_prefix: @PathKey,
     fresh_root: bool8,
-    idx: u64,
+    index: u64,
     orig_count: u64
 ) -> bool8
     reaches |vmem|::OsPageMemory
-    requires idx <= orig_count && (src_prefix.len as u64) <= MAX_PATH_DEPTH
-    terminates by orig_count - idx {
-    transition idx >= orig_count {
+    requires index <= orig_count && (src_prefix.len as u64) <= MAX_PATH_DEPTH
+    terminates by orig_count - index {
+    transition index >= orig_count {
         true -> true,
         false -> {
             let cells_ro: @[LeafCell] = |dyn|::as_slice::<LeafCell>(@vm.cells);
-            transition idx < cells_ro.length {
+            transition index < cells_ro.length {
                 false -> false,
                 true -> {
-                    let entry: LeafCell = cells_ro[idx];
+                    let entry: LeafCell = cells_ro[index];
                     let matched: bool8 = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_ref_loop(
                         @entry.path,
                         src_prefix,
                         0u64
                     );
                     match matched {
-                        false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
+                        false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, index + 1u64, orig_count),
                         true -> {
                             let plen: u64 = src_prefix.len as u64;
                             let src_path: PathKey = entry.path;
@@ -3903,7 +3904,7 @@ machine copy_subtree_cells_loop(
                             };
                             match written {
                                 false -> false,
-                                true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count)
+                                true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, index + 1u64, orig_count)
                             }
                         }
                     }
@@ -4404,27 +4405,27 @@ machine copy_subtree_cases_loop(
     dst_root: u64,
     dst_prefix: @PathKey,
     fresh_root: bool8,
-    idx: u64,
+    index: u64,
     orig_count: u64
 ) -> bool8
     reaches |vmem|::OsPageMemory
-    requires idx <= orig_count && (src_prefix.len as u64) <= MAX_PATH_DEPTH
-    terminates by orig_count - idx {
-    transition idx >= orig_count {
+    requires index <= orig_count && (src_prefix.len as u64) <= MAX_PATH_DEPTH
+    terminates by orig_count - index {
+    transition index >= orig_count {
         true -> true,
         false -> {
             let cases_ro: @[CaseCell] = |dyn|::as_slice::<CaseCell>(@vm.cases);
-            transition idx < cases_ro.length {
+            transition index < cases_ro.length {
                 false -> false,
                 true -> {
-                    let entry: CaseCell = cases_ro[idx];
+                    let entry: CaseCell = cases_ro[index];
                     let matched: bool8 = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_ref_loop(
                         @entry.path,
                         src_prefix,
                         0u64
                     );
                     match matched {
-                        false -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
+                        false -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, index + 1u64, orig_count),
                         true -> {
                             let plen: u64 = src_prefix.len as u64;
                             let src_path: PathKey = entry.path;
@@ -4436,7 +4437,7 @@ machine copy_subtree_cases_loop(
                             };
                             match written {
                                 false -> false,
-                                true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count)
+                                true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, index + 1u64, orig_count)
                             }
                         }
                     }
@@ -4465,24 +4466,24 @@ machine stage_elem_view_loop(
     semantic: @[u8],
     vm: @mutable InterpreterState,
     binding: PlaceBinding,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false -> {
-            let byte: ScalarLookupResult = read_place_byte_at(semantic, vm, binding, idx);
+            let byte: ScalarLookupResult = read_place_byte_at(semantic, vm, binding, index);
             match byte.found {
                 false -> false,
                 true -> {
                     let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-                    transition idx < out_mut.length {
+                    transition index < out_mut.length {
                         false -> false,
                         true -> {
-                            out_mut[idx] = (byte.val.lo & 255u64) as u8;
-                            stage_elem_view_loop(semantic, vm, binding, len, idx + 1u64)
+                            out_mut[index] = (byte.val.lo & 255u64) as u8;
+                            stage_elem_view_loop(semantic, vm, binding, byte_length, index + 1u64)
                         }
                     }
                 }
@@ -4585,21 +4586,21 @@ public machine stage_place_bytes_to_out(
 machine packed_layout_loop(
     vm: @InterpreterState,
     owner: u64,
-    idx: u64,
+    index: u64,
     end: u64,
     first: u64,
     size: u64,
     alignment: u64,
     depth: u64
 ) -> ScalarViewLayout
-    requires idx <= end
-    terminates by end - idx {
+    requires index <= end
+    terminates by end - index {
     let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
     let widths: @[u64] = |dyn|::as_slice::<u64>(@vm.field_widths);
     let layouts: @[ScalarViewLayout] = |dyn|::as_slice::<ScalarViewLayout>(@vm.field_layouts);
     let targets: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
     transition {
-        idx >= end || idx >= vm.field_map_count || idx >= owners.length || idx >= widths.length || idx >= layouts.length || idx >= targets.length || (size != 0u64 && owners[idx] != owner) -> {
+        index >= end || index >= vm.field_map_count || index >= owners.length || index >= widths.length || index >= layouts.length || index >= targets.length || (size != 0u64 && owners[index] != owner) -> {
             transition size == 0u64 || depth >= MAX_PATH_DEPTH || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
                 true -> plain_layout(),
                 false -> {
@@ -4613,11 +4614,11 @@ machine packed_layout_loop(
                 }
             }
         },
-        owners[idx] != owner -> packed_layout_loop(vm, owner, idx + 1u64, end, idx + 1u64, 0u64, 1u64, 0u64),
+        owners[index] != owner -> packed_layout_loop(vm, owner, index + 1u64, end, index + 1u64, 0u64, 1u64, 0u64),
         _ -> {
-            let width: u64 = widths[idx];
-            let child: ScalarViewLayout = layouts[idx];
-            let align: u64 = match targets[idx] == 0u64 {
+            let width: u64 = widths[index];
+            let child: ScalarViewLayout = layouts[index];
+            let align: u64 = match targets[index] == 0u64 {
                 true -> width,
                 false -> child.element_bytes as u64
             };
@@ -4628,7 +4629,7 @@ machine packed_layout_loop(
                     packed_layout_loop(
                         vm,
                         owner,
-                        idx + 1u64,
+                        index + 1u64,
                         end,
                         first,
                         size + width,
@@ -4807,7 +4808,7 @@ machine no_leaf(
 machine record_leaf_at(
     vm: @InterpreterState,
     record: PathKey,
-    idx: u64,
+    index: u64,
     offset: u64,
     remaining: u64
 ) -> LayoutLeaf
@@ -4816,16 +4817,16 @@ machine record_leaf_at(
     let identities: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
     let layouts: @[ScalarViewLayout] = |dyn|::as_slice::<ScalarViewLayout>(@vm.field_layouts);
     transition {
-        remaining == 0u64 || idx >= vm.field_map_count || idx >= widths.length || idx >= identities.length || idx >= layouts.length || record.len as u64 >= MAX_PATH_DEPTH ->
+        remaining == 0u64 || index >= vm.field_map_count || index >= widths.length || index >= identities.length || index >= layouts.length || record.len as u64 >= MAX_PATH_DEPTH ->
             no_leaf(),
         _ -> {
-            let width: u64 = widths[idx];
+            let width: u64 = widths[index];
             transition {
                 width == 0u64 -> no_leaf(),
-                offset >= width -> record_leaf_at(vm, record, idx + 1u64, offset - width, remaining - 1u64),
+                offset >= width -> record_leaf_at(vm, record, index + 1u64, offset - width, remaining - 1u64),
                 _ -> {
-                    let path: PathKey = path_append(record, SEG_KIND_FIELD, identities[idx] as u64);
-                    let child: ScalarViewLayout = layouts[idx];
+                    let path: PathKey = path_append(record, SEG_KIND_FIELD, identities[index] as u64);
+                    let child: ScalarViewLayout = layouts[index];
                     transition {
                         child.record_bytes != 0u64 -> {
                             let item: PathKey = field_element_path(vm, path, child, offset / child.record_bytes);
@@ -4856,37 +4857,37 @@ public machine read_place_byte_at(
     semantic: @[u8],
     vm: @InterpreterState,
     binding: PlaceBinding,
-    idx: u64
+    index: u64
 ) -> ScalarLookupResult {
-    transition idx < binding.len {
+    transition index < binding.len {
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
             transition {
                 binding.kind == PLACE_BYTES_SEMANTIC -> {
-                    transition binding.offset <= semantic.length && idx < semantic.length - binding.offset {
+                    transition binding.offset <= semantic.length && index < semantic.length - binding.offset {
                         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
                         true -> ScalarLookupResult {
                                 found: true,
-                                val: |vals|::u8_val(semantic[binding.offset + idx])
+                                val: |vals|::u8_val(semantic[binding.offset + index])
                             }
                     }
                 },
                 binding.kind == PLACE_BYTES_ARENA -> {
                     let arena: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
-                    transition binding.offset <= arena.length && idx < arena.length - binding.offset {
+                    transition binding.offset <= arena.length && index < arena.length - binding.offset {
                         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
                         true -> ScalarLookupResult {
                                 found: true,
-                                val: |vals|::u8_val(arena[binding.offset + idx])
+                                val: |vals|::u8_val(arena[binding.offset + index])
                             }
                     }
                 },
                 binding.layout.record_bytes != 0u64 -> {
                     let layout: ScalarViewLayout = binding.layout;
-                    transition layout.element_bytes == 1u8 && layout.record_bytes > 0u64 && binding.offset <= |bs_store|::U64_MAX_VALUE - idx {
+                    transition layout.element_bytes == 1u8 && layout.record_bytes > 0u64 && binding.offset <= |bs_store|::U64_MAX_VALUE - index {
                         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
                         true -> {
-                            let position: u64 = binding.offset + idx;
+                            let position: u64 = binding.offset + index;
                             let path: PathKey = representation_path(
                                 vm,
                                 binding.path,
@@ -4906,9 +4907,9 @@ public machine read_place_byte_at(
                     }
                 },
                 binding.layout.backing_bytes != 0u8 -> {
-                    match binding.layout.element_bytes == 1u8 && binding.offset <= |bs_store|::U64_MAX_VALUE - idx {
+                    match binding.layout.element_bytes == 1u8 && binding.offset <= |bs_store|::U64_MAX_VALUE - index {
                         true -> {
-                            let position: u64 = binding.offset + idx;
+                            let position: u64 = binding.offset + index;
                             match binding.layout.byte_origin <= |bs_store|::U64_MAX_VALUE - position {
                                 true -> read_scalar_representation(vm, binding, |vals|::wadd64(binding.layout.byte_origin, position)),
                                 false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
@@ -4918,9 +4919,9 @@ public machine read_place_byte_at(
                     }
                 },
                 binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME -> {
-                    let elem_idx: u64 = |vals|::wadd64(binding.offset, idx);
-                    let p: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
-                    let cell: ScalarLookupResult = cell_get(vm, binding.root_id, p);
+                    let elem_idx: u64 = |vals|::wadd64(binding.offset, index);
+                    let path_value: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
+                    let cell: ScalarLookupResult = cell_get(vm, binding.root_id, path_value);
                     match cell.found {
                         true -> cell,
                         false -> ScalarLookupResult { found: true, val: |vals|::u8_val(0u8) }
@@ -4935,26 +4936,26 @@ public machine read_place_byte_at(
 public machine write_place_byte_at(
     vm: @mutable InterpreterState,
     binding: PlaceBinding,
-    idx: u64,
+    index: u64,
     byte: u8
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     transition {
         binding.access == |tags|::ACCESS_SHARED_BORROW -> false,
-        binding.kind == PLACE_BYTES_ARENA && idx < binding.len -> {
+        binding.kind == PLACE_BYTES_ARENA && index < binding.len -> {
             let arena: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-            transition binding.offset <= arena.length && idx < arena.length - binding.offset {
+            transition binding.offset <= arena.length && index < arena.length - binding.offset {
                 false -> false,
                 true -> {
-                    arena[binding.offset + idx] = byte;
+                    arena[binding.offset + index] = byte;
                     true
                 }
             }
         },
-        (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && binding.layout.backing_bytes == 0u8 && idx < binding.len -> {
-            let elem_idx: u64 = |vals|::wadd64(binding.offset, idx);
-            let p: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
-            cell_set(vm, binding.root_id, p, |vals|::u8_val(byte))
+        (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && binding.layout.backing_bytes == 0u8 && index < binding.len -> {
+            let elem_idx: u64 = |vals|::wadd64(binding.offset, index);
+            let path_value: PathKey = path_append(binding.path, SEG_KIND_INDEX, elem_idx);
+            cell_set(vm, binding.root_id, path_value, |vals|::u8_val(byte))
         },
         _ -> false
     }
@@ -5275,11 +5276,11 @@ public machine register_field_map(
     layout: ScalarViewLayout
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    let cnt: u64 = vm.field_map_count;
-    transition cnt < MAX_U32_ENTRY_INDEX {
+    let count: u64 = vm.field_map_count;
+    transition count < MAX_U32_ENTRY_INDEX {
         false -> false,
         true -> {
-            let next_count: u64 = cnt + 1u64;
+            let next_count: u64 = count + 1u64;
             transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_owner_types, next_count) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                     @mutable vm.field_case_ids,
                     next_count
@@ -5302,26 +5303,26 @@ public machine register_field_map(
                     let targets_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_target_types);
                     let widths_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_widths);
                     let layouts_mut: @mutable [ScalarViewLayout] = |dyn|::as_mut_slice::<ScalarViewLayout>(@mutable vm.field_layouts);
-                    transition cnt < owners_mut.length && cnt < case_ids_mut.length && cnt < ids_mut.length && cnt < idents_mut.length && cnt < targets_mut.length
-                            && cnt < widths_mut.length && cnt < layouts_mut.length {
+                    transition count < owners_mut.length && count < case_ids_mut.length && count < ids_mut.length && count < idents_mut.length
+                            && count < targets_mut.length && count < widths_mut.length && count < layouts_mut.length {
                         false -> false,
                         true -> {
-                            owners_mut[cnt] = owner_type_id;
-                            ids_mut[cnt] = field_id;
-                            idents_mut[cnt] = identity;
-                            targets_mut[cnt] = target_type;
-                            widths_mut[cnt] = layout.element_bytes as u64;
-                            layouts_mut[cnt] = layout;
+                            owners_mut[count] = owner_type_id;
+                            ids_mut[count] = field_id;
+                            idents_mut[count] = identity;
+                            targets_mut[count] = target_type;
+                            widths_mut[count] = layout.element_bytes as u64;
+                            layouts_mut[count] = layout;
                             vm.field_map_count = next_count;
                             match next_count > SMALL_INDEX_THRESHOLD {
                                 true -> {
-                                    match try_insert_field_id_slot(vm, cnt, next_count, field_id) {
+                                    match try_insert_field_id_slot(vm, count, next_count, field_id) {
                                         true -> {
                                             vm.field_id_indexed_count = next_count;
                                         },
                                         false -> rebuild_field_id_slots(vm, next_count)
                                     };
-                                    match try_insert_field_target_slot(vm, cnt, next_count, owner_type_id, identity) {
+                                    match try_insert_field_target_slot(vm, count, next_count, owner_type_id, identity) {
                                         true -> {
                                             vm.field_target_indexed_count = next_count;
                                         },
@@ -5378,17 +5379,17 @@ machine resolve_field_identity_loop(
     field_ids: @[u64],
     identities: @[u32],
     field_id: u64,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= count && count <= field_ids.length && count <= identities.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= field_ids.length && count <= identities.length
+    terminates by count - index {
+    transition index >= count {
         true -> field_id,
         false ->
-            match field_ids[idx] == field_id {
-                true -> identities[idx] as u64,
-                false -> resolve_field_identity_loop(field_ids, identities, field_id, idx + 1u64, count)
+            match field_ids[index] == field_id {
+                true -> identities[index] as u64,
+                false -> resolve_field_identity_loop(field_ids, identities, field_id, index + 1u64, count)
             }
     }
 }
@@ -5397,17 +5398,17 @@ public machine resolve_field_identity(
     vm: @InterpreterState,
     field_id: u64
 ) -> u64 {
-    let cnt: u64 = vm.field_map_count;
+    let count: u64 = vm.field_map_count;
     let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
     let identities: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
     let slots: @[u32] = |dyn|::as_slice::<u32>(@vm.field_id_slots);
-    transition cnt <= field_ids.length && cnt <= identities.length {
+    transition count <= field_ids.length && count <= identities.length {
         false -> field_id,
         true ->
-            match cnt > SMALL_INDEX_THRESHOLD && !vm.field_id_index_dirty && vm.field_id_indexed_count == cnt && slots.length >= MIN_HASH_SLOTS
+            match count > SMALL_INDEX_THRESHOLD && !vm.field_id_index_dirty && vm.field_id_indexed_count == count && slots.length >= MIN_HASH_SLOTS
                     && is_power_of_two(slots.length) {
-                true -> field_id_probe_loop(field_ids, identities, slots, field_id, cnt, hash_u64_masked(field_id, slots.length - 1u64), 0u64),
-                false -> resolve_field_identity_loop(field_ids, identities, field_id, 0u64, cnt)
+                true -> field_id_probe_loop(field_ids, identities, slots, field_id, count, hash_u64_masked(field_id, slots.length - 1u64), 0u64),
+                false -> resolve_field_identity_loop(field_ids, identities, field_id, 0u64, count)
             }
     }
 }
@@ -5478,17 +5479,17 @@ machine lookup_field_target_loop(
     owner_type_id: u64,
     case_id: u64,
     identity: u32,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= count && count <= owners.length && count <= case_ids.length && count <= identities.length && count <= targets.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= owners.length && count <= case_ids.length && count <= identities.length && count <= targets.length
+    terminates by count - index {
+    transition index >= count {
         true -> 0u64,
         false ->
-            match owners[idx] == owner_type_id && case_ids[idx] == case_id && identities[idx] == identity {
-                true -> targets[idx],
-                false -> lookup_field_target_loop(owners, case_ids, identities, targets, owner_type_id, case_id, identity, idx + 1u64, count)
+            match owners[index] == owner_type_id && case_ids[index] == case_id && identities[index] == identity {
+                true -> targets[index],
+                false -> lookup_field_target_loop(owners, case_ids, identities, targets, owner_type_id, case_id, identity, index + 1u64, count)
             }
     }
 }
@@ -5514,16 +5515,16 @@ public machine lookup_field_target_type(
     identity: u32
 ) -> u64 {
     let case_id: u64 = parent_case_id(parent);
-    let cnt: u64 = vm.field_map_count;
+    let count: u64 = vm.field_map_count;
     let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
     let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
     let identities: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
     let targets: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
     let slots: @[u32] = |dyn|::as_slice::<u32>(@vm.field_target_slots);
-    transition cnt <= owners.length && cnt <= case_ids.length && cnt <= identities.length && cnt <= targets.length {
+    transition count <= owners.length && count <= case_ids.length && count <= identities.length && count <= targets.length {
         false -> 0u64,
         true ->
-            match cnt > SMALL_INDEX_THRESHOLD && !vm.field_target_index_dirty && vm.field_target_indexed_count == cnt && slots.length >= MIN_HASH_SLOTS
+            match count > SMALL_INDEX_THRESHOLD && !vm.field_target_index_dirty && vm.field_target_indexed_count == count && slots.length >= MIN_HASH_SLOTS
                     && is_power_of_two(slots.length) {
                 true ->
                     field_target_probe_loop(
@@ -5535,13 +5536,13 @@ public machine lookup_field_target_type(
                         owner_type_id,
                         case_id,
                         identity,
-                        cnt,
+                        count,
                         hash_field_target(owner_type_id, case_id, identity, slots.length - 1u64),
                         0u64
                     ),
                 false -> {
                     let range: FieldRange = field_scan_range(vm, owner_type_id);
-                    transition range.end <= cnt {
+                    transition range.end <= count {
                         true -> lookup_field_target_loop(owners, case_ids, identities, targets, owner_type_id, case_id, identity, range.start, range.end),
                         false -> 0u64
                     }
@@ -5666,11 +5667,11 @@ public machine register_array_shape(
     extent: u64
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    let cnt: u64 = vm.array_map_count;
-    transition cnt < MAX_U32_ENTRY_INDEX {
+    let count: u64 = vm.array_map_count;
+    transition count < MAX_U32_ENTRY_INDEX {
         false -> false,
         true -> {
-            let next_count: u64 = cnt + 1u64;
+            let next_count: u64 = count + 1u64;
             transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.array_type_ids, next_count) && |dyn|::ensure_len_zeroed_in_place::<ArrayShape>(
                     @mutable vm.array_shapes,
                     next_count
@@ -5679,15 +5680,15 @@ public machine register_array_shape(
                 true -> {
                     let type_ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.array_type_ids);
                     let shapes_mut: @mutable [ArrayShape] = |dyn|::as_mut_slice::<ArrayShape>(@mutable vm.array_shapes);
-                    transition cnt < type_ids_mut.length && cnt < shapes_mut.length {
+                    transition count < type_ids_mut.length && count < shapes_mut.length {
                         false -> false,
                         true -> {
-                            type_ids_mut[cnt] = type_id;
-                            shapes_mut[cnt] = ArrayShape { element: element, extent: extent };
+                            type_ids_mut[count] = type_id;
+                            shapes_mut[count] = ArrayShape { element: element, extent: extent };
                             vm.array_map_count = next_count;
                             match next_count > SMALL_INDEX_THRESHOLD {
                                 true -> {
-                                    match try_insert_array_slot(vm, cnt, next_count, type_id) {
+                                    match try_insert_array_slot(vm, count, next_count, type_id) {
                                         true -> {
                                             vm.array_indexed_count = next_count;
                                         },
@@ -5744,17 +5745,17 @@ machine lookup_array_shape_loop(
     type_ids: @[u64],
     shapes: @[ArrayShape],
     type_id: u64,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> ArrayShape
-    requires idx <= count && count <= type_ids.length && count <= shapes.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= type_ids.length && count <= shapes.length
+    terminates by count - index {
+    transition index >= count {
         true -> ArrayShape { element: 0u64, extent: 0u64 },
         false ->
-            match type_ids[idx] == type_id {
-                true -> shapes[idx],
-                false -> lookup_array_shape_loop(type_ids, shapes, type_id, idx + 1u64, count)
+            match type_ids[index] == type_id {
+                true -> shapes[index],
+                false -> lookup_array_shape_loop(type_ids, shapes, type_id, index + 1u64, count)
             }
     }
 }
@@ -5763,20 +5764,20 @@ public machine lookup_array_shape(
     vm: @InterpreterState,
     type_id: u64
 ) -> ArrayShape {
-    let cnt: u64 = vm.array_map_count;
+    let count: u64 = vm.array_map_count;
     let type_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.array_type_ids);
     let shapes: @[ArrayShape] = |dyn|::as_slice::<ArrayShape>(@vm.array_shapes);
     let slots: @[u32] = |dyn|::as_slice::<u32>(@vm.array_slots);
-    transition cnt <= type_ids.length && cnt <= shapes.length {
+    transition count <= type_ids.length && count <= shapes.length {
         false -> ArrayShape { element: 0u64, extent: 0u64 },
         true ->
-            match type_id > 0u64 && type_id <= cnt && type_ids[type_id - 1u64] == type_id {
+            match type_id > 0u64 && type_id <= count && type_ids[type_id - 1u64] == type_id {
                 true -> shapes[type_id - 1u64],
                 false ->
-                    match cnt > SMALL_INDEX_THRESHOLD && !vm.array_index_dirty && vm.array_indexed_count == cnt && slots.length >= MIN_HASH_SLOTS
+                    match count > SMALL_INDEX_THRESHOLD && !vm.array_index_dirty && vm.array_indexed_count == count && slots.length >= MIN_HASH_SLOTS
                             && is_power_of_two(slots.length) {
-                        true -> array_probe_loop(type_ids, shapes, slots, type_id, cnt, hash_u64_masked(type_id, slots.length - 1u64), 0u64),
-                        false -> lookup_array_shape_loop(type_ids, shapes, type_id, 0u64, cnt)
+                        true -> array_probe_loop(type_ids, shapes, slots, type_id, count, hash_u64_masked(type_id, slots.length - 1u64), 0u64),
+                        false -> lookup_array_shape_loop(type_ids, shapes, type_id, 0u64, count)
                     }
             }
     }
@@ -6066,21 +6067,21 @@ public machine apply_zero_initialized_override(
 machine place_bytes_equal_loop(
     semantic: @[u8],
     vm: @InterpreterState,
-    a: PlaceBinding,
-    b: PlaceBinding,
-    idx: u64,
-    len: u64
+    left: PlaceBinding,
+    right: PlaceBinding,
+    index: u64,
+    length: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires index <= length
+    terminates by length - index {
+    transition index >= length {
         true -> true,
         false -> {
-            let ba: ScalarLookupResult = read_place_byte_at(semantic, vm, a, idx);
-            let bb: ScalarLookupResult = read_place_byte_at(semantic, vm, b, idx);
+            let ba: ScalarLookupResult = read_place_byte_at(semantic, vm, left, index);
+            let bb: ScalarLookupResult = read_place_byte_at(semantic, vm, right, index);
             match ba.found && bb.found && ba.val.lo == bb.val.lo {
                 false -> false,
-                true -> place_bytes_equal_loop(semantic, vm, a, b, idx + 1u64, len)
+                true -> place_bytes_equal_loop(semantic, vm, left, right, index + 1u64, length)
             }
         }
     }
@@ -6089,29 +6090,53 @@ machine place_bytes_equal_loop(
 public machine place_bytes_equal(
     semantic: @[u8],
     vm: @InterpreterState,
-    a: PlaceBinding,
+    left: PlaceBinding,
     a_len: u64,
-    b: PlaceBinding,
+    right: PlaceBinding,
     b_len: u64
 ) -> bool8 {
     transition a_len != b_len {
         true -> false,
         false -> {
-            let left_semantic: bool8 = a.kind == PLACE_BYTES_SEMANTIC && a.offset <= semantic.length && a_len <= semantic.length - a.offset;
-            let right_semantic: bool8 = b.kind == PLACE_BYTES_SEMANTIC && b.offset <= semantic.length && b_len <= semantic.length - b.offset;
+            let left_semantic: bool8 = left.kind == PLACE_BYTES_SEMANTIC && left.offset <= semantic.length && a_len <= semantic.length - left.offset;
+            let right_semantic: bool8 = right.kind == PLACE_BYTES_SEMANTIC && right.offset <= semantic.length && b_len <= semantic.length - right.offset;
             let arena: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
-            let left_arena: bool8 = a.kind == PLACE_BYTES_ARENA && a.offset <= arena.length && a_len <= arena.length - a.offset;
-            let right_arena: bool8 = b.kind == PLACE_BYTES_ARENA && b.offset <= arena.length && b_len <= arena.length - b.offset;
+            let left_arena: bool8 = left.kind == PLACE_BYTES_ARENA && left.offset <= arena.length && a_len <= arena.length - left.offset;
+            let right_arena: bool8 = right.kind == PLACE_BYTES_ARENA && right.offset <= arena.length && b_len <= arena.length - right.offset;
             transition {
                 left_semantic && right_semantic ->
-                    |bs_eq|::execute_byte_sequence_equal(true, @semantic[a.offset..a.offset + a_len], a_len, @semantic[b.offset..b.offset + b_len], b_len).equal,
+                    |bs_eq|::execute_byte_sequence_equal(
+                        true,
+                        @semantic[left.offset..left.offset + a_len],
+                        a_len,
+                        @semantic[right.offset..right.offset + b_len],
+                        b_len
+                    ).equal,
                 left_semantic && right_arena ->
-                    |bs_eq|::execute_byte_sequence_equal(true, @semantic[a.offset..a.offset + a_len], a_len, @arena[b.offset..b.offset + b_len], b_len).equal,
+                    |bs_eq|::execute_byte_sequence_equal(
+                        true,
+                        @semantic[left.offset..left.offset + a_len],
+                        a_len,
+                        @arena[right.offset..right.offset + b_len],
+                        b_len
+                    ).equal,
                 left_arena && right_semantic ->
-                    |bs_eq|::execute_byte_sequence_equal(true, @arena[a.offset..a.offset + a_len], a_len, @semantic[b.offset..b.offset + b_len], b_len).equal,
+                    |bs_eq|::execute_byte_sequence_equal(
+                        true,
+                        @arena[left.offset..left.offset + a_len],
+                        a_len,
+                        @semantic[right.offset..right.offset + b_len],
+                        b_len
+                    ).equal,
                 left_arena && right_arena ->
-                    |bs_eq|::execute_byte_sequence_equal(true, @arena[a.offset..a.offset + a_len], a_len, @arena[b.offset..b.offset + b_len], b_len).equal,
-                _ -> place_bytes_equal_loop(semantic, vm, a, b, 0u64, a_len)
+                    |bs_eq|::execute_byte_sequence_equal(
+                        true,
+                        @arena[left.offset..left.offset + a_len],
+                        a_len,
+                        @arena[right.offset..right.offset + b_len],
+                        b_len
+                    ).equal,
+                _ -> place_bytes_equal_loop(semantic, vm, left, right, 0u64, a_len)
             }
         }
     }
@@ -6362,7 +6387,7 @@ machine no_projection(
 machine project_field(
     vm: @InterpreterState,
     identity: u64,
-    idx: u64,
+    index: u64,
     offset: u64,
     remaining: u64
 ) -> Projection
@@ -6371,13 +6396,13 @@ machine project_field(
     let identities: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
     let layouts: @[ScalarViewLayout] = |dyn|::as_slice::<ScalarViewLayout>(@vm.field_layouts);
     transition {
-        idx >= widths.length || idx >= identities.length || idx >= layouts.length || idx >= vm.field_map_count || remaining == 0u64 -> no_projection(),
+        index >= widths.length || index >= identities.length || index >= layouts.length || index >= vm.field_map_count || remaining == 0u64 -> no_projection(),
         _ -> {
-            let width: u64 = widths[idx];
+            let width: u64 = widths[index];
             transition {
                 width == 0u64 || width > remaining || offset > |bs_store|::U64_MAX_VALUE - width -> no_projection(),
-                identities[idx] as u64 == identity -> Projection { layout: layouts[idx], offset: offset, size: width },
-                _ -> project_field(vm, identity, idx + 1u64, offset + width, remaining - width)
+                identities[index] as u64 == identity -> Projection { layout: layouts[index], offset: offset, size: width },
+                _ -> project_field(vm, identity, index + 1u64, offset + width, remaining - width)
             }
         }
     }
@@ -7213,11 +7238,11 @@ public machine frame_set_place_quals(
         true -> {
             let fidx: u64 = vm.frame_depth - 1u64;
             let base: u64 = frames[fidx].place_base;
-            let cnt: u64 = frames[fidx].place_count;
-            transition base <= place_ids.length && cnt <= place_ids.length - base {
+            let count: u64 = frames[fidx].place_count;
+            transition base <= place_ids.length && count <= place_ids.length - base {
                 false -> false,
                 true -> {
-                    let end: u64 = base + cnt;
+                    let end: u64 = base + count;
                     let slot: IndexLookupResult = frame_find_place_slot(place_ids, place_id, base, end);
                     transition slot.found && slot.index < qs_mut.length && slot.index < qe_mut.length && slot.index < pqs_mut.length && slot.index < pqe_mut.length {
                         false -> false,
@@ -7256,11 +7281,11 @@ public machine frame_get_place_quals(
         true -> {
             let fidx: u64 = vm.frame_depth - 1u64;
             let base: u64 = frames[fidx].place_base;
-            let cnt: u64 = frames[fidx].place_count;
-            transition base <= place_ids.length && cnt <= place_ids.length - base {
+            let count: u64 = frames[fidx].place_count;
+            transition base <= place_ids.length && count <= place_ids.length - base {
                 false -> empty_spans,
                 true -> {
-                    let end: u64 = base + cnt;
+                    let end: u64 = base + count;
                     let slot: IndexLookupResult = frame_find_place_slot(place_ids, place_id, base, end);
                     transition slot.found && slot.index < qs.length && slot.index < qe.length && slot.index < pqs.length && slot.index < pqe.length {
                         false -> empty_spans,
@@ -7594,11 +7619,11 @@ public machine set_stdin_bytes(
     transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.stdin_buf, input.length) {
         false -> false,
         true -> {
-            let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.stdin_buf);
-            transition input.length <= dst.length {
+            let destination: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.stdin_buf);
+            transition input.length <= destination.length {
                 false -> false,
                 true -> {
-                    copy_slice_to_out(input, dst, 0u64, 0u64);
+                    copy_slice_to_out(input, destination, 0u64, 0u64);
                     vm.stdin_len = input.length;
                     vm.stdin_pos = 0u64;
                     true
@@ -7665,12 +7690,13 @@ public machine read_stdin_line_into_place(
                     transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, next_arena) {
                         false -> invalid,
                         true -> {
-                            let src: @[u8] = |dyn|::as_slice::<u8>(@vm.stdin_buf);
-                            let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-                            transition start_pos <= src.length && to_copy <= src.length - start_pos && arena_pos <= dst.length && to_copy <= dst.length - arena_pos {
+                            let source: @[u8] = |dyn|::as_slice::<u8>(@vm.stdin_buf);
+                            let destination_value: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+                            transition start_pos <= source.length && to_copy <= source.length - start_pos && arena_pos <= destination_value.length
+                                    && to_copy <= destination_value.length - arena_pos {
                                 false -> invalid,
                                 true -> {
-                                    copy_region_words(dst, arena_pos, src, start_pos, to_copy);
+                                    copy_region_words(destination_value, arena_pos, source, start_pos, to_copy);
                                     vm.byte_arena_used = next_arena;
                                     vm.stdin_pos = start_pos + to_copy;
                                     mutable updated: PlaceBinding = destination;

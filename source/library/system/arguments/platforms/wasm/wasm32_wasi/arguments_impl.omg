@@ -83,36 +83,36 @@ machine wasi32_read_command_line_slice(
         raw_buf: @[u8; 4096],
         buf_size: u64,
         out_line: @mutable [u8],
-        src: u64,
-        dst: u64,
+        source: u64,
+        destination: u64,
         last_was_space: bool8
     ) -> u64
-        requires src <= buf_size, buf_size <= 4096u64, dst <= out_line.length
+        requires source <= buf_size, buf_size <= 4096u64, destination <= out_line.length
         ensures result <= out_line.length
-        terminates by buf_size - src {
-        transition src < buf_size && dst < out_line.length {
+        terminates by buf_size - source {
+        transition source < buf_size && destination < out_line.length {
             true -> {
-                let b: u8 = raw_buf[src];
-                transition b == 0u8 {
+                let byte: u8 = raw_buf[source];
+                transition byte == 0u8 {
                     true -> {
-                        transition src + 1u64 < buf_size && !last_was_space {
+                        transition source + 1u64 < buf_size && !last_was_space {
                             true -> {
-                                out_line[dst] = 32u8;
-                                format_joined(raw_buf, buf_size, out_line, src + 1u64, dst + 1u64, true)
+                                out_line[destination] = 32u8;
+                                format_joined(raw_buf, buf_size, out_line, source + 1u64, destination + 1u64, true)
                             },
-                            false -> format_joined(raw_buf, buf_size, out_line, src + 1u64, dst, last_was_space)
+                            false -> format_joined(raw_buf, buf_size, out_line, source + 1u64, destination, last_was_space)
                         }
                     },
                     false -> {
-                        out_line[dst] = b;
-                        format_joined(raw_buf, buf_size, out_line, src + 1u64, dst + 1u64, false)
+                        out_line[destination] = byte;
+                        format_joined(raw_buf, buf_size, out_line, source + 1u64, destination + 1u64, false)
                     }
                 }
             },
             false -> {
-                transition last_was_space && dst > 0u64 {
-                    true -> (dst - 1u64),
-                    false -> dst
+                transition last_was_space && destination > 0u64 {
+                    true -> (destination - 1u64),
+                    false -> destination
                 }
             }
         }
@@ -209,18 +209,18 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             target_idx: u64,
             output: @mutable [u8],
             cur_idx: u64,
-            pos: u64
+            position: u64
         ) -> |arguments|::ArgumentRead
-            requires cur_idx <= pos, pos <= buf_size, buf_size <= 4096u64
-            terminates by buf_size - pos {
+            requires cur_idx <= position, position <= buf_size, buf_size <= 4096u64
+            terminates by buf_size - position {
             transition cur_idx == target_idx {
-                true -> measure_and_copy(raw_buf, buf_size, pos, output),
+                true -> measure_and_copy(raw_buf, buf_size, position, output),
                 false -> {
-                    transition pos < buf_size {
+                    transition position < buf_size {
                         true -> {
-                            transition raw_buf[pos] == 0u8 {
-                                true -> find_arg(raw_buf, buf_size, target_idx, output, cur_idx + 1u64, pos + 1u64),
-                                false -> find_arg(raw_buf, buf_size, target_idx, output, cur_idx, pos + 1u64)
+                            transition raw_buf[position] == 0u8 {
+                                true -> find_arg(raw_buf, buf_size, target_idx, output, cur_idx + 1u64, position + 1u64),
+                                false -> find_arg(raw_buf, buf_size, target_idx, output, cur_idx, position + 1u64)
                             }
                         },
                         false -> (|arguments|::ArgumentRead::End)
@@ -247,35 +247,35 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
         machine argument_end(
             raw_buf: @[u8; 4096],
             buf_size: u64,
-            pos: u64
+            position: u64
         ) -> u64
-            requires pos <= buf_size, buf_size <= 4096u64
-            ensures pos <= result, result <= buf_size
-            terminates by buf_size - pos {
-            transition pos < buf_size {
+            requires position <= buf_size, buf_size <= 4096u64
+            ensures position <= result, result <= buf_size
+            terminates by buf_size - position {
+            transition position < buf_size {
                 true -> {
-                    transition raw_buf[pos] == 0u8 {
-                        true -> pos,
-                        false -> argument_end(raw_buf, buf_size, pos + 1u64)
+                    transition raw_buf[position] == 0u8 {
+                        true -> position,
+                        false -> argument_end(raw_buf, buf_size, position + 1u64)
                     }
                 },
-                false -> pos
+                false -> position
             }
         }
 
         machine copy_out(
             token: @[u8],
             output: @mutable [u8],
-            idx: u64
+            index: u64
         ) -> |arguments|::ArgumentRead
-            requires idx <= token.length, token.length <= output.length
-            terminates by token.length - idx {
-            transition idx < token.length {
+            requires index <= token.length, token.length <= output.length
+            terminates by token.length - index {
+            transition index < token.length {
                 true -> {
-                    output[idx] = token[idx];
-                    copy_out(token, output, idx + 1u64)
+                    output[index] = token[index];
+                    copy_out(token, output, index + 1u64)
                 },
-                false -> (|arguments|::ArgumentRead::Ok { length: idx })
+                false -> (|arguments|::ArgumentRead::Ok { length: index })
             }
         }
     }

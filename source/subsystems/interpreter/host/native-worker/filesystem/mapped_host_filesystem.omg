@@ -78,17 +78,17 @@ public machine is_modeled_standard_descriptor(
 
 machine init_mapped_free_gap_loop(
     slots: @mutable [u8],
-    idx: u64,
+    index: u64,
     end_idx: u64
 )
     requires end_idx <= slots.length
-    requires idx <= end_idx
-    terminates by end_idx - idx {
-    match idx >= end_idx {
+    requires index <= end_idx
+    terminates by end_idx - index {
+    match index >= end_idx {
         true -> {},
         false -> {
-            slots[idx] = MAPPED_SLOT_FREE;
-            init_mapped_free_gap_loop(slots, idx + 1u64, end_idx)
+            slots[index] = MAPPED_SLOT_FREE;
+            init_mapped_free_gap_loop(slots, index + 1u64, end_idx)
         }
     }
 }
@@ -450,11 +450,11 @@ machine scan_canonical_components(
     transition byte_index < bytes.length {
         false -> is_valid_canonical_segment(bytes, segment_start, bytes.length),
         true -> {
-            let b: u8 = bytes[byte_index];
-            match b == 0u8 || b == 92u8 {
+            let byte: u8 = bytes[byte_index];
+            match byte == 0u8 || byte == 92u8 {
                 true -> false,
                 false ->
-                    match b == 47u8 {
+                    match byte == 47u8 {
                         true ->
                             match is_valid_canonical_segment(bytes, segment_start, byte_index) {
                                 true -> scan_canonical_components(bytes, byte_index + 1u64, byte_index + 1u64),

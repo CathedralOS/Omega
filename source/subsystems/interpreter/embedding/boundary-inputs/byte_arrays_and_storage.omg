@@ -539,31 +539,31 @@ public machine classify_byte_array_establishment(
     }
 
     machine classify_borrowed_establishment(
-        s: EstablishByteArrayBindingSpec
+        slice: EstablishByteArrayBindingSpec
     ) -> u8
         reaches none {
-        let extent_ok: bool8 = match s.extent_kind == COLLECTION_EXTENT_FIXED {
-            true -> s.descriptor_length == s.extent_fixed_capacity,
-            false -> s.extent_kind == COLLECTION_EXTENT_STORED_LENGTH
+        let extent_ok: bool8 = match slice.extent_kind == COLLECTION_EXTENT_FIXED {
+            true -> slice.descriptor_length == slice.extent_fixed_capacity,
+            false -> slice.extent_kind == COLLECTION_EXTENT_STORED_LENGTH
         };
-        let mutable_qual_blocked: bool8 = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.value_qualifications_empty;
+        let mutable_qual_blocked: bool8 = slice.source_access == BYTE_ACCESS_MUTABLE_BORROW && !slice.value_qualifications_empty;
         match mutable_qual_blocked || !extent_ok {
             true -> ESTABLISH_ERR_INVALID_QUAL_OR_EXTENT,
             false ->
-                match s.source_access == BYTE_ACCESS_SHARED_BORROW {
+                match slice.source_access == BYTE_ACCESS_SHARED_BORROW {
                     true -> ESTABLISH_BORROWED_SHARED_PRESENTATION,
                     false ->
-                        match s.reborrowed_binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
+                        match slice.reborrowed_binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
                             true ->
-                                match s.reborrowed_has_descriptor_home {
+                                match slice.reborrowed_has_descriptor_home {
                                     true -> ESTABLISH_BORROWED_MUTABLE_ARRAY_UPDATE_HOME,
                                     false -> ESTABLISH_BORROWED_MUTABLE_ARRAY_UPDATE_REFERENT
                                 },
                             false ->
-                                match s.reborrowed_binding_kind == BYTE_BINDING_IMMUTABLE {
+                                match slice.reborrowed_binding_kind == BYTE_BINDING_IMMUTABLE {
                                     true -> ESTABLISH_BORROWED_MUTABLE_IMMUTABLE,
                                     false ->
-                                        match s.reborrowed_binding_kind == BYTE_BINDING_MUTABLE_OWNER && s.reborrowed_has_descriptor_home {
+                                        match slice.reborrowed_binding_kind == BYTE_BINDING_MUTABLE_OWNER && slice.reborrowed_has_descriptor_home {
                                             true -> ESTABLISH_BORROWED_MUTABLE_OWNER,
                                             false -> ESTABLISH_ERR_INVALID_BINDING
                                         }
@@ -574,11 +574,12 @@ public machine classify_byte_array_establishment(
     }
 
     machine classify_aggregate_tip_establishment(
-        s: EstablishByteArrayBindingSpec
+        slice: EstablishByteArrayBindingSpec
     ) -> u8
         reaches none {
-        let valid: bool8 = s.aggregate_view_is_byte_array && s.source_access == BYTE_ACCESS_SHARED_BORROW && s.extent_kind == COLLECTION_EXTENT_FIXED
-            && s.extent_fixed_capacity == s.aggregate_view_array_length && s.aggregate_view_byte_length == s.aggregate_view_array_length && s.has_backing_collection;
+        let valid: bool8 = slice.aggregate_view_is_byte_array && slice.source_access == BYTE_ACCESS_SHARED_BORROW && slice.extent_kind == COLLECTION_EXTENT_FIXED
+            && slice.extent_fixed_capacity == slice.aggregate_view_array_length && slice.aggregate_view_byte_length == slice.aggregate_view_array_length
+            && slice.has_backing_collection;
         match valid {
             true -> ESTABLISH_SHARED_AGGREGATE_ARRAY,
             false -> ESTABLISH_ERR_INVALID_AGGREGATE
@@ -586,16 +587,16 @@ public machine classify_byte_array_establishment(
     }
 
     machine classify_backing_establishment(
-        s: EstablishByteArrayBindingSpec
+        slice: EstablishByteArrayBindingSpec
     ) -> u8
         reaches none {
-        let mutable_qual_blocked: bool8 = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.referent_qualifications_empty;
-        let extent_ok: bool8 = s.extent_kind == COLLECTION_EXTENT_FIXED && s.extent_fixed_capacity == s.backing_array_length;
-        let length_ok: bool8 = s.stored_byte_length == s.backing_array_length;
-        match !s.backing_is_byte_array || mutable_qual_blocked || !extent_ok || !length_ok {
+        let mutable_qual_blocked: bool8 = slice.source_access == BYTE_ACCESS_MUTABLE_BORROW && !slice.referent_qualifications_empty;
+        let extent_ok: bool8 = slice.extent_kind == COLLECTION_EXTENT_FIXED && slice.extent_fixed_capacity == slice.backing_array_length;
+        let length_ok: bool8 = slice.stored_byte_length == slice.backing_array_length;
+        match !slice.backing_is_byte_array || mutable_qual_blocked || !extent_ok || !length_ok {
             true -> ESTABLISH_ERR_INVALID_BACKING,
             false ->
-                match s.source_access == BYTE_ACCESS_SHARED_BORROW {
+                match slice.source_access == BYTE_ACCESS_SHARED_BORROW {
                     true -> ESTABLISH_BACKING_SHARED_SNAPSHOT,
                     false -> ESTABLISH_BACKING_MUTABLE_ARRAY
                 }
@@ -633,32 +634,32 @@ public machine classify_array_view_argument(
     }
 
     machine classify_bound_view(
-        s: ArrayViewArgumentSpec
+        slice: ArrayViewArgumentSpec
     ) -> u8
         reaches none {
-        match s.binding_is_immutable && s.parameter_access != BYTE_ACCESS_SHARED_BORROW {
+        match slice.binding_is_immutable && slice.parameter_access != BYTE_ACCESS_SHARED_BORROW {
             true -> ARRAY_VIEW_ERR_INVALID,
             false -> {
                 let handback: u8 = validate_byte_view_handback(
-                    s.value_projected_qualifications_empty,
-                    s.original_implies_required,
-                    s.required_implies_original,
-                    s.argument_access
+                    slice.value_projected_qualifications_empty,
+                    slice.original_implies_required,
+                    slice.required_implies_original,
+                    slice.argument_access
                 );
                 match handback != BYTE_ARRAY_OK {
                     true -> ARRAY_VIEW_ERR_HANDBACK_MISMATCH,
                     false ->
-                        match s.value_structural_type == s.parameter_structural_type {
+                        match slice.value_structural_type == slice.parameter_structural_type {
                             true ->
-                                match s.binding_is_immutable {
+                                match slice.binding_is_immutable {
                                     true -> ARRAY_VIEW_SAME_TYPE_IMMUTABLE,
                                     false ->
-                                        match s.mutable_array_has_descriptor_home {
+                                        match slice.mutable_array_has_descriptor_home {
                                             true -> ARRAY_VIEW_SAME_TYPE_MUTABLE_REMAP_HOME,
                                             false -> ARRAY_VIEW_SAME_TYPE_MUTABLE_DIRECT
                                         }
                                 },
-                            false -> classify_widened_view(s)
+                            false -> classify_widened_view(slice)
                         }
                 }
             }
@@ -666,17 +667,17 @@ public machine classify_array_view_argument(
     }
 
     machine classify_widened_view(
-        s: ArrayViewArgumentSpec
+        slice: ArrayViewArgumentSpec
     ) -> u8
         reaches none {
-        let source_matches: bool8 = s.source_found && s.source_structural_type == s.value_structural_type && s.source_access == s.binding_access;
-        let carrier_ok: bool8 = match s.binding_is_immutable {
-            true -> s.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && s.parameter_carrier_kind == BYTE_CARRIER_BORROWED_VIEW,
+        let source_matches: bool8 = slice.source_found && slice.source_structural_type == slice.value_structural_type && slice.source_access == slice.binding_access;
+        let carrier_ok: bool8 = match slice.binding_is_immutable {
+            true -> slice.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && slice.parameter_carrier_kind == BYTE_CARRIER_BORROWED_VIEW,
             false ->
-                s.parameter_access == BYTE_ACCESS_SHARED_BORROW && s.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && s.parameter_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW
+                slice.parameter_access == BYTE_ACCESS_SHARED_BORROW && slice.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && slice.parameter_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW
         };
-        let window_ok: bool8 = s.window_valid && s.window_backing_path_empty && s.window_offset == 0u64 && s.reborrowed_is_immutable && s.reborrowed_byte_length == s.window_length
-            && (s.binding_is_immutable || s.value_projected_qualifications_empty);
+        let window_ok: bool8 = slice.window_valid && slice.window_backing_path_empty && slice.window_offset == 0u64 && slice.reborrowed_is_immutable
+            && slice.reborrowed_byte_length == slice.window_length && (slice.binding_is_immutable || slice.value_projected_qualifications_empty);
         match source_matches && carrier_ok && window_ok {
             true -> ARRAY_VIEW_REBOUND_IMMUTABLE,
             false -> ARRAY_VIEW_ERR_INVALID

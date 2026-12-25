@@ -289,14 +289,14 @@ machine populate_deps<'bytes, 'members>(
         transition at == edges.length {
             true -> at,
             false -> {
-                let cur: |graph|::PackageDependencyEdge = edges[at];
-                let req_cmp: i8 = |graph|::digest_cmp(@cur.requester, @edge.requester);
-                let tgt_cmp: i8 = |graph|::digest_cmp(@cur.target, @edge.target);
+                let current: |graph|::PackageDependencyEdge = edges[at];
+                let req_cmp: i8 = |graph|::digest_cmp(@current.requester, @edge.requester);
+                let tgt_cmp: i8 = |graph|::digest_cmp(@current.target, @edge.target);
                 transition {
                     req_cmp > 0 -> at,
                     req_cmp == 0 && tgt_cmp > 0 -> at,
-                    req_cmp == 0 && tgt_cmp == 0 && cur.purpose > edge.purpose -> at,
-                    req_cmp == 0 && tgt_cmp == 0 && cur.purpose == edge.purpose && cur.alias_offset <= aliases.length && cur.alias_len <= aliases.length - cur.alias_offset && edge.alias_offset <= aliases.length && edge.alias_len <= aliases.length - edge.alias_offset && |graph|::span_cmp(aliases, cur.alias_offset, cur.alias_len, edge.alias_offset, edge.alias_len) >= 0i8 && |graph|::span_cmp(aliases, cur.alias_offset, cur.alias_len, edge.alias_offset, edge.alias_len) <= 1i8 ->
+                    req_cmp == 0 && tgt_cmp == 0 && current.purpose > edge.purpose -> at,
+                    req_cmp == 0 && tgt_cmp == 0 && current.purpose == edge.purpose && current.alias_offset <= aliases.length && current.alias_len <= aliases.length - current.alias_offset && edge.alias_offset <= aliases.length && edge.alias_len <= aliases.length - edge.alias_offset && |graph|::span_cmp(aliases, current.alias_offset, current.alias_len, edge.alias_offset, edge.alias_len) >= 0i8 && |graph|::span_cmp(aliases, current.alias_offset, current.alias_len, edge.alias_offset, edge.alias_len) <= 1i8 ->
                         at,
                     _ -> find_edge_slot(edges, aliases, edge, at + 1)
                 }

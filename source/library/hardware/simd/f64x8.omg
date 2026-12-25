@@ -96,11 +96,11 @@ public machine add(
     right: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |simd|::Lanes<f64, 4> = |f64x4|::add(@l0, @r0);
-    let o1: |simd|::Lanes<f64, 4> = |f64x4|::add(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::add(@l0, @first_value);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::add(@l1, @second_value);
     from_halves(@o0, @o1)
 }
 
@@ -109,11 +109,11 @@ public machine sub(
     right: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |simd|::Lanes<f64, 4> = |f64x4|::sub(@l0, @r0);
-    let o1: |simd|::Lanes<f64, 4> = |f64x4|::sub(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::sub(@l0, @first_value);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::sub(@l1, @second_value);
     from_halves(@o0, @o1)
 }
 
@@ -122,28 +122,28 @@ public machine mul(
     right: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |simd|::Lanes<f64, 4> = |f64x4|::mul(@l0, @r0);
-    let o1: |simd|::Lanes<f64, 4> = |f64x4|::mul(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::mul(@l0, @first_value);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::mul(@l1, @second_value);
     from_halves(@o0, @o1)
 }
 
 public machine fma(
-    a: @|simd|::Lanes<f64, 8>,
-    b: @|simd|::Lanes<f64, 8>,
-    c: @|simd|::Lanes<f64, 8>
+    left: @|simd|::Lanes<f64, 8>,
+    right: @|simd|::Lanes<f64, 8>,
+    count: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
-    let a0: |simd|::Lanes<f64, 4> = low(a);
-    let b0: |simd|::Lanes<f64, 4> = low(b);
-    let c0: |simd|::Lanes<f64, 4> = low(c);
-    let a1: |simd|::Lanes<f64, 4> = high(a);
-    let b1: |simd|::Lanes<f64, 4> = high(b);
-    let c1: |simd|::Lanes<f64, 4> = high(c);
-    let o0: |simd|::Lanes<f64, 4> = |f64x4|::fma(@a0, @b0, @c0);
-    let o1: |simd|::Lanes<f64, 4> = |f64x4|::fma(@a1, @b1, @c1);
+    let first_arg: |simd|::Lanes<f64, 4> = low(left);
+    let b0: |simd|::Lanes<f64, 4> = low(right);
+    let c0: |simd|::Lanes<f64, 4> = low(count);
+    let second_arg: |simd|::Lanes<f64, 4> = high(left);
+    let b1: |simd|::Lanes<f64, 4> = high(right);
+    let c1: |simd|::Lanes<f64, 4> = high(count);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::fma(@first_arg, @b0, @c0);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::fma(@second_arg, @b1, @c1);
     from_halves(@o0, @o1)
 }
 
@@ -162,11 +162,11 @@ public machine div(
     right: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |simd|::Lanes<f64, 4> = |f64x4|::div(@l0, @r0);
-    let o1: |simd|::Lanes<f64, 4> = |f64x4|::div(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::div(@l0, @first_value);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::div(@l1, @second_value);
     from_halves(@o0, @o1)
 }
 
@@ -195,11 +195,11 @@ public machine min(
     right: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |simd|::Lanes<f64, 4> = |f64x4|::min(@l0, @r0);
-    let o1: |simd|::Lanes<f64, 4> = |f64x4|::min(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::min(@l0, @first_value);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::min(@l1, @second_value);
     from_halves(@o0, @o1)
 }
 
@@ -208,11 +208,11 @@ public machine max(
     right: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |simd|::Lanes<f64, 4> = |f64x4|::max(@l0, @r0);
-    let o1: |simd|::Lanes<f64, 4> = |f64x4|::max(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::max(@l0, @first_value);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::max(@l1, @second_value);
     from_halves(@o0, @o1)
 }
 
@@ -230,11 +230,11 @@ public machine cmp_eq(
     right: @|simd|::Lanes<f64, 8>
 ) -> |mask|::Mask<u64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_eq(@l0, @r0);
-    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_eq(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_eq(@l0, @first_value);
+    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_eq(@l1, @second_value);
     |mask|::join_u64x8(@o0, @o1)
 }
 
@@ -251,11 +251,11 @@ public machine cmp_gt(
     right: @|simd|::Lanes<f64, 8>
 ) -> |mask|::Mask<u64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_gt(@l0, @r0);
-    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_gt(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_gt(@l0, @first_value);
+    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_gt(@l1, @second_value);
     |mask|::join_u64x8(@o0, @o1)
 }
 
@@ -264,11 +264,11 @@ public machine cmp_lt(
     right: @|simd|::Lanes<f64, 8>
 ) -> |mask|::Mask<u64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_lt(@l0, @r0);
-    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_lt(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_lt(@l0, @first_value);
+    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_lt(@l1, @second_value);
     |mask|::join_u64x8(@o0, @o1)
 }
 
@@ -277,11 +277,11 @@ public machine cmp_ge(
     right: @|simd|::Lanes<f64, 8>
 ) -> |mask|::Mask<u64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_ge(@l0, @r0);
-    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_ge(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_ge(@l0, @first_value);
+    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_ge(@l1, @second_value);
     |mask|::join_u64x8(@o0, @o1)
 }
 
@@ -290,20 +290,20 @@ public machine cmp_le(
     right: @|simd|::Lanes<f64, 8>
 ) -> |mask|::Mask<u64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(left);
-    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let first_value: |simd|::Lanes<f64, 4> = low(right);
     let l1: |simd|::Lanes<f64, 4> = high(left);
-    let r1: |simd|::Lanes<f64, 4> = high(right);
-    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_le(@l0, @r0);
-    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_le(@l1, @r1);
+    let second_value: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_le(@l0, @first_value);
+    let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_le(@l1, @second_value);
     |mask|::join_u64x8(@o0, @o1)
 }
 
 public machine select(
-    m: @|mask|::Mask<u64, 8>,
+    member: @|mask|::Mask<u64, 8>,
     when_true: @|simd|::Lanes<f64, 8>,
     when_false: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8> {
-    |mask|::select_f64x8(m, when_true, when_false)
+    |mask|::select_f64x8(member, when_true, when_false)
 }
 
 public machine reduce_sum(

@@ -125,12 +125,12 @@ public data Token [copy] {
 public machine classify_keyword(
     source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u16
-    requires len >= 2, len <= 10, start < 1000000000, start + 2 <= source.length, start + len <= source.length {
+    requires byte_length >= 2, byte_length <= 10, start < 1000000000, start + 2 <= source.length, start + byte_length <= source.length {
     let first_byte: u8 = source[start];
     let second_byte: u8 = source[start + 1];
-    transition len {
+    transition byte_length {
         2 -> classify_len2_keyword(first_byte, second_byte),
         3 -> classify_len3_keyword(source, start, first_byte, second_byte),
         4 -> classify_len4_keyword(source, start, first_byte, second_byte),

@@ -62,13 +62,13 @@ public data InventorySummary [copy] {
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= b {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    ensures result <= right {
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -88,19 +88,19 @@ public machine validate_workspace_declaration_limits(
 machine has_duplicate_member_slice_loop(
     members: @[DeclarationEntry],
     count: u64,
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> bool8
     requires count <= members.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> false,
         false -> {
-            let entry: DeclarationEntry = members[idx];
+            let entry: DeclarationEntry = members[index];
             transition (entry.member_id == target_id) {
                 true -> true,
-                false -> has_duplicate_member_slice_loop(members, count, idx + 1u64, target_id)
+                false -> has_duplicate_member_slice_loop(members, count, index + 1u64, target_id)
             }
         }
     }
@@ -277,17 +277,17 @@ machine scan_member_non_dup_loop(
 machine copy_member_ids_loop(
     members: @[DeclarationEntry],
     count: u64,
-    idx: u64,
+    index: u64,
     scratch: @mutable [u64]
 )
     requires count <= members.length && count <= scratch.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            scratch[idx] = members[idx].member_id;
-            copy_member_ids_loop(members, count, idx + 1u64, scratch)
+            scratch[index] = members[index].member_id;
+            copy_member_ids_loop(members, count, index + 1u64, scratch)
         }
     }
 }
@@ -316,9 +316,9 @@ machine sift_down_u64_loop(
             };
             transition best > root && end - best < end - root && values[root] < values[best] {
                 true -> {
-                    let tmp: u64 = values[root];
+                    let temporary: u64 = values[root];
                     values[root] = values[best];
-                    values[best] = tmp;
+                    values[best] = temporary;
                     sift_down_u64_loop(values, best, end)
                 },
                 false -> {}
@@ -382,17 +382,17 @@ machine heapsort_u64_slice(
 machine has_adjacent_duplicate_u64_loop(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (count == 0u64 || idx >= count - 1u64) {
+    requires index <= count
+    terminates by count - index {
+    transition (count == 0u64 || index >= count - 1u64) {
         true -> false,
         false -> {
-            transition (values[idx] == values[idx + 1u64]) {
+            transition (values[index] == values[index + 1u64]) {
                 true -> true,
-                false -> has_adjacent_duplicate_u64_loop(values, count, idx + 1u64)
+                false -> has_adjacent_duplicate_u64_loop(values, count, index + 1u64)
             }
         }
     }
@@ -553,17 +553,17 @@ public machine validate_member_declarations_with_scratch(
 
 machine roster_contains_slice_loop(
     roster: @[u64],
-    idx: u64,
+    index: u64,
     selected_member: u64
 ) -> bool8
-    requires idx <= roster.length
-    terminates by roster.length - idx {
-    transition (idx >= roster.length) {
+    requires index <= roster.length
+    terminates by roster.length - index {
+    transition (index >= roster.length) {
         true -> false,
         false -> {
-            transition (roster[idx] == selected_member) {
+            transition (roster[index] == selected_member) {
                 true -> true,
-                false -> roster_contains_slice_loop(roster, idx + 1u64, selected_member)
+                false -> roster_contains_slice_loop(roster, index + 1u64, selected_member)
             }
         }
     }
@@ -672,17 +672,17 @@ machine increment_count_if(
 
 machine summarize_inventory_slice_loop(
     entries: @[InventoryEntry],
-    idx: u64,
+    index: u64,
     kept: u64,
     files: u64,
     bytes: u64,
     has_symlink: bool8
 ) -> InventorySummary
-    requires idx <= entries.length
-    requires kept <= idx
-    requires files <= idx
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    requires kept <= index
+    requires files <= index
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> InventorySummary {
                 valid: true,
                 kept_entries: kept,
@@ -691,13 +691,13 @@ machine summarize_inventory_slice_loop(
                 has_symlink: has_symlink
             },
         false -> {
-            let entry: InventoryEntry = entries[idx];
+            let entry: InventoryEntry = entries[index];
             transition (inventory_entry_tags_valid(entry)) {
                 false -> invalid_inventory_summary(),
                 true -> {
                     let excluded: bool8 = entry_excluded_by_local_package_policy(entry);
                     transition (excluded) {
-                        true -> summarize_inventory_slice_loop(entries, idx + 1u64, kept, files, bytes, has_symlink),
+                        true -> summarize_inventory_slice_loop(entries, index + 1u64, kept, files, bytes, has_symlink),
                         false -> {
                             let is_file: bool8 = entry.kind == ENTRY_KIND_FILE;
                             let is_symlink: bool8 = entry.kind == ENTRY_KIND_SYMLINK;
@@ -707,10 +707,10 @@ machine summarize_inventory_slice_loop(
                                     transition (entry.byte_len > 18446744073709551615u64 - bytes) {
                                         true -> invalid_inventory_summary(),
                                         false ->
-                                            summarize_inventory_slice_loop(entries, idx + 1u64, kept + 1u64, next_files, bytes + entry.byte_len, has_symlink)
+                                            summarize_inventory_slice_loop(entries, index + 1u64, kept + 1u64, next_files, bytes + entry.byte_len, has_symlink)
                                     }
                                 },
-                                false -> summarize_inventory_slice_loop(entries, idx + 1u64, kept + 1u64, next_files, bytes, has_symlink || is_symlink)
+                                false -> summarize_inventory_slice_loop(entries, index + 1u64, kept + 1u64, next_files, bytes, has_symlink || is_symlink)
                             }
                         }
                     }

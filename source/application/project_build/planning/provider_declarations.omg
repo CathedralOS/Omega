@@ -216,19 +216,19 @@ machine push_extra(
     }
 
     machine copy_stem(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         start: u64,
-        src: @[u8],
-        i: u64
+        source: @[u8],
+        index: u64
     ) -> bool8
-        requires i <= src.length
-        terminates by src.length - i {
+        requires index <= source.length
+        terminates by source.length - index {
         transition {
-            i == src.length -> true,
-            start +| i >= dst.length -> false,
+            index == source.length -> true,
+            start +| index >= destination.length -> false,
             _ -> {
-                dst[start +| i] = src[i];
-                copy_stem(dst, start, src, i + 1)
+                destination[start +| index] = source[index];
+                copy_stem(destination, start, source, index + 1)
             }
         }
     }
@@ -449,7 +449,7 @@ machine lookup_in_bindings(
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
-    let n: u64 = total_pages(pages);
+    let total_count: u64 = total_pages(pages);
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
     let length: u64 = build.source_length;
@@ -458,7 +458,8 @@ machine lookup_in_bindings(
     transition {
         length == 0 || length > build_pool.length || build.files[0].source.start != 0 || build.files[0].source.len != length ->
             |declarations|::Resolution::InvalidSubject,
-        count > roots.imports.length || used > roots.members.length || n == 0 || n > pages.files.length -> |declarations|::Resolution::InvalidSubject,
+        count > roots.imports.length || used > roots.members.length || total_count == 0 || total_count > pages.files.length ->
+            |declarations|::Resolution::InvalidSubject,
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection -> |declarations|::Resolution::InvalidSubject,
         request.source_span.source_id != id || request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start ->
             |declarations|::Resolution::InvalidSubject,
@@ -476,7 +477,7 @@ machine lookup_in_bindings(
                 @policy.requests.names,
                 pages,
                 pages_pool,
-                n,
+                total_count,
                 additional_bindings,
                 resolved,
                 |symbols|::KIND_TRAIT
@@ -495,7 +496,7 @@ machine lookup_in_bindings(
                         @policy.requests.names,
                         pages,
                         pages_pool,
-                        n,
+                        total_count,
                         additional_bindings,
                         resolved,
                         |symbols|::KIND_CONFORMANCE
@@ -710,26 +711,26 @@ machine page_path_matches(
     rel_path: @[u8]
 ) -> bool8 {
     let start: u64 = file.path.start;
-    let len: u64 = file.path.len;
-    let direct: bool8 = start <= pool.length && len <= pool.length - start && |targets|::bytes_eq(@pool[start..start + len], rel_path);
+    let byte_length: u64 = file.path.len;
+    let direct: bool8 = start <= pool.length && byte_length <= pool.length - start && |targets|::bytes_eq(@pool[start..start + byte_length], rel_path);
     transition direct {
         true -> true,
         false -> {
             transition is_toolchain {
                 true -> false,
                 false -> {
-                    mutable buf: [u8; 4096];
+                    mutable buffer: [u8; 4096];
                     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
                     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
                     let logical: |custody|::LogicalFilenameResult = |custody|::logical_filename(
                         $file,
                         pool,
-                        @mutable buf[..],
+                        @mutable buffer[..],
                         @mutable starts[..],
                         @mutable lengths[..]
                     );
-                    logical.status == |custody|::CUSTODY_OK && logical.written <= buf.length && logical.written == rel_path.length && |targets|::bytes_eq(
-                        @buf[..logical.written],
+                    logical.status == |custody|::CUSTODY_OK && logical.written <= buffer.length && logical.written == rel_path.length && |targets|::bytes_eq(
+                        @buffer[..logical.written],
                         rel_path
                     )
                 }

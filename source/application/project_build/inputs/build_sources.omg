@@ -394,11 +394,11 @@ machine seed<'stage, 'library>(
             _ -> {
                 let row: ExtraMember = extras.rows[index];
                 let start: u64 = row.stem.start;
-                let len: u64 = row.stem.len;
+                let byte_length: u64 = row.stem.len;
                 transition {
-                    (row.owner != 0 && !allow_dependencies) || len == 0 || start > extras.used || len > extras.used - start -> false,
+                    (row.owner != 0 && !allow_dependencies) || byte_length == 0 || start > extras.used || byte_length > extras.used - start -> false,
                     _ -> {
-                        let slot: u64 = |authored|::enqueue_member(@extras.text[start..start + len], row.owner, files);
+                        let slot: u64 = |authored|::enqueue_member(@extras.text[start..start + byte_length], row.owner, files);
                         transition slot < files.local_count && slot < files.local_paths.length && slot < implementations.length {
                             false -> false,
                             true -> {

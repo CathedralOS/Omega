@@ -237,7 +237,7 @@ public machine slice_encoder_exit_nested(
 public machine slice_encoder_append_byte(
     enc: @mutable ReviewSliceEncoder,
     out: @mutable [u8],
-    v: u8
+    value: u8
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
@@ -253,9 +253,9 @@ public machine slice_encoder_append_byte(
                     transition enc.write_binary {
                         false -> {},
                         true -> {
-                            let pos: u64 = enc.output_len;
-                            out[pos] = v;
-                            enc.output_len = pos + 1u64;
+                            let position: u64 = enc.output_len;
+                            out[position] = value;
+                            enc.output_len = position + 1u64;
                         }
                     }
                 }
@@ -267,50 +267,50 @@ public machine slice_encoder_append_byte(
 public machine slice_encoder_u16(
     enc: @mutable ReviewSliceEncoder,
     out: @mutable [u8],
-    v: u16
+    value: u16
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
-    slice_encoder_append_byte(enc, out, (v & 0xffu16) as u8);
-    slice_encoder_append_byte(enc, out, ((v >> 8u16) & 0xffu16) as u8);
+    slice_encoder_append_byte(enc, out, (value & 0xffu16) as u8);
+    slice_encoder_append_byte(enc, out, ((value >> 8u16) & 0xffu16) as u8);
 }
 
 public machine slice_encoder_u32(
     enc: @mutable ReviewSliceEncoder,
     out: @mutable [u8],
-    v: u32
+    value: u32
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
-    slice_encoder_append_byte(enc, out, (v & 0xffu32) as u8);
-    slice_encoder_append_byte(enc, out, ((v >> 8u32) & 0xffu32) as u8);
-    slice_encoder_append_byte(enc, out, ((v >> 16u32) & 0xffu32) as u8);
-    slice_encoder_append_byte(enc, out, ((v >> 24u32) & 0xffu32) as u8);
+    slice_encoder_append_byte(enc, out, (value & 0xffu32) as u8);
+    slice_encoder_append_byte(enc, out, ((value >> 8u32) & 0xffu32) as u8);
+    slice_encoder_append_byte(enc, out, ((value >> 16u32) & 0xffu32) as u8);
+    slice_encoder_append_byte(enc, out, ((value >> 24u32) & 0xffu32) as u8);
 }
 
 public machine slice_encoder_u64(
     enc: @mutable ReviewSliceEncoder,
     out: @mutable [u8],
-    v: u64
+    value: u64
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
-    slice_encoder_u32(enc, out, (v & 0xffffffffu64) as u32);
-    slice_encoder_u32(enc, out, ((v >> 32u64) & 0xffffffffu64) as u32);
+    slice_encoder_u32(enc, out, (value & 0xffffffffu64) as u32);
+    slice_encoder_u32(enc, out, ((value >> 32u64) & 0xffffffffu64) as u32);
 }
 
 public machine slice_encoder_boolean(
     enc: @mutable ReviewSliceEncoder,
     out: @mutable [u8],
-    v: bool8
+    value: bool8
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
-    let b: u8 = match v {
+    let byte: u8 = match value {
         true -> 1u8,
         false -> 0u8
     };
-    slice_encoder_append_byte(enc, out, b);
+    slice_encoder_append_byte(enc, out, byte);
 }
 
 // Unbounded caller-slice port of `declarations/dependency_trust.rs`: encode representation target.

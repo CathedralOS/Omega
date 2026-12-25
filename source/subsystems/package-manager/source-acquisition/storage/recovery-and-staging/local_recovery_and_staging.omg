@@ -255,23 +255,23 @@ public const STAGE_INDEX_NOT_FOUND: u64 = 18446744073709551615u64;
 
 machine staged_entries_valid_and_sorted_slice_loop(
     entries: @[StagedEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition idx < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition index < entries.length {
         false -> true,
         true -> {
-            let entry: StagedEntry = entries[idx];
+            let entry: StagedEntry = entries[index];
             transition entry_kind_is_valid(entry.kind) {
                 false -> false,
                 true -> {
-                    transition idx > 0u64 {
-                        false -> staged_entries_valid_and_sorted_slice_loop(entries, idx + 1u64),
+                    transition index > 0u64 {
+                        false -> staged_entries_valid_and_sorted_slice_loop(entries, index + 1u64),
                         true -> {
-                            transition entries[idx - 1u64].path_id < entry.path_id {
+                            transition entries[index - 1u64].path_id < entry.path_id {
                                 false -> false,
-                                true -> staged_entries_valid_and_sorted_slice_loop(entries, idx + 1u64)
+                                true -> staged_entries_valid_and_sorted_slice_loop(entries, index + 1u64)
                             }
                         }
                     }

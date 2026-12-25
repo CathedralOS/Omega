@@ -17,24 +17,24 @@ machine separator(
 
 machine skip_space(
     line: @[u16],
-    pos: u64,
+    position: u64,
     fuel: u64
 ) -> u64
     terminates by fuel {
-    transition pos < line.length && fuel > 0 {
+    transition position < line.length && fuel > 0 {
         true -> {
-            transition separator(line[pos]) {
-                true -> skip_space(line, pos + 1, fuel - 1),
-                false -> pos
+            transition separator(line[position]) {
+                true -> skip_space(line, position + 1, fuel - 1),
+                false -> position
             }
         },
-        false -> pos
+        false -> position
     }
 }
 
 machine word(
     line: @mutable [u16],
-    pos: u64,
+    position: u64,
     end: u64,
     quoted: bool8,
     slashes: u64,
@@ -42,9 +42,9 @@ machine word(
     fuel: u64
 ) -> Word
     terminates by fuel {
-    transition pos < line.length && pos < 32768 && slashes <= 32768 && end <= pos && fuel > 0 {
+    transition position < line.length && position < 32768 && slashes <= 32768 && end <= position && fuel > 0 {
         true -> {
-            let unit: u16 = line[pos];
+            let unit: u16 = line[position];
             transition {
                 unit == 34 -> {
                     // Backslashes were copied as they arrived. Before a quote
@@ -58,7 +58,7 @@ machine word(
                         false -> end
                     };
                     let escaped: bool8 = !program && slashes % 2 == 1;
-                    let next: u64 = pos + 1;
+                    let next: u64 = position + 1;
                     let doubled: bool8 = !program && quoted && !escaped && next < line.length && line[next] == 34;
                     transition (escaped || doubled) && write < line.length && write < 32768 {
                         true -> {
@@ -72,18 +72,18 @@ machine word(
                         false -> word(line, next, write, !quoted, 0, program, fuel - 1)
                     }
                 },
-                !quoted && separator(unit) -> Word { next: pos, end: end },
+                !quoted && separator(unit) -> Word { next: position, end: end },
                 _ -> {
                     line[end] = unit;
                     let count: u64 = match !program && unit == 92 {
                         true -> slashes + 1,
                         false -> 0u64
                     };
-                    word(line, pos + 1, end + 1, quoted, count, program, fuel - 1)
+                    word(line, position + 1, end + 1, quoted, count, program, fuel - 1)
                 }
             }
         },
-        false -> Word { next: pos, end: end }
+        false -> Word { next: position, end: end }
     }
 }
 

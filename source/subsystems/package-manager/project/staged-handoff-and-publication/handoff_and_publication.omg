@@ -135,46 +135,50 @@ public data RememberSettledResult [copy] {
 
 machine find_settled_source_loop(
     settled: @[SettledSourceEntry],
-    len: u64,
+    byte_length: u64,
     source_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires len <= settled.length, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= settled.length, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match settled[idx].source_id == source_id {
-                true -> idx,
-                false -> find_settled_source_loop(settled, len, source_id, idx + 1u64)
+            match settled[index].source_id == source_id {
+                true -> index,
+                false -> find_settled_source_loop(settled, byte_length, source_id, index + 1u64)
             }
         },
-        false -> len
+        false -> byte_length
     }
 }
 
 public machine remember_settled_slice(
     settled: @mutable [SettledSourceEntry],
-    len: u64,
+    byte_length: u64,
     incoming: SettledSourceEntry
 ) -> RememberSettledResult
-    requires len <= settled.length
+    requires byte_length <= settled.length
     ensures result.new_len <= settled.length {
-    let found: u64 = find_settled_source_loop(@settled[..], len, incoming.source_id, 0u64);
-    transition found < len {
+    let found: u64 = find_settled_source_loop(@settled[..], byte_length, incoming.source_id, 0u64);
+    transition found < byte_length {
         true -> {
             let earlier: SettledSourceEntry = settled[found];
             match incoming.capture_digest != earlier.capture_digest {
-                true -> RememberSettledResult { err: ERR_REUSED_CAPTURE_MISMATCH, index: found, new_len: len },
+                true -> RememberSettledResult {
+                        err: ERR_REUSED_CAPTURE_MISMATCH,
+                        index: found,
+                        new_len: byte_length
+                    },
                 false -> {
                     match incoming.source_inputs_hash != earlier.source_inputs_hash || incoming.product_and_obs_hash != earlier.product_and_obs_hash {
                         true -> RememberSettledResult {
                                 err: ERR_INCOMPATIBLE_BUILD_RESULT,
                                 index: found,
-                                new_len: len
+                                new_len: byte_length
                             },
                         false -> {
                             match earlier.registration_count <= 1000000u64 && incoming.registration_count <= 1000000u64 - earlier.registration_count {
-                                false -> RememberSettledResult { err: ERR_CAPACITY, index: found, new_len: len },
+                                false -> RememberSettledResult { err: ERR_CAPACITY, index: found, new_len: byte_length },
                                 true -> {
                                     settled[found] = SettledSourceEntry {
                                         source_id: earlier.source_id,
@@ -186,7 +190,7 @@ public machine remember_settled_slice(
                                         has_graph: earlier.has_graph || incoming.has_graph,
                                         has_live_source: earlier.has_live_source || incoming.has_live_source
                                     };
-                                    RememberSettledResult { err: STATUS_OK, index: found, new_len: len }
+                                    RememberSettledResult { err: STATUS_OK, index: found, new_len: byte_length }
                                 }
                             }
                         }
@@ -195,12 +199,16 @@ public machine remember_settled_slice(
             }
         },
         false -> {
-            transition len < settled.length {
+            transition byte_length < settled.length {
                 true -> {
-                    settled[len] = incoming;
-                    RememberSettledResult { err: STATUS_OK, index: len, new_len: len + 1u64 }
+                    settled[byte_length] = incoming;
+                    RememberSettledResult {
+                        err: STATUS_OK,
+                        index: byte_length,
+                        new_len: byte_length + 1u64
+                    }
                 },
-                false -> RememberSettledResult { err: ERR_CAPACITY, index: 0, new_len: len }
+                false -> RememberSettledResult { err: ERR_CAPACITY, index: 0, new_len: byte_length }
             }
         }
     }
@@ -284,16 +292,16 @@ machine find_prepared_loop(
     prep_count: u64,
     purpose: u8,
     ordinal: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires prep_count <= prepared.length, idx <= prep_count
-    terminates by prep_count - idx {
-    transition idx < prep_count {
+    requires prep_count <= prepared.length, index <= prep_count
+    terminates by prep_count - index {
+    transition index < prep_count {
         true -> {
-            let p: PreparedEntry = prepared[idx];
-            match p.purpose == purpose && p.ordinal == ordinal {
-                true -> idx,
-                false -> find_prepared_loop(prepared, prep_count, purpose, ordinal, idx + 1u64)
+            let position: PreparedEntry = prepared[index];
+            match position.purpose == purpose && position.ordinal == ordinal {
+                true -> index,
+                false -> find_prepared_loop(prepared, prep_count, purpose, ordinal, index + 1u64)
             }
         },
         false -> prep_count
@@ -303,21 +311,21 @@ machine find_prepared_loop(
 machine check_prepared_entries_loop(
     prepared: @[PreparedEntry],
     prep_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires prep_count <= prepared.length, idx <= prep_count
-    terminates by prep_count - idx {
-    transition idx < prep_count {
+    requires prep_count <= prepared.length, index <= prep_count
+    terminates by prep_count - index {
+    transition index < prep_count {
         false -> STATUS_OK,
         true -> {
-            let p: PreparedEntry = prepared[idx];
-            match p.purpose > PURPOSE_BUILD {
+            let position: PreparedEntry = prepared[index];
+            match position.purpose > PURPOSE_BUILD {
                 true -> ERR_INVALID_PURPOSE,
                 false -> {
-                    let dup: u64 = find_prepared_loop(prepared, prep_count, p.purpose, p.ordinal, idx + 1u64);
+                    let dup: u64 = find_prepared_loop(prepared, prep_count, position.purpose, position.ordinal, index + 1u64);
                     match dup < prep_count {
                         true -> ERR_DUPLICATE_PREPARED,
-                        false -> check_prepared_entries_loop(prepared, prep_count, idx + 1u64)
+                        false -> check_prepared_entries_loop(prepared, prep_count, index + 1u64)
                     }
                 }
             }
@@ -330,24 +338,24 @@ machine check_demanded_sources_loop(
     demand_count: u64,
     prepared: @[PreparedEntry],
     prep_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires demand_count <= demands.length, prep_count <= prepared.length, idx <= demand_count
-    terminates by demand_count - idx {
-    transition idx < demand_count {
+    requires demand_count <= demands.length, prep_count <= prepared.length, index <= demand_count
+    terminates by demand_count - index {
+    transition index < demand_count {
         false -> STATUS_OK,
         true -> {
-            let d: DemandedSource = demands[idx];
-            match d.purpose > PURPOSE_BUILD {
+            let depth: DemandedSource = demands[index];
+            match depth.purpose > PURPOSE_BUILD {
                 true -> ERR_INVALID_PURPOSE,
                 false -> {
-                    let pos: u64 = find_prepared_loop(prepared, prep_count, d.purpose, d.request_ordinal, 0u64);
-                    transition pos < prep_count && pos < prepared.length {
+                    let position: u64 = find_prepared_loop(prepared, prep_count, depth.purpose, depth.request_ordinal, 0u64);
+                    transition position < prep_count && position < prepared.length {
                         false -> ERR_DEMAND_NOT_PREPARED,
                         true -> {
-                            match prepared[pos].settled_identity != d.package_identity {
+                            match prepared[position].settled_identity != depth.package_identity {
                                 true -> ERR_DEMAND_INSTANCE_MISMATCH,
-                                false -> check_demanded_sources_loop(demands, demand_count, prepared, prep_count, idx + 1u64)
+                                false -> check_demanded_sources_loop(demands, demand_count, prepared, prep_count, index + 1u64)
                             }
                         }
                     }
@@ -376,21 +384,21 @@ machine alias_seen_loop(
     names: @[u8],
     purpose: u8,
     spelling: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= issued.length, issued.length <= bindings.length
-    terminates by issued.length - idx {
-    transition idx < issued.length {
+    requires index <= issued.length, issued.length <= bindings.length
+    terminates by issued.length - index {
+    transition index < issued.length {
         false -> false,
         true -> {
-            let prior: SuccessorBinding = bindings[idx];
+            let prior: SuccessorBinding = bindings[index];
             let same: bool8 = match prior.explicit {
                 true -> |views|::view_bytes_equal(aliases, prior.name, spelling),
                 false -> |views|::view_bytes_equal(names, prior.name, spelling)
             };
-            transition issued[idx].purpose == purpose && same {
+            transition issued[index].purpose == purpose && same {
                 true -> true,
-                false -> alias_seen_loop(issued, bindings, aliases, names, purpose, spelling, idx + 1)
+                false -> alias_seen_loop(issued, bindings, aliases, names, purpose, spelling, index + 1)
             }
         }
     }
@@ -401,16 +409,16 @@ machine is_demanded_loop(
     demand_count: u64,
     purpose: u8,
     ordinal: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires demand_count <= demands.length, idx <= demand_count
-    terminates by demand_count - idx {
-    transition idx < demand_count {
+    requires demand_count <= demands.length, index <= demand_count
+    terminates by demand_count - index {
+    transition index < demand_count {
         true -> {
-            let d: DemandedSource = demands[idx];
-            match d.purpose == purpose && d.request_ordinal == ordinal {
+            let depth: DemandedSource = demands[index];
+            match depth.purpose == purpose && depth.request_ordinal == ordinal {
                 true -> true,
-                false -> is_demanded_loop(demands, demand_count, purpose, ordinal, idx + 1u64)
+                false -> is_demanded_loop(demands, demand_count, purpose, ordinal, index + 1u64)
             }
         },
         false -> false
@@ -530,17 +538,17 @@ machine purpose_ordinal_slot_hash(
 machine alias_bytes_hash_loop(
     purpose: u8,
     bytes: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= bytes.length && acc < 65536u64
+    requires index <= bytes.length && accumulator < 65536u64
     ensures result < PROBE_SLOTS
-    terminates by bytes.length - idx {
-    transition idx >= bytes.length {
-        true -> ((acc + (purpose as u64) * 193u64) & PROBE_MASK),
+    terminates by bytes.length - index {
+    transition index >= bytes.length {
+        true -> ((accumulator + (purpose as u64) * 193u64) & PROBE_MASK),
         false -> {
-            let next_acc: u64 = (((acc & 4095u64) * 131u64) + (bytes[idx] as u64)) & 65535u64;
-            alias_bytes_hash_loop(purpose, bytes, idx + 1u64, next_acc)
+            let next_acc: u64 = (((accumulator & 4095u64) * 131u64) + (bytes[index] as u64)) & 65535u64;
+            alias_bytes_hash_loop(purpose, bytes, index + 1u64, next_acc)
         }
     }
 }
@@ -548,14 +556,14 @@ machine alias_bytes_hash_loop(
 machine prepared_insert_probe(
     prepared: @[PreparedEntry],
     prep_count: u64,
-    idx: u64,
+    index: u64,
     purpose: u8,
     ordinal: u64,
     slots: @mutable [u16; PROBE_SLOTS],
     slot: u64,
     steps_left: u64
 ) -> bool8
-    requires prep_count <= prepared.length && prep_count <= PROBE_CAP && idx < prep_count && slot < PROBE_SLOTS
+    requires prep_count <= prepared.length && prep_count <= PROBE_CAP && index < prep_count && slot < PROBE_SLOTS
     terminates by steps_left {
     transition steps_left == 0u64 {
         true -> false,
@@ -563,7 +571,7 @@ machine prepared_insert_probe(
             let entry: u16 = slots[slot];
             match entry == 0u16 {
                 true -> {
-                    let stored: u64 = idx + 1u64;
+                    let stored: u64 = index + 1u64;
                     slots[slot] = stored as u16;
                     true
                 },
@@ -571,7 +579,7 @@ machine prepared_insert_probe(
                     let prior: u64 = (entry - 1u16) as u64;
                     match prior < prep_count && prepared[prior].purpose == purpose && prepared[prior].ordinal == ordinal {
                         true -> false,
-                        false -> prepared_insert_probe(prepared, prep_count, idx, purpose, ordinal, slots, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
+                        false -> prepared_insert_probe(prepared, prep_count, index, purpose, ordinal, slots, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
                     }
                 }
             }
@@ -597,9 +605,9 @@ machine prepared_lookup_probe(
             match entry == 0u16 {
                 true -> prep_count,
                 false -> {
-                    let pos: u64 = (entry - 1u16) as u64;
-                    match pos < prep_count && prepared[pos].purpose == purpose && prepared[pos].ordinal == ordinal {
-                        true -> pos,
+                    let position: u64 = (entry - 1u16) as u64;
+                    match position < prep_count && prepared[position].purpose == purpose && prepared[position].ordinal == ordinal {
+                        true -> position,
                         false -> prepared_lookup_probe(prepared, prep_count, slots, purpose, ordinal, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
                     }
                 }
@@ -611,30 +619,30 @@ machine prepared_lookup_probe(
 machine check_and_index_prepared_loop(
     prepared: @[PreparedEntry],
     prep_count: u64,
-    idx: u64,
+    index: u64,
     slots: @mutable [u16; PROBE_SLOTS]
 ) -> u8
-    requires prep_count <= prepared.length && prep_count <= PROBE_CAP && idx <= prep_count
-    terminates by prep_count - idx {
-    transition idx >= prep_count {
+    requires prep_count <= prepared.length && prep_count <= PROBE_CAP && index <= prep_count
+    terminates by prep_count - index {
+    transition index >= prep_count {
         true -> STATUS_OK,
         false -> {
-            let p: PreparedEntry = prepared[idx];
-            match p.purpose > PURPOSE_BUILD {
+            let position: PreparedEntry = prepared[index];
+            match position.purpose > PURPOSE_BUILD {
                 true -> ERR_INVALID_PURPOSE,
                 false ->
                     match prepared_insert_probe(
                             prepared,
                             prep_count,
-                            idx,
-                            p.purpose,
-                            p.ordinal,
+                            index,
+                            position.purpose,
+                            position.ordinal,
                             slots,
-                            purpose_ordinal_slot_hash(p.purpose, p.ordinal),
+                            purpose_ordinal_slot_hash(position.purpose, position.ordinal),
                             PROBE_SLOTS
                         ) {
                         false -> ERR_DUPLICATE_PREPARED,
-                        true -> check_and_index_prepared_loop(prepared, prep_count, idx + 1u64, slots)
+                        true -> check_and_index_prepared_loop(prepared, prep_count, index + 1u64, slots)
                     }
             }
         }
@@ -644,14 +652,14 @@ machine check_and_index_prepared_loop(
 machine demand_insert_probe(
     demands: @[DemandedSource],
     demand_count: u64,
-    idx: u64,
+    index: u64,
     purpose: u8,
     ordinal: u64,
     slots: @mutable [u16; PROBE_SLOTS],
     slot: u64,
     steps_left: u64
 )
-    requires demand_count <= demands.length && demand_count <= PROBE_CAP && idx < demand_count && slot < PROBE_SLOTS
+    requires demand_count <= demands.length && demand_count <= PROBE_CAP && index < demand_count && slot < PROBE_SLOTS
     terminates by steps_left {
     transition steps_left == 0u64 {
         true -> {},
@@ -659,14 +667,14 @@ machine demand_insert_probe(
             let entry: u16 = slots[slot];
             match entry == 0u16 {
                 true -> {
-                    let stored: u64 = idx + 1u64;
+                    let stored: u64 = index + 1u64;
                     slots[slot] = stored as u16;
                 },
                 false -> {
                     let prior: u64 = (entry - 1u16) as u64;
                     match prior < demand_count && demands[prior].purpose == purpose && demands[prior].request_ordinal == ordinal {
                         true -> {},
-                        false -> demand_insert_probe(demands, demand_count, idx, purpose, ordinal, slots, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
+                        false -> demand_insert_probe(demands, demand_count, index, purpose, ordinal, slots, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
                     }
                 }
             }
@@ -692,8 +700,8 @@ machine demand_contains_probe(
             match entry == 0u16 {
                 true -> false,
                 false -> {
-                    let pos: u64 = (entry - 1u16) as u64;
-                    match pos < demand_count && demands[pos].purpose == purpose && demands[pos].request_ordinal == ordinal {
+                    let position: u64 = (entry - 1u16) as u64;
+                    match position < demand_count && demands[position].purpose == purpose && demands[position].request_ordinal == ordinal {
                         true -> true,
                         false -> demand_contains_probe(demands, demand_count, slots, purpose, ordinal, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
                     }
@@ -710,44 +718,44 @@ machine check_and_index_demands_loop(
     prep_count: u64,
     prep_slots: @[u16; PROBE_SLOTS],
     demand_slots: @mutable [u16; PROBE_SLOTS],
-    idx: u64
+    index: u64
 ) -> u8
     requires demand_count <= demands.length && demand_count <= PROBE_CAP
-    requires prep_count <= prepared.length && prep_count <= PROBE_CAP && idx <= demand_count
-    terminates by demand_count - idx {
-    transition idx >= demand_count {
+    requires prep_count <= prepared.length && prep_count <= PROBE_CAP && index <= demand_count
+    terminates by demand_count - index {
+    transition index >= demand_count {
         true -> STATUS_OK,
         false -> {
-            let d: DemandedSource = demands[idx];
-            match d.purpose > PURPOSE_BUILD {
+            let depth: DemandedSource = demands[index];
+            match depth.purpose > PURPOSE_BUILD {
                 true -> ERR_INVALID_PURPOSE,
                 false -> {
-                    let pos: u64 = prepared_lookup_probe(
+                    let position: u64 = prepared_lookup_probe(
                         prepared,
                         prep_count,
                         prep_slots,
-                        d.purpose,
-                        d.request_ordinal,
-                        purpose_ordinal_slot_hash(d.purpose, d.request_ordinal),
+                        depth.purpose,
+                        depth.request_ordinal,
+                        purpose_ordinal_slot_hash(depth.purpose, depth.request_ordinal),
                         PROBE_SLOTS
                     );
-                    transition pos < prep_count && pos < prepared.length {
+                    transition position < prep_count && position < prepared.length {
                         false -> ERR_DEMAND_NOT_PREPARED,
                         true -> {
-                            match prepared[pos].settled_identity != d.package_identity {
+                            match prepared[position].settled_identity != depth.package_identity {
                                 true -> ERR_DEMAND_INSTANCE_MISMATCH,
                                 false -> {
                                     demand_insert_probe(
                                         demands,
                                         demand_count,
-                                        idx,
-                                        d.purpose,
-                                        d.request_ordinal,
+                                        index,
+                                        depth.purpose,
+                                        depth.request_ordinal,
                                         demand_slots,
-                                        purpose_ordinal_slot_hash(d.purpose, d.request_ordinal),
+                                        purpose_ordinal_slot_hash(depth.purpose, depth.request_ordinal),
                                         PROBE_SLOTS
                                     );
-                                    check_and_index_demands_loop(demands, demand_count, prepared, prep_count, prep_slots, demand_slots, idx + 1u64)
+                                    check_and_index_demands_loop(demands, demand_count, prepared, prep_count, prep_slots, demand_slots, index + 1u64)
                                 }
                             }
                         }
@@ -763,14 +771,14 @@ machine alias_insert_probe(
     bindings: @[SuccessorBinding],
     aliases: @[u8],
     names: @[u8],
-    idx: u64,
+    index: u64,
     purpose: u8,
     spelling: @[u8],
     slots: @mutable [u16; PROBE_SLOTS],
     slot: u64,
     steps_left: u64
 ) -> bool8
-    requires idx <= issued.length && idx <= bindings.length && issued.length <= PROBE_CAP && slot < PROBE_SLOTS
+    requires index <= issued.length && index <= bindings.length && issued.length <= PROBE_CAP && slot < PROBE_SLOTS
     terminates by steps_left {
     transition steps_left == 0u64 {
         true -> false,
@@ -778,15 +786,15 @@ machine alias_insert_probe(
             let entry: u16 = slots[slot];
             match entry == 0u16 {
                 true -> {
-                    let stored: u64 = idx + 1u64;
+                    let stored: u64 = index + 1u64;
                     slots[slot] = stored as u16;
                     true
                 },
                 false -> {
                     let prior_idx: u64 = (entry - 1u16) as u64;
-                    match prior_idx < idx && prior_idx < issued.length && prior_idx < bindings.length {
+                    match prior_idx < index && prior_idx < issued.length && prior_idx < bindings.length {
                         false ->
-                            alias_insert_probe(issued, bindings, aliases, names, idx, purpose, spelling, slots, (slot + 1u64) & PROBE_MASK, steps_left - 1u64),
+                            alias_insert_probe(issued, bindings, aliases, names, index, purpose, spelling, slots, (slot + 1u64) & PROBE_MASK, steps_left - 1u64),
                         true -> {
                             let prior: SuccessorBinding = bindings[prior_idx];
                             let same: bool8 = match prior.explicit {
@@ -801,7 +809,7 @@ machine alias_insert_probe(
                                         bindings,
                                         aliases,
                                         names,
-                                        idx,
+                                        index,
                                         purpose,
                                         spelling,
                                         slots,
@@ -1053,15 +1061,15 @@ machine target_in_reviews_loop(
     reviews: @[ReviewTargetRecord],
     review_count: u64,
     target_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires review_count <= reviews.length, idx <= review_count
-    terminates by review_count - idx {
-    transition idx < review_count {
+    requires review_count <= reviews.length, index <= review_count
+    terminates by review_count - index {
+    transition index < review_count {
         true -> {
-            match reviews[idx].target_id == target_id {
+            match reviews[index].target_id == target_id {
                 true -> true,
-                false -> target_in_reviews_loop(reviews, review_count, target_id, idx + 1u64)
+                false -> target_in_reviews_loop(reviews, review_count, target_id, index + 1u64)
             }
         },
         false -> false
@@ -1071,16 +1079,16 @@ machine target_in_reviews_loop(
 machine reviews_have_duplicate_target_loop(
     reviews: @[ReviewTargetRecord],
     review_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires review_count <= reviews.length, idx <= review_count
-    terminates by review_count - idx {
-    transition idx < review_count {
+    requires review_count <= reviews.length, index <= review_count
+    terminates by review_count - index {
+    transition index < review_count {
         false -> false,
         true ->
-            match target_in_reviews_loop(reviews, review_count, reviews[idx].target_id, idx + 1u64) {
+            match target_in_reviews_loop(reviews, review_count, reviews[index].target_id, index + 1u64) {
                 true -> true,
-                false -> reviews_have_duplicate_target_loop(reviews, review_count, idx + 1u64)
+                false -> reviews_have_duplicate_target_loop(reviews, review_count, index + 1u64)
             }
     }
 }
@@ -1090,15 +1098,15 @@ machine check_no_dropped_targets_loop(
     accepted_count: u64,
     reviews: @[ReviewTargetRecord],
     review_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires accepted_count <= accepted_targets.length, review_count <= reviews.length, idx <= accepted_count
-    terminates by accepted_count - idx {
-    transition idx < accepted_count {
+    requires accepted_count <= accepted_targets.length, review_count <= reviews.length, index <= accepted_count
+    terminates by accepted_count - index {
+    transition index < accepted_count {
         false -> true,
         true -> {
-            match target_in_reviews_loop(reviews, review_count, accepted_targets[idx], 0u64) {
-                true -> check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, idx + 1u64),
+            match target_in_reviews_loop(reviews, review_count, accepted_targets[index], 0u64) {
+                true -> check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, index + 1u64),
                 false -> false
             }
         }
@@ -1106,16 +1114,16 @@ machine check_no_dropped_targets_loop(
 }
 
 public machine propose_lock_target_check(
-    rec: ReviewTargetRecord,
+    record: ReviewTargetRecord,
     current_compiler_id: u64
 ) -> u8 {
-    transition rec.recorded_compiler_id != current_compiler_id {
+    transition record.recorded_compiler_id != current_compiler_id {
         true -> ERR_COMPILER_IDENTITY_CHANGED,
         false -> {
-            match rec.resolution_comparison_fp != rec.recorded_changes_fp {
+            match record.resolution_comparison_fp != record.recorded_changes_fp {
                 true -> ERR_RESOLUTION_MISMATCH,
                 false -> {
-                    match rec.all_required_accepted {
+                    match record.all_required_accepted {
                         true -> STATUS_OK,
                         false -> ERR_REJECTED_CHANGES
                     }
@@ -1129,26 +1137,26 @@ machine verify_reviews_loop(
     inp: PublicationCheckInput,
     reviews: @[ReviewTargetRecord],
     review_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires review_count <= reviews.length, idx <= review_count
-    terminates by review_count - idx {
-    transition idx < review_count {
+    requires review_count <= reviews.length, index <= review_count
+    terminates by review_count - index {
+    transition index < review_count {
         false -> STATUS_OK,
         true -> {
-            let r: ReviewTargetRecord = reviews[idx];
-            let staged_ok: bool8 = r.has_root_custody && r.root_is_external_local && r.requested_root_id == inp.stage_requested_root_id && r.lineage_root_id == inp.stage_live_root_id
-                && r.lineage_context_id == r.request_context_id && r.root_content_digest == inp.stage_normalized_content_digest;
+            let range_value: ReviewTargetRecord = reviews[index];
+            let staged_ok: bool8 = range_value.has_root_custody && range_value.root_is_external_local && range_value.requested_root_id == inp.stage_requested_root_id
+                && range_value.lineage_root_id == inp.stage_live_root_id && range_value.lineage_context_id == range_value.request_context_id && range_value.root_content_digest == inp.stage_normalized_content_digest;
             match staged_ok {
                 false -> ERR_STAGED_REVIEW_MISMATCH,
                 true -> {
-                    match r.recomputed_baseline_fp != r.recorded_changes_fp {
+                    match range_value.recomputed_baseline_fp != range_value.recorded_changes_fp {
                         true -> ERR_BASELINE_FINGERPRINT_MISMATCH,
                         false -> {
-                            let prop_err: u8 = propose_lock_target_check(r, inp.current_compiler_id);
+                            let prop_err: u8 = propose_lock_target_check(range_value, inp.current_compiler_id);
                             match prop_err != STATUS_OK {
                                 true -> prop_err,
-                                false -> verify_reviews_loop(inp, reviews, review_count, idx + 1u64)
+                                false -> verify_reviews_loop(inp, reviews, review_count, index + 1u64)
                             }
                         }
                     }
@@ -1167,20 +1175,20 @@ machine reviews_index_and_dup_check_loop(
     review_count: u64,
     hdr: @mutable |dp|::DirectProbeHeader,
     slots: @mutable [|dp|::DirectProbeSlotU32Tag],
-    idx: u64
+    index: u64
 ) -> u8
-    requires review_count <= reviews.length && idx <= review_count
-    terminates by review_count - idx {
-    transition idx >= review_count {
+    requires review_count <= reviews.length && index <= review_count
+    terminates by review_count - index {
+    transition index >= review_count {
         true -> 0u8,
         false -> {
-            let tid: u32 = reviews[idx].target_id;
+            let tid: u32 = reviews[index].target_id;
             let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(hdr, slots, tid);
             match ins.status == |dp|::DIRECT_PROBE_OK {
                 true ->
                     match ins.existed {
                         true -> 1u8,
-                        false -> reviews_index_and_dup_check_loop(reviews, review_count, hdr, slots, idx + 1u64)
+                        false -> reviews_index_and_dup_check_loop(reviews, review_count, hdr, slots, index + 1u64)
                     },
                 false -> 2u8
             }
@@ -1193,16 +1201,16 @@ machine check_no_dropped_targets_indexed_loop(
     accepted_count: u64,
     hdr: @|dp|::DirectProbeHeader,
     slots: @[|dp|::DirectProbeSlotU32Tag],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires accepted_count <= accepted_targets.length && idx <= accepted_count
-    terminates by accepted_count - idx {
-    transition idx >= accepted_count {
+    requires accepted_count <= accepted_targets.length && index <= accepted_count
+    terminates by accepted_count - index {
+    transition index >= accepted_count {
         true -> true,
         false -> {
-            let tid: u32 = accepted_targets[idx];
+            let tid: u32 = accepted_targets[index];
             match |dp|::direct_probe_u32_tag_contains(hdr, slots, tid) {
-                true -> check_no_dropped_targets_indexed_loop(accepted_targets, accepted_count, hdr, slots, idx + 1u64),
+                true -> check_no_dropped_targets_indexed_loop(accepted_targets, accepted_count, hdr, slots, index + 1u64),
                 false -> false
             }
         }
@@ -1298,13 +1306,13 @@ public data DiscoverRootResult [copy] {
 machine discover_check_root_loop(
     ancestor_entries: @[u8],
     count: u64,
-    idx: u64,
+    index: u64,
     has_selected: bool8,
     selected_depth: u64
 ) -> DiscoverRootResult
-    requires count <= ancestor_entries.length, idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= ancestor_entries.length, index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {
             match has_selected {
                 true -> DiscoverRootResult { err: STATUS_OK, selected_depth: selected_depth },
@@ -1312,19 +1320,19 @@ machine discover_check_root_loop(
             }
         },
         true -> {
-            let kind: u8 = ancestor_entries[idx];
+            let kind: u8 = ancestor_entries[index];
             match kind == ENTRY_ABSENT {
-                true -> discover_check_root_loop(ancestor_entries, count, idx + 1u64, has_selected, selected_depth),
+                true -> discover_check_root_loop(ancestor_entries, count, index + 1u64, has_selected, selected_depth),
                 false -> {
                     match kind != ENTRY_REGULAR_OR_SYMLINK {
-                        true -> DiscoverRootResult { err: ERR_NOT_REGULAR_BUILD_ENTRY, selected_depth: idx },
+                        true -> DiscoverRootResult { err: ERR_NOT_REGULAR_BUILD_ENTRY, selected_depth: index },
                         false -> {
                             match has_selected {
                                 true -> DiscoverRootResult {
                                         err: ERR_MULTIPLE_ENCLOSING_BUILDS,
                                         selected_depth: selected_depth
                                     },
-                                false -> discover_check_root_loop(ancestor_entries, count, idx + 1u64, true, idx)
+                                false -> discover_check_root_loop(ancestor_entries, count, index + 1u64, true, index)
                             }
                         }
                     }
@@ -1349,26 +1357,26 @@ public data SortedInsertResult [copy] {
 }
 
 machine lower_bound_u64(
-    buf: @[u64],
-    len: u64,
+    buffer: @[u64],
+    byte_length: u64,
     lo: u64,
     span: u64,
     key: u64
 ) -> u64
-    requires len <= buf.length && lo <= len && span <= len - lo
-    ensures result <= len
+    requires byte_length <= buffer.length && lo <= byte_length && span <= byte_length - lo
+    ensures result <= byte_length
     terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
-            let rem: u64 = span - half;
-            match half < span && half <= len - lo && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match half < span && half <= byte_length - lo && remaining >= 1u64 {
                 true -> {
                     let mid: u64 = lo + half;
-                    match buf[mid] < key {
-                        true -> lower_bound_u64(buf, len, mid + 1u64, rem - 1u64, key),
-                        false -> lower_bound_u64(buf, len, lo, half, key)
+                    match buffer[mid] < key {
+                        true -> lower_bound_u64(buffer, byte_length, mid + 1u64, remaining - 1u64, key),
+                        false -> lower_bound_u64(buffer, byte_length, lo, half, key)
                     }
                 },
                 false -> lo
@@ -1378,50 +1386,50 @@ machine lower_bound_u64(
 }
 
 machine shift_right_slice_loop(
-    buf: @mutable [u64],
-    pos: u64,
-    cur: u64
+    buffer: @mutable [u64],
+    position: u64,
+    current: u64
 )
-    requires pos <= cur, cur < buf.length
-    terminates by cur - pos {
-    transition cur > pos {
+    requires position <= current, current < buffer.length
+    terminates by current - position {
+    transition current > position {
         true -> {
-            buf[cur] = buf[cur - 1u64];
-            shift_right_slice_loop(buf, pos, cur - 1u64)
+            buffer[current] = buffer[current - 1u64];
+            shift_right_slice_loop(buffer, position, current - 1u64)
         },
         false -> {}
     }
 }
 
 public machine insert_sorted_unique_id_slice(
-    buf: @mutable [u64],
-    len: u64,
+    buffer: @mutable [u64],
+    byte_length: u64,
     key: u64
 ) -> SortedInsertResult
-    requires len <= buf.length
-    ensures result.new_len <= buf.length {
-    transition len > 0u64 && buf[len - 1u64] < key {
+    requires byte_length <= buffer.length
+    ensures result.new_len <= buffer.length {
+    transition byte_length > 0u64 && buffer[byte_length - 1u64] < key {
         true -> {
-            transition len < buf.length {
+            transition byte_length < buffer.length {
                 true -> {
-                    buf[len] = key;
-                    SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
+                    buffer[byte_length] = key;
+                    SortedInsertResult { err: STATUS_OK, new_len: byte_length + 1u64 }
                 },
-                false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
+                false -> SortedInsertResult { err: ERR_CAPACITY, new_len: byte_length }
             }
         },
         false -> {
-            let pos: u64 = lower_bound_u64(@buf[..], len, 0u64, len, key);
-            transition pos < len && buf[pos] == key {
-                true -> SortedInsertResult { err: ERR_DUPLICATE_WORKSPACE_ITEM, new_len: len },
+            let position: u64 = lower_bound_u64(@buffer[..], byte_length, 0u64, byte_length, key);
+            transition position < byte_length && buffer[position] == key {
+                true -> SortedInsertResult { err: ERR_DUPLICATE_WORKSPACE_ITEM, new_len: byte_length },
                 false -> {
-                    transition len < buf.length {
+                    transition byte_length < buffer.length {
                         true -> {
-                            shift_right_slice_loop(buf, pos, len);
-                            buf[pos] = key;
-                            SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
+                            shift_right_slice_loop(buffer, position, byte_length);
+                            buffer[position] = key;
+                            SortedInsertResult { err: STATUS_OK, new_len: byte_length + 1u64 }
                         },
-                        false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
+                        false -> SortedInsertResult { err: ERR_CAPACITY, new_len: byte_length }
                     }
                 }
             }

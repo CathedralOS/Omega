@@ -176,12 +176,12 @@ boundary trait PipeIo {
 }
 
 machine close_if_valid(
-    h: u64
+    handle: u64
 )
     reaches none {
-    match h != 0 && h != INVALID_HANDLE_VALUE {
+    match handle != 0 && handle != INVALID_HANDLE_VALUE {
         true -> {
-            _ = PipeIo::close_handle(h);
+            _ = PipeIo::close_handle(handle);
         },
         false -> {}
     };

@@ -78,12 +78,12 @@ machine lemma_no_wrap_lt(
 }
 
 machine lemma_mul_succ(
-    a: u64,
-    a1: u64,
-    b: u64
+    left: u64,
+    second_arg: u64,
+    right: u64
 )
-    requires embed(a1) == embed(a) + 1
-    ensures embed(a1) * embed(b) == embed(a) * embed(b) + embed(b)
+    requires embed(second_arg) == embed(left) + 1
+    ensures embed(second_arg) * embed(right) == embed(left) * embed(right) + embed(right)
     reaches none {
 }
 
@@ -135,25 +135,25 @@ machine lemma_eq_le(
     total_bytes: u64,
     cut: u64,
     count: u64,
-    s: u64
+    slice: u64
 )
-    requires stride > 0u64, stride == s, embed(left_bytes) == embed(cut) * embed(s), embed(total_bytes) == embed(count) * embed(s), embed(cut) * embed(s) + embed(stride) <= embed(count) * embed(s)
+    requires stride > 0u64, stride == slice, embed(left_bytes) == embed(cut) * embed(slice), embed(total_bytes) == embed(count) * embed(slice), embed(cut) * embed(slice) + embed(stride) <= embed(count) * embed(slice)
     ensures left_bytes < total_bytes
     reaches none {
-    lemma_eq_sum_le(left_bytes, stride, total_bytes, cut, count, s);
+    lemma_eq_sum_le(left_bytes, stride, total_bytes, cut, count, slice);
     lemma_add_pos_lt(left_bytes, stride, total_bytes);
 }
 
 machine lemma_add_pos_lt(
-    a: u64,
+    left: u64,
     delta: u64,
-    b: u64
+    right: u64
 )
-    requires delta >= 1u64, embed(a) + embed(delta) <= embed(b)
-    ensures a < b
+    requires delta >= 1u64, embed(left) + embed(delta) <= embed(right)
+    ensures left < right
     reaches none {
-    let sum: u64 = a + delta;
-    match sum <= b {
+    let sum: u64 = left + delta;
+    match sum <= right {
         true -> {},
         false -> {}
     }
@@ -165,20 +165,20 @@ machine lemma_eq_sum_le(
     total_bytes: u64,
     cut: u64,
     count: u64,
-    s: u64
+    slice: u64
 )
-    requires embed(left_bytes) == embed(cut) * embed(s), embed(total_bytes) == embed(count) * embed(s), embed(cut) * embed(s) + embed(stride) <= embed(count) * embed(s)
+    requires embed(left_bytes) == embed(cut) * embed(slice), embed(total_bytes) == embed(count) * embed(slice), embed(cut) * embed(slice) + embed(stride) <= embed(count) * embed(slice)
     ensures embed(left_bytes) + embed(stride) <= embed(total_bytes)
     reaches none {
 }
 
 machine lemma_mul_mono_le(
-    a: u64,
-    b: u64,
-    s: u64
+    left: u64,
+    right: u64,
+    slice: u64
 )
-    requires a <= b
-    ensures embed(a) * embed(s) <= embed(b) * embed(s)
+    requires left <= right
+    ensures embed(left) * embed(slice) <= embed(right) * embed(slice)
     reaches none {
 }
 

@@ -8,24 +8,24 @@ const NUMBER_EXPONENT: u8 = 2;
 
 // A digit outside every supported radix has value 16.
 public machine digit_value(
-    b: u8
+    byte: u8
 ) -> u64 {
     transition {
-        b >= 48 && b <= 57 -> (b - 48) as u64,
-        b >= 65 && b <= 70 -> (b - 55) as u64,
-        b >= 97 && b <= 102 -> (b - 87) as u64,
+        byte >= 48 && byte <= 57 -> (byte - 48) as u64,
+        byte >= 65 && byte <= 70 -> (byte - 55) as u64,
+        byte >= 97 && byte <= 102 -> (byte - 87) as u64,
         _ -> 16
     }
 }
 
 public machine prefix_radix(
-    p: u8
+    position: u8
 ) -> u64
     ensures result <= 16 {
     transition {
-        p == 120 || p == 88 -> 16,
-        p == 98 || p == 66 -> 2,
-        p == 111 || p == 79 -> 8,
+        position == 120 || position == 88 -> 16,
+        position == 98 || position == 66 -> 2,
+        position == 111 || position == 79 -> 8,
         _ -> 10
     }
 }
@@ -43,52 +43,52 @@ public data NumericSpan [copy] {
 
 // The caller has already recognized a digit or a dot followed by a digit.
 public machine scan_number(
-    src: @[u8],
+    source: @[u8],
     start: u64
 ) -> NumericSpan
-    requires start < src.length {
-    let first: u8 = src[start];
+    requires start < source.length {
+    let first: u8 = source[start];
     transition {
-        first == 46 -> number_digits(src, start + 1, 10, NUMBER_FRACTION, false),
-        first == 48 && start + 1 < src.length -> {
-            let radix: u64 = prefix_radix(src[start + 1]);
+        first == 46 -> number_digits(source, start + 1, 10, NUMBER_FRACTION, false),
+        first == 48 && start + 1 < source.length -> {
+            let radix: u64 = prefix_radix(source[start + 1]);
             transition radix == 10 {
-                true -> number_digits(src, start + 1, 10, NUMBER_WHOLE, true),
-                _ -> number_digits(src, start + 2, radix, NUMBER_WHOLE, false)
+                true -> number_digits(source, start + 1, 10, NUMBER_WHOLE, true),
+                _ -> number_digits(source, start + 2, radix, NUMBER_WHOLE, false)
             }
         },
-        _ -> number_digits(src, start + 1, 10, NUMBER_WHOLE, true)
+        _ -> number_digits(source, start + 1, 10, NUMBER_WHOLE, true)
     }
 
     // Scan each part once. Stop before a digit outside the radix, a
     // selector or a range. Once a suffix starts it owns the whole word.
     machine number_digits(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        index: u64,
         radix: u64,
         part: u8,
         seen: bool8
     ) -> NumericSpan
-        requires i <= src.length, radix <= 16
-        terminates by src.length - i {
+        requires index <= source.length, radix <= 16
+        terminates by source.length - index {
         transition {
-            i < src.length && digit_value(src[i]) < radix -> number_digits(src, i + 1, radix, part, true),
-            i < src.length && src[i] == 95 -> number_digits(src, i + 1, radix, part, seen),
-            radix == 10 && part == NUMBER_WHOLE && i < src.length && src[i] == 46 && (i + 1 == src.length || (i + 1 < src.length && src[i + 1] != 46 && !|identifiers|::is_ident_start(src[i + 1]))) ->
-                number_digits(src, i + 1, 10, NUMBER_FRACTION, false),
-            radix == 10 && part != NUMBER_EXPONENT && i < src.length && (src[i] == 101 || src[i] == 69) -> {
-                transition i + 1 < src.length && (src[i + 1] == 43 || src[i + 1] == 45) {
-                    true -> number_digits(src, i + 2, 10, NUMBER_EXPONENT, false),
-                    _ -> number_digits(src, i + 1, 10, NUMBER_EXPONENT, false)
+            index < source.length && digit_value(source[index]) < radix -> number_digits(source, index + 1, radix, part, true),
+            index < source.length && source[index] == 95 -> number_digits(source, index + 1, radix, part, seen),
+            radix == 10 && part == NUMBER_WHOLE && index < source.length && source[index] == 46 && (index + 1 == source.length || (index + 1 < source.length && source[index + 1] != 46 && !|identifiers|::is_ident_start(source[index + 1]))) ->
+                number_digits(source, index + 1, 10, NUMBER_FRACTION, false),
+            radix == 10 && part != NUMBER_EXPONENT && index < source.length && (source[index] == 101 || source[index] == 69) -> {
+                transition index + 1 < source.length && (source[index + 1] == 43 || source[index + 1] == 45) {
+                    true -> number_digits(source, index + 2, 10, NUMBER_EXPONENT, false),
+                    _ -> number_digits(source, index + 1, 10, NUMBER_EXPONENT, false)
                 }
             },
             _ -> {
-                let end: u64 = match i < src.length && |identifiers|::is_ident_start(src[i]) {
-                    true -> |identifiers|::identifier_end(src, i + 1),
-                    _ -> i
+                let end: u64 = match index < source.length && |identifiers|::is_ident_start(source[index]) {
+                    true -> |identifiers|::identifier_end(source, index + 1),
+                    _ -> index
                 };
                 NumericSpan {
-                    suffix_start: i,
+                    suffix_start: index,
                     end_offset: end,
                     is_float: part != NUMBER_WHOLE,
                     radix: radix as u8,

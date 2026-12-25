@@ -616,7 +616,7 @@ machine build_and_analyze_inner(
                 |db|::CreateOutcome::Failed -> fail_analysis(),
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
-                    let res: SingleAnalysisOutcome = blocks? analyze_build_with_library_bytes(
+                    let outcome: SingleAnalysisOutcome = blocks? analyze_build_with_library_bytes(
                         command,
                         display_path,
                         logical_path,
@@ -637,7 +637,7 @@ machine build_and_analyze_inner(
                         |db|::as_mut_slice::<u8>(@mutable library_bytes)
                     );
                     |db|::release::<u8>(move library_bytes);
-                    res
+                    outcome
                 }
             }
         }

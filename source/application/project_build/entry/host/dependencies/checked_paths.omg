@@ -145,12 +145,12 @@ machine find(
         !|views|::view_bytes_equal(@table.rows[index].capture[..], all, @capture[..]) -> Lookup::Changed,
         _ -> {
             let row: Declaration = table.rows[index];
-            let pos: u64 = row.name.offset;
+            let position: u64 = row.name.offset;
             let size: u64 = row.name.length;
             transition {
-                size == 0 || size != |children|::package_length(row.result) || table.used > table.text.length || pos > table.used || size > table.used - pos ->
+                size == 0 || size != |children|::package_length(row.result) || table.used > table.text.length || position > table.used || size > table.used - position ->
                     Lookup::Invalid,
-                !|bytes|::patch_bytes(output, 0, @table.text[pos..pos + size]) -> Lookup::Invalid,
+                !|bytes|::patch_bytes(output, 0, @table.text[position..position + size]) -> Lookup::Invalid,
                 _ -> Lookup::Found { result: row.result }
             }
         }

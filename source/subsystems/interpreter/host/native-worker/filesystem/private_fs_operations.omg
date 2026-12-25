@@ -77,18 +77,18 @@ public data DirectoryParentEntry [copy] {
 machine free_list_contains_loop(
     free_stack: @[u64],
     free_count: u64,
-    idx: u64,
+    index: u64,
     slot_index: u64
 ) -> bool8
     requires free_count <= free_stack.length
-    requires idx <= free_count
-    terminates by free_count - idx {
-    match idx < free_count {
+    requires index <= free_count
+    terminates by free_count - index {
+    match index < free_count {
         false -> false,
         true ->
-            match free_stack[idx] == slot_index {
+            match free_stack[index] == slot_index {
                 true -> true,
-                false -> free_list_contains_loop(free_stack, free_count, idx + 1u64, slot_index)
+                false -> free_list_contains_loop(free_stack, free_count, index + 1u64, slot_index)
             }
     }
 }
@@ -522,18 +522,18 @@ public machine should_release_private_node(
 machine find_free_private_guest_loop(
     guests: @[PrivateGuestSlot],
     active_length: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires active_length <= guests.length
-    requires idx <= active_length
+    requires index <= active_length
     ensures result <= active_length
-    terminates by active_length - idx {
-    match idx >= active_length {
+    terminates by active_length - index {
+    match index >= active_length {
         true -> active_length,
         false ->
-            match guests[idx].state == GUEST_STATE_FREE {
-                true -> idx,
-                false -> find_free_private_guest_loop(guests, active_length, idx + 1u64)
+            match guests[index].state == GUEST_STATE_FREE {
+                true -> index,
+                false -> find_free_private_guest_loop(guests, active_length, index + 1u64)
             }
     }
 }
@@ -594,10 +594,10 @@ public machine private_models_standard(
     match guest_fd < 0i32 {
         true -> false,
         false -> {
-            let idx: u64 = guest_fd as u64;
-            match idx >= active_length {
+            let index: u64 = guest_fd as u64;
+            match index >= active_length {
                 true -> false,
-                false -> guests[idx].state == GUEST_STATE_MODELED_STANDARD
+                false -> guests[index].state == GUEST_STATE_MODELED_STANDARD
             }
         }
     }
@@ -613,14 +613,14 @@ public machine lookup_private_guest_description(
     match guest_fd < 0i32 {
         true -> PrivateGuestLookupResult { errno: FS_EBADF, description_index: 0u64 },
         false -> {
-            let idx: u64 = guest_fd as u64;
-            match idx >= active_length {
+            let index: u64 = guest_fd as u64;
+            match index >= active_length {
                 true -> PrivateGuestLookupResult { errno: FS_EBADF, description_index: 0u64 },
                 false ->
-                    match guests[idx].state == GUEST_STATE_OPEN {
+                    match guests[index].state == GUEST_STATE_OPEN {
                         true -> PrivateGuestLookupResult {
                                 errno: FS_OK,
-                                description_index: guests[idx].description_index
+                                description_index: guests[index].description_index
                             },
                         false -> PrivateGuestLookupResult { errno: FS_EBADF, description_index: 0u64 }
                     }
@@ -643,18 +643,18 @@ public machine close_private_guest_fd(
                 description_index: 0u64
             },
         false -> {
-            let idx: u64 = guest_fd as u64;
-            match idx >= active_length {
+            let index: u64 = guest_fd as u64;
+            match index >= active_length {
                 true -> PrivateGuestCloseResult {
                         errno: FS_EBADF,
                         was_open_description: false,
                         description_index: 0u64
                     },
                 false -> {
-                    let slot: PrivateGuestSlot = guests[idx];
+                    let slot: PrivateGuestSlot = guests[index];
                     match slot.state == GUEST_STATE_MODELED_STANDARD {
                         true -> {
-                            guests[idx] = PrivateGuestSlot { state: GUEST_STATE_FREE, description_index: 0u64 };
+                            guests[index] = PrivateGuestSlot { state: GUEST_STATE_FREE, description_index: 0u64 };
                             PrivateGuestCloseResult {
                                 errno: FS_OK,
                                 was_open_description: false,
@@ -664,7 +664,7 @@ public machine close_private_guest_fd(
                         false ->
                             match slot.state == GUEST_STATE_OPEN {
                                 true -> {
-                                    guests[idx] = PrivateGuestSlot { state: GUEST_STATE_FREE, description_index: 0u64 };
+                                    guests[index] = PrivateGuestSlot { state: GUEST_STATE_FREE, description_index: 0u64 };
                                     PrivateGuestCloseResult {
                                         errno: FS_OK,
                                         was_open_description: true,
@@ -1193,31 +1193,31 @@ public machine compute_private_node_stat_metrics(
 }
 
 machine compare_bytes_loop(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     min_len: u64,
-    idx: u64
+    index: u64
 ) -> i32
-    requires min_len <= a.length && min_len <= b.length
-    requires idx <= min_len
-    terminates by min_len - idx {
-    match idx >= min_len {
+    requires min_len <= left_slice.length && min_len <= bytes.length
+    requires index <= min_len
+    terminates by min_len - index {
+    match index >= min_len {
         true ->
-            match a.length < b.length {
+            match left_slice.length < bytes.length {
                 true -> -1i32,
                 false ->
-                    match a.length > b.length {
+                    match left_slice.length > bytes.length {
                         true -> 1i32,
                         false -> 0i32
                     }
             },
         false ->
-            match a[idx] < b[idx] {
+            match left_slice[index] < bytes[index] {
                 true -> -1i32,
                 false ->
-                    match a[idx] > b[idx] {
+                    match left_slice[index] > bytes[index] {
                         true -> 1i32,
-                        false -> compare_bytes_loop(a, b, min_len, idx + 1u64)
+                        false -> compare_bytes_loop(left_slice, bytes, min_len, index + 1u64)
                     }
             }
     }
@@ -1225,12 +1225,12 @@ machine compare_bytes_loop(
 
 // Lexicographic byte slice comparator backing sorted directory entry lookup (`paths.rs::search_directory_entry`).
 public machine compare_directory_entry_names(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i32 {
-    let min_len: u64 = match a.length < b.length {
-        true -> a.length,
-        false -> b.length
+    let min_len: u64 = match left_slice.length < bytes.length {
+        true -> left_slice.length,
+        false -> bytes.length
     };
-    compare_bytes_loop(a, b, min_len, 0u64)
+    compare_bytes_loop(left_slice, bytes, min_len, 0u64)
 }

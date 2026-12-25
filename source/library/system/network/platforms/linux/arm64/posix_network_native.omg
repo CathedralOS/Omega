@@ -199,11 +199,11 @@ public LinuxArm64PosixNetworkIo satisfies |linux_net|::LinuxPosixNetworkIo {
         fd: i32,
         buffer: @mutable [u8],
         flags: i32,
-        src: @mutable [u8; 28],
+        source: @mutable [u8; 28],
         addrlen: @mutable u32
     ) -> i64
         reaches |authority|::NetworkReceive {
-        PosixNetworkLinuxArm64::recvfrom_addr(fd, buffer, flags, src, addrlen)
+        PosixNetworkLinuxArm64::recvfrom_addr(fd, buffer, flags, source, addrlen)
     }
 
     machine shutdown(

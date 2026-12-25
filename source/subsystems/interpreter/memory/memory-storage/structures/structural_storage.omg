@@ -154,30 +154,34 @@ public data RetainedTrackerHeader [copy] {
 // =========================================================================
 
 public machine seg_atom_eq(
-    a: SegAtom,
-    b: SegAtom
+    left: SegAtom,
+    right: SegAtom
 ) -> bool8 {
-    a.tag == b.tag && a.val == b.val
+    left.tag == right.tag && left.val == right.val
 }
 
 public machine seg_atom_at(
-    c: SegChain3,
-    idx: u32
+    count: SegChain3,
+    index: u32
 ) -> SegAtom {
     transition {
-        idx == 0u32 -> c.s0,
-        idx == 1u32 -> c.s1,
-        _ -> c.s2
+        index == 0u32 -> count.s0,
+        index == 1u32 -> count.s1,
+        _ -> count.s2
     }
 }
 
 public machine seg_chain_eq(
-    a: SegChain3,
-    b: SegChain3
+    left: SegChain3,
+    right: SegChain3
 ) -> bool8 {
-    match a.len == b.len && a.len <= 3u32 {
+    match left.len == right.len && left.len <= 3u32 {
         false -> false,
-        true -> (a.len < 1u32 || seg_atom_eq(a.s0, b.s0)) && (a.len < 2u32 || seg_atom_eq(a.s1, b.s1)) && (a.len < 3u32 || seg_atom_eq(a.s2, b.s2))
+        true ->
+            (left.len < 1u32 || seg_atom_eq(left.s0, right.s0)) && (left.len < 2u32 || seg_atom_eq(left.s1, right.s1)) && (left.len < 3u32 || seg_atom_eq(
+                left.s2,
+                right.s2
+            ))
     }
 }
 
@@ -204,20 +208,20 @@ public machine subtree_contains_home(
 machine count_subtree_step(
     rows: @[StorageKeyRow],
     root: RefHome,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= rows.length && acc <= idx
-    terminates by rows.length - idx {
-    match idx == rows.length {
-        true -> acc,
+    requires index <= rows.length && accumulator <= index
+    terminates by rows.length - index {
+    match index == rows.length {
+        true -> accumulator,
         false -> {
-            let row: StorageKeyRow = rows[idx];
-            let next_acc: u64 = match row.alive && subtree_contains_home(root, row.parent) && acc < rows.length {
-                true -> acc + 1u64,
-                false -> acc
+            let row: StorageKeyRow = rows[index];
+            let next_acc: u64 = match row.alive && subtree_contains_home(root, row.parent) && accumulator < rows.length {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_subtree_step(rows, root, idx + 1u64, next_acc)
+            count_subtree_step(rows, root, index + 1u64, next_acc)
         }
     }
 }
@@ -232,27 +236,27 @@ public machine count_subtree_cells(
 machine prune_subtree_step(
     rows: @mutable [StorageKeyRow],
     root: RefHome,
-    idx: u64,
+    index: u64,
     removed: u64
 ) -> u64
-    requires idx <= rows.length && removed <= idx
-    terminates by rows.length - idx {
-    match idx == rows.length {
+    requires index <= rows.length && removed <= index
+    terminates by rows.length - index {
+    match index == rows.length {
         true -> removed,
         false -> {
-            let row: StorageKeyRow = rows[idx];
+            let row: StorageKeyRow = rows[index];
             match row.alive && subtree_contains_home(root, row.parent) && removed < rows.length {
                 true -> {
-                    rows[idx] = StorageKeyRow {
+                    rows[index] = StorageKeyRow {
                         parent: row.parent,
                         namespace_kind: row.namespace_kind,
                         field_id: row.field_id,
                         alive: false,
                         value_tag: row.value_tag
                     };
-                    prune_subtree_step(rows, root, idx + 1u64, removed + 1u64)
+                    prune_subtree_step(rows, root, index + 1u64, removed + 1u64)
                 },
-                false -> prune_subtree_step(rows, root, idx + 1u64, removed)
+                false -> prune_subtree_step(rows, root, index + 1u64, removed)
             }
         }
     }
@@ -268,35 +272,35 @@ public machine prune_subtree_rows(
 
 machine identity_span_step(
     rows: @[StorageKeyRow],
-    idx: u64,
-    cur: IdentitySpan
+    index: u64,
+    current: IdentitySpan
 ) -> IdentitySpan
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx == rows.length {
-        true -> cur,
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index == rows.length {
+        true -> current,
         false -> {
-            let row: StorageKeyRow = rows[idx];
+            let row: StorageKeyRow = rows[index];
             match row.alive {
-                false -> identity_span_step(rows, idx + 1u64, cur),
+                false -> identity_span_step(rows, index + 1u64, current),
                 true -> {
                     let id: u64 = row.parent.opaque_identity;
-                    let next_span: IdentitySpan = match cur.has_span {
+                    let next_span: IdentitySpan = match current.has_span {
                         false -> IdentitySpan { has_span: true, min_identity: id, max_identity: id },
                         true ->
                             IdentitySpan {
                                 has_span: true,
-                                min_identity: match id < cur.min_identity {
+                                min_identity: match id < current.min_identity {
                                     true -> id,
-                                    false -> cur.min_identity
+                                    false -> current.min_identity
                                 },
-                                max_identity: match id > cur.max_identity {
+                                max_identity: match id > current.max_identity {
                                     true -> id,
-                                    false -> cur.max_identity
+                                    false -> current.max_identity
                                 }
                             }
                     };
-                    identity_span_step(rows, idx + 1u64, next_span)
+                    identity_span_step(rows, index + 1u64, next_span)
                 }
             }
         }
@@ -314,21 +318,21 @@ public machine compute_identity_span(
 machine guest_mutation_check_step(
     lent_atoms: @[RefHome],
     changed: RefHome,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= lent_atoms.length
-    terminates by lent_atoms.length - idx {
-    match idx == lent_atoms.length {
+    requires index <= lent_atoms.length
+    terminates by lent_atoms.length - index {
+    match index == lent_atoms.length {
         true -> SS_OK,
         false -> {
-            let lender: RefHome = lent_atoms[idx];
+            let lender: RefHome = lent_atoms[index];
             let conflicts: bool8 = lender.opaque_identity == changed.opaque_identity && (seg_chain_starts_with(changed.seg, lender.seg) || seg_chain_starts_with(
                 lender.seg,
                 changed.seg
             ));
             match conflicts {
                 true -> SS_ERR_UNSUPPORTED_VARIANT,
-                false -> guest_mutation_check_step(lent_atoms, changed, idx + 1u64)
+                false -> guest_mutation_check_step(lent_atoms, changed, index + 1u64)
             }
         }
     }
@@ -345,25 +349,25 @@ public machine require_guest_storage_mutation(
 machine invalidate_host_atoms_step(
     atoms: @mutable [HostAtomEntry],
     changed: RefHome,
-    idx: u64
+    index: u64
 )
-    requires idx <= atoms.length
-    terminates by atoms.length - idx {
-    match idx == atoms.length {
+    requires index <= atoms.length
+    terminates by atoms.length - index {
+    match index == atoms.length {
         true -> {},
         false -> {
-            let entry: HostAtomEntry = atoms[idx];
+            let entry: HostAtomEntry = atoms[index];
             let ancestor: bool8 = entry.home.opaque_identity == changed.opaque_identity && seg_chain_starts_with(changed.seg, entry.home.seg);
             match ancestor && entry.payload_kind != SS_HOST_ATOM_MODIFIED {
                 true -> {
-                    atoms[idx] = HostAtomEntry {
+                    atoms[index] = HostAtomEntry {
                         home: entry.home,
                         payload_kind: SS_HOST_ATOM_MODIFIED,
                         exported_identity: entry.exported_identity
                     };
-                    invalidate_host_atoms_step(atoms, changed, idx + 1u64)
+                    invalidate_host_atoms_step(atoms, changed, index + 1u64)
                 },
-                false -> invalidate_host_atoms_step(atoms, changed, idx + 1u64)
+                false -> invalidate_host_atoms_step(atoms, changed, index + 1u64)
             }
         }
     }
@@ -379,14 +383,14 @@ public machine invalidate_host_atom_provenance(
 machine export_host_atom_exact_step(
     atoms: @[HostAtomEntry],
     query: RefHome,
-    idx: u64
+    index: u64
 ) -> HostExportOutcome
-    requires idx <= atoms.length
-    terminates by atoms.length - idx {
-    match idx == atoms.length {
+    requires index <= atoms.length
+    terminates by atoms.length - index {
+    match index == atoms.length {
         true -> HostExportOutcome { status: SS_OK, rewritten: false, exported_identity: 0u64 },
         false -> {
-            let entry: HostAtomEntry = atoms[idx];
+            let entry: HostAtomEntry = atoms[index];
             let exact: bool8 = entry.home.opaque_identity == query.opaque_identity && seg_chain_eq(entry.home.seg, query.seg);
             let exportable: bool8 = entry.payload_kind == SS_HOST_ATOM_OPAQUE || entry.payload_kind == SS_HOST_ATOM_MATERIALIZED;
             match exact && exportable {
@@ -395,7 +399,7 @@ machine export_host_atom_exact_step(
                         rewritten: true,
                         exported_identity: entry.exported_identity
                     },
-                false -> export_host_atom_exact_step(atoms, query, idx + 1u64)
+                false -> export_host_atom_exact_step(atoms, query, index + 1u64)
             }
         }
     }
@@ -404,18 +408,18 @@ machine export_host_atom_exact_step(
 machine has_modified_ancestor_step(
     atoms: @[HostAtomEntry],
     query: RefHome,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= atoms.length
-    terminates by atoms.length - idx {
-    match idx == atoms.length {
+    requires index <= atoms.length
+    terminates by atoms.length - index {
+    match index == atoms.length {
         true -> false,
         false -> {
-            let entry: HostAtomEntry = atoms[idx];
+            let entry: HostAtomEntry = atoms[index];
             let mod_anc: bool8 = entry.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, entry.home.seg) && entry.payload_kind == SS_HOST_ATOM_MODIFIED;
             match mod_anc {
                 true -> true,
-                false -> has_modified_ancestor_step(atoms, query, idx + 1u64)
+                false -> has_modified_ancestor_step(atoms, query, index + 1u64)
             }
         }
     }
@@ -484,15 +488,15 @@ public machine plan_orphan_reclamation(
 machine scan_owned_allocs_step(
     candidates: @[AllocationCandidate],
     query: RefHome,
-    idx: u64,
+    index: u64,
     has_best: bool8,
     best_idx: u64,
     best_len: u32,
     competing: bool8
 ) -> OriginalAllocOutcome
-    requires idx <= candidates.length && (!has_best || best_idx < candidates.length)
-    terminates by candidates.length - idx {
-    match idx == candidates.length {
+    requires index <= candidates.length && (!has_best || best_idx < candidates.length)
+    terminates by candidates.length - index {
+    match index == candidates.length {
         true -> {
             transition {
                 competing -> OriginalAllocOutcome {
@@ -522,17 +526,17 @@ machine scan_owned_allocs_step(
             }
         },
         false -> {
-            let cand: AllocationCandidate = candidates[idx];
+            let cand: AllocationCandidate = candidates[index];
             let eligible: bool8 = cand.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, cand.home.seg) && (cand.is_owned_param
                 || cand.is_op_result);
             match eligible {
-                false -> scan_owned_allocs_step(candidates, query, idx + 1u64, has_best, best_idx, best_len, competing),
+                false -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, competing),
                 true -> {
                     transition {
-                        !has_best -> scan_owned_allocs_step(candidates, query, idx + 1u64, true, idx, cand.home.seg.len, false),
-                        cand.home.seg.len > best_len -> scan_owned_allocs_step(candidates, query, idx + 1u64, has_best, best_idx, best_len, competing),
-                        cand.home.seg.len == best_len -> scan_owned_allocs_step(candidates, query, idx + 1u64, has_best, best_idx, best_len, true),
-                        _ -> scan_owned_allocs_step(candidates, query, idx + 1u64, true, idx, cand.home.seg.len, false)
+                        !has_best -> scan_owned_allocs_step(candidates, query, index + 1u64, true, index, cand.home.seg.len, false),
+                        cand.home.seg.len > best_len -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, competing),
+                        cand.home.seg.len == best_len -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, true),
+                        _ -> scan_owned_allocs_step(candidates, query, index + 1u64, true, index, cand.home.seg.len, false)
                     }
                 }
             }
@@ -570,10 +574,10 @@ machine bsearch_sorted_keys_step(
                 false -> KeyLookupOutcome { found: false, index: 0u64 },
                 true -> {
                     let mid: u64 = low_idx + half;
-                    let k: u64 = keys[mid];
+                    let key: u64 = keys[mid];
                     transition {
-                        k == target -> KeyLookupOutcome { found: true, index: mid },
-                        k < target -> bsearch_sorted_keys_step(keys, target, limit_idx, mid + 1u64, span_m1 - half),
+                        key == target -> KeyLookupOutcome { found: true, index: mid },
+                        key < target -> bsearch_sorted_keys_step(keys, target, limit_idx, mid + 1u64, span_m1 - half),
                         _ -> bsearch_sorted_keys_step(keys, target, limit_idx, low_idx, half)
                     }
                 }
@@ -704,9 +708,9 @@ public machine origin_step_matches(
 
 machine step_at(
     region: RetainedRegion,
-    idx: u32
+    index: u32
 ) -> OriginStep {
-    match idx == 0u32 {
+    match index == 0u32 {
         true -> region.step0,
         false -> region.step1
     }
@@ -736,9 +740,9 @@ machine match_steps_loop(
             }
         },
         _ -> {
-            let s: OriginStep = step_at(region, step_idx);
-            let a: SegAtom = seg_atom_at(query, seg_idx);
-            match origin_step_matches(s, a) {
+            let slice: OriginStep = step_at(region, step_idx);
+            let left: SegAtom = seg_atom_at(query, seg_idx);
+            match origin_step_matches(slice, left) {
                 true -> match_steps_loop(region, query, step_idx + 1u32, seg_idx + 1u32),
                 false -> SuffixMatchOutcome {
                         matched: false,
@@ -940,12 +944,15 @@ public machine retained_insert_whole_in_slices(
 }
 
 machine region_eq(
-    a: RetainedRegion,
-    b: RetainedRegion
+    left: RetainedRegion,
+    right: RetainedRegion
 ) -> bool8 {
-    a.kind == b.kind && a.root.opaque_identity == b.root.opaque_identity && seg_chain_eq(a.root.seg, b.root.seg) && a.window_start == b.window_start
-        && a.window_end == b.window_end && a.step_len == b.step_len && a.step_len <= 2u32 && (a.step_len < 1u32 || (a.step0.kind == b.step0.kind
-        && seg_atom_eq(a.step0.exact, b.step0.exact))) && (a.step_len < 2u32 || (a.step1.kind == b.step1.kind && seg_atom_eq(a.step1.exact, b.step1.exact)))
+    left.kind == right.kind && left.root.opaque_identity == right.root.opaque_identity && seg_chain_eq(left.root.seg, right.root.seg) && left.window_start == right.window_start
+        && left.window_end == right.window_end && left.step_len == right.step_len && left.step_len <= 2u32 && (left.step_len < 1u32 || (left.step0.kind == right.step0.kind
+        && seg_atom_eq(left.step0.exact, right.step0.exact))) && (left.step_len < 2u32 || (left.step1.kind == right.step1.kind && seg_atom_eq(
+        left.step1.exact,
+        right.step1.exact
+    )))
 }
 
 machine region_exists_step(
@@ -981,9 +988,9 @@ public machine retained_insert_region_in_slices(
         header.region_count >= regions.length -> false,
         region_exists_step($regions, header.region_count, region, 0u64) -> false,
         _ -> {
-            let pos: u64 = header.region_count;
-            regions[pos] = region;
-            header.region_count = pos + 1u64;
+            let position: u64 = header.region_count;
+            regions[position] = region;
+            header.region_count = position + 1u64;
             true
         }
     }
@@ -1032,8 +1039,8 @@ machine ref_retained_step(
     match region_cursor == count {
         true -> false,
         false -> {
-            let m: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
-            match m.matched && m.suffix_empty {
+            let mask: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
+            match mask.matched && mask.suffix_empty {
                 true -> true,
                 false -> ref_retained_step(regions, count, query, region_cursor + 1u64)
             }
@@ -1066,8 +1073,8 @@ machine view_retained_step(
     match region_cursor == count {
         true -> false,
         false -> {
-            let m: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
-            match m.matched && (m.suffix_empty || m.suffix_starts_with_element_or_index) {
+            let mask: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
+            match mask.matched && (mask.suffix_empty || mask.suffix_starts_with_element_or_index) {
                 true -> true,
                 false -> view_retained_step(regions, count, query, region_cursor + 1u64)
             }
@@ -1127,9 +1134,9 @@ public machine retained_insert_frame_array_in_slices(
         retained_contains_frame_array_in_slices($header, $frame_arrays, depth, slot_id) -> false,
         header.frame_array_count >= frame_arrays.length -> false,
         _ -> {
-            let pos: u64 = header.frame_array_count;
-            frame_arrays[pos] = FrameArrayEntry { depth: depth, slot_id: slot_id };
-            header.frame_array_count = pos + 1u64;
+            let position: u64 = header.frame_array_count;
+            frame_arrays[position] = FrameArrayEntry { depth: depth, slot_id: slot_id };
+            header.frame_array_count = position + 1u64;
             true
         }
     }

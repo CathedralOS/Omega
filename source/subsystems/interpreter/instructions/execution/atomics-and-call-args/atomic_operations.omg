@@ -37,26 +37,26 @@ public data AtomicOutcome [copy] {
 }
 
 machine eval_rmw(
-    op: u64,
+    operation: u64,
     prior: u64,
     operand: u64
 ) -> u64 {
-    transition (op == ATOMIC_RMW_ADD) {
+    transition (operation == ATOMIC_RMW_ADD) {
         true -> {
             prior +% operand
         },
         false -> {
-            transition (op == ATOMIC_RMW_SUB) {
+            transition (operation == ATOMIC_RMW_SUB) {
                 true -> {
                     prior -% operand
                 },
                 false -> {
-                    transition (op == ATOMIC_RMW_AND) {
+                    transition (operation == ATOMIC_RMW_AND) {
                         true -> {
                             prior & operand
                         },
                         false -> {
-                            transition (op == ATOMIC_RMW_OR) {
+                            transition (operation == ATOMIC_RMW_OR) {
                                 true -> {
                                     prior | operand
                                 },
@@ -91,7 +91,7 @@ machine select_once_payload(
 public machine execute_atomic_u64(
     access: u64,
     ordering_legal: bool8,
-    op: u64,
+    operation: u64,
     cell: u64,
     expected: u64,
     operand: u64,
@@ -106,19 +106,19 @@ public machine execute_atomic_u64(
                 wrote_cell: false,
                 replaced: false
             },
-        false -> dispatch_atomic_op(op, cell, expected, operand, once_payload_when_matched, once_payload_when_unmatched)
+        false -> dispatch_atomic_op(operation, cell, expected, operand, once_payload_when_matched, once_payload_when_unmatched)
     }
 }
 
 machine dispatch_atomic_op(
-    op: u64,
+    operation: u64,
     cell: u64,
     expected: u64,
     operand: u64,
     once_payload_when_matched: u64,
     once_payload_when_unmatched: u64
 ) -> AtomicOutcome {
-    transition (op == ATOMIC_LOAD) {
+    transition (operation == ATOMIC_LOAD) {
         true -> AtomicOutcome {
                 status: ATOMIC_OK,
                 cell_value: cell,
@@ -127,7 +127,7 @@ machine dispatch_atomic_op(
                 replaced: false
             },
         false -> {
-            transition (op == ATOMIC_STORE) {
+            transition (operation == ATOMIC_STORE) {
                 true -> AtomicOutcome {
                         status: ATOMIC_OK,
                         cell_value: operand,
@@ -136,7 +136,7 @@ machine dispatch_atomic_op(
                         replaced: true
                     },
                 false -> {
-                    transition (op == ATOMIC_SWAP) {
+                    transition (operation == ATOMIC_SWAP) {
                         true -> AtomicOutcome {
                                 status: ATOMIC_OK,
                                 cell_value: operand,
@@ -144,7 +144,7 @@ machine dispatch_atomic_op(
                                 wrote_cell: true,
                                 replaced: true
                             },
-                        false -> dispatch_atomic_rmw_or_cas(op, cell, expected, operand, once_payload_when_matched, once_payload_when_unmatched)
+                        false -> dispatch_atomic_rmw_or_cas(operation, cell, expected, operand, once_payload_when_matched, once_payload_when_unmatched)
                     }
                 }
             }
@@ -153,23 +153,23 @@ machine dispatch_atomic_op(
 }
 
 machine dispatch_atomic_rmw_or_cas(
-    op: u64,
+    operation: u64,
     cell: u64,
     expected: u64,
     operand: u64,
     once_payload_when_matched: u64,
     once_payload_when_unmatched: u64
 ) -> AtomicOutcome {
-    transition (op >= ATOMIC_RMW_ADD && op <= ATOMIC_RMW_XOR) {
+    transition (operation >= ATOMIC_RMW_ADD && operation <= ATOMIC_RMW_XOR) {
         true -> AtomicOutcome {
                 status: ATOMIC_OK,
-                cell_value: eval_rmw(op, cell, operand),
+                cell_value: eval_rmw(operation, cell, operand),
                 result_value: cell,
                 wrote_cell: true,
                 replaced: true
             },
         false -> {
-            transition (op == ATOMIC_CMPXCHG) {
+            transition (operation == ATOMIC_CMPXCHG) {
                 true -> {
                     transition (cell == expected) {
                         true -> AtomicOutcome {
@@ -189,7 +189,7 @@ machine dispatch_atomic_rmw_or_cas(
                     }
                 },
                 false -> {
-                    transition (op == ATOMIC_CMPXCHG_ONCE) {
+                    transition (operation == ATOMIC_CMPXCHG_ONCE) {
                         true -> {
                             transition (once_payload_when_matched > PAYLOAD_PROPOSED || once_payload_when_unmatched > PAYLOAD_PROPOSED) {
                                 true -> AtomicOutcome {

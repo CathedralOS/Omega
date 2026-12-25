@@ -14,15 +14,15 @@ public data ProjectionResult [copy] {
 machine has_prefix_slice_loop(
     path: @[u8],
     prefix: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= prefix.length && prefix.length <= path.length
-    terminates by prefix.length - idx {
-    transition idx < prefix.length {
+    requires index <= prefix.length && prefix.length <= path.length
+    terminates by prefix.length - index {
+    transition index < prefix.length {
         false -> true,
         true -> {
-            transition (path[idx] == prefix[idx]) {
-                true -> has_prefix_slice_loop(path, prefix, idx + 1u64),
+            transition (path[index] == prefix[index]) {
+                true -> has_prefix_slice_loop(path, prefix, index + 1u64),
                 false -> false
             }
         }
@@ -65,13 +65,13 @@ machine cmp_span_row_to_slice(
 
 machine cmp_two_span_rows(
     path_pool: @[u8],
-    a: |gp|::GitEntrySpanRow,
-    b: |gp|::GitEntrySpanRow
+    left: |gp|::GitEntrySpanRow,
+    right: |gp|::GitEntrySpanRow
 ) -> u64 {
-    let ao: u64 = a.path_offset;
-    let al: u64 = a.path_len;
-    let bo: u64 = b.path_offset;
-    let bl: u64 = b.path_len;
+    let ao: u64 = left.path_offset;
+    let al: u64 = left.path_len;
+    let bo: u64 = right.path_offset;
+    let bl: u64 = right.path_len;
     transition (ao <= path_pool.length && al <= path_pool.length - ao && ao <= 18446744073709551615u64 - al && bo <= path_pool.length && bl <= path_pool.length - bo
             && bo <= 18446744073709551615u64 - bl) {
         true -> |gp|::cmp_git_path_slice(@path_pool[ao..ao + al], @path_pool[bo..bo + bl]),
@@ -82,20 +82,20 @@ machine cmp_two_span_rows(
 machine span_entries_strictly_sorted_step(
     path_pool: @[u8],
     entries: @[|gp|::GitEntrySpanRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= entries.length
-    terminates by entries.length - idx {
-    transition idx >= entries.length {
+    requires index >= 1u64 && index <= entries.length
+    terminates by entries.length - index {
+    transition index >= entries.length {
         true -> true,
         false -> {
-            let cur: |gp|::GitEntrySpanRow = entries[idx];
-            let co: u64 = cur.path_offset;
-            let cl: u64 = cur.path_len;
+            let current: |gp|::GitEntrySpanRow = entries[index];
+            let co: u64 = current.path_offset;
+            let cl: u64 = current.path_len;
             let valid_cur: bool8 = co <= path_pool.length && cl <= path_pool.length - co && co <= 18446744073709551615u64 - cl;
-            transition (valid_cur && cmp_two_span_rows(path_pool, entries[idx - 1u64], cur) == 0u64) {
+            transition (valid_cur && cmp_two_span_rows(path_pool, entries[index - 1u64], current) == 0u64) {
                 false -> false,
-                true -> span_entries_strictly_sorted_step(path_pool, entries, idx + 1u64)
+                true -> span_entries_strictly_sorted_step(path_pool, entries, index + 1u64)
             }
         }
     }
@@ -156,7 +156,7 @@ machine partition_point_span_loop(
 machine project_span_slice_loop(
     path_pool: @[u8],
     entries: @[|gp|::GitEntrySpanRow],
-    idx: u64,
+    index: u64,
     prefix: @[u8],
     max_entries: u64,
     max_depth: u64,
@@ -164,10 +164,10 @@ machine project_span_slice_loop(
     scanned: u64,
     first_depth: u64
 ) -> ProjectionResult
-    requires idx <= entries.length
-    requires projected <= idx && scanned <= idx
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    requires projected <= index && scanned <= index
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> ProjectionResult {
                 err: |gp|::GIT_OK,
                 projected_count: projected,
@@ -175,10 +175,10 @@ machine project_span_slice_loop(
                 first_projected_depth: first_depth
             },
         false -> {
-            let entry: |gp|::GitEntrySpanRow = entries[idx];
+            let entry: |gp|::GitEntrySpanRow = entries[index];
             let eo: u64 = entry.path_offset;
-            let el: u64 = entry.path_len;
-            transition (eo <= path_pool.length && el <= path_pool.length - eo && eo <= 18446744073709551615u64 - el) {
+            let element: u64 = entry.path_len;
+            transition (eo <= path_pool.length && element <= path_pool.length - eo && eo <= 18446744073709551615u64 - element) {
                 false ->
                     ProjectionResult {
                         err: |gp|::ERR_TRAVERSAL_COMPONENT,
@@ -187,7 +187,7 @@ machine project_span_slice_loop(
                         first_projected_depth: first_depth
                     },
                 true -> {
-                    let entry_path: @[u8] = @path_pool[eo..eo + el];
+                    let entry_path: @[u8] = @path_pool[eo..eo + element];
                     transition (prefix.length > 0u64 && !path_starts_with_slice(entry_path, prefix)) {
                         true ->
                             ProjectionResult {
@@ -240,7 +240,7 @@ machine project_span_slice_loop(
                                                                     project_span_slice_loop(
                                                                         path_pool,
                                                                         entries,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         prefix,
                                                                         max_entries,
                                                                         max_depth,

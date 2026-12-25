@@ -133,12 +133,12 @@ machine cmp_span_bytes_loop(
     b_start: u64,
     b_len: u64,
     min_len: u64,
-    idx: u64
+    index: u64
 ) -> i8
-    requires a_start <= pool.length, a_len <= pool.length - a_start, b_start <= pool.length, b_len <= pool.length - b_start, min_len <= a_len, min_len <= b_len, idx <= min_len
-    terminates by min_len - idx
+    requires a_start <= pool.length, a_len <= pool.length - a_start, b_start <= pool.length, b_len <= pool.length - b_start, min_len <= a_len, min_len <= b_len, index <= min_len
+    terminates by min_len - index
     reaches none {
-    transition idx < min_len {
+    transition index < min_len {
         false ->
             match a_len < b_len {
                 true -> -1i8,
@@ -149,14 +149,14 @@ machine cmp_span_bytes_loop(
                     }
             },
         true -> {
-            let ca: u8 = pool[a_start + idx];
-            let cb: u8 = pool[b_start + idx];
+            let ca: u8 = pool[a_start + index];
+            let cb: u8 = pool[b_start + index];
             match ca < cb {
                 true -> -1i8,
                 false ->
                     match ca > cb {
                         true -> 1i8,
-                        false -> cmp_span_bytes_loop(pool, a_start, a_len, b_start, b_len, min_len, idx + 1u64)
+                        false -> cmp_span_bytes_loop(pool, a_start, a_len, b_start, b_len, min_len, index + 1u64)
                     }
             }
         }
@@ -165,46 +165,46 @@ machine cmp_span_bytes_loop(
 
 machine cmp_span_bytes(
     pool: @[u8],
-    a: |ren|::TextSpan,
-    b: |ren|::TextSpan
+    left: |ren|::TextSpan,
+    right: |ren|::TextSpan
 ) -> i8
     reaches none {
-    match a.start <= pool.length && a.len <= pool.length - a.start && b.start <= pool.length && b.len <= pool.length - b.start {
+    match left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
         false ->
-            match a.start < b.start {
+            match left.start < right.start {
                 true -> -1i8,
                 false ->
-                    match a.start > b.start {
+                    match left.start > right.start {
                         true -> 1i8,
                         false -> 0i8
                     }
             },
         true -> {
-            let min_len: u64 = match a.len <= b.len {
-                true -> a.len,
-                false -> b.len
+            let min_len: u64 = match left.len <= right.len {
+                true -> left.len,
+                false -> right.len
             };
-            cmp_span_bytes_loop(pool, a.start, a.len, b.start, b.len, min_len, 0u64)
+            cmp_span_bytes_loop(pool, left.start, left.len, right.start, right.len, min_len, 0u64)
         }
     }
 }
 
 machine span_bytes_eq(
     pool: @[u8],
-    a: |ren|::TextSpan,
-    b: |ren|::TextSpan
+    left: |ren|::TextSpan,
+    right: |ren|::TextSpan
 ) -> bool8
     reaches none {
-    a.len == b.len && span_valid(pool, a) && span_valid(pool, b) && cmp_span_bytes(pool, a, b) == 0i8
+    left.len == right.len && span_valid(pool, left) && span_valid(pool, right) && cmp_span_bytes(pool, left, right) == 0i8
 }
 
 machine target_entry_eq(
     pool: @[u8],
-    a: TargetIdentityEntry,
-    b: TargetIdentityEntry
+    left: TargetIdentityEntry,
+    right: TargetIdentityEntry
 ) -> bool8
     reaches none {
-    a.target_id == b.target_id && span_bytes_eq(pool, a.identity_span, b.identity_span)
+    left.target_id == right.target_id && span_bytes_eq(pool, left.identity_span, right.identity_span)
 }
 
 // =========================================================================
@@ -212,19 +212,19 @@ machine target_entry_eq(
 // =========================================================================
 
 machine copy_targets_slice_loop(
-    src: @[TargetIdentityEntry],
-    dst: @mutable [TargetIdentityEntry],
+    source: @[TargetIdentityEntry],
+    destination: @mutable [TargetIdentityEntry],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length, count <= dst.length, idx <= count
-    terminates by count - idx
+    requires count <= source.length, count <= destination.length, index <= count
+    terminates by count - index
     reaches none {
-    transition idx < count {
+    transition index < count {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_targets_slice_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_targets_slice_loop(source, destination, count, index + 1u64)
         }
     }
 }
@@ -234,21 +234,21 @@ machine check_target_order_slice_loop(
     pool: @[u8],
     targets: @[TargetIdentityEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires count <= targets.length, idx <= count
-    terminates by count - idx
+    requires count <= targets.length, index <= count
+    terminates by count - index
     reaches none {
-    transition count > 0u64 && idx < count - 1u64 {
+    transition count > 0u64 && index < count - 1u64 {
         false -> 0u8,
         true -> {
-            let ord: i8 = cmp_span_bytes(pool, targets[idx].identity_span, targets[idx + 1u64].identity_span);
+            let ord: i8 = cmp_span_bytes(pool, targets[index].identity_span, targets[index + 1u64].identity_span);
             match ord == 0i8 {
                 true -> 1u8,
                 false ->
                     match ord > 0i8 {
                         true -> 2u8,
-                        false -> check_target_order_slice_loop(pool, targets, count, idx + 1u64)
+                        false -> check_target_order_slice_loop(pool, targets, count, index + 1u64)
                     }
             }
         }
@@ -257,12 +257,12 @@ machine check_target_order_slice_loop(
 
 machine target_entry_lt(
     pool: @[u8],
-    a: TargetIdentityEntry,
-    b: TargetIdentityEntry
+    left: TargetIdentityEntry,
+    right: TargetIdentityEntry
 ) -> bool8
     reaches none {
-    let ord: i8 = cmp_span_bytes(pool, a.identity_span, b.identity_span);
-    ord < 0i8 || (ord == 0i8 && a.target_id < b.target_id)
+    let ord: i8 = cmp_span_bytes(pool, left.identity_span, right.identity_span);
+    ord < 0i8 || (ord == 0i8 && left.target_id < right.target_id)
 }
 
 machine sift_down_targets_slice(
@@ -291,9 +291,9 @@ machine sift_down_targets_slice(
             };
             transition best > root && end - best < end - root && target_entry_lt(pool, targets[root], targets[best]) {
                 true -> {
-                    let tmp: TargetIdentityEntry = targets[root];
+                    let temporary: TargetIdentityEntry = targets[root];
                     targets[root] = targets[best];
-                    targets[best] = tmp;
+                    targets[best] = temporary;
                     sift_down_targets_slice(pool, targets, best, end)
                 },
                 false -> {}
@@ -306,16 +306,16 @@ machine sift_down_targets_slice(
 machine build_heap_targets_slice(
     pool: @[u8],
     targets: @mutable [TargetIdentityEntry],
-    n: u64,
-    pos: u64
+    count: u64,
+    position: u64
 )
-    requires n <= targets.length && pos <= n
-    terminates by pos
+    requires count <= targets.length && position <= count
+    terminates by position
     reaches none {
-    transition pos > 0u64 {
+    transition position > 0u64 {
         true -> {
-            sift_down_targets_slice(pool, targets, pos - 1u64, n);
-            build_heap_targets_slice(pool, targets, n, pos - 1u64)
+            sift_down_targets_slice(pool, targets, position - 1u64, count);
+            build_heap_targets_slice(pool, targets, count, position - 1u64)
         },
         false -> {}
     }
@@ -332,9 +332,9 @@ machine drain_heap_targets_slice(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: TargetIdentityEntry = targets[0u64];
+            let temporary: TargetIdentityEntry = targets[0u64];
             targets[0u64] = targets[last];
-            targets[last] = tmp;
+            targets[last] = temporary;
             sift_down_targets_slice(pool, targets, 0u64, last);
             drain_heap_targets_slice(pool, targets, last)
         },
@@ -362,17 +362,17 @@ machine has_adjacent_duplicate_slice_loop(
     pool: @[u8],
     targets: @[TargetIdentityEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= targets.length, idx <= count
-    terminates by count - idx
+    requires count <= targets.length, index <= count
+    terminates by count - index
     reaches none {
-    transition count > 0u64 && idx < count - 1u64 {
+    transition count > 0u64 && index < count - 1u64 {
         false -> false,
         true ->
-            match cmp_span_bytes(pool, targets[idx].identity_span, targets[idx + 1u64].identity_span) == 0i8 || targets[idx].target_id == targets[idx + 1u64].target_id {
+            match cmp_span_bytes(pool, targets[index].identity_span, targets[index + 1u64].identity_span) == 0i8 || targets[index].target_id == targets[index + 1u64].target_id {
                 true -> true,
-                false -> has_adjacent_duplicate_slice_loop(pool, targets, count, idx + 1u64)
+                false -> has_adjacent_duplicate_slice_loop(pool, targets, count, index + 1u64)
             }
     }
 }
@@ -381,17 +381,17 @@ machine accepted_contains_target_loop(
     pool: @[u8],
     accepted: @[TargetIdentityEntry],
     needle: TargetIdentityEntry,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= accepted.length
-    terminates by accepted.length - idx
+    requires index <= accepted.length
+    terminates by accepted.length - index
     reaches none {
-    transition idx < accepted.length {
+    transition index < accepted.length {
         false -> false,
         true ->
-            match target_entry_eq(pool, accepted[idx], needle) {
+            match target_entry_eq(pool, accepted[index], needle) {
                 true -> true,
-                false -> accepted_contains_target_loop(pool, accepted, needle, idx + 1u64)
+                false -> accepted_contains_target_loop(pool, accepted, needle, index + 1u64)
             }
     }
 }
@@ -442,25 +442,25 @@ machine verify_targets_in_lock_slice_loop(
     count: u64,
     accepted: @[TargetIdentityEntry],
     accepted_sorted: bool8,
-    idx: u64
+    index: u64
 ) -> SelectTargetsResult
-    requires count <= targets.length, idx <= count
+    requires count <= targets.length, index <= count
     ensures result.count <= count
-    terminates by count - idx
+    terminates by count - index
     reaches none {
-    transition idx < count {
+    transition index < count {
         false -> SelectTargetsResult { status: INSPECT_OK, count: count, offending_target_id: 0u32 },
         true -> {
             let found: bool8 = match accepted_sorted {
-                true -> accepted_contains_target_bsearch(pool, accepted, targets[idx], 0u64, accepted.length),
-                false -> accepted_contains_target_loop(pool, accepted, targets[idx], 0u64)
+                true -> accepted_contains_target_bsearch(pool, accepted, targets[index], 0u64, accepted.length),
+                false -> accepted_contains_target_loop(pool, accepted, targets[index], 0u64)
             };
             match found {
-                true -> verify_targets_in_lock_slice_loop(pool, targets, count, accepted, accepted_sorted, idx + 1u64),
+                true -> verify_targets_in_lock_slice_loop(pool, targets, count, accepted, accepted_sorted, index + 1u64),
                 false -> SelectTargetsResult {
                         status: INSPECT_ERR_TARGET_NOT_IN_LOCK,
                         count: 0u64,
-                        offending_target_id: targets[idx].target_id
+                        offending_target_id: targets[index].target_id
                     }
             }
         }
@@ -658,18 +658,18 @@ public machine validate_resolved_sources_root(
 // =========================================================================
 
 machine copy_digest32_loop(
-    src: @[u8; 32],
-    dst: @mutable [u8; 32],
-    idx: u64
+    source: @[u8; 32],
+    destination: @mutable [u8; 32],
+    index: u64
 )
-    requires idx <= 32u64
-    terminates by 32u64 - idx
+    requires index <= 32u64
+    terminates by 32u64 - index
     reaches none {
-    transition idx < 32u64 {
+    transition index < 32u64 {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_digest32_loop(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_digest32_loop(source, destination, index + 1u64)
         }
     }
 }

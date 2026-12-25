@@ -668,16 +668,16 @@ machine take_supplier(
     row: @mutable OwnerDependencies
 ) -> |compiler|::ProductEdge
     reaches none {
-    let p: u64 = row.product.first;
-    let b: u64 = row.build.first;
+    let position: u64 = row.product.first;
+    let right: u64 = row.build.first;
     transition {
-        p < row.product.end && p < sources.product_edges.length && (b == row.build.end || (b < sources.build_edges.length && |compiler|::precedes(sources.product_edges[p], sources.build_edges[b]))) -> {
-            row.product.first = p + 1;
-            sources.product_edges[p]
+        position < row.product.end && position < sources.product_edges.length && (right == row.build.end || (right < sources.build_edges.length && |compiler|::precedes(sources.product_edges[position], sources.build_edges[right]))) -> {
+            row.product.first = position + 1;
+            sources.product_edges[position]
         },
-        b < row.build.end && b < sources.build_edges.length -> {
-            row.build.first = b + 1;
-            sources.build_edges[b]
+        right < row.build.end && right < sources.build_edges.length -> {
+            row.build.first = right + 1;
+            sources.build_edges[right]
         },
         _ -> |compiler|::product_edge(0, 0, 0, 0)
     }

@@ -69,9 +69,9 @@ public data BinderArgResult [copy] {
 
 public machine slice_cursor_finish(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> u8 {
-    match pos == bytes.length {
+    match position == bytes.length {
         true -> REC_OK,
         false -> REC_TRAILING_BYTES
     }
@@ -79,17 +79,17 @@ public machine slice_cursor_finish(
 
 machine read_u8_slice(
     bytes: @[u8],
-    pos: @mutable u64,
+    position: @mutable u64,
     out: @mutable u8
 ) -> u8
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
-    transition $pos >= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
+    transition $position >= bytes.length {
         true -> REC_UNEXPECTED_END,
         false -> {
-            let p: u64 = $pos;
-            $out = bytes[p];
-            $pos = p + 1u64;
+            let pointer: u64 = $position;
+            $out = bytes[pointer];
+            $position = pointer + 1u64;
             REC_OK
         }
     }
@@ -97,13 +97,13 @@ machine read_u8_slice(
 
 machine read_bool_slice(
     bytes: @[u8],
-    pos: @mutable u64,
+    position: @mutable u64,
     out: @mutable bool8
 ) -> u8
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable raw: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable raw);
+    let st: u8 = read_u8_slice(bytes, position, @mutable raw);
     match st != REC_OK {
         true -> st,
         false ->
@@ -123,19 +123,19 @@ machine read_bool_slice(
 
 machine read_u64_le_slice(
     bytes: @[u8],
-    pos: @mutable u64,
+    position: @mutable u64,
     out: @mutable u64
 ) -> u8
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
-    transition bytes.length < 8u64 || $pos > bytes.length - 8u64 {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
+    transition bytes.length < 8u64 || $position > bytes.length - 8u64 {
         true -> REC_UNEXPECTED_END,
         false -> {
-            let p: u64 = $pos;
-            let lo: u64 = (bytes[p] as u64) | ((bytes[p + 1u64] as u64) << 8u64) | ((bytes[p + 2u64] as u64) << 16u64) | ((bytes[p + 3u64] as u64) << 24u64);
-            let hi: u64 = (bytes[p + 4u64] as u64) | ((bytes[p + 5u64] as u64) << 8u64) | ((bytes[p + 6u64] as u64) << 16u64) | ((bytes[p + 7u64] as u64) << 24u64);
+            let pointer: u64 = $position;
+            let lo: u64 = (bytes[pointer] as u64) | ((bytes[pointer + 1u64] as u64) << 8u64) | ((bytes[pointer + 2u64] as u64) << 16u64) | ((bytes[pointer + 3u64] as u64) << 24u64);
+            let hi: u64 = (bytes[pointer + 4u64] as u64) | ((bytes[pointer + 5u64] as u64) << 8u64) | ((bytes[pointer + 6u64] as u64) << 16u64) | ((bytes[pointer + 7u64] as u64) << 24u64);
             $out = lo | ((hi & 0xffffffffu64) << 32u64);
-            $pos = p + 8u64;
+            $position = pointer + 8u64;
             REC_OK
         }
     }
@@ -144,10 +144,10 @@ machine read_u64_le_slice(
 // Unbounded caller-slice port of `structural_expressions/tags.rs::primitive_type`.
 public machine decode_primitive_type_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> PrimitiveDecodeResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     let err_zero: PrimitiveDecodeResult = PrimitiveDecodeResult {
         status: REC_INVALID_TAG,
         tag: 0u8,
@@ -155,7 +155,7 @@ public machine decode_primitive_type_slice(
         bit_width: 0u64
     };
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
     match st != REC_OK {
         true -> PrimitiveDecodeResult { status: st, tag: 0u8, is_signed: false, bit_width: 0u64 },
         false ->
@@ -186,12 +186,12 @@ public machine decode_primitive_type_slice(
                     },
                 3u8 -> {
                     mutable signed: bool8 = false;
-                    let s1: u8 = read_bool_slice(bytes, pos, @mutable signed);
+                    let s1: u8 = read_bool_slice(bytes, position, @mutable signed);
                     match s1 != REC_OK {
                         true -> PrimitiveDecodeResult { status: s1, tag: 0u8, is_signed: false, bit_width: 0u64 },
                         false -> {
                             mutable width: u64 = 0u64;
-                            let s2: u8 = read_u64_le_slice(bytes, pos, @mutable width);
+                            let s2: u8 = read_u64_le_slice(bytes, position, @mutable width);
                             match s2 != REC_OK {
                                 true -> PrimitiveDecodeResult { status: s2, tag: 0u8, is_signed: false, bit_width: 0u64 },
                                 false ->
@@ -215,7 +215,7 @@ public machine decode_primitive_type_slice(
                 },
                 13u8 -> {
                     mutable signed: bool8 = false;
-                    let s1: u8 = read_bool_slice(bytes, pos, @mutable signed);
+                    let s1: u8 = read_bool_slice(bytes, position, @mutable signed);
                     match s1 != REC_OK {
                         true -> PrimitiveDecodeResult { status: s1, tag: 0u8, is_signed: false, bit_width: 0u64 },
                         false -> PrimitiveDecodeResult {
@@ -234,12 +234,12 @@ public machine decode_primitive_type_slice(
 // Unbounded caller-slice port of `structural_expressions/tags.rs::integer_binary`.
 public machine decode_integer_binary_tag_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> TagDecodeResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -253,12 +253,12 @@ public machine decode_integer_binary_tag_slice(
 // Unbounded caller-slice port of `external.rs::binding` tag classification (tags 2, 3, 4 retired).
 public machine decode_external_binding_tag_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> TagDecodeResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -275,12 +275,12 @@ public machine decode_external_binding_tag_slice(
 // Unbounded caller-slice port of `external.rs::locator` tag classification (`0..=4`).
 public machine decode_foreign_locator_tag_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> TagDecodeResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -328,12 +328,12 @@ public machine decode_callable_contract_header(
 // Unbounded caller-slice port of `contracts.rs::contract_fact` tag check (tag 4 retired carry permission).
 public machine decode_contract_fact_tag_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> TagDecodeResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -351,12 +351,12 @@ public machine decode_contract_fact_tag_slice(
 // Unbounded caller-slice port of `contracts.rs::binder_argument` (value tag 3 retired evidence projection).
 public machine decode_binder_argument_tags_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> BinderArgResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable kind: u8 = 0u8;
-    let s1: u8 = read_u8_slice(bytes, pos, @mutable kind);
+    let s1: u8 = read_u8_slice(bytes, position, @mutable kind);
     match s1 != REC_OK {
         true -> BinderArgResult { status: s1, kind: 0u8, value_tag: 0u8 },
         false ->
@@ -364,7 +364,7 @@ public machine decode_binder_argument_tags_slice(
                 true -> BinderArgResult { status: REC_INVALID_TAG, kind: 0u8, value_tag: 0u8 },
                 false -> {
                     mutable vtag: u8 = 0u8;
-                    let s2: u8 = read_u8_slice(bytes, pos, @mutable vtag);
+                    let s2: u8 = read_u8_slice(bytes, position, @mutable vtag);
                     match s2 != REC_OK {
                         true -> BinderArgResult { status: s2, kind: 0u8, value_tag: 0u8 },
                         false ->
@@ -385,12 +385,12 @@ public machine decode_binder_argument_tags_slice(
 // Unbounded caller-slice port of `declarations.rs::{alias_atom,proposition_shape body,operator_spelling}`.
 public machine decode_proposition_body_tag_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> TagDecodeResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -405,12 +405,12 @@ public machine decode_proposition_body_tag_slice(
 
 public machine decode_operator_spelling_tag_slice(
     bytes: @[u8],
-    pos: @mutable u64
+    position: @mutable u64
 ) -> TagDecodeResult
-    requires $pos <= bytes.length
-    ensures $pos <= bytes.length {
+    requires $position <= bytes.length
+    ensures $position <= bytes.length {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->

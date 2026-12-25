@@ -468,24 +468,24 @@ machine is_index_list_sorted_by_path(
     leaf_segs: @[ContentsPathSegment],
     indices: @[u64],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires leaf_count <= leaves.length
     requires count <= indices.length
-    requires pos >= 1u64 && pos <= count
-    terminates by count - pos
+    requires position >= 1u64 && position <= count
+    terminates by count - position
     reaches none {
-    match pos < count {
+    match position < count {
         false -> true,
         true -> {
-            let prev_idx: u64 = indices[pos - 1u64];
-            let curr_idx: u64 = indices[pos];
+            let prev_idx: u64 = indices[position - 1u64];
+            let curr_idx: u64 = indices[position];
             match prev_idx < leaf_count && curr_idx < leaf_count {
                 false -> false,
                 true ->
                     match compare_contents_paths(leaf_segs, leaves[prev_idx].path, leaf_segs, leaves[curr_idx].path) <= 0i8 {
                         false -> false,
-                        true -> is_index_list_sorted_by_path(leaves, leaf_count, leaf_segs, indices, count, pos + 1u64)
+                        true -> is_index_list_sorted_by_path(leaves, leaf_count, leaf_segs, indices, count, position + 1u64)
                     }
             }
         }
@@ -545,9 +545,9 @@ machine sift_down_index_by_path(
             match index_gt_by_path(leaves, leaf_count, leaf_segs, indices[best], indices[root]) && best < heap_len && heap_len - best < heap_len - root {
                 false -> {},
                 true -> {
-                    let tmp: u64 = indices[root];
+                    let temporary: u64 = indices[root];
                     indices[root] = indices[best];
-                    indices[best] = tmp;
+                    indices[best] = temporary;
                     sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, heap_len, best)
                 }
             }
@@ -1226,7 +1226,7 @@ public machine entry_scratch_release(
     leaf_byte_size: u64
 ) -> bool8
     reaches none {
-    let cap: u64 = entry.capacity_leaves;
+    let capacity: u64 = entry.capacity_leaves;
     let buf_id: u64 = entry.buffer_id;
     entry.leaf_count = 0u64;
     entry.requires_erased_establishment = false;
@@ -1234,15 +1234,15 @@ public machine entry_scratch_release(
     entry.buffer_id = 0u64;
     entry.capacity_leaves = 0u64;
     let max_leaves: u64 = entry_scratch_max_idle_leaves(leaf_byte_size);
-    match cap == 0u64 || cap > max_leaves {
+    match capacity == 0u64 || capacity > max_leaves {
         true -> false,
         false ->
-            match slot.has_buffer && slot.capacity_leaves > cap {
+            match slot.has_buffer && slot.capacity_leaves > capacity {
                 true -> false,
                 false -> {
                     slot.has_buffer = true;
                     slot.buffer_id = buf_id;
-                    slot.capacity_leaves = cap;
+                    slot.capacity_leaves = capacity;
                     true
                 }
             }

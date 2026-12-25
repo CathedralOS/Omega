@@ -24,47 +24,47 @@ public data SpillDecoded [copy] {
 
 machine pick_u8_sp(
     cond: bool8,
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> u8 {
     transition (cond) {
-        true -> a,
-        false -> b
+        true -> first_byte,
+        false -> byte
     }
 }
 
 machine set_b8_sp(
-    buf: [u8; 8],
-    pos: u64,
-    val: u8
+    buffer: [u8; 8],
+    position: u64,
+    value: u8
 ) -> [u8; 8]
-    requires pos < 8u64 {
+    requires position < 8u64 {
     [
-        pick_u8_sp(pos == 0u64, val, buf[0u64]),
-        pick_u8_sp(pos == 1u64, val, buf[1u64]),
-        pick_u8_sp(pos == 2u64, val, buf[2u64]),
-        pick_u8_sp(pos == 3u64, val, buf[3u64]),
-        pick_u8_sp(pos == 4u64, val, buf[4u64]),
-        pick_u8_sp(pos == 5u64, val, buf[5u64]),
-        pick_u8_sp(pos == 6u64, val, buf[6u64]),
-        pick_u8_sp(pos == 7u64, val, buf[7u64])
+        pick_u8_sp(position == 0u64, value, buffer[0u64]),
+        pick_u8_sp(position == 1u64, value, buffer[1u64]),
+        pick_u8_sp(position == 2u64, value, buffer[2u64]),
+        pick_u8_sp(position == 3u64, value, buffer[3u64]),
+        pick_u8_sp(position == 4u64, value, buffer[4u64]),
+        pick_u8_sp(position == 5u64, value, buffer[5u64]),
+        pick_u8_sp(position == 6u64, value, buffer[6u64]),
+        pick_u8_sp(position == 7u64, value, buffer[7u64])
     ]
 }
 
 machine encode_le_sp_loop(
     bits: u64,
     width: u64,
-    idx: u64,
-    buf: [u8; 8]
+    index: u64,
+    buffer: [u8; 8]
 ) -> [u8; 8]
-    requires width <= 8u64 && idx <= width
-    terminates by width - idx {
-    transition (idx == width) {
-        true -> buf,
+    requires width <= 8u64 && index <= width
+    terminates by width - index {
+    transition (index == width) {
+        true -> buffer,
         false -> {
-            let b: u8 = (bits % 256u64) as u8;
-            let next: [u8; 8] = set_b8_sp(buf, idx, b);
-            encode_le_sp_loop(bits / 256u64, width, idx + 1u64, next)
+            let byte: u8 = (bits % 256u64) as u8;
+            let next: [u8; 8] = set_b8_sp(buffer, index, byte);
+            encode_le_sp_loop(bits / 256u64, width, index + 1u64, next)
         }
     }
 }
@@ -107,11 +107,11 @@ public machine encode_spill_scalar(
             transition (bit_width == 0u64 || bit_width > 64u64) {
                 true -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros },
                 false -> {
-                    let w: u64 = (bit_width + 7u64) / 8u64;
+                    let word: u64 = (bit_width + 7u64) / 8u64;
                     SpillEncoded {
                         should_spill: true,
-                        width: w,
-                        bytes: encode_le_sp_loop(raw_bits, w, 0u64, zeros)
+                        width: word,
+                        bytes: encode_le_sp_loop(raw_bits, word, 0u64, zeros)
                     }
                 }
             }
@@ -121,11 +121,11 @@ public machine encode_spill_scalar(
 }
 
 machine mul256_add_sp(
-    acc: u64,
+    accumulator: u64,
     byte_val: u64
 ) -> u64
-    requires acc <= 72057594037927935u64 && byte_val <= 255u64 {
-    let a2: u64 = acc + acc;
+    requires accumulator <= 72057594037927935u64 && byte_val <= 255u64 {
+    let a2: u64 = accumulator + accumulator;
     let a4: u64 = a2 + a2;
     let a8: u64 = a4 + a4;
     let a16: u64 = a8 + a8;
@@ -137,32 +137,32 @@ machine mul256_add_sp(
 }
 
 machine fill_tail_loop(
-    buf: [u8; 8],
-    idx: u64,
+    buffer: [u8; 8],
+    index: u64,
     fill_byte: u8
 ) -> [u8; 8]
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition (idx == 8u64) {
-        true -> buf,
-        false -> fill_tail_loop(set_b8_sp(buf, idx, fill_byte), idx + 1u64, fill_byte)
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    transition (index == 8u64) {
+        true -> buffer,
+        false -> fill_tail_loop(set_b8_sp(buffer, index, fill_byte), index + 1u64, fill_byte)
     }
 }
 
 machine decode_le_8_loop(
-    buf: [u8; 8],
-    rem: u64,
-    acc: u64
+    buffer: [u8; 8],
+    remaining: u64,
+    accumulator: u64
 ) -> u64
-    requires rem <= 8u64
-    terminates by rem {
-    transition (rem == 0u64) {
-        true -> acc,
+    requires remaining <= 8u64
+    terminates by remaining {
+    transition (remaining == 0u64) {
+        true -> accumulator,
         false -> {
-            let b: u64 = buf[rem - 1u64] as u64;
-            transition (acc > 72057594037927935u64) {
-                true -> acc,
-                false -> decode_le_8_loop(buf, rem - 1u64, mul256_add_sp(acc, b))
+            let right: u64 = buffer[remaining - 1u64] as u64;
+            transition (accumulator > 72057594037927935u64) {
+                true -> accumulator,
+                false -> decode_le_8_loop(buffer, remaining - 1u64, mul256_add_sp(accumulator, right))
             }
         }
     }

@@ -28,27 +28,27 @@ public data DocumentRecoverySliceResult [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length == b.length {
-        true -> step(a, b, 0u64),
+    transition left_slice.length == bytes.length {
+        true -> step(left_slice, bytes, 0u64),
         _ -> false
     }
 
     machine step(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i <= a.length
+        requires left_slice.length == bytes.length && index <= left_slice.length
         reaches none
-        terminates by a.length - i {
-        transition i < a.length {
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true -> {
-                transition a[i] == b[i] {
-                    true -> step(a, b, i + 1u64),
+                transition left_slice[index] == bytes[index] {
+                    true -> step(left_slice, bytes, index + 1u64),
                     _ -> false
                 }
             },
@@ -84,16 +84,16 @@ machine ends_with_bytes(
 
 machine has_cr(
     text: @[u8],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= text.length
+    requires index <= text.length
     reaches none
-    terminates by text.length - i {
-    transition i < text.length {
+    terminates by text.length - index {
+    transition index < text.length {
         true -> {
-            transition text[i] == 13u8 {
+            transition text[index] == 13u8 {
                 true -> true,
-                _ -> has_cr(text, i + 1u64)
+                _ -> has_cr(text, index + 1u64)
             }
         },
         _ -> false
@@ -102,17 +102,17 @@ machine has_cr(
 
 machine find_newline(
     text: @[u8],
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= text.length
-    ensures result >= i, result <= text.length
+    requires index <= text.length
+    ensures result >= index, result <= text.length
     reaches none
-    terminates by text.length - i {
-    transition i < text.length {
+    terminates by text.length - index {
+    transition index < text.length {
         true -> {
-            transition text[i] == 10u8 {
-                true -> i,
-                _ -> find_newline(text, i + 1u64)
+            transition text[index] == 10u8 {
+                true -> index,
+                _ -> find_newline(text, index + 1u64)
             }
         },
         _ -> text.length
@@ -301,18 +301,19 @@ public machine recover_package_policy_review_into(
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> DocumentRecoverySliceResult
     reaches none {
-    let z: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
+    let third_value: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
     let empty_res: |dec|::PackagePolicySliceResolution = |dec|::PackagePolicySliceResolution {
         comparison: changes_fingerprint,
         decisions_len: 0u64,
         error: |dec|::DECISION_OK,
-        error_subject: z
+        error_subject: third_value
     };
     transition actual_text.length > maximum_bytes || template_text.length > maximum_bytes {
-        true -> DocumentRecoverySliceResult {
+        true ->
+            DocumentRecoverySliceResult {
                 status: DOC_ERR_BYTE_LIMIT,
                 decision_error: |dec|::DECISION_OK,
-                unresolved_subject: z,
+                unresolved_subject: third_value,
                 resolution: empty_res
             },
         _ -> {
@@ -321,11 +322,15 @@ public machine recover_package_policy_review_into(
                     DocumentRecoverySliceResult {
                         status: DOC_ERR_CHANGED_FINDINGS,
                         decision_error: |dec|::DECISION_OK,
-                        unresolved_subject: z,
+                        unresolved_subject: third_value,
                         resolution: empty_res
                     },
                 _ -> {
-                    mutable dry_state: RecoveryScanHeader = RecoveryScanHeader { decisions_len: 0u64, has_unresolved: false, unresolved: z };
+                    mutable dry_state: RecoveryScanHeader = RecoveryScanHeader {
+                        decisions_len: 0u64,
+                        has_unresolved: false,
+                        unresolved: third_value
+                    };
                     let dry_st: u8 = scan_document_lines_slice(
                         template_text,
                         0u64,
@@ -346,7 +351,7 @@ public machine recover_package_policy_review_into(
                             DocumentRecoverySliceResult {
                                 status: dry_st,
                                 decision_error: derr,
-                                unresolved_subject: z,
+                                unresolved_subject: third_value,
                                 resolution: empty_res
                             }
                         },
@@ -365,11 +370,15 @@ public machine recover_package_policy_review_into(
                                             DocumentRecoverySliceResult {
                                                 status: DOC_ERR_ALLOCATION_FAILED,
                                                 decision_error: |dec|::DECISION_OK,
-                                                unresolved_subject: z,
+                                                unresolved_subject: third_value,
                                                 resolution: empty_res
                                             },
                                         true -> {
-                                            mutable state: RecoveryScanHeader = RecoveryScanHeader { decisions_len: 0u64, has_unresolved: false, unresolved: z };
+                                            mutable state: RecoveryScanHeader = RecoveryScanHeader {
+                                                decisions_len: 0u64,
+                                                has_unresolved: false,
+                                                unresolved: third_value
+                                            };
                                             let scan_st: u8 = scan_document_lines_slice(
                                                 template_text,
                                                 0u64,
@@ -390,11 +399,11 @@ public machine recover_package_policy_review_into(
                                                             false -> DOC_ERR_ALLOCATION_FAILED
                                                         },
                                                         decision_error: |dec|::DECISION_OK,
-                                                        unresolved_subject: z,
+                                                        unresolved_subject: third_value,
                                                         resolution: empty_res
                                                     },
                                                 false -> {
-                                                    let res: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+                                                    let outcome: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
                                                         changes_fingerprint,
                                                         subjects_in,
                                                         changes_fingerprint,
@@ -402,20 +411,20 @@ public machine recover_package_policy_review_into(
                                                         sorted_subjects,
                                                         out_decisions
                                                     );
-                                                    transition res.error != |dec|::DECISION_OK {
+                                                    transition outcome.error != |dec|::DECISION_OK {
                                                         true ->
                                                             DocumentRecoverySliceResult {
                                                                 status: DOC_ERR_DECISION_FAILED,
-                                                                decision_error: res.error,
-                                                                unresolved_subject: res.error_subject,
-                                                                resolution: res
+                                                                decision_error: outcome.error,
+                                                                unresolved_subject: outcome.error_subject,
+                                                                resolution: outcome
                                                             },
                                                         _ ->
                                                             DocumentRecoverySliceResult {
                                                                 status: DOC_OK,
                                                                 decision_error: |dec|::DECISION_OK,
-                                                                unresolved_subject: z,
-                                                                resolution: res
+                                                                unresolved_subject: third_value,
+                                                                resolution: outcome
                                                             }
                                                     }
                                                 }
@@ -484,8 +493,8 @@ machine charge_generated_bytes(
             false
         },
         true -> {
-            let rem: u64 = max_b - delta;
-            transition gen_b <= rem {
+            let remaining: u64 = max_b - delta;
+            transition gen_b <= remaining {
                 false -> {
                     verifier.status = DOC_ERR_BYTE_LIMIT;
                     false

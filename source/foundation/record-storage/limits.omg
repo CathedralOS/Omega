@@ -55,16 +55,16 @@ public machine record_limits_default(
 }
 
 public machine status_ok(
-    pos: u64
+    cursor_position: u64
 ) -> RecordStatus {
-    RecordStatus { code: REC_OK, position: pos }
+    RecordStatus { code: REC_OK, position: cursor_position }
 }
 
 public machine status_err(
     code: u8,
-    pos: u64
+    cursor_position: u64
 ) -> RecordStatus {
-    RecordStatus { code: code, position: pos }
+    RecordStatus { code: code, position: cursor_position }
 }
 
 // Compute the byte size of one `Arc<T>` allocation (`[usize; 2]` refcounts

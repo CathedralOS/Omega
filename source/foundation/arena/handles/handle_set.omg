@@ -267,17 +267,17 @@ public machine hset_insert(
 }
 
 public machine hset_eq(
-    a: @HandleSet,
-    b: @HandleSet
+    first: @HandleSet,
+    second: @HandleSet
 ) -> bool8 {
-    match a.len == b.len && a.len <= HSET_MAX_ITEMS {
+    match first.len == second.len && first.len <= HSET_MAX_ITEMS {
         true ->
-            match check_same_order(a, b, 0u64, a.len) {
+            match check_same_order(first, second, 0u64, first.len) {
                 true -> true,
                 _ ->
-                    match a.spilled && !b.spilled {
-                        true -> check_all(b, a, 0u64, a.len),
-                        _ -> check_all(a, b, 0u64, a.len)
+                    match first.spilled && !second.spilled {
+                        true -> check_all(second, first, 0u64, first.len),
+                        _ -> check_all(first, second, 0u64, first.len)
                     }
             },
         _ -> false
@@ -561,11 +561,11 @@ public machine hset_extend_slice(
         terminates by handles.length - handle_index {
         transition handle_index < handles.length {
             true -> {
-                let res: HandleInsertResult = hset_insert(set, handles[handle_index]);
-                match res.ok {
+                let outcome: HandleInsertResult = hset_insert(set, handles[handle_index]);
+                match outcome.ok {
                     false -> HandleCountResult { ok: false, count: 0u64 },
                     true -> {
-                        let next_count: u64 = match res.inserted {
+                        let next_count: u64 = match outcome.inserted {
                             true -> inserted_count + 1u64,
                             _ -> inserted_count
                         };
@@ -1002,17 +1002,17 @@ public machine hset_view_grow(
     }
 
     machine copy_items(
-        src: @[|h|::Handle],
-        dst: @mutable [|h|::Handle],
+        source: @[|h|::Handle],
+        destination: @mutable [|h|::Handle],
         item_index: u64,
         item_count: u64
     )
-        requires item_index <= item_count && item_count <= src.length && item_count <= dst.length
+        requires item_index <= item_count && item_count <= source.length && item_count <= destination.length
         terminates by item_count - item_index {
         transition item_index < item_count {
             true -> {
-                dst[item_index] = src[item_index];
-                copy_items(src, dst, item_index + 1u64, item_count)
+                destination[item_index] = source[item_index];
+                copy_items(source, destination, item_index + 1u64, item_count)
             },
             _ -> {}
         }

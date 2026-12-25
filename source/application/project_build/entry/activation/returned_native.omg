@@ -222,18 +222,18 @@ machine valid_import(
 ) -> bool8 {
     transition published {
         |native|::Locator::Import { object_length, symbol_length, version_length } -> {
-            let a: |decoder|::LocatorSpan = value.part0;
-            let b: |decoder|::LocatorSpan = value.part1;
-            let c: |decoder|::LocatorSpan = value.part2;
+            let left: |decoder|::LocatorSpan = value.part0;
+            let right: |decoder|::LocatorSpan = value.part1;
+            let count: |decoder|::LocatorSpan = value.part2;
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: object_length, w1: symbol_length, w2: version_length };
             let number: u64 = match value.binding_kind == |decoder|::BINDING_SYSCALL {
                 true -> value.syscall_number,
                 false -> value.ordinal as u64
             };
             transition {
-                value.status != |decoder|::LOC_OK || (a.len != 0 && a.offset != start) -> false,
-                b.len != 0 && b.offset != start +| a.len -> false,
-                c.len != 0 && c.offset != start +| a.len +| b.len -> false,
+                value.status != |decoder|::LOC_OK || (left.len != 0 && left.offset != start) -> false,
+                right.len != 0 && right.offset != start +| left.len -> false,
+                count.len != 0 && count.offset != start +| left.len +| right.len -> false,
                 _ -> {
                     let decoded: |decoder|::DecodedImportLocator = |decoder|::decode_native_locator(
                         value.binding_kind,
@@ -242,9 +242,9 @@ machine valid_import(
                         false,
                         number,
                         pool,
-                        a,
-                        b,
-                        c
+                        left,
+                        right,
+                        count
                     );
                     decoded.status == |decoder|::LOC_OK && decoded.import_kind == value.import_kind && decoded.ordinal == value.ordinal && decoded.syscall_number == value.syscall_number
                 }
@@ -263,15 +263,15 @@ machine valid_export(
 ) -> bool8 {
     transition published {
         |native|::Locator::Export { symbol_length, version_length, section_length } -> {
-            let a: |decoder|::LocatorSpan = value.symbol;
-            let b: |decoder|::LocatorSpan = value.version;
-            let c: |decoder|::LocatorSpan = value.section;
+            let left: |decoder|::LocatorSpan = value.symbol;
+            let right: |decoder|::LocatorSpan = value.version;
+            let count: |decoder|::LocatorSpan = value.section;
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: symbol_length, w1: version_length, w2: section_length };
             transition {
                 value.status != |decoder|::LOC_OK || end < start || end - start != symbol_length +| version_length +| section_length -> false,
-                a.len != 0 && a.offset != start -> false,
-                b.len != 0 && b.offset != start +| symbol_length -> false,
-                c.len != 0 && c.offset != start +| symbol_length +| version_length -> false,
+                left.len != 0 && left.offset != start -> false,
+                right.len != 0 && right.offset != start +| symbol_length -> false,
+                count.len != 0 && count.offset != start +| symbol_length +| version_length -> false,
                 _ -> {
                     let decoded: |decoder|::DecodedExportLocator = |decoder|::decode_foreign_export_locator(
                         value.export_kind,
@@ -279,9 +279,9 @@ machine valid_export(
                         false,
                         value.ordinal as u64,
                         pool,
-                        a,
-                        b,
-                        c
+                        left,
+                        right,
+                        count
                     );
                     decoded.status == |decoder|::LOC_OK && decoded.export_kind == value.export_kind && decoded.ordinal == value.ordinal
                 }

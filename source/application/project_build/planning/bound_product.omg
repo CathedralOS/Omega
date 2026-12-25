@@ -378,17 +378,17 @@ machine capture_slot(
 machine same_members(
     workspace: @Workspace,
     bound_pool: @[u8],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= workspace.file_count
-    terminates by workspace.file_count - i {
+    requires index <= workspace.file_count
+    terminates by workspace.file_count - index {
     transition {
-        i == workspace.file_count -> true,
-        i >= workspace.files.files.length || i >= workspace.imports.local_paths.length -> false,
+        index == workspace.file_count -> true,
+        index >= workspace.files.files.length || index >= workspace.imports.local_paths.length -> false,
         workspace.files.used > bound_pool.length || workspace.imports.used > workspace.imports.paths.length -> false,
-        !|custody|::text_span_eq(workspace.imports.local_paths[i], @workspace.imports.paths[..workspace.imports.used], workspace.files.files[i].path, @bound_pool[..workspace.files.used]) ->
+        !|custody|::text_span_eq(workspace.imports.local_paths[index], @workspace.imports.paths[..workspace.imports.used], workspace.files.files[index].path, @bound_pool[..workspace.files.used]) ->
             false,
-        _ -> same_members(workspace, bound_pool, i + 1)
+        _ -> same_members(workspace, bound_pool, index + 1)
     }
 }
 
@@ -410,11 +410,11 @@ machine binding_pages(
     page_slabs: @mutable |page_slabs|::PageSlabs,
     parameters: @mutable [|product|::Parameters],
     output: @mutable [|imported|::Page],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= imports.count {
+    requires index <= imports.count {
     transition {
-        i == imports.count -> true,
+        index == imports.count -> true,
         page_slabs.scratch.length == 0 -> false,
         _ ->
             binding_pages_loop(
@@ -427,7 +427,7 @@ machine binding_pages(
                 @page_slabs.additional_bindings[..],
                 parameters,
                 output,
-                i
+                index
             )
     }
 }
@@ -442,16 +442,16 @@ machine binding_pages_loop(
     additional_bindings: @[|resolver|::ResolvedPage],
     parameters: @mutable [|product|::Parameters],
     output: @mutable [|imported|::Page],
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= imports.count
-    terminates by imports.count - i {
+    requires entry_index <= imports.count
+    terminates by imports.count - entry_index {
     transition {
-        i == imports.count -> true,
-        i >= output.length || i >= imports.edges.length -> false,
+        entry_index == imports.count -> true,
+        entry_index >= output.length || entry_index >= imports.edges.length -> false,
         _ -> {
-            let ordinal: u64 = imports.edges[i].ordinal;
-            let slot: u64 = capture_slot(imports, i);
+            let ordinal: u64 = imports.edges[entry_index].ordinal;
+            let slot: u64 = capture_slot(imports, entry_index);
             let page: u64 = match {
                 slot == primary -> 0,
                 slot < primary -> slot +| 1,
@@ -466,7 +466,7 @@ machine binding_pages_loop(
                     let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
                     let start: u64 = import_route.alias_start;
                     let end: u64 = import_route.alias_end;
-                    output[i] = |imported|::Page {
+                    output[entry_index] = |imported|::Page {
                         file: pages.files[page],
                         alias: |custody|::TextSpan { start: start, len: end -| start },
                         scope: match page == 0 {
@@ -476,7 +476,7 @@ machine binding_pages_loop(
                     };
                     transition {
                         page != 0 && (!|packed|::read(additional, page - 1, restored) || !capture_modes(@restored.roots, @mutable parameters[page])) -> false,
-                        _ -> binding_pages_loop(restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, i + 1)
+                        _ -> binding_pages_loop(restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, entry_index + 1)
                     }
                 }
             }
@@ -588,7 +588,7 @@ machine cli_parameter(
     checked: @|frontend|::Stage06Workspace,
     row: |ir|::LoweredMachine,
     machine_index: u64,
-    pos: u64
+    position: u64
 ) -> bool8 {
     let parameter: u64 = row.param_start as u64;
     let symbol: u64 = row.sym_id as u64;
@@ -597,7 +597,7 @@ machine cli_parameter(
         machine_index >= checked.lowered.residual_requires.length || checked.lowered.residual_requires[machine_index] -> false,
         row.param_count != 1 || row.param_start != row.local_start || row.local_count == 0 -> false,
         parameter >= checked.lowered.locals.length || parameter >= (checked.lowered.local_count as u64) -> false,
-        pos == 0 || pos >(checked.parsed.roots.parameters.used as u64) || pos > checked.parsed.roots.parameters.items.length -> false,
+        position == 0 || position >(checked.parsed.roots.parameters.used as u64) || position > checked.parsed.roots.parameters.items.length -> false,
         _ -> {
             let local_row: |ir|::LoweredLocal = checked.lowered.locals[parameter];
             let formal: u64 = local_row.sym_id as u64;
@@ -610,7 +610,8 @@ machine cli_parameter(
                 checked.resolved.symbol_kind[formal - 1] != |symbols|::KIND_PARAMETER || checked.resolved.symbol_parent[formal - 1] != row.sym_id || checked.typed.sym_types[formal - 1] != argument ->
                     false,
                 _ ->
-                    !checked.parsed.roots.parameters.items[pos - 1].is_erased && !checked.parsed.roots.parameters.items[pos - 1].is_const && !checked.parsed.roots.parameters.items[pos - 1].is_mutable
+                    !checked.parsed.roots.parameters.items[position - 1].is_erased && !checked.parsed.roots.parameters.items[position - 1].is_const
+                        && !checked.parsed.roots.parameters.items[position - 1].is_mutable
             }
         }
     }

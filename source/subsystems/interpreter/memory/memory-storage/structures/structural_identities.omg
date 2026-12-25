@@ -66,11 +66,11 @@ machine sorted_contains_inner(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: u64 = reserved[mid];
-                    match v == target {
+                    let value: u64 = reserved[mid];
+                    match value == target {
                         true -> true,
                         false ->
-                            match v < target {
+                            match value < target {
                                 true -> sorted_contains_inner(reserved, hi, mid + 1u64, span_minus_one - half, target),
                                 false -> sorted_contains_inner(reserved, hi, lo, half, target)
                             }

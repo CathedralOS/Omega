@@ -18,13 +18,13 @@ data SockAddrBuf [copy] {
 }
 
 machine clamp_u64(
-    v: u64,
+    value: u64,
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi {
-    transition v <= hi {
-        true -> v,
+    ensures result <= value && result <= hi {
+    transition value <= hi {
+        true -> value,
         false -> hi
     }
 }
@@ -38,21 +38,21 @@ machine fd_to_handle(
 }
 
 machine decode_fd(
-    h: @|net|::SocketHandle
+    header: @|net|::SocketHandle
 ) -> i32
     reaches none {
-    transition h.handle >= 1 && h.handle <= 2147483648 {
-        true -> (h.handle - 1) as i32,
+    transition header.handle >= 1 && header.handle <= 2147483648 {
+        true -> (header.handle - 1) as i32,
         false -> -1
     }
 }
 
 public machine errno_from_i64(
-    n: i64
+    count: i64
 ) -> |net|::NetworkErrorKind
     reaches none {
-    transition n >= -4095 && n < 0 {
-        true -> |raw_net|::PosixNetworkTarget::error_kind(n as i32),
+    transition count >= -4095 && count < 0 {
+        true -> |raw_net|::PosixNetworkTarget::error_kind(count as i32),
         false -> |net|::NetworkErrorKind::Other
     }
 }
@@ -200,26 +200,26 @@ machine family_domain(
 }
 
 machine bytes_eq_lit(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length == b.length {
-        true -> walk(a, b, a.length),
+    transition left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, left_slice.length),
         false -> false
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         remaining: u64
     ) -> bool8
-        requires a.length == b.length && remaining <= a.length
+        requires left_slice.length == bytes.length && remaining <= left_slice.length
         terminates by remaining {
         transition remaining > 0 {
             true ->
-                match a[remaining - 1] == b[remaining - 1] {
-                    true -> walk(a, b, remaining - 1),
+                match left_slice[remaining - 1] == bytes[remaining - 1] {
+                    true -> walk(left_slice, bytes, remaining - 1),
                     false -> false
                 },
             false -> true
@@ -233,55 +233,55 @@ data Ipv4Parse [copy] {
 }
 
 machine parse_ipv4_literal(
-    s: @[u8]
+    slice: @[u8]
 ) -> Ipv4Parse
     reaches none {
     mutable out: Ipv4Parse;
-    match s.length > 0 && s.length <= 15 {
+    match slice.length > 0 && slice.length <= 15 {
         true -> {
-            out.ok = walk(s, 0, s.length, 0, 0, 0, @mutable out);
+            out.ok = walk(slice, 0, slice.length, 0, 0, 0, @mutable out);
         },
         false -> {}
     };
     out
 
     machine walk(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         fuel: u64,
         slot: u64,
-        acc: u64,
+        accumulator: u64,
         digits: u64,
         out: @mutable Ipv4Parse
     ) -> bool8
-        requires slot < 4 && acc <= 255
+        requires slot < 4 && accumulator <= 255
         terminates by fuel {
-        transition i < s.length && fuel > 0 {
+        transition index < slice.length && fuel > 0 {
             true -> {
-                let ch: u8 = s[i];
+                let ch: u8 = slice[index];
                 match ch >= 48 && ch <= 57 {
                     true -> {
-                        let d: u64 = (ch - 48) as u64;
-                        let next: u64 = acc * 10 + d;
+                        let depth: u64 = (ch - 48) as u64;
+                        let next: u64 = accumulator * 10 + depth;
                         match digits < 3 && next <= 255 {
-                            true -> walk(s, i + 1, fuel - 1, slot, next, digits + 1, out),
+                            true -> walk(slice, index + 1, fuel - 1, slot, next, digits + 1, out),
                             false -> false
                         }
                     },
                     false ->
                         match ch == 46 && digits > 0 && slot < 3 {
                             true -> {
-                                out.octets[slot] = acc as u8;
-                                walk(s, i + 1, fuel - 1, slot + 1, 0, 0, out)
+                                out.octets[slot] = accumulator as u8;
+                                walk(slice, index + 1, fuel - 1, slot + 1, 0, 0, out)
                             },
                             false -> false
                         }
                 }
             },
             false ->
-                match i == s.length && digits > 0 && slot == 3 {
+                match index == slice.length && digits > 0 && slot == 3 {
                     true -> {
-                        out.octets[3] = acc as u8;
+                        out.octets[3] = accumulator as u8;
                         true
                     },
                     false -> false
@@ -430,10 +430,10 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             blocks?
             reaches |authority|::NetworkSend {
             let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
-            let n: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(fd, bytes, flags);
-            transition n >= 0 {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(fd, bytes, flags);
+            transition total_count >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -459,10 +459,10 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             requires want <= buffer.length
             blocks?
             reaches |authority|::NetworkReceive {
-            let n: i64 = blocks? |raw_net|::PosixNetworkHost::recv_raw(fd, @mutable buffer[0..want], want, 0);
-            transition n >= 0 {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_net|::PosixNetworkHost::recv_raw(fd, @mutable buffer[0..want], want, 0);
+            transition total_count >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -617,10 +617,10 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             blocks?
             reaches |authority|::NetworkSend {
             let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
-            let n: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(fd, bytes, flags);
-            transition n >= 0 && (n as u64) == bytes.length {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(fd, bytes, flags);
+            transition total_count >= 0 && (total_count as u64) == bytes.length {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -648,10 +648,10 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             blocks?
             reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
             let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
-            let n: i64 = blocks? |raw_net|::PosixNetworkHost::sendto_raw(fd, bytes, flags, @sa.bytes[0..sa.len]);
-            transition n >= 0 {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_net|::PosixNetworkHost::sendto_raw(fd, bytes, flags, @sa.bytes[0..sa.len]);
+            transition total_count >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -678,10 +678,10 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             blocks?
             reaches |authority|::NetworkReceive {
             mutable src_raw: [u8; 28];
-            let n: i64 = blocks? |raw_net|::PosixNetworkHost::recvfrom_raw(fd, @mutable buffer[0..want], want, 0, @mutable src_raw[..]);
-            transition n >= 0 {
-                true -> |net|::DatagramReceiveOutcome::Ok { count: n as u64, peer: decode_sockaddr(@src_raw) },
-                false -> |net|::DatagramReceiveOutcome::Error { kind: errno_from_i64(n) }
+            let total_count: i64 = blocks? |raw_net|::PosixNetworkHost::recvfrom_raw(fd, @mutable buffer[0..want], want, 0, @mutable src_raw[..]);
+            transition total_count >= 0 {
+                true -> |net|::DatagramReceiveOutcome::Ok { count: total_count as u64, peer: decode_sockaddr(@src_raw) },
+                false -> |net|::DatagramReceiveOutcome::Error { kind: errno_from_i64(total_count) }
             }
         }
     }
@@ -712,10 +712,10 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
 }
 
 machine close_socket_handle(
-    h: @|net|::SocketHandle
+    handle: @|net|::SocketHandle
 ) -> |net|::NetworkUnitOutcome
     reaches none {
-    let fd: i32 = decode_fd(h);
+    let fd: i32 = decode_fd(handle);
     transition fd >= 0 {
         true -> {
             let rc: i32 = |raw_net|::PosixNetworkHost::close_raw(fd);

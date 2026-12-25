@@ -253,12 +253,12 @@ public MacosX8664PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
     }
 
     machine slab_addr(
-        dst: @mutable [u8; 32768],
-        src: @[u8; 1],
+        destination: @mutable [u8; 32768],
+        source: @[u8; 1],
         zero_len: u64
     ) -> u64
         reaches none {
-        PosixConsoleProcessDarwinX86::slab_addr(dst, src, zero_len)
+        PosixConsoleProcessDarwinX86::slab_addr(destination, source, zero_len)
     }
 }
 
