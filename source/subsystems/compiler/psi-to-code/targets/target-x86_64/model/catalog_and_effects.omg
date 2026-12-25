@@ -3,9 +3,12 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/register_model/{constraint_catalog.rs,packed_constraints.rs}`
 // and `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/machine_effects/{machine_effects.rs,memory.rs,scalar_call.rs}` 1:1.
 
+use {wire}/hashes/digest_encoder.omg as dde;
+use {backend_target}/features/aarch64_features.omg as af;
 use {backend_target}/target_profile.omg as tp;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_register_model}/constraint_catalog.omg as cc;
+use {backend_register_model}/derived_rows.omg as dr;
 use model/physical_model.omg as pm;
 use model/form_effects.omg as fe;
 use entry/calling_and_keys.omg as ck;
@@ -113,6 +116,14 @@ public const PACKED_SHAPE_ACCUMULATE_VECTOR512: u8 = 27u8;
 public const PACKED_SHAPE_VEC256_DOT_TIED_ACCUMULATOR: u8 = 28u8;
 public const PACKED_SHAPE_VEC256_DOT: u8 = 29u8;
 public const PACKED_SHAPE_VEC128_PAIR_TO_VEC256: u8 = 30u8;
+public const PACKED_SHAPE_VEC512_ZERO: u8 = 31u8;
+public const PACKED_SHAPE_VEC128_BINARY_TIED_LEFT: u8 = 32u8;
+public const PACKED_SHAPE_VEC256_TO_GPR: u8 = 33u8;
+public const PACKED_SHAPE_GPR_PAIR_TO_VEC256: u8 = 34u8;
+public const PACKED_SHAPE_GPR_PAIR_VEC256_STORE: u8 = 35u8;
+public const PACKED_SHAPE_VEC256_PAIR_TO_VEC512: u8 = 36u8;
+public const PACKED_SHAPE_VEC512_TO_VEC256: u8 = 37u8;
+public const PACKED_SHAPE_VEC256_TO_VEC512: u8 = 38u8;
 
 // --- Core operand-shape & implicit/clobber template tags (`constraint_catalog.rs`) ---
 
@@ -279,6 +290,40 @@ public const KEY_SCALAR_FLOAT_BIN_IDX: u32 = 1040u32;
 public const KEY_SCALAR_FLOAT_UN_IDX: u32 = 1041u32;
 public const KEY_SCALAR_FLOAT_CMP_IDX: u32 = 1042u32;
 public const KEY_VZEROUPPER_IDX: u32 = 1043u32;
+public const KEY_PACKED_LOAD_128_IDX: u32 = 821u32;
+public const KEY_PACKED_STORE_128_IDX: u32 = 822u32;
+public const KEY_PACKED_MATERIALIZE_ZERO_IDX: u32 = 827u32;
+public const KEY_PACKED_LOAD_256_IDX: u32 = 1044u32;
+public const KEY_PACKED_STORE_256_IDX: u32 = 1045u32;
+public const KEY_PACKED_COPY_256_REG_IDX: u32 = 1046u32;
+public const KEY_PACKED_SPLAT_F32X8_REG_IDX: u32 = 1047u32;
+public const KEY_PACKED_ADD_F32X8_REG_IDX: u32 = 1048u32;
+public const KEY_PACKED_BROADCAST_GPR_IDX: u32 = 1254u32;
+public const KEY_PACKED_INSERT_HIGH_128_OF_256_REG_IDX: u32 = 1283u32;
+public const KEY_PACKED_MATERIALIZE_ZERO_256_IDX: u32 = 1291u32;
+public const KEY_PACKED_ADD_F32X16_IDX: u32 = 2600u32;
+public const KEY_PACKED_MUL_F32X16_IDX: u32 = 2601u32;
+public const KEY_PACKED_FMA_F32X16_IDX: u32 = 2602u32;
+public const KEY_PACKED_USDOT_ADD_U8_I8X64_TO_I32X16_IDX: u32 = 2603u32;
+public const KEY_PACKED_LOAD_512_IDX: u32 = 2604u32;
+public const KEY_PACKED_STORE_512_IDX: u32 = 2605u32;
+public const KEY_PACKED_COPY_512_REG_IDX: u32 = 2606u32;
+public const KEY_PACKED_LOAD_256_INDEXED_IDX: u32 = 2607u32;
+public const KEY_PACKED_STORE_256_INDEXED_IDX: u32 = 2608u32;
+public const KEY_PACKED_INSERT_HIGH_256_OF_512_REG_IDX: u32 = 2611u32;
+public const KEY_PACKED_EXTRACT_256_OF_512_REG_IDX: u32 = 2612u32;
+public const KEY_PACKED_WIDEN_U8X32_TO_I16X32_REG_IDX: u32 = 2613u32;
+public const KEY_PACKED_MATERIALIZE_ZERO_512_IDX: u32 = 2618u32;
+public const KEY_PACKED_MOVEMASK_U8X32_REG_IDX: u32 = 2619u32;
+
+public data X86CatalogValidationResult [copy] {
+    error_code: u8;
+    structural_error: u8;
+    bad_constraint: u16;
+    bad_detail: u16;
+    bad_key: |cc|::RegisterConstraintKey;
+    identity: [u8; 32];
+}
 
 // --- Summary records ---
 
@@ -615,6 +660,14 @@ public machine packed_reg_shape_operand_count(
         28u8 -> 4u64,
         29u8 -> 6u64,
         30u8 -> 3u64,
+        31u8 -> 1u64,
+        32u8 -> 3u64,
+        33u8 -> 2u64,
+        34u8 -> 3u64,
+        35u8 -> 3u64,
+        36u8 -> 3u64,
+        37u8 -> 2u64,
+        38u8 -> 2u64,
         _ -> 1u64
     }
 }
@@ -720,7 +773,7 @@ public machine append_packed_reg_row(
     let op_s: u64 = current.op_len;
     let u_s: u64 = current.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition current.ok && shape <= PACKED_SHAPE_VEC128_PAIR_TO_VEC256 && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
+    transition current.ok && shape <= PACKED_SHAPE_VEC256_TO_VEC512 && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
             && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, shape, clob_set),
         false -> fail
@@ -737,7 +790,7 @@ public machine append_packed_reg_row(
         shape: u8,
         clob_set: u8
     ) -> |ck|::CallRowPoolCursor
-        requires shape <= PACKED_SHAPE_VEC128_PAIR_TO_VEC256
+        requires shape <= PACKED_SHAPE_VEC256_TO_VEC512
             && clob_set <= PACKED_CLOB_YMM0123
             && row_i < rows.length
             && row_i <= 65535u64
@@ -931,6 +984,41 @@ public machine append_packed_reg_row(
                 op_pool[right] = alloc_op(0u16, unit_value, v128, false);
                 op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
                 op_pool[right + 2u64] = alloc_op(2u16, depth, v256, false);
+            },
+            31u8 -> {
+                op_pool[right] = alloc_op(0u16, depth, v512, false);
+            },
+            32u8 -> {
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
+                op_pool[right + 2u64] = tied_alloc_op(2u16, depth, v128, 0u16);
+            },
+            33u8 -> {
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, group, false);
+            },
+            34u8 -> {
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v256, false);
+            },
+            35u8 -> {
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v256, false);
+            },
+            36u8 -> {
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v256, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v512, false);
+            },
+            37u8 -> {
+                op_pool[right] = alloc_op(0u16, unit_value, v512, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v256, false);
+            },
+            38u8 -> {
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v512, false);
             },
             _ -> {
                 op_pool[right] = alloc_op(0u16, depth, v128, false);
@@ -1513,6 +1601,403 @@ public machine build_x86_64_core_catalog_sample(
                 CLOB_COND_FLAGS
             );
             append_vzeroupper_row(rows, unit_pool, c19)
+        }
+    }
+}
+
+// Appends the canonical sorted SSE/AVX/AVX2/AVX-512 packed SIMD constraint rows
+// (including ZMM zero/broadcast rematerialization `#25837` and AVX2 movemask `#26366`).
+public machine append_x86_64_packed_simd_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: |ck|::CallRowPoolCursor
+) -> |ck|::CallRowPoolCursor {
+    let p1: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        current,
+        |ck|::key_insn(KEY_PACKED_LOAD_128_IDX),
+        PACKED_SHAPE_GPR_TO_VEC128,
+        PACKED_CLOB_NONE
+    );
+    let p2: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p1,
+        |ck|::key_insn(KEY_PACKED_STORE_128_IDX),
+        PACKED_SHAPE_GPR_VEC128_STORE,
+        PACKED_CLOB_NONE
+    );
+    let p3: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p2,
+        |ck|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_IDX),
+        PACKED_SHAPE_VEC128_ZERO,
+        PACKED_CLOB_NONE
+    );
+    let p4: |ck|::CallRowPoolCursor = append_vzeroupper_row(rows, unit_pool, p3);
+    let p5: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p4,
+        |ck|::key_insn(KEY_PACKED_LOAD_256_IDX),
+        PACKED_SHAPE_GPR_TO_VEC256,
+        PACKED_CLOB_NONE
+    );
+    let p6: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p5,
+        |ck|::key_insn(KEY_PACKED_STORE_256_IDX),
+        PACKED_SHAPE_GPR_VEC256_STORE,
+        PACKED_CLOB_NONE
+    );
+    let p7: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p6,
+        |ck|::key_insn(KEY_PACKED_COPY_256_REG_IDX),
+        PACKED_SHAPE_VEC256_UNARY,
+        PACKED_CLOB_NONE
+    );
+    let p8: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p7,
+        |ck|::key_insn(KEY_PACKED_SPLAT_F32X8_REG_IDX),
+        PACKED_SHAPE_VEC128_TO_VEC256,
+        PACKED_CLOB_NONE
+    );
+    let p9: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p8,
+        |ck|::key_insn(KEY_PACKED_ADD_F32X8_REG_IDX),
+        PACKED_SHAPE_VEC256_BINARY,
+        PACKED_CLOB_NONE
+    );
+    let p10: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p9,
+        |ck|::key_insn(KEY_PACKED_BROADCAST_GPR_IDX),
+        PACKED_SHAPE_GPR_TO_VEC128,
+        PACKED_CLOB_NONE
+    );
+    let p11: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p10,
+        |ck|::key_insn(KEY_PACKED_INSERT_HIGH_128_OF_256_REG_IDX),
+        PACKED_SHAPE_VEC128_PAIR_TO_VEC256,
+        PACKED_CLOB_NONE
+    );
+    let p12: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        p11,
+        |ck|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_256_IDX),
+        PACKED_SHAPE_VEC256_ZERO,
+        PACKED_CLOB_NONE
+    );
+    append_x86_64_packed_avx512_rows(rows, op_pool, unit_pool, p12)
+}
+
+// Appends the AVX-512 / ZMM packed SIMD constraint rows (`2600..=2619`),
+// including ZMM zero rematerialization (`X86_64_PACKED_MATERIALIZE_ZERO_512` `#25837`).
+public machine append_x86_64_packed_avx512_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: |ck|::CallRowPoolCursor
+) -> |ck|::CallRowPoolCursor {
+    let z1: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        current,
+        |ck|::key_insn(KEY_PACKED_ADD_F32X16_IDX),
+        PACKED_SHAPE_BINARY_VECTOR512,
+        PACKED_CLOB_NONE
+    );
+    let z2: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z1,
+        |ck|::key_insn(KEY_PACKED_MUL_F32X16_IDX),
+        PACKED_SHAPE_BINARY_VECTOR512,
+        PACKED_CLOB_NONE
+    );
+    let z3: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z2,
+        |ck|::key_insn(KEY_PACKED_FMA_F32X16_IDX),
+        PACKED_SHAPE_ACCUMULATE_VECTOR512,
+        PACKED_CLOB_NONE
+    );
+    let z4: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z3,
+        |ck|::key_insn(KEY_PACKED_USDOT_ADD_U8_I8X64_TO_I32X16_IDX),
+        PACKED_SHAPE_ACCUMULATE_VECTOR512,
+        PACKED_CLOB_NONE
+    );
+    let z5: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z4,
+        |ck|::key_insn(KEY_PACKED_LOAD_512_IDX),
+        PACKED_SHAPE_LOAD_VECTOR512,
+        PACKED_CLOB_NONE
+    );
+    let z6: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z5,
+        |ck|::key_insn(KEY_PACKED_STORE_512_IDX),
+        PACKED_SHAPE_STORE_VECTOR512,
+        PACKED_CLOB_NONE
+    );
+    let z7: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z6,
+        |ck|::key_insn(KEY_PACKED_COPY_512_REG_IDX),
+        PACKED_SHAPE_COPY_VECTOR512,
+        PACKED_CLOB_NONE
+    );
+    let z8: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z7,
+        |ck|::key_insn(KEY_PACKED_LOAD_256_INDEXED_IDX),
+        PACKED_SHAPE_GPR_PAIR_TO_VEC256,
+        PACKED_CLOB_NONE
+    );
+    let z9: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z8,
+        |ck|::key_insn(KEY_PACKED_STORE_256_INDEXED_IDX),
+        PACKED_SHAPE_GPR_PAIR_VEC256_STORE,
+        PACKED_CLOB_NONE
+    );
+    let z10: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z9,
+        |ck|::key_insn(KEY_PACKED_INSERT_HIGH_256_OF_512_REG_IDX),
+        PACKED_SHAPE_VEC256_PAIR_TO_VEC512,
+        PACKED_CLOB_NONE
+    );
+    let z11: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z10,
+        |ck|::key_insn(KEY_PACKED_EXTRACT_256_OF_512_REG_IDX),
+        PACKED_SHAPE_VEC512_TO_VEC256,
+        PACKED_CLOB_NONE
+    );
+    let z12: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z11,
+        |ck|::key_insn(KEY_PACKED_WIDEN_U8X32_TO_I16X32_REG_IDX),
+        PACKED_SHAPE_VEC256_TO_VEC512,
+        PACKED_CLOB_NONE
+    );
+    let z13: |ck|::CallRowPoolCursor = append_packed_reg_row(
+        rows,
+        op_pool,
+        unit_pool,
+        z12,
+        |ck|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_512_IDX),
+        PACKED_SHAPE_VEC512_ZERO,
+        PACKED_CLOB_NONE
+    );
+    append_packed_reg_row(rows, op_pool, unit_pool, z13, |ck|::key_insn(KEY_PACKED_MOVEMASK_U8X32_REG_IDX), PACKED_SHAPE_VEC256_TO_GPR, PACKED_CLOB_NONE)
+}
+
+// Builds the canonical key-sorted x86-64 register constraint catalog slice for a validated
+// x86-64 physical register model (mirrors `constraint_catalog.rs::x86_64_register_constraint_catalog_for`).
+public machine x86_64_register_constraint_catalog_for(
+    model_arch: u8,
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    required: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::CallRowPoolCursor {
+    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+    transition model_arch != |tp|::ARCH_X86_64 {
+        true -> fail,
+        false -> {
+            let core_cur: |ck|::CallRowPoolCursor = build_x86_64_core_catalog_sample(rows, op_pool, unit_pool, required);
+            transition !core_cur.ok {
+                true -> fail,
+                false -> {
+                    // Append the AVX-512 / ZMM + AVX2 packed rows (variants 2600..=2619, strictly > 1043)
+                    // so the combined catalog stays strictly sorted by key with sequential IDs.
+                    let packed_cur: |ck|::CallRowPoolCursor = append_x86_64_packed_avx512_rows(rows, op_pool, unit_pool, core_cur);
+                    transition !packed_cur.ok || packed_cur.row_len > rows.length || packed_cur.row_len > required.length {
+                        true -> fail,
+                        false -> {
+                            copy_row_keys(@rows[..], required, 0u64, packed_cur.row_len);
+                            packed_cur
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_row_keys(
+        rows: @[|cc|::RegisterInstructionConstraint],
+        required: @mutable [|cc|::RegisterConstraintKey],
+        row_index: u64,
+        row_len: u64
+    )
+        requires row_index <= row_len && row_len <= rows.length && row_len <= required.length
+        terminates by row_len - row_index {
+        transition row_index < row_len {
+            true -> {
+                required[row_index] = rows[row_index].key;
+                copy_row_keys(rows, required, row_index + 1u64, row_len)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Validates an x86-64 register constraint catalog against the physical model and optional
+// canonical target rows (mirrors `constraint_catalog.rs::validate_x86_64_register_constraint_catalog`).
+// Fails closed on architecture mismatch, non-canonical model identity, empty required coverage,
+// unsorted/duplicate keys, invalid classes/views/units, or target semantic row mismatch.
+public machine validate_x86_64_register_constraint_catalog(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    physical_identity: @[u8; 32],
+    is_canonical_identity: bool8,
+    catalog_arch: u8,
+    model_arch: u8,
+    model_unit_count: u64,
+    model_views: @[|rv|::RegisterView],
+    model_classes: @[|rv|::RegisterClass],
+    model_view_pool: @[u16],
+    required: @[|cc|::RegisterConstraintKey],
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    unit_pool: @[u16],
+    canonical_required: @[|cc|::RegisterConstraintKey],
+    canonical_rows: @[|cc|::RegisterInstructionConstraint],
+    canonical_operands: @[|cc|::RegisterOperandConstraint],
+    canonical_units: @[u16]
+) -> X86CatalogValidationResult {
+    let model_err: u8 = check_x86_64_catalog_model(model_arch, is_canonical_identity);
+    transition model_err != CAT_ERR_NONE {
+        true -> fail_x86_cat(model_err, |cc|::CCAT_OK, 0u16, 0u16, |cc|::constraint_key(0u8, 0u32)),
+        false -> {
+            transition required.length == 0u64 {
+                true -> fail_x86_cat(CAT_ERR_STRUCTURAL, |cc|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS, 0u16, 0u16, |cc|::constraint_key(0u8, 0u32)),
+                false -> {
+                    let structural: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+                        enc,
+                        scratch,
+                        physical_identity,
+                        catalog_arch,
+                        model_arch,
+                        model_unit_count,
+                        model_views,
+                        model_classes,
+                        model_view_pool,
+                        required,
+                        constraints,
+                        operand_pool,
+                        unit_pool
+                    );
+                    transition structural.error != |cc|::CCAT_OK {
+                        true -> fail_x86_cat(CAT_ERR_STRUCTURAL, structural.error, structural.bad_constraint, structural.bad_detail, structural.bad_key),
+                        false -> {
+                            transition canonical_required.length > 0u64 {
+                                true -> {
+                                    let mismatch: |dr|::CanonicalRowMismatch = |dr|::canonical_row_mismatch(
+                                        constraints,
+                                        operand_pool,
+                                        unit_pool,
+                                        canonical_required,
+                                        canonical_rows,
+                                        canonical_operands,
+                                        canonical_units
+                                    );
+                                    transition mismatch.has_mismatch {
+                                        true -> fail_x86_cat(CAT_ERR_TARGET_SEMANTICS, |cc|::CCAT_OK, 0u16, 0u16, mismatch.key),
+                                        false ->
+                                            X86CatalogValidationResult {
+                                                error_code: CAT_ERR_NONE,
+                                                structural_error: |cc|::CCAT_OK,
+                                                bad_constraint: 0u16,
+                                                bad_detail: 0u16,
+                                                bad_key: |cc|::constraint_key(0u8, 0u32),
+                                                identity: structural.identity
+                                            }
+                                    }
+                                },
+                                false ->
+                                    X86CatalogValidationResult {
+                                        error_code: CAT_ERR_NONE,
+                                        structural_error: |cc|::CCAT_OK,
+                                        bad_constraint: 0u16,
+                                        bad_detail: 0u16,
+                                        bad_key: |cc|::constraint_key(0u8, 0u32),
+                                        identity: structural.identity
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_x86_cat(
+        error_code: u8,
+        structural_error: u8,
+        bad_constraint: u16,
+        bad_detail: u16,
+        bad_key: |cc|::RegisterConstraintKey
+    ) -> X86CatalogValidationResult {
+        X86CatalogValidationResult {
+            error_code: error_code,
+            structural_error: structural_error,
+            bad_constraint: bad_constraint,
+            bad_detail: bad_detail,
+            bad_key: bad_key,
+            identity: |af|::digest32_zero()
         }
     }
 }

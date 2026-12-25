@@ -47,9 +47,14 @@ public data TargetX86Bufs {
     pres_groups: [|ps|::PreservationStorageGroup; 18];
     pres_names: [u8; 256];
     pres_units: [u16; 64];
-    call_rows: [|cc|::RegisterInstructionConstraint; 128];
-    call_ops: [|cc|::RegisterOperandConstraint; 1024];
-    call_units: [u16; 512];
+    call_rows: [|cc|::RegisterInstructionConstraint; 512];
+    call_ops: [|cc|::RegisterOperandConstraint; 4096];
+    call_units: [u16; 4096];
+    canon_rows: [|cc|::RegisterInstructionConstraint; 64];
+    canon_ops: [|cc|::RegisterOperandConstraint; 256];
+    canon_units: [u16; 256];
+    key_buf: [|cc|::RegisterConstraintKey; 1088];
+    canon_keys: [|cc|::RegisterConstraintKey; 64];
 }
 
 public trait TargetX86Tests {
@@ -1717,4 +1722,583 @@ public machine test_physical_model_helpers(
     assert_true(!|pm|::canonical_view_id_named("r7").some);
     assert_true(!|pm|::canonical_view_id_named("r16").some);
     assert_true(!|pm|::canonical_view_id_named("unknown").some);
+}
+
+public machine test_call_bank_selected_and_required_keys(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap {
+    // 1. `x86_64_call_bank`: single-ABI banks without Linux syscalls or System V -> Microsoft merge.
+    let sysv_bank: |ck|::X86SelectedKeysLayout = |ck|::x86_64_call_bank(|ck|::ABI_SYSTEM_V, @mutable bufs.key_buf[..]);
+    assert_true(sysv_bank.ok && sysv_bank.abi == |ck|::ABI_SYSTEM_V && !sysv_bank.has_linux_syscalls && !sysv_bank.has_hosted_io);
+    assert_true(sysv_bank.total_written == 452u64);
+    assert_true(range_len_eq(sysv_bank.call_unit, |ck|::SYSV_UNIT_CALL_KEY_COUNT));
+    assert_true(range_len_eq(sysv_bank.call_unit_mixed, |ck|::SYSV_MIXED_UNIT_KEY_COUNT));
+    assert_true(range_len_eq(sysv_bank.call_scalar, |ck|::SYSV_REG_CALL_KEY_COUNT + |ck|::SYSV_FLOAT_CALL_KEY_COUNT));
+    assert_true(range_len_eq(sysv_bank.call_normalized_foreign, 1u64));
+    assert_true(range_len_eq(sysv_bank.call_aggregate, 252u64));
+    assert_true(range_len_eq(sysv_bank.return_aggregate, 3u64));
+    assert_true(range_len_eq(sysv_bank.return_float, 1u64));
+    assert_true(sysv_bank.return_i64.variant == |ck|::RET_SYSTEM_V_I64 && sysv_bank.return_unit.variant == |ck|::RET_SYSTEM_V_UNIT);
+    assert_true(key_at_eq(@bufs.key_buf[..], 0u64, |cc|::CONSTRAINT_FAMILY_CALL, 740u32));
+    assert_true(key_at_eq(@bufs.key_buf[..], sysv_bank.call_normalized_foreign.start, |cc|::CONSTRAINT_FAMILY_CALL, |ck|::CALL_NORM_FOREIGN_SYSV));
+    assert_true(key_at_eq(@bufs.key_buf[..], sysv_bank.return_float.start, |cc|::CONSTRAINT_FAMILY_RETURN, |ck|::RET_FLOAT_SYSV));
+
+    let ms_bank: |ck|::X86SelectedKeysLayout = |ck|::x86_64_call_bank(|ck|::ABI_MICROSOFT, @mutable bufs.key_buf[..]);
+    assert_true(ms_bank.ok && ms_bank.abi == |ck|::ABI_MICROSOFT && ms_bank.total_written == 142u64);
+    assert_true(range_len_eq(ms_bank.call_unit, |ck|::MS_UNIT_CALL_KEY_COUNT));
+    assert_true(range_len_eq(ms_bank.call_unit_mixed, |ck|::MS_MIXED_UNIT_KEY_COUNT));
+    assert_true(range_len_eq(ms_bank.call_scalar, |ck|::MS_REG_CALL_KEY_COUNT + |ck|::MS_FLOAT_CALL_KEY_COUNT));
+    assert_true(range_len_eq(ms_bank.call_normalized_foreign, 1u64));
+    assert_true(range_len_eq(ms_bank.call_aggregate, 46u64));
+    assert_true(range_len_eq(ms_bank.return_aggregate, 1u64));
+    assert_true(range_len_eq(ms_bank.return_float, 1u64));
+    assert_true(ms_bank.return_i64.variant == |ck|::RET_MICROSOFT_I64 && ms_bank.return_unit.variant == |ck|::RET_MICROSOFT_UNIT);
+    assert_true(key_at_eq(@bufs.key_buf[..], ms_bank.call_normalized_foreign.start, |cc|::CONSTRAINT_FAMILY_CALL, |ck|::CALL_NORM_FOREIGN_MS));
+    assert_true(key_at_eq(@bufs.key_buf[..], ms_bank.return_float.start, |cc|::CONSTRAINT_FAMILY_RETURN, |ck|::RET_FLOAT_MS));
+
+    // Fail-closed: ABI_NONE or short output slice.
+    assert_true(!|ck|::x86_64_call_bank(|ck|::ABI_NONE, @mutable bufs.key_buf[..]).ok);
+    assert_true(!|ck|::x86_64_call_bank(|ck|::ABI_SYSTEM_V, @mutable bufs.key_buf[0u64..100u64]).ok);
+
+    // 2. `x86_64_selected_constraint_keys`: Linux ELF (syscalls), macOS Mach-O, Windows COFF (merged SysV private bank), AArch64 (fail closed).
+    let lin_keys: |ck|::X86SelectedKeysLayout = |ck|::x86_64_selected_constraint_keys(|tp|::target_linux_x64(), @mutable bufs.key_buf[..]);
+    assert_true(lin_keys.ok && lin_keys.abi == |ck|::ABI_SYSTEM_V && lin_keys.has_linux_syscalls && lin_keys.has_hosted_io);
+    assert_true(lin_keys.total_written == 466u64);
+    assert_true(range_len_eq(lin_keys.call_normalized_foreign, 15u64));
+    assert_true(key_at_offset_eq(@bufs.key_buf[..], lin_keys.call_normalized_foreign.start, 1u64, |cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 100u32));
+    assert_true(key_at_offset_eq(@bufs.key_buf[..], lin_keys.call_normalized_foreign.start, 14u64, |cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 113u32));
+
+    let mac_keys: |ck|::X86SelectedKeysLayout = |ck|::x86_64_selected_constraint_keys(|tp|::target_macos_x64(), @mutable bufs.key_buf[..]);
+    assert_true(mac_keys.ok && mac_keys.abi == |ck|::ABI_SYSTEM_V && !mac_keys.has_linux_syscalls && mac_keys.has_hosted_io);
+    assert_true(mac_keys.total_written == 452u64);
+
+    let win_keys: |ck|::X86SelectedKeysLayout = |ck|::x86_64_selected_constraint_keys(|tp|::target_windows_x64(), @mutable bufs.key_buf[..]);
+    assert_true(win_keys.ok && win_keys.abi == |ck|::ABI_MICROSOFT && !win_keys.has_linux_syscalls && !win_keys.has_hosted_io);
+    assert_true(win_keys.total_written == 592u64);
+    assert_true(range_len_eq(win_keys.call_unit, 15u64));
+    assert_true(range_len_eq(win_keys.call_unit_mixed, 82u64));
+    assert_true(range_len_eq(win_keys.call_scalar, 191u64));
+    assert_true(range_len_eq(win_keys.call_normalized_foreign, 1u64));
+    assert_true(range_len_eq(win_keys.call_aggregate, 298u64));
+    assert_true(range_len_eq(win_keys.return_aggregate, 4u64));
+    assert_true(range_len_eq(win_keys.return_float, 1u64));
+
+    assert_true(!|ck|::x86_64_selected_constraint_keys(|tp|::target_linux_arm64(), @mutable bufs.key_buf[..]).ok);
+
+    // 3. `x86_64_required_register_constraints`: all 1070 keys, strictly sorted and unique.
+    let req_res: |ck|::KeyEmitResult = |ck|::x86_64_required_register_constraints(@mutable bufs.key_buf[..]);
+    assert_true(req_res.ok && req_res.count == |ck|::x86_64_required_constraint_total() && req_res.count == 1070u64);
+    assert_true(keys_strictly_increasing(@bufs.key_buf[0u64..1070u64], 0u64));
+    assert_true(bufs.key_buf[0u64].family == |cc|::CONSTRAINT_FAMILY_CALL && bufs.key_buf[0u64].variant == 0u32);
+    assert_true(bufs.key_buf[1069u64].family == |cc|::CONSTRAINT_FAMILY_INSTRUCTION && bufs.key_buf[1069u64].variant == |ck|::INSN_COUNT_ONES_U32);
+    // Verify `#25837` ZMM zero rematerialization key `insn(2618)` is present at index 1066 (`1070 - 4`).
+    assert_true(bufs.key_buf[1066u64].family == |cc|::CONSTRAINT_FAMILY_INSTRUCTION && bufs.key_buf[1066u64].variant == |ce|::KEY_PACKED_MATERIALIZE_ZERO_512_IDX);
+    // Short buffer fails closed.
+    assert_true(!|ck|::x86_64_required_register_constraints(@mutable bufs.key_buf[0u64..512u64]).ok);
+
+    machine range_len_eq(
+        range_value: |rv|::SliceRange,
+        expected: u64
+    ) -> bool8 {
+        transition range_value.start <= range_value.end {
+            true -> range_value.end - range_value.start == expected,
+            false -> false
+        }
+    }
+
+    machine key_at_eq(
+        keys: @[|cc|::RegisterConstraintKey],
+        index: u64,
+        expected_family: u8,
+        expected_variant: u32
+    ) -> bool8 {
+        transition index < keys.length {
+            true -> keys[index].family == expected_family && keys[index].variant == expected_variant,
+            false -> false
+        }
+    }
+
+    machine key_at_offset_eq(
+        keys: @[|cc|::RegisterConstraintKey],
+        base: u64,
+        offset: u64,
+        expected_family: u8,
+        expected_variant: u32
+    ) -> bool8 {
+        transition base <= 1000000u64 && offset <= 1000000u64 && base + offset < keys.length {
+            true -> keys[base + offset].family == expected_family && keys[base + offset].variant == expected_variant,
+            false -> false
+        }
+    }
+
+    machine keys_strictly_increasing(
+        keys: @[|cc|::RegisterConstraintKey],
+        key_index: u64
+    ) -> bool8
+        requires keys.length >= 2u64 && key_index <= keys.length - 1u64
+        terminates by keys.length - key_index {
+        transition key_index < keys.length - 1u64 {
+            true -> {
+                transition |cc|::constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) < 0i8 {
+                    true -> keys_strictly_increasing(keys, key_index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+public machine test_calling_convention_constraint_emitters(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap {
+    // Seed caller-saved clobber pool: rax (0..3), rdx (12..15), xmm0 (64).
+    bufs.call_units[0u64] = 0u16;
+    bufs.call_units[1u64] = 1u16;
+    bufs.call_units[2u64] = 2u16;
+    bufs.call_units[3u64] = 3u16;
+    bufs.call_units[4u64] = 12u16;
+    bufs.call_units[5u64] = 13u16;
+    bufs.call_units[6u64] = 14u16;
+    bufs.call_units[7u64] = 15u16;
+    bufs.call_units[8u64] = 64u16;
+    let empty_r: |rv|::SliceRange = |rv|::SliceRange { start: 0u64, end: 0u64 };
+    let clob_r: |rv|::SliceRange = |rv|::SliceRange { start: 0u64, end: 9u64 };
+    let base_template: |cc|::RegisterInstructionConstraint = |cc|::RegisterInstructionConstraint {
+        id: 0u16,
+        key: |ck|::key_call(740u32),
+        operands: empty_r,
+        implicit_uses: empty_r,
+        implicit_defs: empty_r,
+        clobbers: clob_r
+    };
+
+    // Seed 7 System V abi-unit call rows (`call(740..747)`), 5 MS reg-unit call rows (`call(720..725)`),
+    // and 2 return rows (`ret(0)`, `ret(1)`).
+    seed_unit_rows(@mutable bufs.call_rows[..], 0u64, 740u32, 7u64, base_template);
+    seed_unit_rows(@mutable bufs.call_rows[..], 7u64, 720u32, 5u64, base_template);
+    bufs.call_rows[12u64] = |cc|::RegisterInstructionConstraint {
+        id: 12u16,
+        key: |ck|::key_ret(|ck|::RET_SYSTEM_V_I64),
+        operands: empty_r,
+        implicit_uses: empty_r,
+        implicit_defs: empty_r,
+        clobbers: empty_r
+    };
+    bufs.call_rows[13u64] = |cc|::RegisterInstructionConstraint {
+        id: 13u16,
+        key: |ck|::key_ret(|ck|::RET_MICROSOFT_I64),
+        operands: empty_r,
+        implicit_uses: empty_r,
+        implicit_defs: empty_r,
+        clobbers: empty_r
+    };
+
+    let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 14u64, op_len: 0u64, unit_len: 9u64 };
+    let c1: |ck|::CallRowPoolCursor = |ck|::append_system_v_mixed_unit_call_rows(@mutable bufs.call_rows[..], @mutable bufs.call_ops[..], c0, base_template);
+    assert_true(c1.ok && c1.row_len == 70u64);
+    let c2: |ck|::CallRowPoolCursor = |ck|::append_microsoft_mixed_unit_call_rows(@mutable bufs.call_rows[..], @mutable bufs.call_ops[..], c1, base_template);
+    assert_true(c2.ok && c2.row_len == 96u64);
+
+    // 1. Normalized foreign constraints: +2 rows (`call(3000)`, `call(3300)`).
+    let c3: |ck|::CallRowPoolCursor = |ck|::append_x86_64_normalized_foreign_constraints(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c2
+    );
+    assert_true(c3.ok && c3.row_len == 98u64);
+    assert_true(bufs.call_rows[96u64].key.variant == |ck|::CALL_NORM_FOREIGN_SYSV);
+    assert_true(bufs.call_rows[97u64].key.variant == |ck|::CALL_NORM_FOREIGN_MS);
+
+    // 2. Vector128 call & return constraints: +64 rows (`call(4000..4063)` + `ret(4000)`).
+    let c4: |ck|::CallRowPoolCursor = |ck|::append_x86_64_vector_call_constraints(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c3
+    );
+    assert_true(c4.ok && c4.row_len == 162u64);
+    assert_true(bufs.call_rows[98u64].key.variant == 4000u32 && bufs.call_rows[160u64].key.variant == 4062u32);
+    assert_true(bufs.call_rows[161u64].key.family == |cc|::CONSTRAINT_FAMILY_RETURN && bufs.call_rows[161u64].key.variant == |ck|::RET_VEC128_SYSV);
+    // Clobber stripping: unit 64 (`xmm0`) was removed, leaving 8 clobbers (rax + rdx).
+    assert_true(range_len_eq(bufs.call_rows[98u64].clobbers, 8u64));
+
+    // 3. Mixed aggregate call constraints: +138 rows (`1100..1212` SysV + `1220..1246` MS).
+    let c5: |ck|::CallRowPoolCursor = |ck|::append_x86_64_mixed_aggregate_call_constraints(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c4
+    );
+    assert_true(c5.ok && c5.row_len == 300u64);
+    // Row 162 is `call(1100)` (1-frag rax -> 5 clobbers: rdx + xmm0).
+    assert_true(bufs.call_rows[162u64].key.variant == 1100u32 && range_len_eq(bufs.call_rows[162u64].clobbers, 5u64));
+    // Row 218 is `call(1156)` (2-frag rax+rdx -> 1 clobber: xmm0).
+    assert_true(bufs.call_rows[218u64].key.variant == 1156u32 && range_len_eq(bufs.call_rows[218u64].clobbers, 1u64));
+    // Row 274 is `call(1220)` (MS 1-frag rax -> 5 clobbers).
+    assert_true(bufs.call_rows[274u64].key.variant == 1220u32 && bufs.call_rows[299u64].key.variant == 1245u32);
+
+    // 4. Float scalar call & return constraints: +178 rows (`1600..1719` + `ret(1600)` + `1800..1857` + `ret(1601)`).
+    let c6: |ck|::CallRowPoolCursor = |ck|::append_x86_64_float_scalar_call_constraints(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c5
+    );
+    assert_true(c6.ok && c6.row_len == 478u64);
+    assert_true(bufs.call_rows[300u64].key.variant == 1600u32 && range_len_eq(bufs.call_rows[300u64].clobbers, 8u64));
+    assert_true(bufs.call_rows[363u64].key.variant == 1663u32 && range_len_eq(bufs.call_rows[363u64].clobbers, 5u64));
+    assert_true(bufs.call_rows[419u64].key.family == |cc|::CONSTRAINT_FAMILY_RETURN && bufs.call_rows[419u64].key.variant == |ck|::RET_FLOAT_SYSV);
+    assert_true(bufs.call_rows[420u64].key.variant == 1800u32 && bufs.call_rows[476u64].key.variant == 1856u32);
+    assert_true(bufs.call_rows[477u64].key.family == |cc|::CONSTRAINT_FAMILY_RETURN && bufs.call_rows[477u64].key.variant == |ck|::RET_FLOAT_MS);
+
+    // Negative: missing base rows fails closed.
+    let empty_cur: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+    assert_true(!|ck|::append_x86_64_normalized_foreign_constraints(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        empty_cur
+    ).ok);
+    assert_true(!|ck|::append_x86_64_vector_call_constraints(@mutable bufs.call_rows[..], @mutable bufs.call_ops[..], @mutable bufs.call_units[..], empty_cur).ok);
+    assert_true(!|ck|::append_x86_64_mixed_aggregate_call_constraints(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        empty_cur
+    ).ok);
+    assert_true(!|ck|::append_x86_64_float_scalar_call_constraints(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        empty_cur
+    ).ok);
+
+    machine range_len_eq(
+        range_value: |rv|::SliceRange,
+        expected: u64
+    ) -> bool8 {
+        transition range_value.start <= range_value.end {
+            true -> range_value.end - range_value.start == expected,
+            false -> false
+        }
+    }
+
+    machine seed_unit_rows(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        base_row: u64,
+        first_variant: u32,
+        count: u64,
+        template: |cc|::RegisterInstructionConstraint
+    )
+        requires base_row <= 1000u64 && count <= 16u64 && base_row + count <= rows.length && first_variant <= 100000u32 {
+        walk(rows, base_row, first_variant, 0u64, count, template)
+
+        machine walk(
+            rows: @mutable [|cc|::RegisterInstructionConstraint],
+            base_row: u64,
+            first_variant: u32,
+            offset: u64,
+            count: u64,
+            template: |cc|::RegisterInstructionConstraint
+        )
+            requires offset <= count && base_row <= 1000u64 && count <= 16u64 && base_row + count <= rows.length && first_variant <= 100000u32
+            terminates by count - offset {
+            transition offset < count {
+                true -> {
+                    rows[base_row + offset] = |cc|::RegisterInstructionConstraint {
+                        id: (base_row + offset) as u16,
+                        key: |ck|::key_call(first_variant + (offset as u32)),
+                        operands: template.operands,
+                        implicit_uses: template.implicit_uses,
+                        implicit_defs: template.implicit_defs,
+                        clobbers: template.clobbers
+                    };
+                    walk(rows, base_row, first_variant, offset + 1u64, count, template)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine test_packed_simd_and_x86_catalog_validation(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap {
+    // 1. Build canonical x86-64 physical model.
+    let p_lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(p_lay.ok && p_lay.unit_count == 116u64 && p_lay.view_count == 121u64);
+
+    // 2. Test packed SSE/AVX/AVX2/AVX-512 row emitters including ZMM zero rematerialization (`#25837`).
+    let pk_c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+    let pk_c1: |ck|::CallRowPoolCursor = |ce|::append_x86_64_packed_simd_rows(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk_c0
+    );
+    assert_true(pk_c1.ok && pk_c1.row_len == 26u64);
+    // Row 24 is `X86_64_PACKED_MATERIALIZE_ZERO_512` (2618): 1 operand, Def VECTOR512 (`#25837`).
+    assert_true(bufs.call_rows[24u64].key.variant == |ce|::KEY_PACKED_MATERIALIZE_ZERO_512_IDX);
+    assert_true(range_len_eq(bufs.call_rows[24u64].operands, 1u64));
+    let zmm_zero_op: u64 = bufs.call_rows[24u64].operands.start;
+    assert_true(zmm_zero_op < bufs.call_ops.length && bufs.call_ops[zmm_zero_op].access == |cc|::OP_ACCESS_DEF && bufs.call_ops[zmm_zero_op].class_id == |pm|::CLASS_VECTOR512);
+    // Row 25 is `X86_64_PACKED_MOVEMASK_U8X32_REG` (2619): 2 operands, Use VECTOR256 -> Def GPR64.
+    assert_true(bufs.call_rows[25u64].key.variant == |ce|::KEY_PACKED_MOVEMASK_U8X32_REG_IDX);
+    assert_true(range_len_eq(bufs.call_rows[25u64].operands, 2u64));
+    let mm32_op: u64 = bufs.call_rows[25u64].operands.start;
+    assert_true(mm32_op < 4095u64 && bufs.call_ops[mm32_op].class_id == |pm|::CLASS_VECTOR256 && bufs.call_ops[mm32_op + 1u64].class_id == |pm|::CLASS_GPR64);
+
+    // 3. Build canonical catalog via `x86_64_register_constraint_catalog_for` (20 core + 14 AVX-512/ZMM/AVX2 = 34 rows).
+    assert_true(!|ce|::x86_64_register_constraint_catalog_for(
+        |tp|::ARCH_AARCH64,
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        @mutable bufs.key_buf[..]
+    ).ok);
+    let cat_cur: |ck|::CallRowPoolCursor = |ce|::x86_64_register_constraint_catalog_for(
+        |tp|::ARCH_X86_64,
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        @mutable bufs.key_buf[..]
+    );
+    assert_true(cat_cur.ok && cat_cur.row_len == 34u64);
+    let canon_cur: |ck|::CallRowPoolCursor = |ce|::x86_64_register_constraint_catalog_for(
+        |tp|::ARCH_X86_64,
+        @mutable bufs.canon_rows[..],
+        @mutable bufs.canon_ops[..],
+        @mutable bufs.canon_units[..],
+        @mutable bufs.canon_keys[..]
+    );
+    assert_true(canon_cur.ok && canon_cur.row_len == 34u64);
+
+    // 4. Positive validation via `validate_x86_64_register_constraint_catalog`.
+    mutable phys_id: [u8; 32] = |af|::digest32_zero();
+    phys_id[0u64] = 17u8;
+    let valid_res: |ce|::X86CatalogValidationResult = |ce|::validate_x86_64_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @phys_id,
+        true,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        116u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @bufs.key_buf[0u64..34u64],
+        @bufs.call_rows[0u64..34u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..],
+        @bufs.canon_keys[0u64..34u64],
+        @bufs.canon_rows[0u64..34u64],
+        @bufs.canon_ops[..],
+        @bufs.canon_units[..]
+    );
+    assert_true(valid_res.error_code == |ce|::CAT_ERR_NONE && valid_res.structural_error == |cc|::CCAT_OK);
+    let zero_dig: [u8; 32] = |af|::digest32_zero();
+    assert_true(!|af|::digest32_eq(@valid_res.identity, @zero_dig));
+
+    // 5. Fail-closed negative checks:
+    // 5a. Architecture mismatch & non-canonical physical model identity.
+    assert_true(|ce|::validate_x86_64_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @phys_id,
+        true,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_AARCH64,
+        116u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @bufs.key_buf[0u64..34u64],
+        @bufs.call_rows[0u64..34u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..],
+        @bufs.canon_keys[0u64..34u64],
+        @bufs.canon_rows[0u64..34u64],
+        @bufs.canon_ops[..],
+        @bufs.canon_units[..]
+    ).error_code == |ce|::CAT_ERR_ARCH_MISMATCH);
+    assert_true(|ce|::validate_x86_64_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @phys_id,
+        false,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        116u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @bufs.key_buf[0u64..34u64],
+        @bufs.call_rows[0u64..34u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..],
+        @bufs.canon_keys[0u64..34u64],
+        @bufs.canon_rows[0u64..34u64],
+        @bufs.canon_ops[..],
+        @bufs.canon_units[..]
+    ).error_code == |ce|::CAT_ERR_NON_CANONICAL_MODEL);
+
+    // 5b. Empty required coverage must fail closed.
+    let empty_req: |ce|::X86CatalogValidationResult = |ce|::validate_x86_64_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @phys_id,
+        true,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        116u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @bufs.key_buf[0u64..0u64],
+        @bufs.call_rows[0u64..0u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..],
+        @bufs.canon_keys[0u64..0u64],
+        @bufs.canon_rows[0u64..0u64],
+        @bufs.canon_ops[..],
+        @bufs.canon_units[..]
+    );
+    assert_true(empty_req.error_code == |ce|::CAT_ERR_STRUCTURAL && empty_req.structural_error == |cc|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS);
+
+    // 5c. Duplicate key must fail closed.
+    let saved_key3: |cc|::RegisterConstraintKey = bufs.call_rows[3u64].key;
+    bufs.call_rows[3u64].key = bufs.call_rows[2u64].key;
+    let dup_res: |ce|::X86CatalogValidationResult = |ce|::validate_x86_64_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @phys_id,
+        true,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        116u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @bufs.key_buf[0u64..34u64],
+        @bufs.call_rows[0u64..34u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..],
+        @bufs.canon_keys[0u64..34u64],
+        @bufs.canon_rows[0u64..34u64],
+        @bufs.canon_ops[..],
+        @bufs.canon_units[..]
+    );
+    assert_true(dup_res.error_code == |ce|::CAT_ERR_STRUCTURAL && dup_res.structural_error == |cc|::CCAT_ERR_NON_CANONICAL_CONSTRAINT_KEYS);
+
+    // 5d. Unsorted keys (swap row 2 and row 3) must fail closed.
+    let saved_key2: |cc|::RegisterConstraintKey = bufs.call_rows[2u64].key;
+    bufs.call_rows[2u64].key = saved_key3;
+    bufs.call_rows[3u64].key = saved_key2;
+    let unsort_res: |ce|::X86CatalogValidationResult = |ce|::validate_x86_64_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @phys_id,
+        true,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        116u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @bufs.key_buf[0u64..34u64],
+        @bufs.call_rows[0u64..34u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..],
+        @bufs.canon_keys[0u64..34u64],
+        @bufs.canon_rows[0u64..34u64],
+        @bufs.canon_ops[..],
+        @bufs.canon_units[..]
+    );
+    assert_true(unsort_res.error_code == |ce|::CAT_ERR_STRUCTURAL && unsort_res.structural_error == |cc|::CCAT_ERR_NON_CANONICAL_CONSTRAINT_KEYS);
+    bufs.call_rows[2u64].key = saved_key2;
+    bufs.call_rows[3u64].key = saved_key3;
+
+    // 5e. Invalid operand class and 5f. Target semantic mismatch must fail closed.
+    let op_idx: u64 = bufs.call_rows[2u64].operands.start;
+    transition op_idx < 4096u64 {
+        true -> {
+            let saved_class: u16 = bufs.call_ops[op_idx].class_id;
+            bufs.call_ops[op_idx].class_id = 999u16;
+            let bad_cls_res: |ce|::X86CatalogValidationResult = |ce|::validate_x86_64_register_constraint_catalog(
+                @mutable bufs.enc,
+                @mutable bufs.digest_scratch[..],
+                @phys_id,
+                true,
+                |tp|::ARCH_X86_64,
+                |tp|::ARCH_X86_64,
+                116u64,
+                @bufs.views[..],
+                @bufs.classes[..],
+                @bufs.view_pool[..],
+                @bufs.key_buf[0u64..34u64],
+                @bufs.call_rows[0u64..34u64],
+                @bufs.call_ops[..],
+                @bufs.call_units[..],
+                @bufs.canon_keys[0u64..34u64],
+                @bufs.canon_rows[0u64..34u64],
+                @bufs.canon_ops[..],
+                @bufs.canon_units[..]
+            );
+            assert_true(bad_cls_res.error_code == |ce|::CAT_ERR_STRUCTURAL && bad_cls_res.structural_error == |cc|::CCAT_ERR_UNKNOWN_CLASS);
+            bufs.call_ops[op_idx].class_id = |pm|::CLASS_VECTOR128;
+            let sem_res: |ce|::X86CatalogValidationResult = |ce|::validate_x86_64_register_constraint_catalog(
+                @mutable bufs.enc,
+                @mutable bufs.digest_scratch[..],
+                @phys_id,
+                true,
+                |tp|::ARCH_X86_64,
+                |tp|::ARCH_X86_64,
+                116u64,
+                @bufs.views[..],
+                @bufs.classes[..],
+                @bufs.view_pool[..],
+                @bufs.key_buf[0u64..34u64],
+                @bufs.call_rows[0u64..34u64],
+                @bufs.call_ops[..],
+                @bufs.call_units[..],
+                @bufs.canon_keys[0u64..34u64],
+                @bufs.canon_rows[0u64..34u64],
+                @bufs.canon_ops[..],
+                @bufs.canon_units[..]
+            );
+            assert_true(sem_res.error_code == |ce|::CAT_ERR_TARGET_SEMANTICS && sem_res.bad_key.variant == |ce|::KEY_MATERIALIZE_I64_IDX);
+            bufs.call_ops[op_idx].class_id = saved_class;
+        },
+        false -> {
+            assert_true(false);
+        }
+    }
+
+    machine range_len_eq(
+        range_value: |rv|::SliceRange,
+        expected: u64
+    ) -> bool8 {
+        transition range_value.start <= range_value.end {
+            true -> range_value.end - range_value.start == expected,
+            false -> false
+        }
+    }
 }
