@@ -1,4 +1,4 @@
-// EVEX 256-bit YMM and 512-bit ZMM instruction encoder and canonical decoder.
+// EVEX 128/256-bit VL and 512-bit ZMM instruction encoder and canonical decoder.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer/evex.rs` 1:1.
 
 use {wire}/codec_bytes.omg;
@@ -6,148 +6,1827 @@ use packed_types.omg;
 
 data EvexSpec [copy] {
     valid: bool8;
-    is_ymm: bool8;
+    control_base: u8;
     is_memory: bool8;
+    is_k_reg: bool8;
+    is_k_operand: bool8;
+    is_gpr_operand: bool8;
+    has_immediate: bool8;
+    immediate_byte: u8;
     register_index: u8;
     first_source_index: u8;
     operand_index: u8;
     opcode_map: u8;
-    legacy_prefix: u8;
+    prefix_and_wide: u8;
     opcode_byte: u8;
     displacement: i32;
 }
 
-public machine is_evex_opcode(
-    opcode_id: u16
-) -> bool8 {
-    opcode_id >= |packed_types|::OP_VFMADD231PS_ZMM && opcode_id <= |packed_types|::OP_EVEX_VPDPBUSD_YMM
+data MapOpcode [copy] {
+    valid: bool8;
+    opcode_map: u8;
+    opcode_byte: u8;
+}
+
+data VlDecodeSpec [copy] {
+    valid: bool8;
+    opcode_id: u16;
+    opcode_map: u8;
+    prefix_and_wide: u8;
+    opcode_byte: u8;
 }
 
 machine invalid_evex_spec(
 ) -> EvexSpec {
     EvexSpec {
         valid: false,
-        is_ymm: false,
+        control_base: 0u8,
         is_memory: false,
+        is_k_reg: false,
+        is_k_operand: false,
+        is_gpr_operand: false,
+        has_immediate: false,
+        immediate_byte: 0u8,
         register_index: 0u8,
         first_source_index: 0u8,
         operand_index: 0u8,
         opcode_map: 0u8,
-        legacy_prefix: 0u8,
+        prefix_and_wide: 0u8,
         opcode_byte: 0u8,
         displacement: 0i32
     }
 }
 
+machine zmm_lane_mem_prefix(
+    lane: u8
+) -> u8 {
+    match lane {
+        |packed_types|::ZMM_LANE_BYTE -> 3u8,
+        |packed_types|::ZMM_LANE_WORD -> 131u8,
+        |packed_types|::ZMM_LANE_DWORD -> 2u8,
+        |packed_types|::ZMM_LANE_QWORD -> 130u8,
+        _ -> 255u8
+    }
+}
+
+machine zmm_binary_encoding(
+    operation: u8
+) -> MapOpcode {
+    match operation {
+        |packed_types|::ZMM_BIN_ADD_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 252u8 },
+        |packed_types|::ZMM_BIN_SUB_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 248u8 },
+        |packed_types|::ZMM_BIN_ADD_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 253u8 },
+        |packed_types|::ZMM_BIN_SUB_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 249u8 },
+        |packed_types|::ZMM_BIN_ADD_DWORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 254u8 },
+        |packed_types|::ZMM_BIN_SUB_DWORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 250u8 },
+        |packed_types|::ZMM_BIN_ADD_UNSIGNED_WORD_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 221u8 },
+        |packed_types|::ZMM_BIN_SUB_UNSIGNED_WORD_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 217u8 },
+        |packed_types|::ZMM_BIN_MIN_UNSIGNED_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 58u8 },
+        |packed_types|::ZMM_BIN_MAX_UNSIGNED_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 62u8 },
+        |packed_types|::ZMM_BIN_ADD_QWORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 212u8 },
+        |packed_types|::ZMM_BIN_SUB_QWORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 251u8 },
+        |packed_types|::ZMM_BIN_ADD_SIGNED_BYTE_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 236u8 },
+        |packed_types|::ZMM_BIN_SUB_SIGNED_BYTE_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 232u8 },
+        |packed_types|::ZMM_BIN_MIN_SIGNED_BYTE -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 56u8 },
+        |packed_types|::ZMM_BIN_MAX_SIGNED_BYTE -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 60u8 },
+        |packed_types|::ZMM_BIN_ADD_UNSIGNED_BYTE_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 220u8 },
+        |packed_types|::ZMM_BIN_SUB_UNSIGNED_BYTE_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 216u8 },
+        |packed_types|::ZMM_BIN_ADD_SIGNED_WORD_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 237u8 },
+        |packed_types|::ZMM_BIN_SUB_SIGNED_WORD_SATURATING -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 233u8 },
+        |packed_types|::ZMM_BIN_MIN_UNSIGNED_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 218u8 },
+        |packed_types|::ZMM_BIN_MAX_UNSIGNED_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 222u8 },
+        |packed_types|::ZMM_BIN_AVERAGE_UNSIGNED_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 224u8 },
+        |packed_types|::ZMM_BIN_MIN_SIGNED_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 234u8 },
+        |packed_types|::ZMM_BIN_MAX_SIGNED_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 238u8 },
+        |packed_types|::ZMM_BIN_MIN_SIGNED_DWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 57u8 },
+        |packed_types|::ZMM_BIN_MAX_SIGNED_DWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 61u8 },
+        |packed_types|::ZMM_BIN_MUL_LOW_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 213u8 },
+        |packed_types|::ZMM_BIN_MUL_LOW_DWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 64u8 },
+        |packed_types|::ZMM_BIN_MUL_HIGH_ROUND_SCALE_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 11u8 },
+        |packed_types|::ZMM_BIN_MUL_ADD_WORDS -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 245u8 },
+        |packed_types|::ZMM_BIN_MUL_ADD_BYTES_SATURATING -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 4u8 },
+        |packed_types|::ZMM_BIN_PACK_UNSIGNED_BYTES -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 103u8 },
+        |packed_types|::ZMM_BIN_PACK_SIGNED_WORDS -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 107u8 },
+        |packed_types|::ZMM_BIN_AND -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 219u8 },
+        |packed_types|::ZMM_BIN_AND_NOT -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 223u8 },
+        |packed_types|::ZMM_BIN_OR -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 235u8 },
+        |packed_types|::ZMM_BIN_XOR -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 239u8 },
+        _ -> MapOpcode { valid: false, opcode_map: 0u8, opcode_byte: 0u8 }
+    }
+}
+
+machine decode_zmm_binary(
+    opcode_map: u8,
+    opcode_byte: u8
+) -> u8 {
+    transition opcode_map == 1u8 {
+        true ->
+            match opcode_byte {
+                252u8 -> |packed_types|::ZMM_BIN_ADD_BYTE,
+                248u8 -> |packed_types|::ZMM_BIN_SUB_BYTE,
+                253u8 -> |packed_types|::ZMM_BIN_ADD_WORD,
+                249u8 -> |packed_types|::ZMM_BIN_SUB_WORD,
+                254u8 -> |packed_types|::ZMM_BIN_ADD_DWORD,
+                250u8 -> |packed_types|::ZMM_BIN_SUB_DWORD,
+                221u8 -> |packed_types|::ZMM_BIN_ADD_UNSIGNED_WORD_SATURATING,
+                217u8 -> |packed_types|::ZMM_BIN_SUB_UNSIGNED_WORD_SATURATING,
+                212u8 -> |packed_types|::ZMM_BIN_ADD_QWORD,
+                251u8 -> |packed_types|::ZMM_BIN_SUB_QWORD,
+                236u8 -> |packed_types|::ZMM_BIN_ADD_SIGNED_BYTE_SATURATING,
+                232u8 -> |packed_types|::ZMM_BIN_SUB_SIGNED_BYTE_SATURATING,
+                220u8 -> |packed_types|::ZMM_BIN_ADD_UNSIGNED_BYTE_SATURATING,
+                216u8 -> |packed_types|::ZMM_BIN_SUB_UNSIGNED_BYTE_SATURATING,
+                237u8 -> |packed_types|::ZMM_BIN_ADD_SIGNED_WORD_SATURATING,
+                233u8 -> |packed_types|::ZMM_BIN_SUB_SIGNED_WORD_SATURATING,
+                218u8 -> |packed_types|::ZMM_BIN_MIN_UNSIGNED_BYTE,
+                222u8 -> |packed_types|::ZMM_BIN_MAX_UNSIGNED_BYTE,
+                224u8 -> |packed_types|::ZMM_BIN_AVERAGE_UNSIGNED_BYTE,
+                234u8 -> |packed_types|::ZMM_BIN_MIN_SIGNED_WORD,
+                238u8 -> |packed_types|::ZMM_BIN_MAX_SIGNED_WORD,
+                213u8 -> |packed_types|::ZMM_BIN_MUL_LOW_WORD,
+                245u8 -> |packed_types|::ZMM_BIN_MUL_ADD_WORDS,
+                103u8 -> |packed_types|::ZMM_BIN_PACK_UNSIGNED_BYTES,
+                107u8 -> |packed_types|::ZMM_BIN_PACK_SIGNED_WORDS,
+                219u8 -> |packed_types|::ZMM_BIN_AND,
+                223u8 -> |packed_types|::ZMM_BIN_AND_NOT,
+                235u8 -> |packed_types|::ZMM_BIN_OR,
+                239u8 -> |packed_types|::ZMM_BIN_XOR,
+                _ -> 255u8
+            },
+        false -> {
+            transition opcode_map == 2u8 {
+                true ->
+                    match opcode_byte {
+                        58u8 -> |packed_types|::ZMM_BIN_MIN_UNSIGNED_WORD,
+                        62u8 -> |packed_types|::ZMM_BIN_MAX_UNSIGNED_WORD,
+                        56u8 -> |packed_types|::ZMM_BIN_MIN_SIGNED_BYTE,
+                        60u8 -> |packed_types|::ZMM_BIN_MAX_SIGNED_BYTE,
+                        57u8 -> |packed_types|::ZMM_BIN_MIN_SIGNED_DWORD,
+                        61u8 -> |packed_types|::ZMM_BIN_MAX_SIGNED_DWORD,
+                        64u8 -> |packed_types|::ZMM_BIN_MUL_LOW_DWORD,
+                        11u8 -> |packed_types|::ZMM_BIN_MUL_HIGH_ROUND_SCALE_WORD,
+                        4u8 -> |packed_types|::ZMM_BIN_MUL_ADD_BYTES_SATURATING,
+                        _ -> 255u8
+                    },
+                false -> 255u8
+            }
+        }
+    }
+}
+
+machine zmm_compare_encoding(
+    operation: u8
+) -> MapOpcode {
+    match operation {
+        |packed_types|::ZMM_CMP_EQUAL_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 116u8 },
+        |packed_types|::ZMM_CMP_GREATER_SIGNED_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 100u8 },
+        |packed_types|::ZMM_CMP_EQUAL_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 117u8 },
+        |packed_types|::ZMM_CMP_GREATER_SIGNED_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 101u8 },
+        |packed_types|::ZMM_CMP_EQUAL_DWORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 118u8 },
+        |packed_types|::ZMM_CMP_GREATER_SIGNED_DWORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 102u8 },
+        |packed_types|::ZMM_CMP_EQUAL_QWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 41u8 },
+        |packed_types|::ZMM_CMP_GREATER_SIGNED_QWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 55u8 },
+        _ -> MapOpcode { valid: false, opcode_map: 0u8, opcode_byte: 0u8 }
+    }
+}
+
+machine decode_zmm_compare(
+    opcode_map: u8,
+    opcode_byte: u8
+) -> u8 {
+    transition opcode_map == 1u8 {
+        true ->
+            match opcode_byte {
+                116u8 -> |packed_types|::ZMM_CMP_EQUAL_BYTE,
+                100u8 -> |packed_types|::ZMM_CMP_GREATER_SIGNED_BYTE,
+                117u8 -> |packed_types|::ZMM_CMP_EQUAL_WORD,
+                101u8 -> |packed_types|::ZMM_CMP_GREATER_SIGNED_WORD,
+                118u8 -> |packed_types|::ZMM_CMP_EQUAL_DWORD,
+                102u8 -> |packed_types|::ZMM_CMP_GREATER_SIGNED_DWORD,
+                _ -> 255u8
+            },
+        false -> {
+            transition opcode_map == 2u8 {
+                true ->
+                    match opcode_byte {
+                        41u8 -> |packed_types|::ZMM_CMP_EQUAL_QWORD,
+                        55u8 -> |packed_types|::ZMM_CMP_GREATER_SIGNED_QWORD,
+                        _ -> 255u8
+                    },
+                false -> 255u8
+            }
+        }
+    }
+}
+
+machine zmm_unary_encoding(
+    operation: u8
+) -> MapOpcode {
+    match operation {
+        |packed_types|::ZMM_UNARY_ABS_BYTE -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 28u8 },
+        |packed_types|::ZMM_UNARY_ABS_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 29u8 },
+        |packed_types|::ZMM_UNARY_ABS_DWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 30u8 },
+        |packed_types|::ZMM_UNARY_BROADCAST_BYTE -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 120u8 },
+        |packed_types|::ZMM_UNARY_BROADCAST_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 121u8 },
+        |packed_types|::ZMM_UNARY_BROADCAST_DWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 88u8 },
+        |packed_types|::ZMM_UNARY_WIDEN_UNSIGNED_BYTES -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 48u8 },
+        _ -> MapOpcode { valid: false, opcode_map: 0u8, opcode_byte: 0u8 }
+    }
+}
+
+machine decode_zmm_unary(
+    opcode_map: u8,
+    opcode_byte: u8
+) -> u8 {
+    transition opcode_map == 2u8 {
+        true ->
+            match opcode_byte {
+                28u8 -> |packed_types|::ZMM_UNARY_ABS_BYTE,
+                29u8 -> |packed_types|::ZMM_UNARY_ABS_WORD,
+                30u8 -> |packed_types|::ZMM_UNARY_ABS_DWORD,
+                120u8 -> |packed_types|::ZMM_UNARY_BROADCAST_BYTE,
+                121u8 -> |packed_types|::ZMM_UNARY_BROADCAST_WORD,
+                88u8 -> |packed_types|::ZMM_UNARY_BROADCAST_DWORD,
+                48u8 -> |packed_types|::ZMM_UNARY_WIDEN_UNSIGNED_BYTES,
+                _ -> 255u8
+            },
+        false -> 255u8
+    }
+}
+
+machine zmm_shift_encoding(
+    operation: u8
+) -> MapOpcode {
+    // Reuses `opcode_map` to carry ModRM.reg extension (2, 4, or 6) for EVEX immediate shifts.
+    match operation {
+        |packed_types|::ZMM_SHIFT_LEFT_WORD -> MapOpcode { valid: true, opcode_map: 6u8, opcode_byte: 113u8 },
+        |packed_types|::ZMM_SHIFT_RIGHT_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 113u8 },
+        |packed_types|::ZMM_SHIFT_RIGHT_ARITHMETIC_WORD -> MapOpcode { valid: true, opcode_map: 4u8, opcode_byte: 113u8 },
+        |packed_types|::ZMM_SHIFT_LEFT_DWORD -> MapOpcode { valid: true, opcode_map: 6u8, opcode_byte: 114u8 },
+        |packed_types|::ZMM_SHIFT_RIGHT_DWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 114u8 },
+        |packed_types|::ZMM_SHIFT_RIGHT_ARITHMETIC_DWORD -> MapOpcode { valid: true, opcode_map: 4u8, opcode_byte: 114u8 },
+        _ -> MapOpcode { valid: false, opcode_map: 0u8, opcode_byte: 0u8 }
+    }
+}
+
+machine decode_zmm_shift(
+    opcode_byte: u8,
+    extension: u8
+) -> u8 {
+    transition opcode_byte == 113u8 {
+        true ->
+            match extension {
+                6u8 -> |packed_types|::ZMM_SHIFT_LEFT_WORD,
+                2u8 -> |packed_types|::ZMM_SHIFT_RIGHT_WORD,
+                4u8 -> |packed_types|::ZMM_SHIFT_RIGHT_ARITHMETIC_WORD,
+                _ -> 255u8
+            },
+        false -> {
+            transition opcode_byte == 114u8 {
+                true ->
+                    match extension {
+                        6u8 -> |packed_types|::ZMM_SHIFT_LEFT_DWORD,
+                        2u8 -> |packed_types|::ZMM_SHIFT_RIGHT_DWORD,
+                        4u8 -> |packed_types|::ZMM_SHIFT_RIGHT_ARITHMETIC_DWORD,
+                        _ -> 255u8
+                    },
+                false -> 255u8
+            }
+        }
+    }
+}
+
+machine vl_binary_xmm_encode(
+    opcode_id: u16
+) -> VlDecodeSpec {
+    match opcode_id {
+        |packed_types|::OP_VPADDB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 252u8
+            },
+        |packed_types|::OP_VPSUBB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 248u8
+            },
+        |packed_types|::OP_VPADDW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 253u8
+            },
+        |packed_types|::OP_VPSUBW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 249u8
+            },
+        |packed_types|::OP_VPADDD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 254u8
+            },
+        |packed_types|::OP_VPSUBD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 250u8
+            },
+        |packed_types|::OP_VPADDUSB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 220u8
+            },
+        |packed_types|::OP_VPSUBUSB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 216u8
+            },
+        |packed_types|::OP_VPADDSB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 236u8
+            },
+        |packed_types|::OP_VPSUBSB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 232u8
+            },
+        |packed_types|::OP_VPADDSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 237u8
+            },
+        |packed_types|::OP_VPSUBSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 233u8
+            },
+        |packed_types|::OP_VPADDUSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 221u8
+            },
+        |packed_types|::OP_VPSUBUSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 217u8
+            },
+        |packed_types|::OP_VPMINUB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 218u8
+            },
+        |packed_types|::OP_VPMAXUB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 222u8
+            },
+        |packed_types|::OP_VPAVGB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 224u8
+            },
+        |packed_types|::OP_VPAVGW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 227u8
+            },
+        |packed_types|::OP_VPMINSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 234u8
+            },
+        |packed_types|::OP_VPMAXSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 238u8
+            },
+        |packed_types|::OP_VPMINSD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 57u8
+            },
+        |packed_types|::OP_VPMAXSD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 61u8
+            },
+        |packed_types|::OP_VPMINUD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 59u8
+            },
+        |packed_types|::OP_VPMAXUD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 63u8
+            },
+        |packed_types|::OP_VPMINUW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 58u8
+            },
+        |packed_types|::OP_VPMAXUW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 62u8
+            },
+        |packed_types|::OP_VPMINSB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 56u8
+            },
+        |packed_types|::OP_VPMAXSB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 60u8
+            },
+        |packed_types|::OP_VPMULLW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 213u8
+            },
+        |packed_types|::OP_VPMULHW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 229u8
+            },
+        |packed_types|::OP_VPMULHUW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 228u8
+            },
+        |packed_types|::OP_VPMULLD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 64u8
+            },
+        |packed_types|::OP_VPMULHRSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 11u8
+            },
+        |packed_types|::OP_VPMADDWD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 245u8
+            },
+        |packed_types|::OP_VPMADDUBSW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 4u8
+            },
+        |packed_types|::OP_VPACKUSWB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 103u8
+            },
+        |packed_types|::OP_VPACKSSDW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 107u8
+            },
+        |packed_types|::OP_VPAND -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 219u8
+            },
+        |packed_types|::OP_VPANDN -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 223u8
+            },
+        |packed_types|::OP_VPOR -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 235u8
+            },
+        |packed_types|::OP_VPXOR -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 239u8
+            },
+        |packed_types|::OP_VPSHUFB -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 0u8
+            },
+        |packed_types|::OP_VPUNPCKLBW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 96u8
+            },
+        |packed_types|::OP_VPUNPCKHBW -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 104u8
+            },
+        |packed_types|::OP_VPUNPCKLWD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 97u8
+            },
+        |packed_types|::OP_VPUNPCKHWD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 105u8
+            },
+        |packed_types|::OP_VPUNPCKLDQ -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 98u8
+            },
+        |packed_types|::OP_VPUNPCKHDQ -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 106u8
+            },
+        |packed_types|::OP_VPUNPCKLQDQ -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 108u8
+            },
+        |packed_types|::OP_VPUNPCKHQDQ -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 109u8
+            },
+        |packed_types|::OP_VPADDQ -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 212u8
+            },
+        |packed_types|::OP_VPSUBQ -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 251u8
+            },
+        |packed_types|::OP_VADDPS -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 88u8
+            },
+        |packed_types|::OP_VMULPS -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 89u8
+            },
+        |packed_types|::OP_VSUBPS -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 92u8
+            },
+        |packed_types|::OP_VDIVPS -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 94u8
+            },
+        |packed_types|::OP_VADDPD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 88u8
+            },
+        |packed_types|::OP_VMULPD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 89u8
+            },
+        |packed_types|::OP_VSUBPD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 92u8
+            },
+        |packed_types|::OP_VDIVPD -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 94u8
+            },
+        _ -> VlDecodeSpec {
+                valid: false,
+                opcode_id: 0u16,
+                opcode_map: 0u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 0u8
+            }
+    }
+}
+
+machine vl_binary_ymm_encode(
+    opcode_id: u16
+) -> VlDecodeSpec {
+    match opcode_id {
+        |packed_types|::OP_VPADDB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 252u8
+            },
+        |packed_types|::OP_VPSUBB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 248u8
+            },
+        |packed_types|::OP_VPADDW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 253u8
+            },
+        |packed_types|::OP_VPSUBW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 249u8
+            },
+        |packed_types|::OP_VPADDD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 254u8
+            },
+        |packed_types|::OP_VPSUBD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 250u8
+            },
+        |packed_types|::OP_VPADDUSB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 220u8
+            },
+        |packed_types|::OP_VPSUBUSB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 216u8
+            },
+        |packed_types|::OP_VPADDSW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 237u8
+            },
+        |packed_types|::OP_VPSUBSW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 233u8
+            },
+        |packed_types|::OP_VPMINUB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 218u8
+            },
+        |packed_types|::OP_VPMAXUB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 222u8
+            },
+        |packed_types|::OP_VPMINSW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 234u8
+            },
+        |packed_types|::OP_VPMAXSW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 238u8
+            },
+        |packed_types|::OP_VPMINSD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 57u8
+            },
+        |packed_types|::OP_VPMAXSD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 61u8
+            },
+        |packed_types|::OP_VPMINUD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 59u8
+            },
+        |packed_types|::OP_VPMAXUD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 63u8
+            },
+        |packed_types|::OP_VPMINUW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 58u8
+            },
+        |packed_types|::OP_VPMAXUW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 62u8
+            },
+        |packed_types|::OP_VPMULLW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 213u8
+            },
+        |packed_types|::OP_VPMULHW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 229u8
+            },
+        |packed_types|::OP_VPMULLD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 64u8
+            },
+        |packed_types|::OP_VPMULHRSW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 11u8
+            },
+        |packed_types|::OP_VPMADDWD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 245u8
+            },
+        |packed_types|::OP_VPMADDUBSW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 4u8
+            },
+        |packed_types|::OP_VPACKUSWB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 103u8
+            },
+        |packed_types|::OP_VPACKSSDW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 107u8
+            },
+        |packed_types|::OP_VPAND_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 219u8
+            },
+        |packed_types|::OP_VPANDN_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 223u8
+            },
+        |packed_types|::OP_VPOR_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 235u8
+            },
+        |packed_types|::OP_VPXOR_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 239u8
+            },
+        |packed_types|::OP_VPSHUFB_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 2u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 0u8
+            },
+        |packed_types|::OP_VPSADBW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 246u8
+            },
+        |packed_types|::OP_VPUNPCKLBW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 96u8
+            },
+        |packed_types|::OP_VPUNPCKHBW_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 104u8
+            },
+        |packed_types|::OP_VPUNPCKLWD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 97u8
+            },
+        |packed_types|::OP_VPUNPCKHWD_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 105u8
+            },
+        |packed_types|::OP_VPUNPCKLDQ_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 98u8
+            },
+        |packed_types|::OP_VPUNPCKHDQ_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 106u8
+            },
+        |packed_types|::OP_VPUNPCKLQDQ_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 108u8
+            },
+        |packed_types|::OP_VPUNPCKHQDQ_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 109u8
+            },
+        |packed_types|::OP_VADDPS_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 88u8
+            },
+        |packed_types|::OP_VMULPS_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 89u8
+            },
+        |packed_types|::OP_VSUBPS_YMM -> VlDecodeSpec {
+                valid: true,
+                opcode_id: opcode_id,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 92u8
+            },
+        _ -> VlDecodeSpec {
+                valid: false,
+                opcode_id: 0u16,
+                opcode_map: 0u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 0u8
+            }
+    }
+}
+
+machine decode_vl_xmm(
+    opcode_map: u8,
+    prefix_and_wide: u8,
+    opcode_byte: u8
+) -> u16 {
+    transition {
+        opcode_map == 1u8 && prefix_and_wide == 0u8 ->
+            match opcode_byte {
+                88u8 -> |packed_types|::OP_VADDPS,
+                89u8 -> |packed_types|::OP_VMULPS,
+                92u8 -> |packed_types|::OP_VSUBPS,
+                94u8 -> |packed_types|::OP_VDIVPS,
+                _ -> 0u16
+            },
+        opcode_map == 1u8 && prefix_and_wide == 129u8 ->
+            match opcode_byte {
+                108u8 -> |packed_types|::OP_VPUNPCKLQDQ,
+                109u8 -> |packed_types|::OP_VPUNPCKHQDQ,
+                212u8 -> |packed_types|::OP_VPADDQ,
+                251u8 -> |packed_types|::OP_VPSUBQ,
+                88u8 -> |packed_types|::OP_VADDPD,
+                89u8 -> |packed_types|::OP_VMULPD,
+                92u8 -> |packed_types|::OP_VSUBPD,
+                94u8 -> |packed_types|::OP_VDIVPD,
+                _ -> 0u16
+            },
+        opcode_map == 1u8 && prefix_and_wide == 1u8 ->
+            match opcode_byte {
+                252u8 -> |packed_types|::OP_VPADDB,
+                248u8 -> |packed_types|::OP_VPSUBB,
+                253u8 -> |packed_types|::OP_VPADDW,
+                249u8 -> |packed_types|::OP_VPSUBW,
+                254u8 -> |packed_types|::OP_VPADDD,
+                250u8 -> |packed_types|::OP_VPSUBD,
+                220u8 -> |packed_types|::OP_VPADDUSB,
+                216u8 -> |packed_types|::OP_VPSUBUSB,
+                236u8 -> |packed_types|::OP_VPADDSB,
+                232u8 -> |packed_types|::OP_VPSUBSB,
+                237u8 -> |packed_types|::OP_VPADDSW,
+                233u8 -> |packed_types|::OP_VPSUBSW,
+                221u8 -> |packed_types|::OP_VPADDUSW,
+                217u8 -> |packed_types|::OP_VPSUBUSW,
+                218u8 -> |packed_types|::OP_VPMINUB,
+                222u8 -> |packed_types|::OP_VPMAXUB,
+                224u8 -> |packed_types|::OP_VPAVGB,
+                227u8 -> |packed_types|::OP_VPAVGW,
+                234u8 -> |packed_types|::OP_VPMINSW,
+                238u8 -> |packed_types|::OP_VPMAXSW,
+                213u8 -> |packed_types|::OP_VPMULLW,
+                229u8 -> |packed_types|::OP_VPMULHW,
+                228u8 -> |packed_types|::OP_VPMULHUW,
+                245u8 -> |packed_types|::OP_VPMADDWD,
+                103u8 -> |packed_types|::OP_VPACKUSWB,
+                107u8 -> |packed_types|::OP_VPACKSSDW,
+                219u8 -> |packed_types|::OP_VPAND,
+                223u8 -> |packed_types|::OP_VPANDN,
+                235u8 -> |packed_types|::OP_VPOR,
+                239u8 -> |packed_types|::OP_VPXOR,
+                96u8 -> |packed_types|::OP_VPUNPCKLBW,
+                104u8 -> |packed_types|::OP_VPUNPCKHBW,
+                97u8 -> |packed_types|::OP_VPUNPCKLWD,
+                105u8 -> |packed_types|::OP_VPUNPCKHWD,
+                98u8 -> |packed_types|::OP_VPUNPCKLDQ,
+                106u8 -> |packed_types|::OP_VPUNPCKHDQ,
+                _ -> 0u16
+            },
+        opcode_map == 2u8 && prefix_and_wide == 1u8 ->
+            match opcode_byte {
+                57u8 -> |packed_types|::OP_VPMINSD,
+                61u8 -> |packed_types|::OP_VPMAXSD,
+                59u8 -> |packed_types|::OP_VPMINUD,
+                63u8 -> |packed_types|::OP_VPMAXUD,
+                58u8 -> |packed_types|::OP_VPMINUW,
+                62u8 -> |packed_types|::OP_VPMAXUW,
+                56u8 -> |packed_types|::OP_VPMINSB,
+                60u8 -> |packed_types|::OP_VPMAXSB,
+                64u8 -> |packed_types|::OP_VPMULLD,
+                11u8 -> |packed_types|::OP_VPMULHRSW,
+                4u8 -> |packed_types|::OP_VPMADDUBSW,
+                0u8 -> |packed_types|::OP_VPSHUFB,
+                _ -> 0u16
+            },
+        _ -> 0u16
+    }
+}
+
+machine decode_vl_ymm(
+    opcode_map: u8,
+    prefix_and_wide: u8,
+    opcode_byte: u8
+) -> u16 {
+    transition {
+        opcode_map == 1u8 && prefix_and_wide == 0u8 ->
+            match opcode_byte {
+                88u8 -> |packed_types|::OP_VADDPS_YMM,
+                89u8 -> |packed_types|::OP_VMULPS_YMM,
+                92u8 -> |packed_types|::OP_VSUBPS_YMM,
+                _ -> 0u16
+            },
+        opcode_map == 1u8 && prefix_and_wide == 129u8 ->
+            match opcode_byte {
+                108u8 -> |packed_types|::OP_VPUNPCKLQDQ_YMM,
+                109u8 -> |packed_types|::OP_VPUNPCKHQDQ_YMM,
+                _ -> 0u16
+            },
+        opcode_map == 1u8 && prefix_and_wide == 1u8 ->
+            match opcode_byte {
+                252u8 -> |packed_types|::OP_VPADDB_YMM,
+                248u8 -> |packed_types|::OP_VPSUBB_YMM,
+                253u8 -> |packed_types|::OP_VPADDW_YMM,
+                249u8 -> |packed_types|::OP_VPSUBW_YMM,
+                254u8 -> |packed_types|::OP_VPADDD_YMM,
+                250u8 -> |packed_types|::OP_VPSUBD_YMM,
+                220u8 -> |packed_types|::OP_VPADDUSB_YMM,
+                216u8 -> |packed_types|::OP_VPSUBUSB_YMM,
+                237u8 -> |packed_types|::OP_VPADDSW_YMM,
+                233u8 -> |packed_types|::OP_VPSUBSW_YMM,
+                218u8 -> |packed_types|::OP_VPMINUB_YMM,
+                222u8 -> |packed_types|::OP_VPMAXUB_YMM,
+                234u8 -> |packed_types|::OP_VPMINSW_YMM,
+                238u8 -> |packed_types|::OP_VPMAXSW_YMM,
+                213u8 -> |packed_types|::OP_VPMULLW_YMM,
+                229u8 -> |packed_types|::OP_VPMULHW_YMM,
+                245u8 -> |packed_types|::OP_VPMADDWD_YMM,
+                103u8 -> |packed_types|::OP_VPACKUSWB_YMM,
+                107u8 -> |packed_types|::OP_VPACKSSDW_YMM,
+                219u8 -> |packed_types|::OP_VPAND_YMM,
+                223u8 -> |packed_types|::OP_VPANDN_YMM,
+                235u8 -> |packed_types|::OP_VPOR_YMM,
+                239u8 -> |packed_types|::OP_VPXOR_YMM,
+                246u8 -> |packed_types|::OP_VPSADBW_YMM,
+                96u8 -> |packed_types|::OP_VPUNPCKLBW_YMM,
+                104u8 -> |packed_types|::OP_VPUNPCKHBW_YMM,
+                97u8 -> |packed_types|::OP_VPUNPCKLWD_YMM,
+                105u8 -> |packed_types|::OP_VPUNPCKHWD_YMM,
+                98u8 -> |packed_types|::OP_VPUNPCKLDQ_YMM,
+                106u8 -> |packed_types|::OP_VPUNPCKHDQ_YMM,
+                _ -> 0u16
+            },
+        opcode_map == 2u8 && prefix_and_wide == 1u8 ->
+            match opcode_byte {
+                57u8 -> |packed_types|::OP_VPMINSD_YMM,
+                61u8 -> |packed_types|::OP_VPMAXSD_YMM,
+                59u8 -> |packed_types|::OP_VPMINUD_YMM,
+                63u8 -> |packed_types|::OP_VPMAXUD_YMM,
+                58u8 -> |packed_types|::OP_VPMINUW_YMM,
+                62u8 -> |packed_types|::OP_VPMAXUW_YMM,
+                56u8 -> |packed_types|::OP_VPMINSB_YMM,
+                60u8 -> |packed_types|::OP_VPMAXSB_YMM,
+                64u8 -> |packed_types|::OP_VPMULLD_YMM,
+                11u8 -> |packed_types|::OP_VPMULHRSW_YMM,
+                4u8 -> |packed_types|::OP_VPMADDUBSW_YMM,
+                0u8 -> |packed_types|::OP_VPSHUFB_YMM,
+                _ -> 0u16
+            },
+        _ -> 0u16
+    }
+}
+
+public machine is_evex_opcode(
+    opcode_id: u16
+) -> bool8 {
+    (opcode_id >= |packed_types|::OP_VFMADD231PS_ZMM && opcode_id <= |packed_types|::OP_EVEX_VPDPBUSD_YMM) || (opcode_id >= |packed_types|::OP_BROADCAST_GPR_ZMM
+        && opcode_id <= |packed_types|::OP_VPTERNLOGD)
+}
+
 machine evex_spec_of(
     instruction: |packed_types|::PackedInstruction
 ) -> EvexSpec {
-    match instruction.op {
-        278u16 ->
+    let opcode_id: u16 = instruction.op;
+    transition {
+        opcode_id == |packed_types|::OP_BROADCAST_GPR_ZMM -> {
+            let lane: u8 = instruction.imm8;
+            let op_byte: u8 = match lane {
+                |packed_types|::ZMM_LANE_BYTE -> 122u8,
+                |packed_types|::ZMM_LANE_WORD -> 123u8,
+                |packed_types|::ZMM_LANE_DWORD -> 124u8,
+                |packed_types|::ZMM_LANE_QWORD -> 124u8,
+                _ -> 255u8
+            };
+            let prefix_byte: u8 = match lane == |packed_types|::ZMM_LANE_QWORD {
+                true -> 129u8,
+                false -> 1u8
+            };
+            EvexSpec {
+                valid: op_byte != 255u8,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 2u8,
+                prefix_and_wide: prefix_byte,
+                opcode_byte: op_byte,
+                displacement: 0i32
+            }
+        },
+        opcode_id == |packed_types|::OP_BINARY_ZMM -> {
+            let info: MapOpcode = zmm_binary_encoding(instruction.imm8);
+            let is_wide: bool8 = instruction.imm8 == |packed_types|::ZMM_BIN_AND_NOT || instruction.imm8 == |packed_types|::ZMM_BIN_ADD_QWORD
+                || instruction.imm8 == |packed_types|::ZMM_BIN_SUB_QWORD;
+            let prefix_byte: u8 = match is_wide {
+                true -> 129u8,
+                false -> 1u8
+            };
+            EvexSpec {
+                valid: info.valid,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: info.opcode_map,
+                prefix_and_wide: prefix_byte,
+                opcode_byte: info.opcode_byte,
+                displacement: 0i32
+            }
+        },
+        opcode_id == |packed_types|::OP_COMPARE_ZMM_TO_MASK -> {
+            let info: MapOpcode = zmm_compare_encoding(instruction.imm8);
+            let is_wide: bool8 = instruction.imm8 == |packed_types|::ZMM_CMP_EQUAL_QWORD || instruction.imm8 == |packed_types|::ZMM_CMP_GREATER_SIGNED_QWORD;
+            let prefix_byte: u8 = match is_wide {
+                true -> 129u8,
+                false -> 1u8
+            };
+            EvexSpec {
+                valid: info.valid,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: true,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: info.opcode_map,
+                prefix_and_wide: prefix_byte,
+                opcode_byte: info.opcode_byte,
+                displacement: 0i32
+            }
+        },
+        opcode_id == |packed_types|::OP_MASK_TO_ZMM -> {
+            let lane: u8 = instruction.imm8;
+            let prefix_byte: u8 = match lane {
+                |packed_types|::ZMM_LANE_BYTE -> 2u8,
+                |packed_types|::ZMM_LANE_WORD -> 130u8,
+                |packed_types|::ZMM_LANE_DWORD -> 2u8,
+                |packed_types|::ZMM_LANE_QWORD -> 130u8,
+                _ -> 255u8
+            };
+            let op_byte: u8 = match lane {
+                |packed_types|::ZMM_LANE_BYTE -> 40u8,
+                |packed_types|::ZMM_LANE_WORD -> 40u8,
+                |packed_types|::ZMM_LANE_DWORD -> 56u8,
+                |packed_types|::ZMM_LANE_QWORD -> 56u8,
+                _ -> 255u8
+            };
+            EvexSpec {
+                valid: prefix_byte != 255u8 && op_byte != 255u8,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: true,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 2u8,
+                prefix_and_wide: prefix_byte,
+                opcode_byte: op_byte,
+                displacement: 0i32
+            }
+        },
+        opcode_id == |packed_types|::OP_UNARY_ZMM -> {
+            let info: MapOpcode = zmm_unary_encoding(instruction.imm8);
+            EvexSpec {
+                valid: info.valid,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: info.opcode_map,
+                prefix_and_wide: 1u8,
+                opcode_byte: info.opcode_byte,
+                displacement: 0i32
+            }
+        },
+        opcode_id == |packed_types|::OP_SHIFT_ZMM -> {
+            let shift_ok: bool8 = instruction.imm64 <= 5u64;
+            let shift_op: u8 = match shift_ok {
+                true -> instruction.imm64 as u8,
+                false -> 255u8
+            };
+            let info: MapOpcode = zmm_shift_encoding(shift_op);
+            EvexSpec {
+                valid: shift_ok && info.valid,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: true,
+                immediate_byte: instruction.imm8,
+                register_index: info.opcode_map,
+                first_source_index: instruction.r0,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: info.opcode_byte,
+                displacement: 0i32
+            }
+        },
+        opcode_id == |packed_types|::OP_INSERT_I64X4 ->
             EvexSpec {
                 valid: true,
-                is_ymm: false,
+                control_base: 72u8,
                 is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: true,
+                immediate_byte: 1u8,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: 3u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 58u8,
+                displacement: 0i32
+            },
+        opcode_id == |packed_types|::OP_EXTRACT_I64X4 ->
+            EvexSpec {
+                valid: instruction.imm8 <= 1u8,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: true,
+                immediate_byte: instruction.imm8,
+                register_index: instruction.r1,
+                first_source_index: 0u8,
+                operand_index: instruction.r0,
+                opcode_map: 3u8,
+                prefix_and_wide: 129u8,
+                opcode_byte: 59u8,
+                displacement: 0i32
+            },
+        opcode_id == |packed_types|::OP_LOAD_INTEGER_ZMM -> {
+            let prefix_byte: u8 = zmm_lane_mem_prefix(instruction.imm8);
+            EvexSpec {
+                valid: prefix_byte != 255u8,
+                control_base: 72u8,
+                is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                prefix_and_wide: prefix_byte,
+                opcode_byte: 111u8,
+                displacement: instruction.disp
+            }
+        },
+        opcode_id == |packed_types|::OP_STORE_INTEGER_ZMM -> {
+            let prefix_byte: u8 = zmm_lane_mem_prefix(instruction.imm8);
+            EvexSpec {
+                valid: prefix_byte != 255u8,
+                control_base: 72u8,
+                is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                prefix_and_wide: prefix_byte,
+                opcode_byte: 127u8,
+                displacement: instruction.disp
+            }
+        },
+        opcode_id == |packed_types|::OP_VPTERNLOGD -> {
+            let len_ok: bool8 = instruction.imm64 <= 2u64;
+            let len_code: u8 = match len_ok {
+                true -> instruction.imm64 as u8,
+                false -> 0u8
+            };
+            EvexSpec {
+                valid: len_ok,
+                control_base: 8u8 | (len_code << 5u8),
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: true,
+                immediate_byte: instruction.imm8,
+                register_index: instruction.r0,
+                first_source_index: instruction.r1,
+                operand_index: instruction.r2,
+                opcode_map: 3u8,
+                prefix_and_wide: 1u8,
+                opcode_byte: 37u8,
+                displacement: 0i32
+            }
+        },
+        opcode_id == |packed_types|::OP_VFMADD231PS_ZMM ->
+            EvexSpec {
+                valid: true,
+                control_base: 72u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: instruction.r1,
                 operand_index: instruction.r2,
                 opcode_map: 2u8,
-                legacy_prefix: 1u8,
+                prefix_and_wide: 1u8,
                 opcode_byte: 184u8,
                 displacement: 0i32
             },
-        285u16 ->
+        opcode_id == |packed_types|::OP_EVEX_VPDPBUSD_YMM ->
             EvexSpec {
                 valid: true,
-                is_ymm: true,
+                control_base: 40u8,
                 is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: instruction.r1,
                 operand_index: instruction.r2,
                 opcode_map: 2u8,
-                legacy_prefix: 1u8,
+                prefix_and_wide: 1u8,
                 opcode_byte: 80u8,
                 displacement: 0i32
             },
-        279u16 ->
+        opcode_id == |packed_types|::OP_VPDPBUSD_ZMM ->
             EvexSpec {
                 valid: true,
-                is_ymm: false,
+                control_base: 72u8,
                 is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: instruction.r1,
                 operand_index: instruction.r2,
                 opcode_map: 2u8,
-                legacy_prefix: 1u8,
+                prefix_and_wide: 1u8,
                 opcode_byte: 80u8,
                 displacement: 0i32
             },
-        280u16 ->
+        opcode_id == |packed_types|::OP_VADDPS_ZMM ->
             EvexSpec {
                 valid: true,
-                is_ymm: false,
+                control_base: 72u8,
                 is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: instruction.r1,
                 operand_index: instruction.r2,
                 opcode_map: 1u8,
-                legacy_prefix: 0u8,
+                prefix_and_wide: 0u8,
                 opcode_byte: 88u8,
                 displacement: 0i32
             },
-        281u16 ->
+        opcode_id == |packed_types|::OP_VMULPS_ZMM ->
             EvexSpec {
                 valid: true,
-                is_ymm: false,
+                control_base: 72u8,
                 is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: instruction.r1,
                 operand_index: instruction.r2,
                 opcode_map: 1u8,
-                legacy_prefix: 0u8,
+                prefix_and_wide: 0u8,
                 opcode_byte: 89u8,
                 displacement: 0i32
             },
-        282u16 ->
+        opcode_id == |packed_types|::OP_VMOVUPS_ZMM ->
             EvexSpec {
                 valid: true,
-                is_ymm: false,
+                control_base: 72u8,
                 is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: 0u8,
                 operand_index: instruction.r1,
                 opcode_map: 1u8,
-                legacy_prefix: 0u8,
+                prefix_and_wide: 0u8,
                 opcode_byte: 16u8,
                 displacement: 0i32
             },
-        283u16 ->
+        opcode_id == |packed_types|::OP_VMOVUPS_LOAD_ZMM ->
             EvexSpec {
                 valid: true,
-                is_ymm: false,
+                control_base: 72u8,
                 is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: 0u8,
                 operand_index: instruction.r1,
                 opcode_map: 1u8,
-                legacy_prefix: 0u8,
+                prefix_and_wide: 0u8,
                 opcode_byte: 16u8,
                 displacement: instruction.disp
             },
-        284u16 ->
+        opcode_id == |packed_types|::OP_VMOVUPS_STORE_ZMM ->
             EvexSpec {
                 valid: true,
-                is_ymm: false,
+                control_base: 72u8,
                 is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
                 register_index: instruction.r0,
                 first_source_index: 0u8,
                 operand_index: instruction.r1,
                 opcode_map: 1u8,
-                legacy_prefix: 0u8,
+                prefix_and_wide: 0u8,
                 opcode_byte: 17u8,
                 displacement: instruction.disp
             },
-        _ -> invalid_evex_spec()
+        opcode_id == |packed_types|::OP_VMOVDQU_LOAD && instruction.r0 >= 16u8 ->
+            EvexSpec {
+                valid: true,
+                control_base: 8u8,
+                is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                prefix_and_wide: 2u8,
+                opcode_byte: 111u8,
+                displacement: instruction.disp
+            },
+        opcode_id == |packed_types|::OP_VMOVDQU_STORE && instruction.r1 >= 16u8 ->
+            EvexSpec {
+                valid: true,
+                control_base: 8u8,
+                is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r1,
+                first_source_index: 0u8,
+                operand_index: instruction.r0,
+                opcode_map: 1u8,
+                prefix_and_wide: 2u8,
+                opcode_byte: 127u8,
+                displacement: instruction.disp
+            },
+        opcode_id == |packed_types|::OP_VMOVUPS_YMM_LOAD && instruction.r0 >= 16u8 ->
+            EvexSpec {
+                valid: true,
+                control_base: 40u8,
+                is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                prefix_and_wide: 2u8,
+                opcode_byte: 111u8,
+                displacement: instruction.disp
+            },
+        opcode_id == |packed_types|::OP_VMOVUPS_YMM_STORE && instruction.r1 >= 16u8 ->
+            EvexSpec {
+                valid: true,
+                control_base: 40u8,
+                is_memory: true,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: true,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r1,
+                first_source_index: 0u8,
+                operand_index: instruction.r0,
+                opcode_map: 1u8,
+                prefix_and_wide: 2u8,
+                opcode_byte: 127u8,
+                displacement: instruction.disp
+            },
+        opcode_id == |packed_types|::OP_COPY_PACKED && (instruction.r0 | instruction.r1) >= 16u8 ->
+            EvexSpec {
+                valid: true,
+                control_base: 8u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                prefix_and_wide: 2u8,
+                opcode_byte: 111u8,
+                displacement: 0i32
+            },
+        opcode_id == |packed_types|::OP_VMOVAPS_YMM_REG && (instruction.r0 | instruction.r1) >= 16u8 ->
+            EvexSpec {
+                valid: true,
+                control_base: 40u8,
+                is_memory: false,
+                is_k_reg: false,
+                is_k_operand: false,
+                is_gpr_operand: false,
+                has_immediate: false,
+                immediate_byte: 0u8,
+                register_index: instruction.r0,
+                first_source_index: 0u8,
+                operand_index: instruction.r1,
+                opcode_map: 1u8,
+                prefix_and_wide: 0u8,
+                opcode_byte: 40u8,
+                displacement: 0i32
+            },
+        _ -> {
+            transition (instruction.r0 | instruction.r1 | instruction.r2) >= 16u8 {
+                true -> {
+                    let xmm_vl: VlDecodeSpec = vl_binary_xmm_encode(opcode_id);
+                    transition xmm_vl.valid {
+                        true ->
+                            EvexSpec {
+                                valid: true,
+                                control_base: 8u8,
+                                is_memory: false,
+                                is_k_reg: false,
+                                is_k_operand: false,
+                                is_gpr_operand: false,
+                                has_immediate: false,
+                                immediate_byte: 0u8,
+                                register_index: instruction.r0,
+                                first_source_index: instruction.r1,
+                                operand_index: instruction.r2,
+                                opcode_map: xmm_vl.opcode_map,
+                                prefix_and_wide: xmm_vl.prefix_and_wide,
+                                opcode_byte: xmm_vl.opcode_byte,
+                                displacement: 0i32
+                            },
+                        false -> {
+                            let ymm_vl: VlDecodeSpec = vl_binary_ymm_encode(opcode_id);
+                            transition ymm_vl.valid {
+                                true ->
+                                    EvexSpec {
+                                        valid: true,
+                                        control_base: 40u8,
+                                        is_memory: false,
+                                        is_k_reg: false,
+                                        is_k_operand: false,
+                                        is_gpr_operand: false,
+                                        has_immediate: false,
+                                        immediate_byte: 0u8,
+                                        register_index: instruction.r0,
+                                        first_source_index: instruction.r1,
+                                        operand_index: instruction.r2,
+                                        opcode_map: ymm_vl.opcode_map,
+                                        prefix_and_wide: ymm_vl.prefix_and_wide,
+                                        opcode_byte: ymm_vl.opcode_byte,
+                                        displacement: 0i32
+                                    },
+                                false -> invalid_evex_spec()
+                            }
+                        }
+                    }
+                },
+                false -> invalid_evex_spec()
+            }
+        }
+    }
+}
+
+public machine should_encode_evex(
+    instruction: |packed_types|::PackedInstruction
+) -> bool8 {
+    transition is_evex_opcode(instruction.op) {
+        true -> true,
+        false -> evex_spec_of(instruction).valid
+    }
+}
+
+machine i64_to_disp8_byte(
+    quotient: i64
+) -> u8
+    requires quotient >= -128i64 && quotient <= 127i64 {
+    match quotient >= 0i64 {
+        true -> quotient as u8,
+        false -> (256i64 + quotient) as u8
+    }
+}
+
+machine u8_to_i32_signed(
+    byte: u8
+) -> i32
+    ensures result >= -128i32 && result <= 127i32 {
+    transition byte <= 127u8 {
+        true -> byte as i32,
+        false -> {
+            let neg: u8 = 255u8 - byte;
+            -((neg as i32) + 1i32)
+        }
     }
 }
 
@@ -157,15 +1836,19 @@ public machine encode_evex_instruction(
     let spec: EvexSpec = evex_spec_of(instruction);
     transition spec.valid {
         true -> {
-            let vector_limit: u8 = match spec.is_ymm {
-                true -> 16u8,
+            let reg_limit: u8 = match spec.is_k_reg {
+                true -> 8u8,
                 false -> 32u8
             };
-            let operand_limit: u8 = match spec.is_memory {
-                true -> 16u8,
-                false -> vector_limit
+            let op_limit: u8 = match spec.is_k_operand {
+                true -> 8u8,
+                false ->
+                    match spec.is_gpr_operand {
+                        true -> 16u8,
+                        false -> 32u8
+                    }
             };
-            transition spec.register_index < vector_limit && spec.first_source_index < vector_limit && spec.operand_index < operand_limit {
+            transition spec.register_index < reg_limit && spec.first_source_index < 32u8 && spec.operand_index < op_limit {
                 true -> encode_validated_evex(spec),
                 false -> |packed_types|::encoded_fail()
             }
@@ -175,67 +1858,79 @@ public machine encode_evex_instruction(
 
     machine encode_validated_evex(
         validated_spec: EvexSpec
-    ) -> |packed_types|::EncodedInsn {
+    ) -> |packed_types|::EncodedInsn
+        requires validated_spec.register_index < 32u8 && validated_spec.first_source_index < 32u8 && validated_spec.operand_index < 32u8 {
         mutable encoded_bytes: [u8; 15];
         encoded_bytes[0u64] = 98u8;
         encoded_bytes[1u64] = (240u8 | validated_spec.opcode_map) ^ ((validated_spec.register_index & 8u8) << 4u8) ^ ((validated_spec.operand_index & 8u8) << 2u8) ^ (validated_spec.register_index & 16u8) ^ ((validated_spec.operand_index & 16u8) << 2u8);
-        encoded_bytes[2u64] = (124u8 | validated_spec.legacy_prefix) ^ ((validated_spec.first_source_index & 15u8) << 3u8);
-        encoded_bytes[3u64] = match validated_spec.is_ymm {
-            true -> 40u8,
-            false -> 72u8 ^ ((validated_spec.first_source_index & 16u8) >> 1u8)
-        };
+        encoded_bytes[2u64] = (124u8 | validated_spec.prefix_and_wide) ^ ((validated_spec.first_source_index & 15u8) << 3u8);
+        encoded_bytes[3u64] = validated_spec.control_base ^ ((validated_spec.first_source_index & 16u8) >> 1u8);
         encoded_bytes[4u64] = validated_spec.opcode_byte;
         let base_modrm: u8 = ((validated_spec.register_index & 7u8) << 3u8) | (validated_spec.operand_index & 7u8);
         transition !validated_spec.is_memory {
             true -> {
                 encoded_bytes[5u64] = base_modrm | 192u8;
-                |packed_types|::EncodedInsn { ok: true, len: 6u8, bytes: encoded_bytes }
+                transition validated_spec.has_immediate {
+                    true -> {
+                        encoded_bytes[6u64] = validated_spec.immediate_byte;
+                        |packed_types|::EncodedInsn { ok: true, len: 7u8, bytes: encoded_bytes }
+                    },
+                    false -> |packed_types|::EncodedInsn { ok: true, len: 6u8, bytes: encoded_bytes }
+                }
             },
             false -> {
                 let base_low: u8 = validated_spec.operand_index & 7u8;
-                transition base_low == 4u8 {
+                let after_sib: u64 = match base_low == 4u8 {
                     true -> {
                         encoded_bytes[6u64] = 36u8;
-                        transition validated_spec.displacement != 0i32 {
-                            true -> {
-                                encoded_bytes[5u64] = base_modrm | 128u8;
-                                let displacement_bytes: [u8; 4] = |codec_bytes|::i32_to_le_bytes(validated_spec.displacement);
-                                encoded_bytes[7u64] = displacement_bytes[0u64];
-                                encoded_bytes[8u64] = displacement_bytes[1u64];
-                                encoded_bytes[9u64] = displacement_bytes[2u64];
-                                encoded_bytes[10u64] = displacement_bytes[3u64];
-                                |packed_types|::EncodedInsn { ok: true, len: 11u8, bytes: encoded_bytes }
-                            },
-                            false -> {
-                                encoded_bytes[5u64] = base_modrm;
-                                |packed_types|::EncodedInsn { ok: true, len: 7u8, bytes: encoded_bytes }
-                            }
+                        7u64
+                    },
+                    false -> 6u64
+                };
+                let scale: i64 = match validated_spec.control_base >> 5u8 {
+                    0u8 -> 16i64,
+                    1u8 -> 32i64,
+                    2u8 -> 64i64,
+                    _ -> 0i64
+                };
+                let disp_i64: i64 = validated_spec.displacement as i64;
+                let quotient: i64 = match scale > 0i64 {
+                    true -> disp_i64 / scale,
+                    false -> 0i64
+                };
+                let is_compressed: bool8 = scale > 0i64 && validated_spec.displacement != 0i32 && (quotient * scale) == disp_i64 && quotient >= -128i64
+                    && quotient <= 127i64;
+                transition {
+                    is_compressed -> {
+                        encoded_bytes[5u64] = base_modrm | 64u8;
+                        encoded_bytes[after_sib] = i64_to_disp8_byte(quotient);
+                        |packed_types|::EncodedInsn {
+                            ok: true,
+                            len: (after_sib + 1u64) as u8,
+                            bytes: encoded_bytes
                         }
                     },
-                    false -> {
-                        transition validated_spec.displacement != 0i32 {
-                            true -> {
-                                encoded_bytes[5u64] = base_modrm | 128u8;
-                                let displacement_bytes: [u8; 4] = |codec_bytes|::i32_to_le_bytes(validated_spec.displacement);
-                                encoded_bytes[6u64] = displacement_bytes[0u64];
-                                encoded_bytes[7u64] = displacement_bytes[1u64];
-                                encoded_bytes[8u64] = displacement_bytes[2u64];
-                                encoded_bytes[9u64] = displacement_bytes[3u64];
-                                |packed_types|::EncodedInsn { ok: true, len: 10u8, bytes: encoded_bytes }
-                            },
-                            false -> {
-                                transition base_low == 5u8 {
-                                    true -> {
-                                        encoded_bytes[5u64] = base_modrm | 64u8;
-                                        |packed_types|::EncodedInsn { ok: true, len: 7u8, bytes: encoded_bytes }
-                                    },
-                                    false -> {
-                                        encoded_bytes[5u64] = base_modrm;
-                                        |packed_types|::EncodedInsn { ok: true, len: 6u8, bytes: encoded_bytes }
-                                    }
-                                }
-                            }
+                    validated_spec.displacement != 0i32 -> {
+                        encoded_bytes[5u64] = base_modrm | 128u8;
+                        let displacement_bytes: [u8; 4] = |codec_bytes|::i32_to_le_bytes(validated_spec.displacement);
+                        encoded_bytes[after_sib] = displacement_bytes[0u64];
+                        encoded_bytes[after_sib + 1u64] = displacement_bytes[1u64];
+                        encoded_bytes[after_sib + 2u64] = displacement_bytes[2u64];
+                        encoded_bytes[after_sib + 3u64] = displacement_bytes[3u64];
+                        |packed_types|::EncodedInsn {
+                            ok: true,
+                            len: (after_sib + 4u64) as u8,
+                            bytes: encoded_bytes
                         }
+                    },
+                    base_low == 5u8 -> {
+                        encoded_bytes[5u64] = base_modrm | 64u8;
+                        encoded_bytes[6u64] = 0u8;
+                        |packed_types|::EncodedInsn { ok: true, len: 7u8, bytes: encoded_bytes }
+                    },
+                    _ -> {
+                        encoded_bytes[5u64] = base_modrm;
+                        |packed_types|::EncodedInsn { ok: true, len: after_sib as u8, bytes: encoded_bytes }
                     }
                 }
             }
@@ -262,6 +1957,29 @@ machine evex_prefix_matches(
     }
 }
 
+machine decode_zmm_mem_lane(
+    prefix_and_wide: u8
+) -> u8 {
+    match prefix_and_wide {
+        3u8 -> |packed_types|::ZMM_LANE_BYTE,
+        131u8 -> |packed_types|::ZMM_LANE_WORD,
+        2u8 -> |packed_types|::ZMM_LANE_DWORD,
+        130u8 -> |packed_types|::ZMM_LANE_QWORD,
+        _ -> 255u8
+    }
+}
+
+machine scale_disp8_wide(
+    scale_code: u8,
+    signed_byte: i32
+) -> i32
+    requires signed_byte >= -128i32 && signed_byte <= 127i32 {
+    match scale_code == 1u8 {
+        true -> signed_byte * 32i32,
+        false -> signed_byte * 64i32
+    }
+}
+
 public machine decode_evex_instruction(
     bytes: @[u8]
 ) -> |packed_types|::DecodedInsn {
@@ -272,7 +1990,9 @@ public machine decode_evex_instruction(
             let vector_control_byte: u8 = bytes[3u64];
             let opcode_byte: u8 = bytes[4u64];
             let operands_byte: u8 = bytes[5u64];
-            transition vector_control_byte == 40u8 || vector_control_byte == 64u8 || vector_control_byte == 72u8 {
+            let valid_control: bool8 = vector_control_byte == 0u8 || vector_control_byte == 8u8 || vector_control_byte == 32u8 || vector_control_byte == 40u8
+                || vector_control_byte == 64u8 || vector_control_byte == 72u8;
+            transition valid_control {
                 true -> {
                     let inverted_extensions: u8 = ~extensions_byte;
                     let inverted_source: u8 = ~source_byte;
@@ -281,36 +2001,85 @@ public machine decode_evex_instruction(
                     let first_source_index: u8 = ((inverted_source >> 3u8) & 15u8) | ((inverted_vector_control & 8u8) << 1u8);
                     let operand_index: u8 = ((inverted_extensions >> 2u8) & 16u8) | ((inverted_extensions >> 2u8) & 8u8) | (operands_byte & 7u8);
                     let addressing_mode: u8 = operands_byte >> 6u8;
-                    transition addressing_mode == 2u8 {
+                    let opcode_map: u8 = extensions_byte & 7u8;
+                    let prefix_and_wide: u8 = source_byte & 131u8;
+                    let start: u64 = match (operand_index & 7u8) == 4u8 {
+                        true -> 7u64,
+                        false -> 6u64
+                    };
+                    transition addressing_mode == 1u8 {
                         true -> {
-                            let displacement_offset: u64 = match (operand_index & 7u8) == 4u8 {
-                                true -> 7u64,
-                                false -> 6u64
-                            };
-                            transition bytes.length >= displacement_offset + 4u64 {
+                            transition start < bytes.length {
                                 true -> {
-                                    let displacement: i32 = |codec_bytes|::i32_from_le_bytes(
-                                        bytes[displacement_offset],
-                                        bytes[displacement_offset + 1u64],
-                                        bytes[displacement_offset + 2u64],
-                                        bytes[displacement_offset + 3u64]
-                                    );
+                                    let signed_byte: i32 = u8_to_i32_signed(bytes[start]);
+                                    let scale_code: u8 = vector_control_byte >> 5u8;
+                                    transition scale_code <= 2u8 {
+                                        false -> |packed_types|::decoded_fail(),
+                                        true -> {
+                                            let displacement: i32 = match scale_code == 0u8 {
+                                                true -> signed_byte * 16i32,
+                                                false -> scale_disp8_wide(scale_code, signed_byte)
+                                            };
+                                            verify_candidate(
+                                                bytes,
+                                                opcode_map,
+                                                prefix_and_wide,
+                                                opcode_byte,
+                                                vector_control_byte,
+                                                addressing_mode,
+                                                register_index,
+                                                first_source_index,
+                                                operand_index,
+                                                displacement
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> |packed_types|::decoded_fail()
+                            }
+                        },
+                        false -> {
+                            transition addressing_mode == 2u8 {
+                                true -> {
+                                    transition bytes.length >= start + 4u64 {
+                                        true -> {
+                                            let displacement: i32 = |codec_bytes|::i32_from_le_bytes(
+                                                bytes[start],
+                                                bytes[start + 1u64],
+                                                bytes[start + 2u64],
+                                                bytes[start + 3u64]
+                                            );
+                                            verify_candidate(
+                                                bytes,
+                                                opcode_map,
+                                                prefix_and_wide,
+                                                opcode_byte,
+                                                vector_control_byte,
+                                                addressing_mode,
+                                                register_index,
+                                                first_source_index,
+                                                operand_index,
+                                                displacement
+                                            )
+                                        },
+                                        false -> |packed_types|::decoded_fail()
+                                    }
+                                },
+                                false ->
                                     verify_candidate(
                                         bytes,
+                                        opcode_map,
+                                        prefix_and_wide,
                                         opcode_byte,
                                         vector_control_byte,
                                         addressing_mode,
                                         register_index,
                                         first_source_index,
                                         operand_index,
-                                        displacement
+                                        0i32
                                     )
-                                },
-                                false -> |packed_types|::decoded_fail()
                             }
-                        },
-                        false ->
-                            verify_candidate(bytes, opcode_byte, vector_control_byte, addressing_mode, register_index, first_source_index, operand_index, 0i32)
+                        }
                     }
                 },
                 false -> |packed_types|::decoded_fail()
@@ -321,6 +2090,8 @@ public machine decode_evex_instruction(
 
     machine verify_candidate(
         input_bytes: @[u8],
+        opcode_map: u8,
+        prefix_and_wide: u8,
         opcode_byte: u8,
         vector_control_byte: u8,
         addressing_mode: u8,
@@ -329,23 +2100,18 @@ public machine decode_evex_instruction(
         operand_index: u8,
         displacement: i32
     ) -> |packed_types|::DecodedInsn {
-        let candidate: |packed_types|::PackedInstruction = match opcode_byte {
-            184u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VFMADD231PS_ZMM, register_index, first_source_index, operand_index),
-            80u8 ->
-                match vector_control_byte == 40u8 {
-                    true -> |packed_types|::insn_rrr(|packed_types|::OP_EVEX_VPDPBUSD_YMM, register_index, first_source_index, operand_index),
-                    false -> |packed_types|::insn_rrr(|packed_types|::OP_VPDPBUSD_ZMM, register_index, first_source_index, operand_index)
-                },
-            88u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VADDPS_ZMM, register_index, first_source_index, operand_index),
-            89u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VMULPS_ZMM, register_index, first_source_index, operand_index),
-            16u8 ->
-                match addressing_mode == 3u8 {
-                    true -> |packed_types|::insn_rr(|packed_types|::OP_VMOVUPS_ZMM, register_index, operand_index),
-                    false -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_LOAD_ZMM, register_index, operand_index, displacement)
-                },
-            17u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_STORE_ZMM, register_index, operand_index, displacement),
-            _ -> |packed_types|::insn_none(0u16)
-        };
+        let candidate: |packed_types|::PackedInstruction = build_candidate(
+            input_bytes,
+            opcode_map,
+            prefix_and_wide,
+            opcode_byte,
+            vector_control_byte,
+            addressing_mode,
+            register_index,
+            first_source_index,
+            operand_index,
+            displacement
+        );
         transition candidate.op != 0u16 {
             true -> {
                 let canonical: |packed_types|::EncodedInsn = encode_evex_instruction(candidate);
@@ -361,6 +2127,221 @@ public machine decode_evex_instruction(
                 }
             },
             false -> |packed_types|::decoded_fail()
+        }
+    }
+
+    machine build_candidate(
+        input_bytes: @[u8],
+        opcode_map: u8,
+        prefix_and_wide: u8,
+        opcode_byte: u8,
+        vector_control_byte: u8,
+        addressing_mode: u8,
+        register_index: u8,
+        first_source_index: u8,
+        operand_index: u8,
+        displacement: i32
+    ) -> |packed_types|::PackedInstruction {
+        transition {
+            opcode_map == 3u8 && opcode_byte == 37u8 && addressing_mode == 3u8 -> {
+                transition input_bytes.length >= 7u64 {
+                    true -> |packed_types|::insn_vpternlogd(vector_control_byte >> 5u8, register_index, first_source_index, operand_index, input_bytes[6u64]),
+                    false -> |packed_types|::insn_none(0u16)
+                }
+            },
+            vector_control_byte < 64u8 ->
+                build_vl_candidate(
+                    opcode_map,
+                    prefix_and_wide,
+                    opcode_byte,
+                    (vector_control_byte & 32u8) != 0u8,
+                    addressing_mode,
+                    register_index,
+                    first_source_index,
+                    operand_index,
+                    displacement
+                ),
+            opcode_map == 2u8 && (prefix_and_wide & 3u8) == 2u8 && (opcode_byte == 40u8 || opcode_byte == 56u8) && addressing_mode == 3u8 -> {
+                let is_wide: bool8 = (prefix_and_wide & 128u8) != 0u8;
+                let lane: u8 = match opcode_byte == 40u8 {
+                    true ->
+                        match is_wide {
+                            true -> |packed_types|::ZMM_LANE_WORD,
+                            false -> |packed_types|::ZMM_LANE_BYTE
+                        },
+                    false ->
+                        match is_wide {
+                            true -> |packed_types|::ZMM_LANE_QWORD,
+                            false -> |packed_types|::ZMM_LANE_DWORD
+                        }
+                };
+                |packed_types|::insn_mask_to_zmm(lane, register_index, operand_index)
+            },
+            _ ->
+                build_zmm_candidate(
+                    input_bytes,
+                    opcode_map,
+                    prefix_and_wide,
+                    opcode_byte,
+                    addressing_mode,
+                    register_index,
+                    first_source_index,
+                    operand_index,
+                    displacement
+                )
+        }
+    }
+
+    machine build_vl_candidate(
+        opcode_map: u8,
+        prefix_and_wide: u8,
+        opcode_byte: u8,
+        is_ymm: bool8,
+        addressing_mode: u8,
+        register_index: u8,
+        first_source_index: u8,
+        operand_index: u8,
+        displacement: i32
+    ) -> |packed_types|::PackedInstruction {
+        transition addressing_mode == 3u8 {
+            true -> {
+                transition {
+                    !is_ymm && opcode_byte == 111u8 -> |packed_types|::insn_rr(|packed_types|::OP_COPY_PACKED, register_index, operand_index),
+                    is_ymm && opcode_byte == 40u8 -> |packed_types|::insn_rr(|packed_types|::OP_VMOVAPS_YMM_REG, register_index, operand_index),
+                    is_ymm && opcode_byte == 80u8 ->
+                        |packed_types|::insn_rrr(|packed_types|::OP_EVEX_VPDPBUSD_YMM, register_index, first_source_index, operand_index),
+                    is_ymm -> {
+                        let decoded_op: u16 = decode_vl_ymm(opcode_map, prefix_and_wide, opcode_byte);
+                        transition decoded_op != 0u16 {
+                            true -> |packed_types|::insn_rrr(decoded_op, register_index, first_source_index, operand_index),
+                            false -> |packed_types|::insn_none(0u16)
+                        }
+                    },
+                    _ -> {
+                        let decoded_op: u16 = decode_vl_xmm(opcode_map, prefix_and_wide, opcode_byte);
+                        transition decoded_op != 0u16 {
+                            true -> |packed_types|::insn_rrr(decoded_op, register_index, first_source_index, operand_index),
+                            false -> |packed_types|::insn_none(0u16)
+                        }
+                    }
+                }
+            },
+            false -> {
+                transition {
+                    !is_ymm && opcode_byte == 111u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVDQU_LOAD, register_index, operand_index, displacement),
+                    !is_ymm && opcode_byte == 127u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVDQU_STORE, operand_index, register_index, displacement),
+                    is_ymm && opcode_byte == 111u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_YMM_LOAD, register_index, operand_index, displacement),
+                    is_ymm && opcode_byte == 127u8 ->
+                        |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_YMM_STORE, operand_index, register_index, displacement),
+                    _ -> |packed_types|::insn_none(0u16)
+                }
+            }
+        }
+    }
+
+    machine build_zmm_candidate(
+        input_bytes: @[u8],
+        opcode_map: u8,
+        prefix_and_wide: u8,
+        opcode_byte: u8,
+        addressing_mode: u8,
+        register_index: u8,
+        first_source_index: u8,
+        operand_index: u8,
+        displacement: i32
+    ) -> |packed_types|::PackedInstruction {
+        let compare_op: u8 = decode_zmm_compare(opcode_map, opcode_byte);
+        transition compare_op != 255u8 {
+            true -> |packed_types|::insn_zmm_compare(compare_op, register_index, first_source_index, operand_index),
+            false -> {
+                let binary_op: u8 = decode_zmm_binary(opcode_map, opcode_byte);
+                transition binary_op != 255u8 {
+                    true -> |packed_types|::insn_zmm_binary(binary_op, register_index, first_source_index, operand_index),
+                    false -> {
+                        let unary_op: u8 = decode_zmm_unary(opcode_map, opcode_byte);
+                        transition unary_op != 255u8 {
+                            true -> |packed_types|::insn_zmm_unary(unary_op, register_index, operand_index),
+                            false -> {
+                                let shift_op: u8 = decode_zmm_shift(opcode_byte, register_index);
+                                transition shift_op != 255u8 {
+                                    true -> {
+                                        transition input_bytes.length >= 7u64 {
+                                            true -> |packed_types|::insn_zmm_shift(shift_op, first_source_index, operand_index, input_bytes[6u64]),
+                                            false -> |packed_types|::insn_none(0u16)
+                                        }
+                                    },
+                                    false ->
+                                        build_zmm_other_candidate(
+                                            input_bytes,
+                                            prefix_and_wide,
+                                            opcode_byte,
+                                            addressing_mode,
+                                            register_index,
+                                            first_source_index,
+                                            operand_index,
+                                            displacement
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_zmm_other_candidate(
+        input_bytes: @[u8],
+        prefix_and_wide: u8,
+        opcode_byte: u8,
+        addressing_mode: u8,
+        register_index: u8,
+        first_source_index: u8,
+        operand_index: u8,
+        displacement: i32
+    ) -> |packed_types|::PackedInstruction {
+        transition opcode_byte {
+            122u8 -> |packed_types|::insn_broadcast_gpr_zmm(|packed_types|::ZMM_LANE_BYTE, register_index, operand_index),
+            123u8 -> |packed_types|::insn_broadcast_gpr_zmm(|packed_types|::ZMM_LANE_WORD, register_index, operand_index),
+            124u8 -> {
+                let lane: u8 = match (prefix_and_wide & 128u8) != 0u8 {
+                    true -> |packed_types|::ZMM_LANE_QWORD,
+                    false -> |packed_types|::ZMM_LANE_DWORD
+                };
+                |packed_types|::insn_broadcast_gpr_zmm(lane, register_index, operand_index)
+            },
+            58u8 -> |packed_types|::insn_insert_i64x4(register_index, first_source_index, operand_index),
+            59u8 -> {
+                transition input_bytes.length >= 7u64 {
+                    true -> |packed_types|::insn_extract_i64x4(operand_index, register_index, input_bytes[6u64] == 1u8),
+                    false -> |packed_types|::insn_none(0u16)
+                }
+            },
+            111u8 -> {
+                let lane: u8 = decode_zmm_mem_lane(prefix_and_wide);
+                transition lane != 255u8 {
+                    true -> |packed_types|::insn_mem_integer_zmm(|packed_types|::OP_LOAD_INTEGER_ZMM, lane, register_index, operand_index, displacement),
+                    false -> |packed_types|::insn_none(0u16)
+                }
+            },
+            127u8 -> {
+                let lane: u8 = decode_zmm_mem_lane(prefix_and_wide);
+                transition lane != 255u8 {
+                    true -> |packed_types|::insn_mem_integer_zmm(|packed_types|::OP_STORE_INTEGER_ZMM, lane, register_index, operand_index, displacement),
+                    false -> |packed_types|::insn_none(0u16)
+                }
+            },
+            184u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VFMADD231PS_ZMM, register_index, first_source_index, operand_index),
+            80u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VPDPBUSD_ZMM, register_index, first_source_index, operand_index),
+            88u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VADDPS_ZMM, register_index, first_source_index, operand_index),
+            89u8 -> |packed_types|::insn_rrr(|packed_types|::OP_VMULPS_ZMM, register_index, first_source_index, operand_index),
+            16u8 ->
+                match addressing_mode == 3u8 {
+                    true -> |packed_types|::insn_rr(|packed_types|::OP_VMOVUPS_ZMM, register_index, operand_index),
+                    false -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_LOAD_ZMM, register_index, operand_index, displacement)
+                },
+            17u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_STORE_ZMM, register_index, operand_index, displacement),
+            _ -> |packed_types|::insn_none(0u16)
         }
     }
 }

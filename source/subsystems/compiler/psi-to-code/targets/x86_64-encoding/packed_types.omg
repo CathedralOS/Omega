@@ -1,4 +1,4 @@
-// Flat data-oriented representation of all 285 x86-64 packed integer/float SSE, VEX, and EVEX instructions.
+// Flat data-oriented representation of all 341 x86-64 packed integer/float SSE, VEX, and EVEX instructions.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer.rs` 1:1.
 
 public const OP_LOAD_UNALIGNED: u16 = 1u16;
@@ -287,6 +287,137 @@ public const OP_VMOVUPS_LOAD_ZMM: u16 = 283u16;
 public const OP_VMOVUPS_STORE_ZMM: u16 = 284u16;
 public const OP_EVEX_VPDPBUSD_YMM: u16 = 285u16;
 public const OP_VPMOVMSKB_YMM: u16 = 286u16;
+// 19 SSE / legacy instructions
+public const OP_SUB_DOUBLEWORDS: u16 = 287u16;
+public const OP_MUL_LOW_DOUBLEWORDS: u16 = 288u16;
+public const OP_SHIFT_LEFT_WORDS_UNIFORM: u16 = 289u16;
+public const OP_SAD_UNSIGNED_BYTES: u16 = 290u16;
+public const OP_ABS_DOUBLEWORDS_SIGNED: u16 = 291u16;
+public const OP_SIGN_EXTEND_WORDS_TO_DOUBLEWORDS: u16 = 292u16;
+public const OP_ZERO_EXTEND_BYTES_TO_WORDS: u16 = 293u16;
+public const OP_ZERO_EXTEND_BYTES_TO_DOUBLEWORDS: u16 = 294u16;
+public const OP_ADD_FLOAT32: u16 = 295u16;
+public const OP_SUB_FLOAT32: u16 = 296u16;
+public const OP_MUL_FLOAT32: u16 = 297u16;
+public const OP_MOVE_DWORD_TO_GPR: u16 = 298u16;
+public const OP_MOVE_QUAD_FROM_GPR: u16 = 299u16;
+public const OP_COPY_PACKED: u16 = 300u16;
+public const OP_COPY_LOW_QUAD_ZERO_EXTEND: u16 = 301u16;
+public const OP_SHUFFLE_LOW_WORDS: u16 = 302u16;
+public const OP_SHUFFLE_HIGH_WORDS: u16 = 303u16;
+public const OP_SHUFFLE_DOUBLEWORDS: u16 = 304u16;
+public const OP_SHIFT_RIGHT_ARITHMETIC_DOUBLEWORDS: u16 = 305u16;
+// 25 VEX / AVX2 instructions
+public const OP_VPSLLW_UNIFORM: u16 = 306u16;
+public const OP_VMOVDQU_YMM_LOAD: u16 = 307u16;
+public const OP_VMOVDQU_YMM_STORE: u16 = 308u16;
+public const OP_VPMINUW_YMM: u16 = 309u16;
+public const OP_VPMAXUW_YMM: u16 = 310u16;
+public const OP_VPMINUD_YMM: u16 = 311u16;
+public const OP_VPMAXUD_YMM: u16 = 312u16;
+public const OP_VPSADBW_YMM: u16 = 313u16;
+public const OP_VPABSB_YMM: u16 = 314u16;
+public const OP_VPABSW_YMM: u16 = 315u16;
+public const OP_VPABSD_YMM: u16 = 316u16;
+public const OP_VPADDSB_YMM: u16 = 317u16;
+public const OP_VPADDUSW_YMM: u16 = 318u16;
+public const OP_VPSUBUSW_YMM: u16 = 319u16;
+public const OP_VPADDQ_YMM: u16 = 320u16;
+public const OP_VPSUBQ_YMM: u16 = 321u16;
+public const OP_VPCMPEQQ_YMM: u16 = 322u16;
+public const OP_VPCMPGTQ_YMM: u16 = 323u16;
+public const OP_VPSUBSB_YMM: u16 = 324u16;
+public const OP_VPMINSB_YMM: u16 = 325u16;
+public const OP_VPMAXSB_YMM: u16 = 326u16;
+public const OP_VPADDUSB_YMM: u16 = 327u16;
+public const OP_VPSUBUSB_YMM: u16 = 328u16;
+public const OP_VPADDSW_YMM: u16 = 329u16;
+public const OP_VPSUBSW_YMM: u16 = 330u16;
+// 11 EVEX / ZMM instructions
+public const OP_BROADCAST_GPR_ZMM: u16 = 331u16;
+public const OP_BINARY_ZMM: u16 = 332u16;
+public const OP_COMPARE_ZMM_TO_MASK: u16 = 333u16;
+public const OP_MASK_TO_ZMM: u16 = 334u16;
+public const OP_UNARY_ZMM: u16 = 335u16;
+public const OP_SHIFT_ZMM: u16 = 336u16;
+public const OP_INSERT_I64X4: u16 = 337u16;
+public const OP_EXTRACT_I64X4: u16 = 338u16;
+public const OP_LOAD_INTEGER_ZMM: u16 = 339u16;
+public const OP_STORE_INTEGER_ZMM: u16 = 340u16;
+public const OP_VPTERNLOGD: u16 = 341u16;
+
+// ZMM lane widths (`evex.rs::ZmmLane`).
+public const ZMM_LANE_BYTE: u8 = 0u8;
+public const ZMM_LANE_WORD: u8 = 1u8;
+public const ZMM_LANE_DWORD: u8 = 2u8;
+public const ZMM_LANE_QWORD: u8 = 3u8;
+
+// ZMM binary operations (`evex.rs::ZmmBinary`, 38 ops).
+public const ZMM_BIN_ADD_BYTE: u8 = 0u8;
+public const ZMM_BIN_SUB_BYTE: u8 = 1u8;
+public const ZMM_BIN_ADD_WORD: u8 = 2u8;
+public const ZMM_BIN_SUB_WORD: u8 = 3u8;
+public const ZMM_BIN_ADD_DWORD: u8 = 4u8;
+public const ZMM_BIN_SUB_DWORD: u8 = 5u8;
+public const ZMM_BIN_ADD_UNSIGNED_WORD_SATURATING: u8 = 6u8;
+public const ZMM_BIN_SUB_UNSIGNED_WORD_SATURATING: u8 = 7u8;
+public const ZMM_BIN_MIN_UNSIGNED_WORD: u8 = 8u8;
+public const ZMM_BIN_MAX_UNSIGNED_WORD: u8 = 9u8;
+public const ZMM_BIN_ADD_QWORD: u8 = 10u8;
+public const ZMM_BIN_SUB_QWORD: u8 = 11u8;
+public const ZMM_BIN_ADD_SIGNED_BYTE_SATURATING: u8 = 12u8;
+public const ZMM_BIN_SUB_SIGNED_BYTE_SATURATING: u8 = 13u8;
+public const ZMM_BIN_MIN_SIGNED_BYTE: u8 = 14u8;
+public const ZMM_BIN_MAX_SIGNED_BYTE: u8 = 15u8;
+public const ZMM_BIN_ADD_UNSIGNED_BYTE_SATURATING: u8 = 16u8;
+public const ZMM_BIN_SUB_UNSIGNED_BYTE_SATURATING: u8 = 17u8;
+public const ZMM_BIN_ADD_SIGNED_WORD_SATURATING: u8 = 18u8;
+public const ZMM_BIN_SUB_SIGNED_WORD_SATURATING: u8 = 19u8;
+public const ZMM_BIN_MIN_UNSIGNED_BYTE: u8 = 20u8;
+public const ZMM_BIN_MAX_UNSIGNED_BYTE: u8 = 21u8;
+public const ZMM_BIN_AVERAGE_UNSIGNED_BYTE: u8 = 22u8;
+public const ZMM_BIN_MIN_SIGNED_WORD: u8 = 23u8;
+public const ZMM_BIN_MAX_SIGNED_WORD: u8 = 24u8;
+public const ZMM_BIN_MIN_SIGNED_DWORD: u8 = 25u8;
+public const ZMM_BIN_MAX_SIGNED_DWORD: u8 = 26u8;
+public const ZMM_BIN_MUL_LOW_WORD: u8 = 27u8;
+public const ZMM_BIN_MUL_LOW_DWORD: u8 = 28u8;
+public const ZMM_BIN_MUL_HIGH_ROUND_SCALE_WORD: u8 = 29u8;
+public const ZMM_BIN_MUL_ADD_WORDS: u8 = 30u8;
+public const ZMM_BIN_MUL_ADD_BYTES_SATURATING: u8 = 31u8;
+public const ZMM_BIN_PACK_UNSIGNED_BYTES: u8 = 32u8;
+public const ZMM_BIN_PACK_SIGNED_WORDS: u8 = 33u8;
+public const ZMM_BIN_AND: u8 = 34u8;
+public const ZMM_BIN_AND_NOT: u8 = 35u8;
+public const ZMM_BIN_OR: u8 = 36u8;
+public const ZMM_BIN_XOR: u8 = 37u8;
+
+// ZMM compare-to-mask operations (`evex.rs::ZmmCompare`, 8 ops).
+public const ZMM_CMP_EQUAL_BYTE: u8 = 0u8;
+public const ZMM_CMP_GREATER_SIGNED_BYTE: u8 = 1u8;
+public const ZMM_CMP_EQUAL_WORD: u8 = 2u8;
+public const ZMM_CMP_GREATER_SIGNED_WORD: u8 = 3u8;
+public const ZMM_CMP_EQUAL_DWORD: u8 = 4u8;
+public const ZMM_CMP_GREATER_SIGNED_DWORD: u8 = 5u8;
+public const ZMM_CMP_EQUAL_QWORD: u8 = 6u8;
+public const ZMM_CMP_GREATER_SIGNED_QWORD: u8 = 7u8;
+
+// ZMM unary operations (`evex.rs::ZmmUnary`, 7 ops).
+public const ZMM_UNARY_ABS_BYTE: u8 = 0u8;
+public const ZMM_UNARY_ABS_WORD: u8 = 1u8;
+public const ZMM_UNARY_ABS_DWORD: u8 = 2u8;
+public const ZMM_UNARY_BROADCAST_BYTE: u8 = 3u8;
+public const ZMM_UNARY_BROADCAST_WORD: u8 = 4u8;
+public const ZMM_UNARY_BROADCAST_DWORD: u8 = 5u8;
+public const ZMM_UNARY_WIDEN_UNSIGNED_BYTES: u8 = 6u8;
+
+// ZMM immediate shift operations (`evex.rs::ZmmShift`, 6 ops).
+public const ZMM_SHIFT_LEFT_WORD: u8 = 0u8;
+public const ZMM_SHIFT_RIGHT_WORD: u8 = 1u8;
+public const ZMM_SHIFT_RIGHT_ARITHMETIC_WORD: u8 = 2u8;
+public const ZMM_SHIFT_LEFT_DWORD: u8 = 3u8;
+public const ZMM_SHIFT_RIGHT_DWORD: u8 = 4u8;
+public const ZMM_SHIFT_RIGHT_ARITHMETIC_DWORD: u8 = 5u8;
 
 public data PackedInstruction [copy] {
     op: u16;
@@ -487,6 +618,177 @@ public machine insn_gather(
         imm8: mask_ymm,
         disp: 0i32,
         imm64: 0u64
+    }
+}
+
+public machine insn_zmm_binary(
+    operation: u8,
+    destination_zmm: u8,
+    left_zmm: u8,
+    right_zmm: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_BINARY_ZMM,
+        r0: destination_zmm,
+        r1: left_zmm,
+        r2: right_zmm,
+        imm8: operation,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_zmm_compare(
+    operation: u8,
+    destination_k: u8,
+    left_zmm: u8,
+    right_zmm: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_COMPARE_ZMM_TO_MASK,
+        r0: destination_k,
+        r1: left_zmm,
+        r2: right_zmm,
+        imm8: operation,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_mask_to_zmm(
+    lane: u8,
+    destination_zmm: u8,
+    source_k: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_MASK_TO_ZMM,
+        r0: destination_zmm,
+        r1: source_k,
+        r2: 0u8,
+        imm8: lane,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_zmm_unary(
+    operation: u8,
+    destination_zmm: u8,
+    source_reg: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_UNARY_ZMM,
+        r0: destination_zmm,
+        r1: source_reg,
+        r2: 0u8,
+        imm8: operation,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_zmm_shift(
+    operation: u8,
+    destination_zmm: u8,
+    source_zmm: u8,
+    count: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_SHIFT_ZMM,
+        r0: destination_zmm,
+        r1: source_zmm,
+        r2: 0u8,
+        imm8: count,
+        disp: 0i32,
+        imm64: operation as u64
+    }
+}
+
+public machine insn_broadcast_gpr_zmm(
+    lane: u8,
+    destination_zmm: u8,
+    source_gpr: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_BROADCAST_GPR_ZMM,
+        r0: destination_zmm,
+        r1: source_gpr,
+        r2: 0u8,
+        imm8: lane,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_insert_i64x4(
+    destination_zmm: u8,
+    low_zmm: u8,
+    high_ymm: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_INSERT_I64X4,
+        r0: destination_zmm,
+        r1: low_zmm,
+        r2: high_ymm,
+        imm8: 0u8,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_extract_i64x4(
+    destination_ymm: u8,
+    source_zmm: u8,
+    high_half: bool8
+) -> PackedInstruction {
+    let high_byte: u8 = match high_half {
+        true -> 1u8,
+        false -> 0u8
+    };
+    PackedInstruction {
+        op: OP_EXTRACT_I64X4,
+        r0: destination_ymm,
+        r1: source_zmm,
+        r2: 0u8,
+        imm8: high_byte,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_mem_integer_zmm(
+    operation: u16,
+    lane: u8,
+    vector_zmm: u8,
+    base_gpr: u8,
+    displacement: i32
+) -> PackedInstruction {
+    PackedInstruction {
+        op: operation,
+        r0: vector_zmm,
+        r1: base_gpr,
+        r2: 0u8,
+        imm8: lane,
+        disp: displacement,
+        imm64: 0u64
+    }
+}
+
+public machine insn_vpternlogd(
+    length_code: u8,
+    destination: u8,
+    left: u8,
+    right: u8,
+    imm8: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_VPTERNLOGD,
+        r0: destination,
+        r1: left,
+        r2: right,
+        imm8: imm8,
+        disp: 0i32,
+        imm64: length_code as u64
     }
 }
 

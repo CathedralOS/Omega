@@ -8,6 +8,7 @@ Zero `terminates?`.
 */
 
 use packed/packed_simd.omg as ps;
+use packed/packed_avx512.omg as pa512;
 use encoding/selected_form_encoding.omg as sfe;
 
 machine append_vex_sequence(
@@ -304,7 +305,7 @@ public machine encode_shuffle_general_i16x8_reg(
     }
 }
 
-// Mirrors `PackedLoad{128,64ZeroExtend,32ZeroExtend}` and `PackedStore{128,64,32}`.
+// Mirrors `PackedLoad{128,64ZeroExtend,32ZeroExtend}` and `PackedStore{128,64,32}`, promoting 128-bit `xmm16..31` via EVEX.VL.
 public machine encode_packed_vector_memory_128(
     is_load: bool8,
     byte_count: u8,
@@ -315,24 +316,46 @@ public machine encode_packed_vector_memory_128(
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
     let valid_width: bool8 = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
-    transition base_gpr < 16u8 && vector_xmm < 16u8 && valid_width {
+    let valid_vector: bool8 = (byte_count == 16u8 && vector_xmm < 32u8) || vector_xmm < 16u8;
+    transition base_gpr < 16u8 && valid_vector && valid_width {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let spec: |ps|::VexSpec = match is_load {
-                true ->
-                    match byte_count {
-                        16u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 111u8, vector_xmm, base_gpr, displacement),
-                        8u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 126u8, vector_xmm, base_gpr, displacement),
-                        _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 110u8, vector_xmm, base_gpr, displacement)
-                    },
-                false ->
-                    match byte_count {
-                        16u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 127u8, vector_xmm, base_gpr, displacement),
-                        8u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 214u8, vector_xmm, base_gpr, displacement),
-                        _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 126u8, vector_xmm, base_gpr, displacement)
-                    }
-            };
-            |ps|::append_vex_spec(output, 0u64, spec)
+            transition byte_count == 16u8 && vector_xmm >= 16u8 {
+                true -> {
+                    let evex_opcode: u8 = match is_load {
+                        true -> 111u8,
+                        false -> 127u8
+                    };
+                    |pa512|::append_evex_mem(
+                        output,
+                        0u64,
+                        |pa512|::EVEX_CTRL_128,
+                        |pa512|::EVEX_MAP_0F,
+                        |pa512|::EVEX_PREFIX_F3_W0,
+                        evex_opcode,
+                        vector_xmm,
+                        base_gpr,
+                        displacement
+                    )
+                },
+                false -> {
+                    let spec: |ps|::VexSpec = match is_load {
+                        true ->
+                            match byte_count {
+                                16u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 111u8, vector_xmm, base_gpr, displacement),
+                                8u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 126u8, vector_xmm, base_gpr, displacement),
+                                _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 110u8, vector_xmm, base_gpr, displacement)
+                            },
+                        false ->
+                            match byte_count {
+                                16u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 127u8, vector_xmm, base_gpr, displacement),
+                                8u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 214u8, vector_xmm, base_gpr, displacement),
+                                _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 126u8, vector_xmm, base_gpr, displacement)
+                            }
+                    };
+                    |ps|::append_vex_spec(output, 0u64, spec)
+                }
+            }
         }
     }
 }
@@ -1314,7 +1337,22 @@ machine packed_binary_128_opcode(
     }
 }
 
+machine packed_binary_128_supports_evex_vl(
+    operation: u8
+) -> bool8 {
+    operation != 7u8 && operation != 29u8 && operation != 30u8 && operation != 35u8 && operation != 43u8 && operation != 44u8 && operation != 55u8
+        && operation != 56u8 && !(operation >= 62u8 && operation <= 67u8) && operation != 70u8
+}
+
+machine packed_binary_128_evex_wide(
+    operation: u8
+) -> bool8 {
+    operation == PACKED_BIN128_ADD_U64X2 || operation == PACKED_BIN128_SUB_U64X2 || operation == PACKED_BIN128_ADD_F64X2 || operation == PACKED_BIN128_SUB_F64X2
+        || operation == PACKED_BIN128_MUL_F64X2 || operation == PACKED_BIN128_DIV_F64X2 || operation == PACKED_BIN128_CONCAT_U8X8
+}
+
 // Mirrors all 71 single-instruction 128-bit VEX binary register ops in `register_ops.rs`.
+// Forms present in `evex.rs::vl_binary!` promote `xmm16..31` through EVEX.VL.
 public machine encode_packed_binary_128_reg(
     operation: u8,
     left_xmm: u8,
@@ -1325,9 +1363,25 @@ public machine encode_packed_binary_128_reg(
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
     let valid_op: bool8 = operation <= PACKED_BIN128_ALIGN_RIGHT_BYTES_U8X16 && (operation != PACKED_BIN128_ALIGN_RIGHT_BYTES_U8X16 || immediate < 16u8);
-    transition valid_op && left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+    let any_high: bool8 = (left_xmm | right_xmm | destination_xmm) >= 16u8;
+    let valid_regs: bool8 = left_xmm < 32u8 && right_xmm < 32u8 && destination_xmm < 32u8 && (!any_high || packed_binary_128_supports_evex_vl(operation));
+    transition valid_op && valid_regs {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
-        true -> |ps|::append_vex_spec(output, 0u64, packed_binary_128_vex_spec(operation, left_xmm, right_xmm, destination_xmm, immediate))
+        true -> {
+            transition any_high {
+                true -> {
+                    let map: u8 = packed_binary_128_map(operation);
+                    let pp: u8 = packed_binary_128_pp(operation);
+                    let prefix: u8 = match packed_binary_128_evex_wide(operation) {
+                        true -> pp | 128u8,
+                        false -> pp
+                    };
+                    let opcode: u8 = packed_binary_128_opcode(operation);
+                    |pa512|::append_evex_reg(output, 0u64, |pa512|::EVEX_CTRL_128, map, prefix, opcode, destination_xmm, left_xmm, right_xmm, false, 0u8)
+                },
+                false -> |ps|::append_vex_spec(output, 0u64, packed_binary_128_vex_spec(operation, left_xmm, right_xmm, destination_xmm, immediate))
+            }
+        }
     }
 }
 
@@ -1339,36 +1393,72 @@ public const PACKED_MOVEMASK_U8X16: u8 = 0u8;
 public const PACKED_MOVEMASK_U32X4: u8 = 1u8;
 public const PACKED_MOVEMASK_U64X2: u8 = 2u8;
 
-// Mirrors `PackedMaterializeZero` (`vpxor dst, dst, dst`).
+// Mirrors `PackedMaterializeZero` (`vpxor dst, dst, dst`), promoting `xmm16..31` via EVEX.VL.
 public machine encode_packed_materialize_zero_128(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    transition destination_xmm < 16u8 {
+    transition destination_xmm < 32u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
-        true ->
-            |ps|::append_vex_spec(
-                output,
-                0u64,
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0xefu8, destination_xmm, destination_xmm, destination_xmm)
-            )
+        true -> {
+            transition destination_xmm >= 16u8 {
+                true ->
+                    |pa512|::append_evex_reg(
+                        output,
+                        0u64,
+                        |pa512|::EVEX_CTRL_128,
+                        |pa512|::EVEX_MAP_0F,
+                        |pa512|::EVEX_PREFIX_66_W0,
+                        0xefu8,
+                        destination_xmm,
+                        destination_xmm,
+                        destination_xmm,
+                        false,
+                        0u8
+                    ),
+                false ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0xefu8, destination_xmm, destination_xmm, destination_xmm)
+                    )
+            }
+        }
     }
 }
 
-// Mirrors `PackedCopy128Reg` (0 bytes when dst == src, else legacy SSE2 `movdqa dst, src`).
+// Mirrors `PackedCopy128Reg` (0 bytes when dst == src, legacy SSE2 `movdqa dst, src` below 16, EVEX.128.F3.0F.6F for `xmm16..31`).
 public machine encode_packed_copy_128_reg(
     source_xmm: u8,
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    transition source_xmm < 16u8 && destination_xmm < 16u8 {
+    transition source_xmm < 32u8 && destination_xmm < 32u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match destination_xmm == source_xmm {
                 true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
-                false -> append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x6fu8, destination_xmm, source_xmm, false, 0u8)
+                false -> {
+                    transition source_xmm >= 16u8 || destination_xmm >= 16u8 {
+                        true ->
+                            |pa512|::append_evex_reg(
+                                output,
+                                0u64,
+                                |pa512|::EVEX_CTRL_128,
+                                |pa512|::EVEX_MAP_0F,
+                                |pa512|::EVEX_PREFIX_F3_W0,
+                                0x6fu8,
+                                destination_xmm,
+                                0u8,
+                                source_xmm,
+                                false,
+                                0u8
+                            ),
+                        false -> append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x6fu8, destination_xmm, source_xmm, false, 0u8)
+                    }
+                }
             }
     }
 }
