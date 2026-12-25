@@ -533,3 +533,182 @@ public machine test_wired_all_rigid_and_signatures_entrypoints()
         }
     };
 }
+
+public machine test_fail_closed_lifetime_and_scope_capacity_twins()
+    satisfies Stage05CallRigidAndSignaturesTests::run
+    crashes? Trap {
+    // 1. record_fixed_region fails closed (false) on full fixed slice, succeeds for duplicate or with room.
+    let free: [u64; 2] = [10u64, 20u64];
+    mutable fixed_one: [u64; 1] = [0u64];
+    mutable fixed_count: u64 = 0u64;
+    let f1: bool8 = |s|::record_fixed_region(
+        @free[..],
+        2u64,
+        |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        @mutable fixed_one[..],
+        @mutable fixed_count
+    );
+    let f_dup: bool8 = |s|::record_fixed_region(
+        @free[..],
+        2u64,
+        |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        @mutable fixed_one[..],
+        @mutable fixed_count
+    );
+    let f_ov: bool8 = |s|::record_fixed_region(
+        @free[..],
+        2u64,
+        |s|::Region { kind: |s|::region_param(), id: 20u64 },
+        @mutable fixed_one[..],
+        @mutable fixed_count
+    );
+
+    // 2. unify_single_region and apply_record_lifetimes_loop fail closed with call_reject_capacity() on full bound slice.
+    mutable bound_one: [|s|::RegionBinding; 1] = [|s|::RegionBinding { formal: 10u64, region: |s|::Region { kind: |s|::region_param(), id: 1u64 } }];
+    mutable bound_count: u64 = 1u64;
+    mutable unify_calls: u64 = 0u64;
+    let unify_ov: u64 = |s|::unify_single_region(
+        @free[..],
+        2u64,
+        @fixed_one[..],
+        0u64,
+        |s|::Region { kind: |s|::region_param(), id: 20u64 },
+        |s|::Region { kind: |s|::region_param(), id: 2u64 },
+        @mutable bound_one[..],
+        @mutable bound_count,
+        @mutable unify_calls
+    );
+    let rec_lt: [|s|::RegionBinding; 1] = [|s|::RegionBinding { formal: 20u64, region: |s|::Region { kind: |s|::region_param(), id: 3u64 } }];
+    let rec_ov: u64 = |s|::apply_record_lifetimes_loop(@rec_lt[..], 1u64, 0u64, @free[..], 2u64, @mutable bound_one[..], @mutable bound_count);
+
+    // 3. call_with_signature_values fails closed when initial_bound exceeds internal 8-entry table.
+    let nine_init: [|s|::RegionBinding; 9] = [
+        |s|::RegionBinding {
+            formal: 1u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 1u64 }
+        },
+        |s|::RegionBinding {
+            formal: 2u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 2u64 }
+        },
+        |s|::RegionBinding {
+            formal: 3u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 3u64 }
+        },
+        |s|::RegionBinding {
+            formal: 4u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 4u64 }
+        },
+        |s|::RegionBinding {
+            formal: 5u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 5u64 }
+        },
+        |s|::RegionBinding {
+            formal: 6u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 6u64 }
+        },
+        |s|::RegionBinding {
+            formal: 7u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 7u64 }
+        },
+        |s|::RegionBinding {
+            formal: 8u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 8u64 }
+        },
+        |s|::RegionBinding {
+            formal: 9u64,
+            region: |s|::Region { kind: |s|::region_param(), id: 9u64 }
+        }
+    ];
+    let empty_formals: [|s|::CallFormal; 0] = [];
+    let empty_actuals: [|s|::CallActual; 0] = [];
+    let empty_rl: [|s|::RegionBinding; 0] = [];
+    let call_ov: |s|::CallCheckResult = |s|::call_with_signature_values(
+        @empty_formals[..],
+        0u64,
+        @empty_actuals[..],
+        0u64,
+        0u64,
+        @free[..],
+        0u64,
+        @nine_init[..],
+        9u64,
+        @empty_rl[..],
+        0u64,
+        false,
+        |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        false,
+        |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    );
+
+    // 4. evaluate_rigid_call fails closed (status_unserved / 302) and restores scope when scope is full.
+    let inv: |r|::StaticInvocation = |r|::StaticInvocation {
+        target: 10u64,
+        binder: 0u64,
+        receiver_valid: false,
+        receiver: 0u64,
+        application: 55u64,
+        authored_arg_count: 1u64,
+        authored_arg_hash: 99u64,
+        runtime_arg_count: 0u64,
+        has_selection: true,
+        has_binding: false,
+        unsupported: false,
+        conflicting_metadata: false,
+        has_evidence_arguments: false,
+        runtime_receiver: false
+    };
+    let ctx: |r|::RigidLookupContext = |r|::RigidLookupContext {
+        has_record_req: true,
+        record_callee_id: 777u64,
+        receiver_is_conformance_param: false,
+        evidence_bound_ok: false,
+        evidence_callee_id: 0u64,
+        has_declared_req: false,
+        declared_req_error: false,
+        declared_callee_id: 0u64,
+        in_owner_static_param: false,
+        retained_static_param: false,
+        static_param_callee_id: 0u64,
+        requirement_symbol: 88u64,
+        default_value_arg_count: 0u64
+    };
+    let params: [|r|::StaticParamDecl; 1] = [|r|::StaticParamDecl { symbol: 500u64, kind: |r|::param_kind_type(), type_ref: 0u64 }];
+    let app: |r|::StaticApplication = |r|::StaticApplication {
+        handle: 55u64,
+        valid: true,
+        binding_declaration: 88u64,
+        has_selected_machine_args: false,
+        has_input_selections: false,
+        has_lifetime_bindings: false,
+        has_conformance_selection: false,
+        has_callable_contract_source: false,
+        arg_count: 1u64,
+        arg_hash: 99u64
+    };
+    let bindings: [|r|::StaticAppBinding; 1] = [|r|::StaticAppBinding { parameter: 500u64, value_kind: |r|::binding_val_type(), value_ref: 42u64 }];
+    let metas: [|r|::SymbolMeta; 0] = [];
+    mutable full_scope: [|r|::ScopeEntry; 1] = [|r|::ScopeEntry { binder: 111u64, value_type: 1u64 }];
+    mutable full_scope_count: u64 = 1u64;
+    let scope_ov: |r|::RigidCallResult = |r|::evaluate_rigid_call(
+        inv,
+        ctx,
+        @params[..],
+        1u64,
+        app,
+        @bindings[..],
+        1u64,
+        @metas[..],
+        0u64,
+        @mutable full_scope[..],
+        @mutable full_scope_count
+    );
+
+    match f1 && f_dup && !f_ov && (unify_ov == |s|::call_reject_capacity()) && (rec_ov == |s|::call_reject_capacity()) && (call_ov.status == |s|::call_reject_capacity())
+            && (scope_ov.status == |r|::status_unserved()) && (scope_ov.error_code == 302u64) && (full_scope_count == 1u64) && (scope_ov.scope_depth_restored == 1u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

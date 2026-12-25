@@ -103,6 +103,11 @@ public machine call_reject_arg_mismatch(
     5u64
 }
 
+public machine call_reject_capacity(
+) -> u64 {
+    6u64
+}
+
 // Array extent kinds
 public machine extent_literal(
 ) -> u64 {
@@ -265,13 +270,17 @@ public machine record_fixed_region(
                 true -> {
                     let current: u64 = $fixed_count;
                     let already: bool8 = u64_list_contains_loop(@fixed[..], current, 0u64, region.id);
-                    match already || current >= fixed.length {
+                    match already {
                         true -> true,
-                        false -> {
-                            fixed[current] = region.id;
-                            $fixed_count = current + 1u64;
-                            true
-                        }
+                        false ->
+                            match current < fixed.length {
+                                false -> false,
+                                true -> {
+                                    fixed[current] = region.id;
+                                    $fixed_count = current + 1u64;
+                                    true
+                                }
+                            }
                     }
                 }
             }
@@ -292,21 +301,28 @@ public machine seed_fixed_from_bound_loop(
         true -> true,
         false -> {
             let entry: RegionBinding = bound[index];
-            let _kept: bool8 = match entry.region.kind != region_var() {
+            let step_ok: bool8 = match entry.region.kind != region_var() {
+                false -> true,
                 true -> {
                     let current: u64 = $fixed_count;
-                    match current < fixed.length && !u64_list_contains_loop(@fixed[..], current, 0u64, entry.formal) {
-                        true -> {
-                            fixed[current] = entry.formal;
-                            $fixed_count = current + 1u64;
-                            true
-                        },
-                        false -> true
+                    match u64_list_contains_loop(@fixed[..], current, 0u64, entry.formal) {
+                        true -> true,
+                        false ->
+                            match current < fixed.length {
+                                false -> false,
+                                true -> {
+                                    fixed[current] = entry.formal;
+                                    $fixed_count = current + 1u64;
+                                    true
+                                }
+                            }
                     }
-                },
-                false -> true
+                }
             };
-            seed_fixed_from_bound_loop(bound, bound_count, index + 1u64, fixed, fixed_count)
+            match step_ok {
+                false -> false,
+                true -> seed_fixed_from_bound_loop(bound, bound_count, index + 1u64, fixed, fixed_count)
+            }
         }
     }
 }
@@ -319,20 +335,25 @@ public machine step_invariant_formal(
     fixed_count: @mutable u64
 ) -> bool8 {
     let non_shared_borrow: bool8 = (formal.borrow_access == access_mutable()) || (formal.borrow_access == access_write());
-    let _a: bool8 = match non_shared_borrow {
-        true -> {
-            let _b1: bool8 = record_fixed_region(free, free_count, formal.borrow_region, fixed, fixed_count);
-            record_fixed_region(free, free_count, formal.region, fixed, fixed_count)
-        },
+    let base_ok: bool8 = match non_shared_borrow {
+        true ->
+            match record_fixed_region(free, free_count, formal.borrow_region, fixed, fixed_count) {
+                false -> false,
+                true -> record_fixed_region(free, free_count, formal.region, fixed, fixed_count)
+            },
         false ->
             match !formal.is_covariant_record {
                 true -> record_fixed_region(free, free_count, formal.region, fixed, fixed_count),
                 false -> true
             }
     };
-    match formal.has_callback_param_region {
-        true -> record_fixed_region(free, free_count, formal.callback_param_region, fixed, fixed_count),
-        false -> true
+    match base_ok {
+        false -> false,
+        true ->
+            match formal.has_callback_param_region {
+                true -> record_fixed_region(free, free_count, formal.callback_param_region, fixed, fixed_count),
+                false -> true
+            }
     }
 }
 
@@ -349,10 +370,11 @@ public machine collect_invariant_formals_loop(
     terminates by formals.length - index {
     match index >= formal_count || index >= formals.length {
         true -> true,
-        false -> {
-            let _step: bool8 = step_invariant_formal(formals[index], free, free_count, fixed, fixed_count);
-            collect_invariant_formals_loop(formals, formal_count, index + 1u64, free, free_count, fixed, fixed_count)
-        }
+        false ->
+            match step_invariant_formal(formals[index], free, free_count, fixed, fixed_count) {
+                false -> false,
+                true -> collect_invariant_formals_loop(formals, formal_count, index + 1u64, free, free_count, fixed, fixed_count)
+            }
     }
 }
 
@@ -366,13 +388,7 @@ public machine substitute_region(
     match bound_count == 0u64 || region.kind != region_param() {
         true -> region,
         false -> {
-            let cur_sub: u64 = $sub_calls;
-            match cur_sub < 1000000u64 {
-                true -> {
-                    $sub_calls = cur_sub + 1u64;
-                },
-                false -> {}
-            };
+            $sub_calls = $sub_calls +| 1u64;
             let index: u64 = find_bound_region_loop(bound, bound_count, 0u64, region.id);
             match index < bound.length {
                 true -> bound[index].region,
@@ -393,20 +409,15 @@ public machine unify_single_region(
     bound_count: @mutable u64,
     unify_calls: @mutable u64
 ) -> u64 {
-    // Returns 0 = ok, call_reject_two_regions() on conflicting fixed binding.
+    // Returns 0 = ok, call_reject_two_regions() on conflicting fixed binding,
+    // or call_reject_capacity() if `bound` is full.
     match free_count == 0u64 || declared.kind != region_param() || actual.kind == region_none() {
         true -> call_ok(),
         false ->
             match !u64_list_contains_loop(free, free_count, 0u64, declared.id) {
                 true -> call_ok(),
                 false -> {
-                    let cur_unify: u64 = $unify_calls;
-                    match cur_unify < 1000000u64 {
-                        true -> {
-                            $unify_calls = cur_unify + 1u64;
-                        },
-                        false -> {}
-                    };
+                    $unify_calls = $unify_calls +| 1u64;
                     let current: u64 = $bound_count;
                     let index: u64 = find_bound_region_loop(@bound[..], current, 0u64, declared.id);
                     match index < bound.length {
@@ -439,7 +450,7 @@ public machine unify_single_region(
                                     $bound_count = current + 1u64;
                                     call_ok()
                                 },
-                                false -> call_ok()
+                                false -> call_reject_capacity()
                             }
                     }
                 }
@@ -479,7 +490,7 @@ public machine apply_record_lifetimes_loop(
                                     $bound_count = current + 1u64;
                                     call_ok()
                                 },
-                                false -> call_ok()
+                                false -> call_reject_capacity()
                             },
                         false -> call_foreign_undeclared_lifetime()
                     }
@@ -511,24 +522,12 @@ public machine step_read_call_argument(
         false -> {
             let _lender: bool8 = match formal.borrow_access != access_none() {
                 true -> {
-                    let cur_lender: u64 = $lender_count;
-                    match cur_lender < 1000000u64 {
-                        true -> {
-                            $lender_count = cur_lender + 1u64;
-                        },
-                        false -> {}
-                    };
+                    $lender_count = $lender_count +| 1u64;
                     true
                 },
                 false -> true
             };
-            let cur_actual: u64 = $runtime_actual_count;
-            match cur_actual < 1000000u64 {
-                true -> {
-                    $runtime_actual_count = cur_actual + 1u64;
-                },
-                false -> {}
-            };
+            $runtime_actual_count = $runtime_actual_count +| 1u64;
             true
         }
     };
@@ -682,28 +681,86 @@ public machine assign_caller_chosen_lifetimes_loop(
             let current: u64 = $bound_count;
             let already_bound: bool8 = find_bound_region_loop(@bound[..], current, 0u64, param) < bound.length;
             let in_formals: bool8 = formal_mentions_lifetime_loop(formals, formal_count, 0u64, param);
-            let _bind: bool8 = match in_result && !already_bound && !in_formals && (current < bound.length) {
-                true -> {
-                    let var_id: u64 = $next_fresh_var;
-                    match var_id < 1000000u64 {
+            let bind_ok: bool8 = match in_result && !already_bound && !in_formals {
+                false -> true,
+                true ->
+                    match current < bound.length {
+                        false -> false,
                         true -> {
-                            $next_fresh_var = var_id + 1u64;
-                        },
-                        false -> {}
-                    };
-                    bound[current] = RegionBinding {
-                        formal: param,
-                        region: Region { kind: region_var(), id: var_id }
-                    };
-                    $bound_count = current + 1u64;
-                    true
-                },
-                false -> true
+                            let var_id: u64 = $next_fresh_var;
+                            $next_fresh_var = var_id +| 1u64;
+                            bound[current] = RegionBinding {
+                                formal: param,
+                                region: Region { kind: region_var(), id: var_id }
+                            };
+                            $bound_count = current + 1u64;
+                            true
+                        }
+                    }
             };
+            match bind_ok {
+                false -> false,
+                true ->
+                    assign_caller_chosen_lifetimes_loop(
+                        free,
+                        free_count,
+                        index + 1u64,
+                        formals,
+                        formal_count,
+                        has_result,
+                        declared_result_region,
+                        bound,
+                        bound_count,
+                        next_fresh_var
+                    )
+            }
+        }
+    }
+}
+
+machine fail_call_check(
+    status: u64,
+    runtime_actual_count: u64,
+    lender_count: u64,
+    bound_count: u64,
+    fixed_count: u64,
+    sub_calls: u64,
+    unify_calls: u64
+) -> CallCheckResult {
+    CallCheckResult {
+        status: status,
+        runtime_actual_count: runtime_actual_count,
+        lender_count: lender_count,
+        bound_count: bound_count,
+        fixed_count: fixed_count,
+        result_region: Region { kind: region_none(), id: 0u64 },
+        substitution_calls: sub_calls,
+        unify_calls: unify_calls
+    }
+}
+
+machine finalize_call_result(
+    formals: @[CallFormal],
+    formal_count: u64,
+    free: @[u64],
+    free_count: u64,
+    has_result: bool8,
+    declared_result_region: Region,
+    bound: @mutable [RegionBinding],
+    bound_count: @mutable u64,
+    fixed_count: u64,
+    runtime_actual_count: u64,
+    lender_count: u64,
+    sub_calls: @mutable u64,
+    unify_calls: u64,
+    next_fresh_var: @mutable u64
+) -> CallCheckResult {
+    let caller_chosen_ok: bool8 = match free_count > 0u64 {
+        true ->
             assign_caller_chosen_lifetimes_loop(
                 free,
                 free_count,
-                index + 1u64,
+                0u64,
                 formals,
                 formal_count,
                 has_result,
@@ -711,7 +768,126 @@ public machine assign_caller_chosen_lifetimes_loop(
                 bound,
                 bound_count,
                 next_fresh_var
-            )
+            ),
+        false -> true
+    };
+    match !caller_chosen_ok {
+        true -> fail_call_check(call_reject_capacity(), runtime_actual_count, lender_count, $bound_count, fixed_count, $sub_calls, unify_calls),
+        false -> {
+            // Reject unbound free result lifetime (only check when free_count > 0 && has_result).
+            let unbound_result: bool8 = match (free_count > 0u64) && has_result && (declared_result_region.kind == region_param()) {
+                true ->
+                    u64_list_contains_loop(free, free_count, 0u64, declared_result_region.id) && (find_bound_region_loop(
+                        @bound[..],
+                        $bound_count,
+                        0u64,
+                        declared_result_region.id
+                    ) >= bound.length),
+                false -> false
+            };
+            match unbound_result {
+                true ->
+                    fail_call_check(
+                        call_reject_unbound_result_lifetime(),
+                        runtime_actual_count,
+                        lender_count,
+                        $bound_count,
+                        fixed_count,
+                        $sub_calls,
+                        unify_calls
+                    ),
+                false -> {
+                    let final_result_region: Region = match has_result {
+                        true -> substitute_region(declared_result_region, @bound[..], $bound_count, sub_calls),
+                        false -> Region { kind: region_none(), id: 0u64 }
+                    };
+                    CallCheckResult {
+                        status: call_ok(),
+                        runtime_actual_count: runtime_actual_count,
+                        lender_count: lender_count,
+                        bound_count: $bound_count,
+                        fixed_count: fixed_count,
+                        result_region: final_result_region,
+                        substitution_calls: $sub_calls,
+                        unify_calls: unify_calls
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_call_arguments_and_result(
+    formals: @[CallFormal],
+    formal_count: u64,
+    actuals: @[CallActual],
+    arg_count: u64,
+    free: @[u64],
+    free_count: u64,
+    has_result: bool8,
+    declared_result_region: Region,
+    bound: @mutable [RegionBinding],
+    bound_count: @mutable u64,
+    fixed: @mutable [u64],
+    fixed_count: @mutable u64,
+    sub_calls: @mutable u64,
+    unify_calls: @mutable u64,
+    next_fresh_var: @mutable u64
+) -> CallCheckResult {
+    mutable runtime_actual_count: u64 = 0u64;
+    mutable lender_count: u64 = 0u64;
+    let reseed_ok: bool8 = match $bound_count > 0u64 {
+        true -> seed_fixed_from_bound_loop(@bound[..], $bound_count, 0u64, fixed, fixed_count),
+        false -> true
+    };
+    let inv_ok: bool8 = match reseed_ok && (free_count > 0u64) {
+        true -> collect_invariant_formals_loop(formals, formal_count, 0u64, free, free_count, fixed, fixed_count),
+        false -> reseed_ok
+    };
+    match !inv_ok {
+        true -> fail_call_check(call_reject_capacity(), 0u64, 0u64, $bound_count, $fixed_count, $sub_calls, $unify_calls),
+        false -> {
+            let read_rc: u64 = read_call_arguments_loop(
+                formals,
+                actuals,
+                arg_count,
+                0u64,
+                free,
+                free_count,
+                @fixed[..],
+                $fixed_count,
+                bound,
+                bound_count,
+                @mutable runtime_actual_count,
+                @mutable lender_count,
+                unify_calls
+            );
+            match read_rc != call_ok() {
+                true -> fail_call_check(read_rc, runtime_actual_count, lender_count, $bound_count, $fixed_count, $sub_calls, $unify_calls),
+                false -> {
+                    let ver_rc: u64 = verify_arguments_loop(formals, actuals, arg_count, 0u64, @bound[..], $bound_count, sub_calls);
+                    match ver_rc != call_ok() {
+                        true -> fail_call_check(ver_rc, runtime_actual_count, lender_count, $bound_count, $fixed_count, $sub_calls, $unify_calls),
+                        false ->
+                            finalize_call_result(
+                                formals,
+                                formal_count,
+                                free,
+                                free_count,
+                                has_result,
+                                declared_result_region,
+                                bound,
+                                bound_count,
+                                $fixed_count,
+                                runtime_actual_count,
+                                lender_count,
+                                sub_calls,
+                                $unify_calls,
+                                next_fresh_var
+                            )
+                    }
+                }
+            }
         }
     }
 }
@@ -739,185 +915,69 @@ public machine call_with_signature_values(
     mutable fixed_count: u64 = 0u64;
     mutable sub_calls: u64 = 0u64;
     mutable unify_calls: u64 = 0u64;
-    mutable runtime_actual_count: u64 = 0u64;
-    mutable lender_count: u64 = 0u64;
     mutable next_fresh_var: u64 = 1000u64;
-    // Seed initial bound bindings
-    let _seeded_init: bool8 = copy_bindings_loop(initial_bound, initial_bound_count, 0u64, @mutable bound[..], @mutable bound_count);
-    // Apply record lifetimes first (preserving error order)
-    let rl_rc: u64 = apply_record_lifetimes_loop(record_lifetimes, record_lifetime_count, 0u64, free, free_count, @mutable bound[..], @mutable bound_count);
-    match rl_rc != call_ok() {
-        true ->
-            CallCheckResult {
-                status: rl_rc,
-                runtime_actual_count: 0u64,
-                lender_count: 0u64,
-                bound_count: bound_count,
-                fixed_count: 0u64,
-                result_region: Region { kind: region_none(), id: 0u64 },
-                substitution_calls: sub_calls,
-                unify_calls: unify_calls
-            },
+    let seeded_init: bool8 = copy_bindings_loop(initial_bound, initial_bound_count, 0u64, @mutable bound[..], @mutable bound_count);
+    match !seeded_init {
+        true -> fail_call_check(call_reject_capacity(), 0u64, 0u64, bound_count, 0u64, sub_calls, unify_calls),
         false -> {
-            let arity_mismatch: bool8 = match arg_count <= 1000000u64 && const_count <= 1000000u64 {
-                true -> formal_count != (arg_count + const_count),
-                false -> true
-            };
-            match arity_mismatch {
-                // Check arity BEFORE invariant lifetime collection or per-argument work.
-                true ->
-                    CallCheckResult {
-                        status: call_reject_arity(),
-                        runtime_actual_count: 0u64,
-                        lender_count: 0u64,
-                        bound_count: bound_count,
-                        fixed_count: 0u64,
-                        result_region: Region { kind: region_none(), id: 0u64 },
-                        substitution_calls: sub_calls,
-                        unify_calls: unify_calls
-                    },
+            let rl_rc: u64 = apply_record_lifetimes_loop(
+                record_lifetimes,
+                record_lifetime_count,
+                0u64,
+                free,
+                free_count,
+                @mutable bound[..],
+                @mutable bound_count
+            );
+            match rl_rc != call_ok() {
+                true -> fail_call_check(rl_rc, 0u64, 0u64, bound_count, 0u64, sub_calls, unify_calls),
                 false -> {
-                    let _seed_f: bool8 = match bound_count > 0u64 {
-                        true -> seed_fixed_from_bound_loop(@bound[..], bound_count, 0u64, @mutable fixed[..], @mutable fixed_count),
-                        false -> true
-                    };
-                    // Unify declared result with expected result when free lifetimes exist.
-                    let exp_rc: u64 = match (free_count > 0u64) && has_result && has_expected_result {
-                        true ->
-                            unify_single_region(
-                                free,
-                                free_count,
-                                @fixed[..],
-                                fixed_count,
-                                declared_result_region,
-                                expected_result_region,
-                                @mutable bound[..],
-                                @mutable bound_count,
-                                @mutable unify_calls
-                            ),
-                        false -> call_ok()
-                    };
-                    match exp_rc != call_ok() {
-                        true ->
-                            CallCheckResult {
-                                status: exp_rc,
-                                runtime_actual_count: 0u64,
-                                lender_count: 0u64,
-                                bound_count: bound_count,
-                                fixed_count: fixed_count,
-                                result_region: Region { kind: region_none(), id: 0u64 },
-                                substitution_calls: sub_calls,
-                                unify_calls: unify_calls
-                            },
+                    let arity_ok: bool8 = (arg_count <= formal_count) && (const_count == formal_count - arg_count);
+                    match !arity_ok {
+                        true -> fail_call_check(call_reject_arity(), 0u64, 0u64, bound_count, 0u64, sub_calls, unify_calls),
                         false -> {
-                            // Re-seed fixed after expected unification, and collect invariant formals only if free_count > 0.
-                            let _reseed: bool8 = match bound_count > 0u64 {
+                            let seed_f_ok: bool8 = match bound_count > 0u64 {
                                 true -> seed_fixed_from_bound_loop(@bound[..], bound_count, 0u64, @mutable fixed[..], @mutable fixed_count),
                                 false -> true
                             };
-                            let _inv: bool8 = match free_count > 0u64 {
-                                true -> collect_invariant_formals_loop(formals, formal_count, 0u64, free, free_count, @mutable fixed[..], @mutable fixed_count),
-                                false -> true
-                            };
-                            let read_rc: u64 = read_call_arguments_loop(
-                                formals,
-                                actuals,
-                                arg_count,
-                                0u64,
-                                free,
-                                free_count,
-                                @fixed[..],
-                                fixed_count,
-                                @mutable bound[..],
-                                @mutable bound_count,
-                                @mutable runtime_actual_count,
-                                @mutable lender_count,
-                                @mutable unify_calls
-                            );
-                            match read_rc != call_ok() {
-                                true ->
-                                    CallCheckResult {
-                                        status: read_rc,
-                                        runtime_actual_count: runtime_actual_count,
-                                        lender_count: lender_count,
-                                        bound_count: bound_count,
-                                        fixed_count: fixed_count,
-                                        result_region: Region { kind: region_none(), id: 0u64 },
-                                        substitution_calls: sub_calls,
-                                        unify_calls: unify_calls
-                                    },
+                            match !seed_f_ok {
+                                true -> fail_call_check(call_reject_capacity(), 0u64, 0u64, bound_count, fixed_count, sub_calls, unify_calls),
                                 false -> {
-                                    let ver_rc: u64 = verify_arguments_loop(formals, actuals, arg_count, 0u64, @bound[..], bound_count, @mutable sub_calls);
-                                    match ver_rc != call_ok() {
+                                    let exp_rc: u64 = match (free_count > 0u64) && has_result && has_expected_result {
                                         true ->
-                                            CallCheckResult {
-                                                status: ver_rc,
-                                                runtime_actual_count: runtime_actual_count,
-                                                lender_count: lender_count,
-                                                bound_count: bound_count,
-                                                fixed_count: fixed_count,
-                                                result_region: Region { kind: region_none(), id: 0u64 },
-                                                substitution_calls: sub_calls,
-                                                unify_calls: unify_calls
-                                            },
-                                        false -> {
-                                            let _caller_chosen: bool8 = match free_count > 0u64 {
-                                                true ->
-                                                    assign_caller_chosen_lifetimes_loop(
-                                                        free,
-                                                        free_count,
-                                                        0u64,
-                                                        formals,
-                                                        formal_count,
-                                                        has_result,
-                                                        declared_result_region,
-                                                        @mutable bound[..],
-                                                        @mutable bound_count,
-                                                        @mutable next_fresh_var
-                                                    ),
-                                                false -> true
-                                            };
-                                            // Reject unbound free result lifetime (only check when free_count > 0 && has_result).
-                                            let unbound_result: bool8 = match (free_count > 0u64) && has_result && (declared_result_region.kind == region_param()) {
-                                                true ->
-                                                    u64_list_contains_loop(free, free_count, 0u64, declared_result_region.id) && (find_bound_region_loop(
-                                                        @bound[..],
-                                                        bound_count,
-                                                        0u64,
-                                                        declared_result_region.id
-                                                    ) >= 8u64),
-                                                false -> false
-                                            };
-                                            match unbound_result {
-                                                true ->
-                                                    CallCheckResult {
-                                                        status: call_reject_unbound_result_lifetime(),
-                                                        runtime_actual_count: runtime_actual_count,
-                                                        lender_count: lender_count,
-                                                        bound_count: bound_count,
-                                                        fixed_count: fixed_count,
-                                                        result_region: Region { kind: region_none(), id: 0u64 },
-                                                        substitution_calls: sub_calls,
-                                                        unify_calls: unify_calls
-                                                    },
-                                                false -> {
-                                                    let final_result_region: Region = match has_result {
-                                                        true -> substitute_region(declared_result_region, @bound[..], bound_count, @mutable sub_calls),
-                                                        false -> Region { kind: region_none(), id: 0u64 }
-                                                    };
-                                                    CallCheckResult {
-                                                        status: call_ok(),
-                                                        runtime_actual_count: runtime_actual_count,
-                                                        lender_count: lender_count,
-                                                        bound_count: bound_count,
-                                                        fixed_count: fixed_count,
-                                                        result_region: final_result_region,
-                                                        substitution_calls: sub_calls,
-                                                        unify_calls: unify_calls
-                                                    }
-                                                }
-                                            }
-                                        }
+                                            unify_single_region(
+                                                free,
+                                                free_count,
+                                                @fixed[..],
+                                                fixed_count,
+                                                declared_result_region,
+                                                expected_result_region,
+                                                @mutable bound[..],
+                                                @mutable bound_count,
+                                                @mutable unify_calls
+                                            ),
+                                        false -> call_ok()
+                                    };
+                                    match exp_rc != call_ok() {
+                                        true -> fail_call_check(exp_rc, 0u64, 0u64, bound_count, fixed_count, sub_calls, unify_calls),
+                                        false ->
+                                            run_call_arguments_and_result(
+                                                formals,
+                                                formal_count,
+                                                actuals,
+                                                arg_count,
+                                                free,
+                                                free_count,
+                                                has_result,
+                                                declared_result_region,
+                                                @mutable bound[..],
+                                                @mutable bound_count,
+                                                @mutable fixed[..],
+                                                @mutable fixed_count,
+                                                @mutable sub_calls,
+                                                @mutable unify_calls,
+                                                @mutable next_fresh_var
+                                            )
                                     }
                                 }
                             }
