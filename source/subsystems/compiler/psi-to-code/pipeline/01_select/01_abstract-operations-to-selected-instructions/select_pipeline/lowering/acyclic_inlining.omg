@@ -1,10 +1,11 @@
 // Live Stage 01 acyclic direct-call inlining plan and soundness bridge.
 // Routes every candidate direct call (including bounded nested chains up to
-// `MAX_INLINE_NEST_DEPTH = 3` and non-escaping 2-field `ElementView` / fat-slice
-// returns) through `backend_target_lowering`'s `abstract_inlining`,
-// `compatibility`, and `provenance_and_inline_site` gates. Escaping borrows,
-// unresolved origins, external calls, cycles, depth > 3 chains, unknown ops,
-// and over-budget chains fail closed and stay outlined.
+// `MAX_INLINE_NEST_DEPTH = 4`, non-escaping 2-field `ElementView` / fat-slice
+// returns, and 2-4 block forward-only guard-branch callees such as
+// `values::expr_*_set` and `values::store_*`) through `backend_target_lowering`'s
+// `abstract_inlining`, `compatibility`, and `provenance_and_inline_site` gates.
+// Escaping borrows, unresolved origins, external calls, cycles, backward edges,
+// depth > 4 chains, unknown ops, and over-budget chains fail closed.
 
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
@@ -13,7 +14,8 @@ use {backend_target_lowering}/abstract_inlining/abstract_inlining.omg as inlinin
 use {backend_target_lowering}/abstract_inlining/compatibility.omg as compat;
 use {backend_target_lowering}/abstract_inlining/provenance_and_inline_site.omg as prov;
 
-public const MAX_INLINE_NEST_DEPTH: u64 = 3u64;
+public const MAX_INLINE_NEST_DEPTH: u64 = 4u64;
+public const MAX_GUARD_BRANCH_BLOCKS: u64 = 4u64;
 const VALIDATION_STEP_BUDGET: u64 = 4096u64;
 
 public data DirectInlinePlan [copy] {
@@ -648,16 +650,18 @@ machine cycle_with_frames(
     active_count: u64,
     f0: ValidationFrame,
     f1: ValidationFrame,
-    f2: ValidationFrame
+    f2: ValidationFrame,
+    f3: ValidationFrame
 ) -> bool8 {
     let hit_caller: bool8 = target_machine_id == caller_machine_id;
     let hit_0: bool8 = active_count >= 1u64 && target_machine_id == f0.callee_machine_id;
     let hit_1: bool8 = active_count >= 2u64 && target_machine_id == f1.callee_machine_id;
     let hit_2: bool8 = active_count >= 3u64 && target_machine_id == f2.callee_machine_id;
-    hit_caller || hit_0 || hit_1 || hit_2
+    let hit_3: bool8 = active_count >= 4u64 && target_machine_id == f3.callee_machine_id;
+    hit_caller || hit_0 || hit_1 || hit_2 || hit_3
 }
 
-// Tail-recursive depth-3 validator (zero fixed arrays, zero mutual recursion):
+// Tail-recursive depth-4 validator (zero fixed arrays, zero mutual recursion):
 // verifies every callee reachable through nested `ADMIT_OP_CALL_MACHINE` sites
 // is acyclic, within depth `<= MAX_INLINE_NEST_DEPTH`, sound, origin-resolved,
 // non-escaping, and fits within `max_tracked_vregs` headroom and budget before
@@ -678,6 +682,7 @@ machine validate_call_tree(
     f0: ValidationFrame,
     f1: ValidationFrame,
     f2: ValidationFrame,
+    f3: ValidationFrame,
     total_ops: u64,
     total_local_bytes: u64,
     next_vreg: u64,
@@ -706,6 +711,7 @@ machine validate_call_tree(
                         f0,
                         f1,
                         f2,
+                        f3,
                         total_ops,
                         total_local_bytes,
                         next_vreg,
@@ -730,6 +736,7 @@ machine validate_call_tree(
         f0: ValidationFrame,
         f1: ValidationFrame,
         f2: ValidationFrame,
+        f3: ValidationFrame,
         total_ops: u64,
         total_local_bytes: u64,
         next_vreg: u64,
@@ -737,12 +744,16 @@ machine validate_call_tree(
     ) -> bool8
         requires steps > 0u64
         terminates by (steps, 1u64) {
-        let top: ValidationFrame = match active_count >= 3u64 {
-            true -> f2,
+        let top: ValidationFrame = match active_count >= 4u64 {
+            true -> f3,
             false ->
-                match active_count == 2u64 {
-                    true -> f1,
-                    false -> f0
+                match active_count == 3u64 {
+                    true -> f2,
+                    false ->
+                        match active_count == 2u64 {
+                            true -> f1,
+                            false -> f0
+                        }
                 }
         };
         transition top.ops_cursor >= top.ops_end {
@@ -763,6 +774,7 @@ machine validate_call_tree(
                     f0,
                     f1,
                     f2,
+                    f3,
                     total_ops,
                     total_local_bytes,
                     next_vreg,
@@ -788,6 +800,7 @@ machine validate_call_tree(
                             f0,
                             f1,
                             f2,
+                            f3,
                             top,
                             total_ops,
                             total_local_bytes,
@@ -814,6 +827,7 @@ machine validate_call_tree(
         f0: ValidationFrame,
         f1: ValidationFrame,
         f2: ValidationFrame,
+        f3: ValidationFrame,
         top: ValidationFrame,
         total_ops: u64,
         total_local_bytes: u64,
@@ -835,9 +849,13 @@ machine validate_call_tree(
             true -> next_top,
             false -> f1
         };
-        let nf2: ValidationFrame = match active_count >= 3u64 {
+        let nf2: ValidationFrame = match active_count == 3u64 {
             true -> next_top,
             false -> f2
+        };
+        let nf3: ValidationFrame = match active_count >= 4u64 {
+            true -> next_top,
+            false -> f3
         };
         let op: @|abstract_ir|::AbstractOperationEntry = @operations[top.ops_cursor];
         transition op.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
@@ -858,13 +876,14 @@ machine validate_call_tree(
                     nf0,
                     nf1,
                     nf2,
+                    nf3,
                     total_ops,
                     total_local_bytes,
                     next_vreg,
                     steps - 1u64
                 ),
             false -> {
-                transition active_count >= MAX_INLINE_NEST_DEPTH || cycle_with_frames(op.call_target_id, caller_machine_id, active_count, nf0, nf1, nf2) {
+                transition active_count >= MAX_INLINE_NEST_DEPTH || cycle_with_frames(op.call_target_id, caller_machine_id, active_count, nf0, nf1, nf2, nf3) {
                     true -> false,
                     false -> {
                         let nested_allowed: bool8 = active_count +| 1u64 < MAX_INLINE_NEST_DEPTH;
@@ -899,6 +918,10 @@ machine validate_call_tree(
                                     true -> child_frame,
                                     false -> nf2
                                 };
+                                let pf3: ValidationFrame = match active_count == 3u64 {
+                                    true -> child_frame,
+                                    false -> nf3
+                                };
                                 validate_call_tree(
                                     mode,
                                     caller_machine_id,
@@ -915,6 +938,7 @@ machine validate_call_tree(
                                     nf0,
                                     pf1,
                                     pf2,
+                                    pf3,
                                     total_ops +| child_plan.ops_len,
                                     total_local_bytes,
                                     child_plan.next_highest_vreg,
@@ -929,11 +953,6 @@ machine validate_call_tree(
     }
 }
 
-// Evaluates whether a direct `ADMIT_OP_CALL_MACHINE` call site (including nested
-// chains up to `MAX_INLINE_NEST_DEPTH = 3` and non-escaping `ElementView`
-// fat-slice returns) is eligible and sound to inline using
-// `target-lowering/abstract_inlining`. Fails closed on every unsupported,
-// escaping, unresolved, external, cyclic, depth > 3, or over-budget case.
 public machine plan_direct_call_inline(
     selections: |selections|::OptimizationSelections,
     caller_machine_id: u64,
@@ -953,7 +972,41 @@ public machine plan_direct_call_inline(
         |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING),
         |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION)
     );
-    transition mode == |inlining|::INLINE_MODE_OFF || operation.call_target_id == caller_machine_id {
+    plan_direct_call_inline_at_depth(
+        mode,
+        caller_machine_id,
+        caller_ops,
+        highest_vreg,
+        max_tracked_vregs,
+        1u64,
+        functions,
+        function_count,
+        blocks,
+        terminators,
+        operations,
+        arg_values,
+        origins,
+        operation
+    )
+}
+
+public machine plan_direct_call_inline_at_depth(
+    mode: u8,
+    caller_machine_id: u64,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    start_depth: u64,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> DirectInlinePlan {
+    transition mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > MAX_INLINE_NEST_DEPTH || operation.call_target_id == caller_machine_id {
         true -> skipped_plan(),
         false -> {
             let root_plan: DirectInlinePlan = plan_single_frame_inline(
@@ -961,7 +1014,7 @@ public machine plan_direct_call_inline(
                 caller_ops,
                 highest_vreg,
                 max_tracked_vregs,
-                MAX_INLINE_NEST_DEPTH > 1u64,
+                start_depth < MAX_INLINE_NEST_DEPTH,
                 functions,
                 function_count,
                 blocks,
@@ -992,10 +1045,23 @@ public machine plan_direct_call_inline(
                         operations,
                         arg_values,
                         origins,
-                        1u64,
-                        f0,
-                        empty_frame,
-                        empty_frame,
+                        start_depth,
+                        match start_depth == 1u64 {
+                            true -> f0,
+                            false -> empty_frame
+                        },
+                        match start_depth == 2u64 {
+                            true -> f0,
+                            false -> empty_frame
+                        },
+                        match start_depth == 3u64 {
+                            true -> f0,
+                            false -> empty_frame
+                        },
+                        match start_depth == 4u64 {
+                            true -> f0,
+                            false -> empty_frame
+                        },
                         root_plan.ops_len,
                         0u64,
                         root_plan.next_highest_vreg,
@@ -1006,6 +1072,915 @@ public machine plan_direct_call_inline(
                         false -> skipped_plan()
                     }
                 }
+            }
+        }
+    }
+}
+
+public data GuardBranchInlinePlan [copy] {
+    eligible: bool8;
+    callee_machine_id: u64;
+    blocks_start: u64;
+    blocks_len: u64;
+    arg_count: u64;
+    vreg_span: u64;
+    next_highest_vreg: u64;
+    is_unit_return: bool8;
+    total_ops: u64;
+    return_scalar_type: u8;
+    return_register_class: u8;
+}
+
+public machine skipped_guard_plan(
+) -> GuardBranchInlinePlan {
+    GuardBranchInlinePlan { eligible: false, .. }
+}
+
+machine find_forward_block_offset(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    cur_offset: u64,
+    target_block_id: u64,
+    probe: u64
+) -> u64
+    requires blocks_start <=
+    blocks.length && blocks_len <=
+    blocks.length - blocks_start && probe <= blocks_len
+    terminates by blocks_len - probe {
+    transition probe < blocks_len {
+        false -> blocks_len,
+        true ->
+            match (blocks[blocks_start + probe].row.block_id as u64) == target_block_id && probe > cur_offset {
+                true -> probe,
+                false -> find_forward_block_offset(blocks, blocks_start, blocks_len, cur_offset, target_block_id, probe + 1u64)
+            }
+    }
+}
+
+machine guard_blocks_have_frame_addr(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    index: u64
+) -> bool8
+    requires blocks_start <=
+    blocks.length && blocks_len <=
+    blocks.length - blocks_start && index <= blocks_len
+    terminates by blocks_len - index {
+    transition index < blocks_len {
+        false -> false,
+        true -> {
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + index];
+            let ops_s: u64 = blk.operations_start as u64;
+            let ops_l: u64 = blk.operations_len as u64;
+            transition ops_s <= operations.length && ops_l <= operations.length - ops_s {
+                false -> true,
+                true ->
+                    match ops_have_frame_address(operations, ops_s, ops_s + ops_l) {
+                        true -> true,
+                        false -> guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_len, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+data GuardScanResult [copy] {
+    ok: bool8;
+    total_ops: u64;
+    total_local_bytes: u64;
+    max_vreg: u64;
+}
+
+machine scan_guard_blocks(
+    mode: u8,
+    caller_machine_id: u64,
+    callee_machine_id: u64,
+    caller_ops: u64,
+    allow_nested_guard: bool8,
+    start_depth: u64,
+    max_tracked_vregs: u64,
+    has_any_frame_addr: bool8,
+    is_unit_ret: bool8,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    blocks_start: u64,
+    blocks_len: u64,
+    index: u64,
+    total_ops: u64,
+    total_local_bytes: u64,
+    max_vreg: u64,
+    view_types: @[|compat|::StructuralTypeDesc],
+    empty_fields: @[|compat|::StructuralFieldDesc]
+) -> GuardScanResult
+    requires blocks_start <=
+    blocks.length && blocks_start <= terminators.length && blocks_len <=
+    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && index <= blocks_len
+    terminates by blocks_len - index {
+    transition index < blocks_len {
+        false -> GuardScanResult {
+                ok: true,
+                total_ops: total_ops,
+                total_local_bytes: total_local_bytes,
+                max_vreg: max_vreg
+            },
+        true -> {
+            let blk_idx: u64 = blocks_start + index;
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blk_idx];
+            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blk_idx];
+            let ops_s: u64 = blk.operations_start as u64;
+            let ops_l: u64 = blk.operations_len as u64;
+            let edges_empty: bool8 = term.scalar_edges.taken.count == 0u32 && term.scalar_edges.other.count == 0u32 && term.returned_fields.count == 0u32;
+            let term_kind: u8 = term.terminator_kind;
+            let term_ok: bool8 = edges_empty && guard_term_valid(
+                blocks,
+                blocks_start,
+                blocks_len,
+                index,
+                term,
+                is_unit_ret,
+                has_any_frame_addr,
+                max_tracked_vregs
+            );
+            transition term_ok && ops_s <= operations.length && ops_l <= operations.length - ops_s {
+                false -> GuardScanResult { ok: false, .. },
+                true -> {
+                    let ops_e: u64 = ops_s + ops_l;
+                    let nested_ok: bool8 = start_depth < MAX_INLINE_NEST_DEPTH;
+                    let scan_max: u64 = scan_callee_ops(
+                        operations,
+                        ops_s,
+                        ops_e,
+                        callee_machine_id,
+                        origins,
+                        false,
+                        nested_ok,
+                        max_vreg,
+                        view_types,
+                        empty_fields,
+                        max_tracked_vregs
+                    );
+                    let calls_ok: bool8 = scan_max < max_tracked_vregs && scan_guard_block_calls(
+                        mode,
+                        caller_machine_id,
+                        callee_machine_id,
+                        caller_ops +| total_ops,
+                        allow_nested_guard,
+                        start_depth,
+                        max_tracked_vregs,
+                        functions,
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        origins,
+                        ops_s,
+                        ops_e
+                    );
+                    transition calls_ok {
+                        false -> GuardScanResult { ok: false, .. },
+                        true -> {
+                            let cond_max: u64 = match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                                true -> max_u64(scan_max, term.value_id as u64),
+                                false -> scan_max
+                            };
+                            let add_local: u64 = ops_sum_frame_bytes(operations, ops_s, ops_e, 0u64);
+                            scan_guard_blocks(
+                                mode,
+                                caller_machine_id,
+                                callee_machine_id,
+                                caller_ops,
+                                allow_nested_guard,
+                                start_depth,
+                                max_tracked_vregs,
+                                has_any_frame_addr,
+                                is_unit_ret,
+                                functions,
+                                function_count,
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                origins,
+                                blocks_start,
+                                blocks_len,
+                                index + 1u64,
+                                total_ops +| ops_l,
+                                total_local_bytes +| add_local,
+                                cond_max,
+                                view_types,
+                                empty_fields
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine guard_term_valid(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    blocks_start: u64,
+    blocks_len: u64,
+    index: u64,
+    term: @|abstract_ir|::AbstractTerminatorEntry,
+    is_unit_ret: bool8,
+    has_any_frame_addr: bool8,
+    max_tracked_vregs: u64
+) -> bool8
+    requires blocks_start <=
+    blocks.length && blocks_len <=
+    blocks.length - blocks_start {
+    let kind: u8 = term.terminator_kind;
+    transition kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+        true -> !is_unit_ret && !has_any_frame_addr && (term.value_id as u64) < max_tracked_vregs,
+        false ->
+            match kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
+                true -> is_unit_ret,
+                false ->
+                    match kind == |abstract_ir|::ADMIT_TERM_JUMP {
+                        true -> find_forward_block_offset(blocks, blocks_start, blocks_len, index, term.true_target_block, 0u64) < blocks_len,
+                        false ->
+                            match kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                                true ->
+                                    (term.value_id as u64) < max_tracked_vregs && find_forward_block_offset(
+                                        blocks,
+                                        blocks_start,
+                                        blocks_len,
+                                        index,
+                                        term.true_target_block,
+                                        0u64
+                                    ) < blocks_len && find_forward_block_offset(blocks, blocks_start, blocks_len, index, term.false_target_block, 0u64) < blocks_len,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_leaf_guard_calls(
+    mode: u8,
+    caller_machine_id: u64,
+    callee_machine_id: u64,
+    caller_ops: u64,
+    start_depth: u64,
+    max_tracked_vregs: u64,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> true,
+        true -> {
+            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            transition op.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                true ->
+                    scan_leaf_guard_calls(
+                        mode,
+                        caller_machine_id,
+                        callee_machine_id,
+                        caller_ops,
+                        start_depth,
+                        max_tracked_vregs,
+                        functions,
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        origins,
+                        cursor + 1u64,
+                        end
+                    ),
+                false -> {
+                    transition op.call_target_id == caller_machine_id || op.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
+                        true -> false,
+                        false -> {
+                            let direct: DirectInlinePlan = plan_direct_call_inline_at_depth(
+                                mode,
+                                callee_machine_id,
+                                caller_ops,
+                                0u64,
+                                max_tracked_vregs,
+                                start_depth +| 1u64,
+                                functions,
+                                function_count,
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                origins,
+                                op
+                            );
+                            match direct.eligible {
+                                false -> false,
+                                true ->
+                                    scan_leaf_guard_calls(
+                                        mode,
+                                        caller_machine_id,
+                                        callee_machine_id,
+                                        caller_ops,
+                                        start_depth,
+                                        max_tracked_vregs,
+                                        functions,
+                                        function_count,
+                                        blocks,
+                                        terminators,
+                                        operations,
+                                        arg_values,
+                                        origins,
+                                        cursor + 1u64,
+                                        end
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_guard_blocks_leaf(
+    mode: u8,
+    caller_machine_id: u64,
+    callee_machine_id: u64,
+    caller_ops: u64,
+    start_depth: u64,
+    max_tracked_vregs: u64,
+    has_any_frame_addr: bool8,
+    is_unit_ret: bool8,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    blocks_start: u64,
+    blocks_len: u64,
+    index: u64,
+    total_ops: u64,
+    total_local_bytes: u64,
+    max_vreg: u64,
+    view_types: @[|compat|::StructuralTypeDesc],
+    empty_fields: @[|compat|::StructuralFieldDesc]
+) -> GuardScanResult
+    requires blocks_start <=
+    blocks.length && blocks_start <= terminators.length && blocks_len <=
+    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && index <= blocks_len
+    terminates by blocks_len - index {
+    transition index < blocks_len {
+        false -> GuardScanResult {
+                ok: true,
+                total_ops: total_ops,
+                total_local_bytes: total_local_bytes,
+                max_vreg: max_vreg
+            },
+        true -> {
+            let blk_idx: u64 = blocks_start + index;
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blk_idx];
+            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blk_idx];
+            let ops_s: u64 = blk.operations_start as u64;
+            let ops_l: u64 = blk.operations_len as u64;
+            let edges_empty: bool8 = term.scalar_edges.taken.count == 0u32 && term.scalar_edges.other.count == 0u32 && term.returned_fields.count == 0u32;
+            let term_kind: u8 = term.terminator_kind;
+            let term_ok: bool8 = edges_empty && guard_term_valid(
+                blocks,
+                blocks_start,
+                blocks_len,
+                index,
+                term,
+                is_unit_ret,
+                has_any_frame_addr,
+                max_tracked_vregs
+            );
+            transition term_ok && ops_s <= operations.length && ops_l <= operations.length - ops_s {
+                false -> GuardScanResult { ok: false, .. },
+                true -> {
+                    let ops_e: u64 = ops_s + ops_l;
+                    let nested_ok: bool8 = start_depth < MAX_INLINE_NEST_DEPTH;
+                    let scan_max: u64 = scan_callee_ops(
+                        operations,
+                        ops_s,
+                        ops_e,
+                        callee_machine_id,
+                        origins,
+                        false,
+                        nested_ok,
+                        max_vreg,
+                        view_types,
+                        empty_fields,
+                        max_tracked_vregs
+                    );
+                    let calls_ok: bool8 = scan_max < max_tracked_vregs && scan_leaf_guard_calls(
+                        mode,
+                        caller_machine_id,
+                        callee_machine_id,
+                        caller_ops +| total_ops,
+                        start_depth,
+                        max_tracked_vregs,
+                        functions,
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        origins,
+                        ops_s,
+                        ops_e
+                    );
+                    transition calls_ok {
+                        false -> GuardScanResult { ok: false, .. },
+                        true -> {
+                            let cond_max: u64 = match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                                true -> max_u64(scan_max, term.value_id as u64),
+                                false -> scan_max
+                            };
+                            let add_local: u64 = ops_sum_frame_bytes(operations, ops_s, ops_e, 0u64);
+                            scan_guard_blocks_leaf(
+                                mode,
+                                caller_machine_id,
+                                callee_machine_id,
+                                caller_ops,
+                                start_depth,
+                                max_tracked_vregs,
+                                has_any_frame_addr,
+                                is_unit_ret,
+                                functions,
+                                function_count,
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                origins,
+                                blocks_start,
+                                blocks_len,
+                                index + 1u64,
+                                total_ops +| ops_l,
+                                total_local_bytes +| add_local,
+                                cond_max,
+                                view_types,
+                                empty_fields
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_leaf_guard_branch_inline(
+    mode: u8,
+    caller_machine_id: u64,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    start_depth: u64,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> GuardBranchInlinePlan {
+    transition mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > MAX_INLINE_NEST_DEPTH || operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE
+            || operation.result_field_count > 1u32 || operation.call_target_id == 0u64 || operation.call_target_id == caller_machine_id || function_count > functions.length
+            || max_tracked_vregs <= 4u64 {
+        true -> skipped_guard_plan(),
+        false -> {
+            let callee_index: u64 = find_callee_index(functions, function_count, operation.call_target_id, 0u64);
+            transition callee_index < function_count {
+                false -> skipped_guard_plan(),
+                true -> {
+                    let callee: @|abstract_ir|::AbstractFunctionEntry = @functions[callee_index];
+                    let blocks_start: u64 = callee.row.blocks_start as u64;
+                    let blocks_len: u64 = callee.row.blocks_len as u64;
+                    let arg_start: u64 = operation.arguments.start as u64;
+                    let arg_count: u64 = operation.arguments.count as u64;
+                    let shape_ok: bool8 = blocks_len >= 2u64 && blocks_len <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
+                        && blocks_len <= blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == arg_count
+                        && arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && check_args_in_bounds(
+                        arg_values,
+                        arg_start,
+                        arg_count,
+                        0u64,
+                        max_tracked_vregs
+                    );
+                    let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
+                        entry_has_params: false,
+                        has_assembly_call_plan: callee.assembly_target_req != 0u8,
+                        has_entry_claims: false,
+                        block_count: blocks_len,
+                        has_normal_return: true,
+                        is_excluded_machine: false
+                    };
+                    transition shape_ok && |compat|::header_is_sound_to_inline(@header) {
+                        false -> skipped_guard_plan(),
+                        true -> {
+                            let is_unit_ret: bool8 = callee.signature.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT || callee.signature.result_kind == 0u8;
+                            let has_frame_addr: bool8 = guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_len, 0u64);
+                            let view_types: [|compat|::StructuralTypeDesc; 1] = [|compat|::StructuralTypeDesc { type_id: 1u64, shape: |compat|::SHAPE_ELEMENT_VIEW, multiplicity: |compat|::MULT_AFFINE, element_access: |compat|::ACCESS_MUTABLE_BORROW,.. }];
+                            let empty_fields: [|compat|::StructuralFieldDesc; 0] = [];
+                            let scan: GuardScanResult = scan_guard_blocks_leaf(
+                                mode,
+                                caller_machine_id,
+                                callee.row.machine_id,
+                                caller_ops,
+                                start_depth,
+                                max_tracked_vregs,
+                                has_frame_addr,
+                                is_unit_ret,
+                                functions,
+                                function_count,
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                origins,
+                                blocks_start,
+                                blocks_len,
+                                0u64,
+                                0u64,
+                                0u64,
+                                arg_count,
+                                @view_types[..],
+                                @empty_fields[..]
+                            );
+                            let facts: |inlining|::CalleeInlineFacts = |inlining|::CalleeInlineFacts {
+                                op_count: scan.total_ops,
+                                block_count: blocks_len,
+                                local_frame_bytes: scan.total_local_bytes,
+                                local_bytes: scan.total_local_bytes,
+                                is_simd_or_bitop: false,
+                                has_cfg_loop: false,
+                                sound: scan.ok
+                            };
+                            let limit: u64 = max_tracked_vregs - 4u64;
+                            let span: u64 = match scan.max_vreg < max_tracked_vregs {
+                                true -> scan.max_vreg + 1u64,
+                                false -> 0u64
+                            };
+                            transition scan.ok && scan.max_vreg < max_tracked_vregs && highest_vreg < limit && span <= limit - highest_vreg && |inlining|::callee_within_budget(
+                                    facts,
+                                    1u64,
+                                    mode,
+                                    caller_ops,
+                                    0u64
+                                ) {
+                                false -> skipped_guard_plan(),
+                                true ->
+                                    GuardBranchInlinePlan {
+                                        eligible: true,
+                                        callee_machine_id: callee.row.machine_id,
+                                        blocks_start: blocks_start,
+                                        blocks_len: blocks_len,
+                                        arg_count: arg_count,
+                                        vreg_span: span,
+                                        next_highest_vreg: highest_vreg +| span,
+                                        is_unit_return: is_unit_ret,
+                                        total_ops: scan.total_ops,
+                                        return_scalar_type: callee.signature.result_scalar_type,
+                                        return_register_class: operation.register_class
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_guard_block_calls(
+    mode: u8,
+    caller_machine_id: u64,
+    callee_machine_id: u64,
+    caller_ops: u64,
+    allow_nested_guard: bool8,
+    start_depth: u64,
+    max_tracked_vregs: u64,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> true,
+        true -> {
+            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            transition op.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                true ->
+                    scan_guard_block_calls(
+                        mode,
+                        caller_machine_id,
+                        callee_machine_id,
+                        caller_ops,
+                        allow_nested_guard,
+                        start_depth,
+                        max_tracked_vregs,
+                        functions,
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        origins,
+                        cursor + 1u64,
+                        end
+                    ),
+                false -> {
+                    transition op.call_target_id == caller_machine_id || op.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
+                        true -> false,
+                        false -> {
+                            let direct: DirectInlinePlan = plan_direct_call_inline_at_depth(
+                                mode,
+                                callee_machine_id,
+                                caller_ops,
+                                0u64,
+                                max_tracked_vregs,
+                                start_depth +| 1u64,
+                                functions,
+                                function_count,
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                origins,
+                                op
+                            );
+                            let nested_ok: bool8 = direct.eligible || (allow_nested_guard && plan_leaf_guard_branch_inline(
+                                mode,
+                                callee_machine_id,
+                                caller_ops,
+                                0u64,
+                                max_tracked_vregs,
+                                start_depth +| 1u64,
+                                functions,
+                                function_count,
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                origins,
+                                op
+                            ).eligible);
+                            match nested_ok {
+                                false -> false,
+                                true ->
+                                    scan_guard_block_calls(
+                                        mode,
+                                        caller_machine_id,
+                                        callee_machine_id,
+                                        caller_ops,
+                                        allow_nested_guard,
+                                        start_depth,
+                                        max_tracked_vregs,
+                                        functions,
+                                        function_count,
+                                        blocks,
+                                        terminators,
+                                        operations,
+                                        arg_values,
+                                        origins,
+                                        cursor + 1u64,
+                                        end
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Evaluates whether a 2-4 block forward-only acyclic guard-branch callee
+// (such as `values::expr_*_set` or `values::store_member`/`store_integer`/`store_cast`)
+// is sound to inline without cycles, backward edges, or escaping frame borrows.
+public machine plan_guard_branch_inline(
+    selections: |selections|::OptimizationSelections,
+    caller_machine_id: u64,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> GuardBranchInlinePlan {
+    let mode: u8 = |inlining|::select_inline_mode(
+        |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING),
+        |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION)
+    );
+    plan_guard_branch_inline_at_depth(
+        mode,
+        caller_machine_id,
+        caller_ops,
+        highest_vreg,
+        max_tracked_vregs,
+        1u64,
+        true,
+        functions,
+        function_count,
+        blocks,
+        terminators,
+        operations,
+        arg_values,
+        origins,
+        operation
+    )
+}
+
+public machine plan_guard_branch_inline_at_depth(
+    mode: u8,
+    caller_machine_id: u64,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    start_depth: u64,
+    allow_nested_guard: bool8,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> GuardBranchInlinePlan {
+    transition mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > MAX_INLINE_NEST_DEPTH || operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE
+            || operation.result_field_count > 1u32 || operation.call_target_id == 0u64 || operation.call_target_id == caller_machine_id || function_count > functions.length
+            || max_tracked_vregs <= 4u64 {
+        true -> skipped_guard_plan(),
+        false -> {
+            let callee_index: u64 = find_callee_index(functions, function_count, operation.call_target_id, 0u64);
+            transition callee_index < function_count {
+                false -> skipped_guard_plan(),
+                true ->
+                    plan_guard_with_callee(
+                        mode,
+                        caller_machine_id,
+                        caller_ops,
+                        highest_vreg,
+                        max_tracked_vregs,
+                        start_depth,
+                        allow_nested_guard,
+                        @functions[callee_index],
+                        functions,
+                        function_count,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        origins,
+                        operation
+                    )
+            }
+        }
+    }
+}
+
+machine plan_guard_with_callee(
+    mode: u8,
+    caller_machine_id: u64,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    start_depth: u64,
+    allow_nested_guard: bool8,
+    callee: @|abstract_ir|::AbstractFunctionEntry,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> GuardBranchInlinePlan
+    requires max_tracked_vregs > 4u64 {
+    let blocks_start: u64 = callee.row.blocks_start as u64;
+    let blocks_len: u64 = callee.row.blocks_len as u64;
+    let arg_start: u64 = operation.arguments.start as u64;
+    let arg_count: u64 = operation.arguments.count as u64;
+    let shape_ok: bool8 = blocks_len >= 2u64 && blocks_len <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
+        && blocks_len <= blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == arg_count
+        && arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && check_args_in_bounds(
+        arg_values,
+        arg_start,
+        arg_count,
+        0u64,
+        max_tracked_vregs
+    );
+    let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
+        entry_has_params: false,
+        has_assembly_call_plan: callee.assembly_target_req != 0u8,
+        has_entry_claims: false,
+        block_count: blocks_len,
+        has_normal_return: true,
+        is_excluded_machine: false
+    };
+    transition shape_ok && |compat|::header_is_sound_to_inline(@header) {
+        false -> skipped_guard_plan(),
+        true -> {
+            let is_unit_ret: bool8 = callee.signature.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT || callee.signature.result_kind == 0u8;
+            let has_frame_addr: bool8 = guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_len, 0u64);
+            let view_types: [|compat|::StructuralTypeDesc; 1] = [|compat|::StructuralTypeDesc { type_id: 1u64, shape: |compat|::SHAPE_ELEMENT_VIEW, multiplicity: |compat|::MULT_AFFINE, element_access: |compat|::ACCESS_MUTABLE_BORROW,.. }];
+            let empty_fields: [|compat|::StructuralFieldDesc; 0] = [];
+            let scan: GuardScanResult = scan_guard_blocks(
+                mode,
+                caller_machine_id,
+                callee.row.machine_id,
+                caller_ops,
+                allow_nested_guard,
+                start_depth,
+                max_tracked_vregs,
+                has_frame_addr,
+                is_unit_ret,
+                functions,
+                function_count,
+                blocks,
+                terminators,
+                operations,
+                arg_values,
+                origins,
+                blocks_start,
+                blocks_len,
+                0u64,
+                0u64,
+                0u64,
+                arg_count,
+                @view_types[..],
+                @empty_fields[..]
+            );
+            let facts: |inlining|::CalleeInlineFacts = |inlining|::CalleeInlineFacts {
+                op_count: scan.total_ops,
+                block_count: blocks_len,
+                local_frame_bytes: scan.total_local_bytes,
+                local_bytes: scan.total_local_bytes,
+                is_simd_or_bitop: false,
+                has_cfg_loop: false,
+                sound: scan.ok
+            };
+            let limit: u64 = max_tracked_vregs - 4u64;
+            let span: u64 = match scan.max_vreg < max_tracked_vregs {
+                true -> scan.max_vreg + 1u64,
+                false -> 0u64
+            };
+            transition scan.ok && scan.max_vreg < max_tracked_vregs && highest_vreg < limit && span <= limit - highest_vreg && |inlining|::callee_within_budget(
+                    facts,
+                    1u64,
+                    mode,
+                    caller_ops,
+                    0u64
+                ) {
+                false -> skipped_guard_plan(),
+                true ->
+                    GuardBranchInlinePlan {
+                        eligible: true,
+                        callee_machine_id: callee.row.machine_id,
+                        blocks_start: blocks_start,
+                        blocks_len: blocks_len,
+                        arg_count: arg_count,
+                        vreg_span: span,
+                        next_highest_vreg: highest_vreg +| span,
+                        is_unit_return: is_unit_ret,
+                        total_ops: scan.total_ops,
+                        return_scalar_type: callee.signature.result_scalar_type,
+                        return_register_class: operation.register_class
+                    }
             }
         }
     }
