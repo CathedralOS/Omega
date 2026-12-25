@@ -223,7 +223,9 @@ pub(super) fn candidates_with(
                     &mut scratch,
                 );
                 analysis.release_storage_snapshots();
-                analysis.clear_prepared_flows();
+                if analysis.prepared_flow_count() >= 128 {
+                    analysis.clear_prepared_flows();
+                }
                 res
             }
         })

@@ -550,13 +550,16 @@ impl<'a> Storage<'a> {
         for block in &self.lowered.blocks {
             for operation in &block.operations {
                 let concerns = Construct::Operation(operation.id);
-                let owed = self
-                    .default_operations
-                    .get(operation.id)
-                    .ok_or_else(|| {
-                        self.foreign(concerns, "default restoration has no operation row")
-                    })?
-                    .len();
+                let owed = if self.default_operations.is_empty() {
+                    0
+                } else {
+                    self.default_operations
+                        .get(operation.id)
+                        .ok_or_else(|| {
+                            self.foreign(concerns, "default restoration has no operation row")
+                        })?
+                        .len()
+                };
                 let start = if data_domain.is_empty() {
                     0
                 } else {

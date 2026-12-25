@@ -519,6 +519,22 @@ impl<'a> DefaultRequirements<'a> {
             .ok_or_else(|| self.error("a default inventory names an absent carrier"))
     }
 
+    /// Whether any declared place in this machine carries a structural domain
+    /// or a type with default restoration requirements, or the machine builds
+    /// zero-initialized structural storage. When `false`, every operation in
+    /// this machine has an empty `DefaultRequirement` list.
+    pub fn machine_has_any_defaults(&self) -> Judged<bool> {
+        for &(_, ty, ref memberships) in &self.declared.declared {
+            if !memberships.is_empty() || self.type_has_defaults(ty)? {
+                return Ok(true);
+            }
+        }
+        Ok(self
+            .machine
+            .operations()
+            .any(|operation| matches!(operation.kind, OperationKind::EstablishZeroedStructural {})))
+    }
+
     /// Whether `(root, path)` has any declared whole or projected domain membership.
     #[inline]
     pub fn has_declared_memberships(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {

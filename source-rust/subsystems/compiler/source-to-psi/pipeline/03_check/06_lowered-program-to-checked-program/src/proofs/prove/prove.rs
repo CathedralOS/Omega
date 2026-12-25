@@ -975,6 +975,10 @@ pub(crate) struct Prover<'a> {
     advisory_seed_subjects: Option<Vec<ScalarTerm>>,
     /// Optional reduced step budget for speculative bound probes (`literal_bounds`).
     speculative_step_limit: Option<usize>,
+    /// True once a speculative bound probe on this prover already ran
+    /// `contradiction` without finding one, avoiding O(K) redundant
+    /// contradiction searches across `literal_bounds` binary search probes.
+    speculative_no_contradiction: bool,
     /// A theorem's sum subjects, bound to their declarations, so that a goal
     /// may conclude one is in one of its cases. Empty outside a theorem.
     data_subjects: &'a [proof_admission::DataSubject],
@@ -1987,6 +1991,7 @@ impl<'a> Prover<'a> {
             step_limit: PROOF_STEP_BUDGET,
             advisory_seed_subjects: None,
             speculative_step_limit: None,
+            speculative_no_contradiction: false,
             data_subjects: &[],
         }
     }

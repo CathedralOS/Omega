@@ -49,6 +49,11 @@ impl<'a> Prover<'a> {
                 }
             });
         }
+        if !local_only && self.speculative_step_limit.is_some() && self.speculative_no_contradiction
+        {
+            self.refuting = false;
+            return None;
+        }
         #[cfg(test)]
         {
             self.activity.contradiction_searches += 1;
@@ -59,6 +64,8 @@ impl<'a> Prover<'a> {
             let found = self.contradiction(&Proposition::Falsehood, false);
             if !self.steps_exhausted {
                 self.contradiction_result = Some(found.as_ref().map(|node| Box::new(node.clone())));
+            } else if self.speculative_step_limit.is_some() && found.is_none() {
+                self.speculative_no_contradiction = true;
             }
             found.map(|node| {
                 if *goal == Proposition::Falsehood {
@@ -343,7 +350,11 @@ impl<'a> Prover<'a> {
                         .map(|&index| self.facts[self.equations[index]].proposition()),
                 )
                 .ok();
-                if let Some(denotation) = denotation.filter(|denotation| *denotation != untaken) {
+                if let Some(denotation) = denotation.filter(|denotation| {
+                    *denotation != untaken
+                        && (*denotation != Proposition::Falsehood
+                            || self.exact_fact(&Proposition::Falsehood).is_some())
+                }) {
                     let selected: Vec<usize> = self
                         .transport
                         .selected
@@ -1353,12 +1364,12 @@ impl<'a> Prover<'a> {
                 let ok = crate::known::Known::normalize_incremental_branch(
                     self.context,
                     &mut self.facts,
-                    &self.equations,
-                    &self.definitions,
+                    &mut self.equations,
+                    &mut self.definitions,
+                    &mut defined_undo,
+                    self.values,
                     &mut self.transport,
                     self.fact_users.as_ref().expect("built above"),
-                    &defined_undo,
-                    parent_len,
                     &imp_indices,
                 );
                 if !ok {
@@ -1418,6 +1429,8 @@ impl<'a> Prover<'a> {
             );
             let saved_order_graph = std::mem::take(&mut self.order_graph);
             let saved_contradiction_result = self.contradiction_result.take();
+            let saved_speculative_no_contradiction =
+                std::mem::replace(&mut self.speculative_no_contradiction, false);
             let saved_linear_system = std::mem::take(&mut self.linear_system);
             let saved_translated_order_facts = self.translated_order_facts.take();
             let saved_linear_only_system = std::mem::take(&mut self.linear_only_system);
@@ -1519,6 +1532,7 @@ impl<'a> Prover<'a> {
             self.integer_relation_facts = saved_integer_relation_facts;
             self.order_graph = saved_order_graph;
             self.contradiction_result = saved_contradiction_result;
+            self.speculative_no_contradiction = saved_speculative_no_contradiction;
             self.linear_system = saved_linear_system;
             self.translated_order_facts = saved_translated_order_facts;
             self.linear_only_system = saved_linear_only_system;

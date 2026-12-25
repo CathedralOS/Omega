@@ -1308,10 +1308,26 @@ impl CheckedIntegerPrefix {
         }
         let mut pooled = crate::typing::VerifyScratch::acquire(arena);
         let scratch = pooled.get_mut();
-        if extra_declarations.is_empty() {
-            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch(
+        let delta_buffer = std::mem::take(&mut scratch.delta_declarations);
+        let delta_signature = self
+            .signature
+            .fork_delta_reusing(delta_buffer, extra_declarations.len());
+        let signature = if extra_declarations.is_empty() {
+            delta_signature
+        } else {
+            crate::signature::check_signature_extension_delta_with_scratch(
                 arena,
-                &self.signature,
+                delta_signature,
+                extra_declarations,
+                budget,
+                scratch,
+            )
+            .map_err(|failure| failure.error)?
+        };
+        let returned_signature =
+            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch_owned(
+                arena,
+                signature,
                 scratch,
                 level_arity,
                 context,
@@ -1319,32 +1335,7 @@ impl CheckedIntegerPrefix {
                 expected,
                 budget,
             )?;
-        } else {
-            let delta_buffer = std::mem::take(&mut scratch.delta_declarations);
-            let delta_signature = self
-                .signature
-                .fork_delta_reusing(delta_buffer, extra_declarations.len());
-            let signature = crate::signature::check_signature_extension_delta_with_scratch(
-                arena,
-                delta_signature,
-                extra_declarations,
-                budget,
-                scratch,
-            )
-            .map_err(|failure| failure.error)?;
-            let returned_signature =
-                crate::proof_evidence::verify_proof_evidence_judgment_with_scratch_owned(
-                    arena,
-                    signature,
-                    scratch,
-                    level_arity,
-                    context,
-                    term,
-                    expected,
-                    budget,
-                )?;
-            scratch.delta_declarations = returned_signature.reclaim_delta_declarations();
-        }
+        scratch.delta_declarations = returned_signature.reclaim_delta_declarations();
         if !self.assumption_free_closed {
             let mut signature = Vec::with_capacity(self.signature.len() + extra_declarations.len());
             signature.extend_from_slice(self.signature.declarations());
