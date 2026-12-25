@@ -5398,7 +5398,7 @@ public machine test_nested_inline_and_element_view_twins(
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_ADD_RR, 0u64, 0u64) == 1u64);
 
-    // (c) 4-hop chain: caller(1) -> f1(2) -> f2(3) -> f3(4) -> f4(5) fails closed (stays outlined).
+    // (c) 4-hop chain: caller(1) -> f1(2) -> f2(3) -> f3(4) -> f4(5) collapses to 0 calls (matches store_* -> expr_*_set -> dyn -> pages).
     bufs.abstract_program.function_count = 5u64;
     bufs.abstract_program.block_count = 5u64;
     bufs.abstract_program.operation_count = 5u64;
@@ -5433,6 +5433,71 @@ public machine test_nested_inline_and_element_view_twins(
         ..
     };
     bufs.ab_terminators[4u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2u32,
+        return_kind: 1u8,
+        ..
+    };
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        @bufs.ab_functions[..],
+        @bufs.ab_blocks[..],
+        @bufs.ab_terminators[..],
+        @bufs.ab_operations[..],
+        @bufs.ab_bindings[..],
+        @bufs.ab_arguments[..],
+        @bufs.ab_facts[..],
+        @bufs.ab_types[..],
+        inline_on,
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        0u64,
+        1u64
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_ADD_RR, 0u64, 0u64) == 1u64);
+
+    // (c2) 5-hop chain: caller(1) -> f1(2) -> f2(3) -> f3(4) -> f4(5) -> f5(6) fails closed (stays outlined).
+    bufs.abstract_program.function_count = 6u64;
+    bufs.abstract_program.block_count = 6u64;
+    bufs.abstract_program.operation_count = 6u64;
+    bufs.abstract_program.arguments.count = 10u64;
+    seed_u64_types(bufs, 12u64);
+    seed_chain_fn(bufs, 5u64, 6u64, 6u32, 10u32, 2u32, 5u32, 1u32);
+    bufs.ab_arguments[8u64] = 0u32;
+    bufs.ab_arguments[9u64] = 1u32;
+    bufs.ab_operations[4u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_operation: 5u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 6u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 8u32, count: 2u32 },
+        ..
+    };
+    bufs.ab_operations[5u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: 6u64,
+        arithmetic: |integer|::IntegerArithmetic {
+            policy: |integer|::OVERFLOW_WRAPPING,
+            operator: |integer|::OP_ADD,
+            obligation: 0u64
+        },
+        result_value_id: 2u64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_terminators[5u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
         value_id: 2u32,
         return_kind: 1u8,
@@ -5804,4 +5869,497 @@ public machine test_rot32_high_vreg_scratch_ring_stays_distinct(
     require_ok(shr_scratch != shl_scratch);
     require_ok(bufs.si_instructions[1u64].source_left_vreg == shr_scratch);
     require_ok(bufs.si_instructions[3u64].source_left_vreg == shl_scratch);
+}
+
+machine seed_block_entry(
+    bufs: @mutable SelectTestBufs,
+    idx: u64,
+    block_id: u32,
+    ops_start: u32,
+    ops_len: u32,
+    param_count: u64
+)
+    requires idx < |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+    bufs.ab_blocks[idx] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow {
+            block_id: block_id,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            op_count: ops_len
+        },
+        operations_start: ops_start,
+        operations_len: ops_len,
+        scalar_param_count: param_count,
+        structural_param_count: 0u64
+    };
+}
+
+machine seed_fn_range(
+    bufs: @mutable SelectTestBufs,
+    fn_idx: u64,
+    machine_id: u64,
+    entry_block_id: u32,
+    blocks_start: u32,
+    blocks_len: u32,
+    type_start: u32,
+    param_count: u32,
+    result_kind: u8,
+    result_scalar_type: u8
+)
+    requires fn_idx < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
+    bufs.ab_functions[fn_idx] = |abstract_ir|::AbstractFunctionEntry {
+        row: |abstract_cf|::AbstractFunctionRow {
+            machine_id: machine_id,
+            entry_block_id: entry_block_id,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: blocks_start,
+            blocks_len: blocks_len
+        },
+        ..
+    };
+    bufs.ab_functions[fn_idx].signature.scalar_params = |abstract_ir|::scalar_type_span(type_start, param_count);
+    bufs.ab_functions[fn_idx].signature.result_kind = result_kind;
+    bufs.ab_functions[fn_idx].signature.result_scalar_type = result_scalar_type;
+}
+
+public machine test_real_dynamic_buffer_and_values_store_ir_twins(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let inline_on: |selections|::OptimizationSelections = all_opt_selections();
+
+    // Models the REAL 4-hop compiler chain:
+    //   fn 0 (machine 1): parser caller -> CALL store_member(table, value)
+    //   fn 1 (machine 2): values::store_member (3-block early-return guard branch)
+    //   fn 2 (machine 3): values::expr_member_expressions_set (3-block guard branch)
+    //   fn 3 (machine 4): dyn::as_mut_slice (1-block, 2-field ElementView return)
+    //   fn 4 (machine 5): pages::as_mut_slice (1-block, 2-field ElementView return)
+    bufs.abstract_program = |abstract_ir|::AbstractOperationProgram { .. };
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.refusal_code = |abstract_ir|::ADMIT_OK;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.entry = |publication|::AdmittedEntry::Published {
+        entry: |publication|::PublishedEntry { target_profile: 4u8, .. }
+    };
+    bufs.abstract_program.function_count = 5u64;
+    bufs.abstract_program.block_count = 9u64;
+    bufs.abstract_program.operation_count = 19u64;
+    bufs.abstract_program.arguments.count = 16u64;
+    seed_u64_types(bufs, 16u64);
+
+    // Functions
+    seed_fn_range(bufs, 0u64, 1u64, 1u32, 0u32, 1u32, 0u32, 2u32, 1u8, |abstract_ir|::SCALAR_TYPE_U32);
+    seed_fn_range(bufs, 1u64, 2u64, 10u32, 1u32, 3u32, 2u32, 2u32, 1u8, |abstract_ir|::SCALAR_TYPE_U32);
+    seed_fn_range(bufs, 2u64, 3u64, 20u32, 4u32, 3u32, 4u32, 3u32, 0u8, |abstract_ir|::SCALAR_TYPE_UNIT);
+    seed_fn_range(bufs, 3u64, 4u64, 30u32, 7u32, 1u32, 7u32, 1u32, 1u8, |abstract_ir|::SCALAR_TYPE_U64);
+    seed_fn_range(bufs, 4u64, 5u64, 40u32, 8u32, 1u32, 8u32, 1u32, 1u8, |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.ab_functions[3u64].signature.result_structural_type = 1u64;
+    bufs.ab_functions[3u64].signature.result_fields = |abstract_ir|::scalar_type_span(10u32, 2u32);
+    bufs.ab_functions[4u64].signature.result_structural_type = 1u64;
+    bufs.ab_functions[4u64].signature.result_fields = |abstract_ir|::scalar_type_span(10u32, 2u32);
+
+    // Blocks
+    seed_block_entry(bufs, 0u64, 1u32, 0u32, 1u32, 2u64);
+    seed_block_entry(bufs, 1u64, 10u32, 1u32, 3u32, 2u64);
+    seed_block_entry(bufs, 2u64, 11u32, 4u32, 3u32, 0u64);
+    seed_block_entry(bufs, 3u64, 12u32, 7u32, 1u32, 0u64);
+    seed_block_entry(bufs, 4u64, 20u32, 8u32, 2u32, 3u64);
+    seed_block_entry(bufs, 5u64, 21u32, 10u32, 1u32, 0u64);
+    seed_block_entry(bufs, 6u64, 22u32, 11u32, 0u32, 0u64);
+    seed_block_entry(bufs, 7u64, 30u32, 11u32, 2u32, 1u64);
+    seed_block_entry(bufs, 8u64, 40u32, 13u32, 3u32, 1u64);
+
+    // Arguments & returned_fields
+    // [0..2]: caller -> store_member(0, 1)
+    bufs.ab_arguments[0u64] = 0u32;
+    bufs.ab_arguments[1u64] = 1u32;
+    // [2..5]: store_member -> expr_member_expressions_set(table=0, slot=2, value=1)
+    bufs.ab_arguments[2u64] = 0u32;
+    bufs.ab_arguments[3u64] = 2u32;
+    bufs.ab_arguments[4u64] = 1u32;
+    // [5..6]: expr_member_expressions_set -> dyn::as_mut_slice(table=0)
+    bufs.ab_arguments[5u64] = 0u32;
+    // [6..7]: dyn::as_mut_slice -> pages::as_mut_slice(run=0)
+    bufs.ab_arguments[6u64] = 0u32;
+    // [7..9]: dyn::as_mut_slice returned_fields (full_ptr=2, active_len=1)
+    bufs.ab_arguments[7u64] = 2u32;
+    bufs.ab_arguments[8u64] = 1u32;
+    // [9..11]: pages::as_mut_slice returned_fields (base=1, count=2)
+    bufs.ab_arguments[9u64] = 1u32;
+    bufs.ab_arguments[10u64] = 2u32;
+
+    // Ops
+    // Block 0 (caller): CALL store_member(0, 1) -> 2
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
+        ..
+    };
+    // Block 1 (store_member B0): load slot=table.member_count, load len, compare slot < len
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: 11u64,
+        result_value_id: 2u64,
+        left_value_id: 0u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 4u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: 12u64,
+        result_value_id: 3u64,
+        left_value_id: 0u64,
+        storage_byte_offset: 8u32,
+        storage_access_bytes: 8u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[3u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        psi_operation: 13u64,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_THAN,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // Block 2 (store_member B1): CALL expr_member_expressions_set, next_slot = slot + 1, STORE_FIELD member_count
+    bufs.ab_operations[4u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_operation: 14u64,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 3u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2u32, count: 3u32 },
+        ..
+    };
+    bufs.ab_operations[5u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: 15u64,
+        arithmetic: |integer|::IntegerArithmetic {
+            policy: |integer|::OVERFLOW_WRAPPING,
+            operator: |integer|::OP_ADD,
+            obligation: 0u64
+        },
+        result_value_id: 6u64,
+        left_value_id: 2u64,
+        has_immediate: true,
+        immediate_magnitude: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[6u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        psi_operation: 16u64,
+        left_value_id: 0u64,
+        right_value_id: 6u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 4u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // Block 3 (store_member B2): CONST_INT u32::MAX
+    bufs.ab_operations[7u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_operation: 17u64,
+        result_value_id: 7u64,
+        has_immediate: true,
+        immediate_magnitude: 4294967295u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // Block 4 (expr_member_expressions_set B0): CALL dyn::as_mut_slice -> (3, 4), COMPARE slot(1) < len(4)
+    bufs.ab_operations[8u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_operation: 21u64,
+        result_value_id: 3u64,
+        result_field_count: 2u32,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 4u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 5u32, count: 1u32 },
+        ..
+    };
+    bufs.ab_operations[9u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        psi_operation: 22u64,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_THAN,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
+        result_value_id: 5u64,
+        left_value_id: 1u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // Block 5 (expr_member_expressions_set B1): STORE_FIELD rows[slot] = value
+    bufs.ab_operations[10u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        psi_operation: 23u64,
+        left_value_id: 3u64,
+        right_value_id: 2u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 8u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // Block 7 (dyn::as_mut_slice): load active_length, CALL pages::as_mut_slice -> (2, 3)
+    bufs.ab_operations[11u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: 31u64,
+        result_value_id: 1u64,
+        left_value_id: 0u64,
+        storage_byte_offset: 24u32,
+        storage_access_bytes: 8u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[12u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_operation: 32u64,
+        result_value_id: 2u64,
+        result_field_count: 2u32,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 5u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 6u32, count: 1u32 },
+        ..
+    };
+    // Block 8 (pages::as_mut_slice): load base, count, stride
+    bufs.ab_operations[13u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: 41u64,
+        result_value_id: 1u64,
+        left_value_id: 0u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 8u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[14u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: 42u64,
+        result_value_id: 2u64,
+        left_value_id: 0u64,
+        storage_byte_offset: 8u32,
+        storage_access_bytes: 8u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[15u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: 43u64,
+        result_value_id: 3u64,
+        left_value_id: 0u64,
+        storage_byte_offset: 16u32,
+        storage_access_bytes: 8u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+
+    // Terminators
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2u32,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        value_id: 4u32,
+        true_target_block: 11u64,
+        false_target_block: 12u64,
+        ..
+    };
+    bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2u32,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_terminators[3u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 7u32,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_terminators[4u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        value_id: 5u32,
+        true_target_block: 21u64,
+        false_target_block: 22u64,
+        ..
+    };
+    bufs.ab_terminators[5u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+        true_target_block: 22u64,
+        ..
+    };
+    bufs.ab_terminators[6u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. };
+    bufs.ab_terminators[7u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        returned_fields: |abstract_ir|::CallArgumentSpan { start: 7u32, count: 2u32 },
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_terminators[8u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        returned_fields: |abstract_ir|::CallArgumentSpan { start: 9u32, count: 2u32 },
+        return_kind: 1u8,
+        ..
+    };
+
+    // Positive: ENTIRE 4-hop chain (store_member -> expr_*_set -> dyn::as_mut_slice -> pages::as_mut_slice)
+    // collapses to ZERO SEL_OP_CALL_DIRECT instructions!
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        @bufs.ab_functions[..],
+        @bufs.ab_blocks[..],
+        @bufs.ab_terminators[..],
+        @bufs.ab_operations[..],
+        @bufs.ab_bindings[..],
+        @bufs.ab_arguments[..],
+        @bufs.ab_facts[..],
+        @bufs.ab_types[..],
+        inline_on,
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        0u64,
+        1u64
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
+    require_ok(bufs.selected_program.block_count >= 7u64);
+
+    // Negative 1: backward/cyclic branch in store_member (B1 -> B0) fails closed (stays outlined).
+    bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+        true_target_block: 10u64,
+        ..
+    };
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        @bufs.ab_functions[..],
+        @bufs.ab_blocks[..],
+        @bufs.ab_terminators[..],
+        @bufs.ab_operations[..],
+        @bufs.ab_bindings[..],
+        @bufs.ab_arguments[..],
+        @bufs.ab_facts[..],
+        @bufs.ab_types[..],
+        inline_on,
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        0u64,
+        1u64
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 1u64);
+
+    // Restore B1 return; Negative 2: ADMIT_OP_FRAME_ADDRESS in guard callee returning value fails closed.
+    bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2u32,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.ab_operations[7u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        psi_operation: 99u64,
+        result_value_id: 7u64,
+        local_storage_bytes: 16u16,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        @bufs.ab_functions[..],
+        @bufs.ab_blocks[..],
+        @bufs.ab_terminators[..],
+        @bufs.ab_operations[..],
+        @bufs.ab_bindings[..],
+        @bufs.ab_arguments[..],
+        @bufs.ab_facts[..],
+        @bufs.ab_types[..],
+        inline_on,
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        0u64,
+        1u64
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 1u64);
+
+    // Negative 3: unresolved psi_operation == 0 on ADMIT_OP_FRAME_ADDRESS fails closed.
+    bufs.ab_operations[7u64].psi_operation = 0u64;
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        @bufs.ab_functions[..],
+        @bufs.ab_blocks[..],
+        @bufs.ab_terminators[..],
+        @bufs.ab_operations[..],
+        @bufs.ab_bindings[..],
+        @bufs.ab_arguments[..],
+        @bufs.ab_facts[..],
+        @bufs.ab_types[..],
+        inline_on,
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        0u64,
+        1u64
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 1u64);
 }
