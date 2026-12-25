@@ -9,7 +9,7 @@ use {pm_bundled_build_store}/member.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
-use {wire}/record_views.omg as views;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 public data Evidence [copy] {
     case Refused;
@@ -20,7 +20,7 @@ machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
+    |slice_ops|::bytes_equal(left, right)
 }
 
 public machine retain(
@@ -88,15 +88,14 @@ public machine matches(
             let offset: u64 = row.name_start as u64;
             let start: u64 = row.span_start as u64;
             let end: u64 = row.span_end as u64;
-            let content: [u8; 32] = |digest|::content_identity(body);
             transition {
                 offset > pool.length || path.length > pool.length - offset -> false,
                 (row.name_length as u64) != path.length || start >= end || end > body.length -> false,
-                _ ->
-                    equal(@pool[offset..offset + path.length], path) && |profiles|::matches_entry(@body[start..end], requested) && equal(
-                        @row.content_digest[..],
-                        @content[..]
-                    )
+                !equal(@pool[offset..offset + path.length], path) || !|profiles|::matches_entry(@body[start..end], requested) -> false,
+                _ -> {
+                    let content: [u8; 32] = |digest|::content_identity(body);
+                    equal(@row.content_digest[..], @content[..])
+                }
             }
         },
         _ -> false
@@ -134,6 +133,12 @@ machine check_entry(
             transition {
                 !equal(name, @pool[path.start..path.start + path.len]) || end > body.length -> Evidence::Refused,
                 _ -> {
+                    let body_digest: [u8; 32] = |digest|::content_identity(body);
+                    let pool_slice: @[u8] = @pool[..source.len];
+                    let pool_digest: [u8; 32] = match equal(pool_slice, body) {
+                        true -> body_digest,
+                        false -> |digest|::content_identity(pool_slice)
+                    };
                     let checked: |entries|::SelectedBuildDeclarationRow = |entries|::SelectedBuildDeclarationRow {
                         is_machine_kind: kind == |symbols|::KIND_MACHINE,
                         is_user_origin: page.origin == |custody|::SOURCE_ORIGIN_USER,
@@ -141,7 +146,7 @@ machine check_entry(
                         matches_package_root: page.package_root.len == 0,
                         name_start: file.start as u32,
                         name_length: (file.end - file.start) as u32,
-                        content_digest: |digest|::content_identity(@pool[..source.len]),
+                        content_digest: pool_digest,
                         span_start: start as u32,
                         span_end: end as u32,
                         ..
@@ -150,7 +155,7 @@ machine check_entry(
                     let acquired: |entries|::CapturedBuildFileRow = |entries|::CapturedBuildFileRow {
                         name_start: file.start as u32,
                         name_length: (file.end - file.start) as u32,
-                        content_digest: |digest|::content_identity(body),
+                        content_digest: body_digest,
                         is_canonical_path: equal(name, expected),
                         span_text_is_build: |profiles|::matches_entry(@body[start..end], requested)
                     };

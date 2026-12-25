@@ -18,14 +18,56 @@ public machine ordinary(
     let bindings: u64 = publication.roots.count;
     let providers: u64 = publication.providers.count;
     let registrations: u64 = publication.groups.count;
-    mutable paired: [bool8; |publish|::BUILD_MAX_CALL_SITES];
     transition {
-        count == 0 || count > publication.calls.length || sites.length > paired.length -> 0,
+        count == 0 || count > publication.calls.length || sites.length > |publish|::BUILD_MAX_CALL_SITES -> 0,
         bindings > publication.roots.rows.length || providers > publication.providers.rows.length -> 0,
         registrations > publication.groups.rows.length -> 0,
         sites.length != count + (bindings + providers + registrations) * 2 -> 0,
-        !mark_pairs(publication, sites, @mutable paired[..sites.length], 0, bindings + providers + registrations) -> 0,
-        _ -> scan(@publication.calls[..count], sites, @paired[..sites.length], requested, 0, 0, 0)
+        bindings == 0 && providers == 0 && registrations == 0 -> scan_unpaired(@publication.calls[..count], sites, requested, 0, 0),
+        _ -> ordinary_with_pairs(publication, sites, requested, count, bindings + providers + registrations)
+    }
+}
+
+machine ordinary_with_pairs(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    requested: |requests|::Site,
+    count: u64,
+    pair_count: u64
+) -> u64
+    requires count <= publication.calls.length && sites.length <= |publish|::BUILD_MAX_CALL_SITES {
+    mutable paired: [bool8; |publish|::BUILD_MAX_CALL_SITES];
+    transition mark_pairs(publication, sites, @mutable paired[..sites.length], 0, pair_count) {
+        false -> 0,
+        true -> scan(@publication.calls[..count], sites, @paired[..sites.length], requested, 0, 0, 0)
+    }
+}
+
+machine scan_unpaired(
+    rows: @[|source|::Call],
+    sites: @[|requests|::Site],
+    requested: |requests|::Site,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= sites.length
+    terminates by sites.length - index {
+    transition {
+        index == sites.length && index == rows.length -> found,
+        index >= sites.length || index >= rows.length -> 0,
+        _ -> {
+            let site: |requests|::Site = sites[index];
+            let row: |source|::Call = rows[index];
+            transition {
+                site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> 0,
+                index > 0 && sites[index - 1].machine_id > site.machine_id -> 0,
+                index > 0 && sites[index - 1].machine_id == site.machine_id && sites[index - 1].operation_id >= site.operation_id -> 0,
+                row.machine_id != site.machine_id || row.operation_id != site.operation_id || row.boundary_id != site.boundary_id -> 0,
+                requested.machine_id == site.machine_id && requested.operation_id == site.operation_id && requested.boundary_id == site.boundary_id ->
+                    scan_unpaired(rows, sites, requested, index + 1, index + 1),
+                _ -> scan_unpaired(rows, sites, requested, index + 1, found)
+            }
+        }
     }
 }
 

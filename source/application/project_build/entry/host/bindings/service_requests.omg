@@ -43,7 +43,8 @@ public machine install(
         semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
         services > tables.services.length || parents > tables.service_parents.length -> false,
         !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
-        retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], @publication.service_names, 0, 0, 0) -> true,
+        retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], @publication.service_names, calls_machine_sorted(@publication.calls[..publication.count], 0), 0, 0, 0) ->
+            true,
         _ -> {
             // Discard appended names and pairs together. Keep earlier bindings intact.
             |tickets|::discard_unissued_pairs(host, buffers, first);
@@ -112,11 +113,48 @@ machine site(
     }
 }
 
+machine calls_machine_sorted(
+    calls: @[|source|::Call],
+    index: u64
+) -> bool8
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition {
+        calls.length <= 1 || index >= calls.length - 1 -> true,
+        calls[index].machine_id > calls[index + 1].machine_id -> false,
+        _ -> calls_machine_sorted(calls, index + 1)
+    }
+}
+
+machine find_machine_lower_bound(
+    calls: @[|source|::Call],
+    machine_id: u64,
+    first: u64,
+    end: u64
+) -> u64
+    requires first <= end && end <= calls.length
+    ensures result <= calls.length
+    terminates by end - first {
+    transition first == end {
+        true -> first,
+        false -> {
+            let middle: u64 = first + (end - first) / 2;
+            transition {
+                middle < first || middle >= end -> first,
+                end - (middle + 1) >= end - first || middle - first >= end - first -> first,
+                calls[middle].machine_id < machine_id -> find_machine_lower_bound(calls, machine_id, middle + 1, end),
+                _ -> find_machine_lower_bound(calls, machine_id, first, middle)
+            }
+        }
+    }
+}
+
 machine pair(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
     names: @|facts|::NamePool,
+    machine_sorted: bool8,
     index: u64,
     prepared: u64,
     committed: u64
@@ -135,10 +173,10 @@ machine pair(
                 || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation)
                 || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion);
             transition {
-                prepare -> pair(host, buffers, calls, names, index + 1, prepared + 1, committed),
-                !commit -> pair(host, buffers, calls, names, index + 1, prepared, committed),
-                !install_pair(host, buffers, calls, names, row) -> false,
-                _ -> pair(host, buffers, calls, names, index + 1, prepared, committed + 1)
+                prepare -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared + 1, committed),
+                !commit -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared, committed),
+                !install_pair(host, buffers, calls, names, machine_sorted, row) -> false,
+                _ -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared, committed + 1)
             }
         }
     }
@@ -149,10 +187,15 @@ machine install_pair(
     buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
     names: @|facts|::NamePool,
+    machine_sorted: bool8,
     row: |source|::Call
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
-    let prepare: |tickets|::Site = preparation(calls, row, 0, |tickets|::Site { .. });
+    let start_index: u64 = match machine_sorted {
+        true -> find_machine_lower_bound(calls, row.machine_id, 0, calls.length),
+        false -> 0
+    };
+    let prepare: |tickets|::Site = preparation(calls, row, machine_sorted, start_index, |tickets|::Site { .. });
     transition row.request {
         |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, buffers, prepare, site(row), occurrence, service),
         |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, buffers, prepare, site(row), occurrence, atom),
@@ -287,6 +330,7 @@ machine same_subject(
 machine preparation(
     calls: @[|source|::Call],
     commit: |source|::Call,
+    machine_sorted: bool8,
     index: u64,
     found: |tickets|::Site
 ) -> |tickets|::Site
@@ -296,30 +340,35 @@ machine preparation(
         true -> found,
         false -> {
             let row: |source|::Call = calls[index];
-            let id: u32 = match row.request {
-                |source|::Request::PrepareService { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareProductService { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareUnsafe { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareBoundaryAcceptance { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareRepresentation { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareServiceAudit { occurrence,.. } -> occurrence,
-                |source|::Request::PrepareServiceExclusion { occurrence,.. } -> occurrence,
-                _ -> 0
-            };
-            let selected: u32 = match commit.request {
-                |source|::Request::DescribeService { occurrence,.. } -> occurrence,
-                |source|::Request::DescribeProductService { occurrence,.. } -> occurrence,
-                |source|::Request::EnableUnsafe { occurrence,.. } -> occurrence,
-                |source|::Request::SelectBoundaryAcceptance { occurrence,.. } -> occurrence,
-                |source|::Request::SelectRepresentation { occurrence,.. } -> occurrence,
-                |source|::Request::SelectServiceAudit { occurrence,.. } -> occurrence,
-                |source|::Request::SelectServiceExclusion { occurrence,.. } -> occurrence,
-                _ -> 0
-            };
-            transition {
-                row.machine_id != commit.machine_id || id == 0 || id != selected -> preparation(calls, commit, index + 1, found),
-                found.machine_id != 0 || !same_selection(row.request, commit.request) -> |tickets|::Site { .. },
-                _ -> preparation(calls, commit, index + 1, site(row))
+            transition machine_sorted && row.machine_id > commit.machine_id {
+                true -> found,
+                false -> {
+                    let id: u32 = match row.request {
+                        |source|::Request::PrepareService { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareProductService { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareUnsafe { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareBoundaryAcceptance { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareRepresentation { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareServiceAudit { occurrence,.. } -> occurrence,
+                        |source|::Request::PrepareServiceExclusion { occurrence,.. } -> occurrence,
+                        _ -> 0
+                    };
+                    let selected: u32 = match commit.request {
+                        |source|::Request::DescribeService { occurrence,.. } -> occurrence,
+                        |source|::Request::DescribeProductService { occurrence,.. } -> occurrence,
+                        |source|::Request::EnableUnsafe { occurrence,.. } -> occurrence,
+                        |source|::Request::SelectBoundaryAcceptance { occurrence,.. } -> occurrence,
+                        |source|::Request::SelectRepresentation { occurrence,.. } -> occurrence,
+                        |source|::Request::SelectServiceAudit { occurrence,.. } -> occurrence,
+                        |source|::Request::SelectServiceExclusion { occurrence,.. } -> occurrence,
+                        _ -> 0
+                    };
+                    transition {
+                        row.machine_id != commit.machine_id || id == 0 || id != selected -> preparation(calls, commit, machine_sorted, index + 1, found),
+                        found.machine_id != 0 || !same_selection(row.request, commit.request) -> |tickets|::Site { .. },
+                        _ -> preparation(calls, commit, machine_sorted, index + 1, site(row))
+                    }
+                }
             }
         }
     }

@@ -5,9 +5,11 @@ use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/group_streams.omg;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/provider_bindings.omg;
+use {checked_program_to_psi}/production/group_bindings.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
 use host/dependencies/dependency_requests.omg as dependencies;
@@ -37,6 +39,7 @@ public data Session {
     // The interpreter indexes every published operation in order. The
     // dependency adapter only indexes actual registration calls.
     providers_sorted: bool8;
+    groups_sorted: bool8;
     request_binding_ready: bool8;
     request_binding: [u8; 32];
     call_count: u64;
@@ -122,6 +125,7 @@ public machine clear(
     session.program = |loading|::TerminalPsiIdentity { .. };
     session.work_budget = 0;
     session.providers_sorted = false;
+    session.groups_sorted = false;
     session.request_binding_ready = false;
     session.call_count = 0;
     |returned_groups|::clear(@mutable session.groups, @mutable buffers.groups_streams);
@@ -134,6 +138,7 @@ public machine clear(
     session.proof_path = |storage|::PathKey { .. };
     |tickets|::begin(@mutable session.host.roots, @mutable buffers.activation, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     session.host.receiver_type = 0;
+    session.host.sites_sorted = false;
     session.host.site_count = 0;
     session.host.allow_network = false;
     session.host.allow_program_launch = false;
@@ -152,12 +157,24 @@ machine same_fingerprint(
     right: @[u8; 32],
     at: u64
 ) -> bool8
-    requires at <= 32
-    terminates by 32 - at {
-    transition {
-        at == 32 -> true,
-        left[at] != right[at] -> false,
-        _ -> same_fingerprint(left, right, at + 1)
+    requires at <= 32 {
+    match at == 0 {
+        true -> |closed|::digest32_eq(left, right),
+        false -> same_fingerprint_tail(left, right, at)
+    }
+
+    machine same_fingerprint_tail(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        index: u64
+    ) -> bool8
+        requires index <= 32
+        terminates by 32 - index {
+        transition {
+            index == 32 -> true,
+            left[index] != right[index] -> false,
+            _ -> same_fingerprint_tail(left, right, index + 1)
+        }
     }
 }
 
@@ -232,10 +249,35 @@ public machine install_reason(
         _ -> {
             session.last_activation = last + 1;
             session.host.registrations.owner.activation_id = last + 1;
+            session.host.sites_sorted = true;
             session.host.site_count = rows.registrations;
             session.providers_sorted = providers_select_sorted(@companion.providers, 0);
+            session.groups_sorted = groups_intervals_sorted(@companion.groups, 0);
             session.call_count = count + (roots + providers + group_count) * 2;
             0u8
+        }
+    }
+}
+
+machine groups_intervals_sorted(
+    groups: @|group_bindings|::Bindings,
+    index: u64
+) -> bool8
+    requires index <= groups.count && groups.count <= groups.rows.length
+    terminates by groups.count - index {
+    transition {
+        groups.count <= 1 || index >= groups.count - 1 -> true,
+        _ -> {
+            let current_row: |group_bindings|::Binding = groups.rows[index];
+            let next_row: |group_bindings|::Binding = groups.rows[index + 1];
+            let current_machine: u64 = current_row.registration.machine_id;
+            let current_op: u64 = current_row.registration.operation_id;
+            let next_machine: u64 = next_row.prepare.machine_id;
+            let next_op: u64 = next_row.prepare.operation_id;
+            transition current_machine < next_machine || (current_machine == next_machine && current_op < next_op) {
+                false -> false,
+                true -> groups_intervals_sorted(groups, index + 1)
+            }
         }
     }
 }
