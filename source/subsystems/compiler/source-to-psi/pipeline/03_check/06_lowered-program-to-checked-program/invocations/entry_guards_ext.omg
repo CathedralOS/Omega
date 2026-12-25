@@ -2,8 +2,10 @@
 // Kept in a sibling file so `entry_guards.omg` stays well below Stage 01's match-arm cap.
 
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use engine/check_workspace.omg as flow;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
 
 machine inst_at(
     program: @|ir|::LoweredProgram,
@@ -466,6 +468,491 @@ machine eg_lr_call_ensures_eq_holds(
                     true -> true,
                     false -> scan_eqs(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, idx + 1u64, lim)
                 }
+        }
+    }
+}
+
+// P13-3: Fail-closed call-site discharge for `RBG_KIND_ENTRY_COND_ORDER`
+// (`!flag || lower <= upper`, `flag || lower <= upper`, `count == 0 || lower < upper`).
+// Returns `0u32` if every conditional entry order on `callee_owner` is proved;
+// otherwise returns the offending parameter local (or `callee_id`) to refuse.
+public machine prove_entry_cond_orders(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    block: u64,
+    base: u32,
+    callee_owner: u64,
+    callee_id: u32
+) -> u32 {
+    let lim: u64 = match program.result_bool_guard_count <= |ir|::MAX_RESULT_BOOL_GUARDS {
+        true -> program.result_bool_guard_count,
+        false -> |ir|::MAX_RESULT_BOOL_GUARDS
+    };
+    transition lim == 0u64 || callee_owner >= program.machines.length || caller_machine_idx == 0u32 {
+        true -> 0u32,
+        false -> scan_rows(program, facts, workspace, verdict, caller_machine_idx, block, base, callee_owner, callee_id, 0u64, lim)
+    }
+
+    machine arg_for_local(
+        program: @|ir|::LoweredProgram,
+        base: u32,
+        callee_owner: u64,
+        param_local: u32
+    ) -> u32
+        requires callee_owner < program.machines.length {
+        let target: |ir|::LoweredMachine = |ir|::machines_at(program, callee_owner);
+        let p_start: u64 = target.param_start as u64;
+        let p_count: u64 = target.param_count as u64;
+        let p_id: u64 = param_local as u64;
+        let p_slot: u64 = p_id -| 1u64;
+        let pos: u64 = p_slot -| p_start;
+        let arg_idx: u64 = (base as u64) +| pos;
+        match p_id > 0u64 && p_slot >= p_start && pos < p_count && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+            true -> |ir|::args_at(program, arg_idx),
+            false -> 0u32
+        }
+    }
+
+    machine val_const_i128(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        val: u32
+    ) -> |checks|::Interval {
+        let vid: u64 = val as u64;
+        let known: bool8 = val != 0u32 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64);
+        transition known {
+            true -> |checks|::value_range_at(verdict, vid - 1u64),
+            false -> {
+                let row: |ir|::LoweredInst = inst_at(program, val);
+                match {
+                    row.op == |ir|::OP_CONST_UINT -> |checks|::unsigned_interval(row.imm_u64, row.imm_u64),
+                    row.op == |ir|::OP_CONST_BOOL -> |checks|::unsigned_interval(row.imm_u64, row.imm_u64),
+                    _ -> |checks|::Interval { .. }
+                }
+            }
+        }
+    }
+
+    machine subject_arg_interval(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        arg_val: u32,
+        subj: |ir|::GuardSubject
+    ) -> |checks|::Interval {
+        let aid: u64 = arg_val as u64;
+        match {
+            arg_val == 0u32 || subj.field != 0u32 -> |checks|::Interval { .. },
+            subj.is_length ->
+                match aid <= |ir|::MAX_LOWERED_INSTS {
+                    true -> |flow|::collection_length_at(workspace, aid - 1u64),
+                    false -> |checks|::Interval { .. }
+                },
+            _ -> val_const_i128(program, verdict, arg_val)
+        }
+    }
+
+    machine flag_branch_proves(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        block: u64,
+        flag_arg: u32,
+        is_bool: bool8,
+        want_val: bool8,
+        slot: u64,
+        blim: u64
+    ) -> bool8
+        requires slot <= blim
+        terminates by blim - slot {
+        transition slot >= blim || block >= workspace.dominators.length {
+            true -> false,
+            false -> {
+                let yes: bool8 = |flow|::dominator_positive_has(workspace, block, slot);
+                let no: bool8 = |flow|::dominator_negative_has(workspace, block, slot);
+                let br: |bounds|::Branch = |flow|::branches_at(workspace, slot);
+                let floc: u32 = |bounds|::stable_local(program, flag_arg);
+                let same_lhs: bool8 = (br.left_value == flag_arg && flag_arg != 0u32) || (floc != 0u32 && br.left.local == floc);
+                let same_rhs: bool8 = (br.right_value == flag_arg && flag_arg != 0u32) || (floc != 0u32 && br.right.local == floc);
+                let rhs_is_1: bool8 = br.right.local == 0u32 && br.right.range.known && br.right.range.minimum == 1i128 && br.right.range.maximum == 1i128;
+                let rhs_is_0: bool8 = br.right.local == 0u32 && br.right.range.known && br.right.range.minimum == 0i128 && br.right.range.maximum == 0i128;
+                let lhs_is_0: bool8 = br.left.local == 0u32 && br.left.range.known && br.left.range.minimum == 0i128 && br.left.range.maximum == 0i128;
+                let hit_bool: bool8 = is_bool && yes != no && same_lhs && br.op == |ir|::OP_EQ && rhs_is_1 && ((yes && want_val) || (no && !want_val));
+                let hit_zero: bool8 = !is_bool && !want_val && yes != no && ((same_lhs && br.op == |ir|::OP_EQ && rhs_is_0 && yes) || (same_rhs
+                    && br.op == |ir|::OP_EQ && lhs_is_0 && yes) || (same_lhs && br.op == |ir|::OP_NE && rhs_is_0 && no) || (same_rhs && br.op == |ir|::OP_NE
+                    && lhs_is_0 && no) || (same_lhs && br.op == |ir|::OP_GT && rhs_is_0 && no) || (same_lhs && br.op == |ir|::OP_LE && rhs_is_0 && yes));
+                transition hit_bool || hit_zero {
+                    true -> true,
+                    false -> flag_branch_proves(program, workspace, block, flag_arg, is_bool, want_val, slot + 1u64, blim)
+                }
+            }
+        }
+    }
+
+    machine flag_arm_holds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        block: u64,
+        flag_local: u32,
+        flag_val: bool8,
+        flag_arg: u32
+    ) -> bool8 {
+        let fslot: u64 = (flag_local as u64) -| 1u64;
+        transition flag_local == 0u32 || fslot >= program.locals.length || flag_arg == 0u32 {
+            true -> false,
+            false -> {
+                let fty: u32 = |ir|::locals_at(program, fslot).type_id as u32;
+                let is_bool: bool8 = |types|::type_kind(@facts.pool, fty) == |types|::TY_KIND_BOOL;
+                transition !is_bool && flag_val {
+                    true -> false,
+                    false -> {
+                        let want_i128: i128 = match is_bool && flag_val {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        let iv: |checks|::Interval = val_const_i128(program, verdict, flag_arg);
+                        let by_const: bool8 = iv.known && iv.minimum == want_i128 && iv.maximum == want_i128;
+                        let blim: u64 = workspace.branches.length;
+                        by_const || flag_branch_proves(program, workspace, block, flag_arg, is_bool, flag_val, 0u64, blim)
+                    }
+                }
+            }
+        }
+    }
+
+    machine expr_matches_arg(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        branch_val: u32,
+        branch_loc: u32,
+        branch_col: u32,
+        arg_val: u32,
+        subj: |ir|::GuardSubject
+    ) -> bool8 {
+        transition arg_val == 0u32 || subj.field != 0u32 {
+            true -> false,
+            false ->
+                match subj.is_length {
+                    true -> {
+                        let acol: u32 = |bounds|::stable_collection_local(program, facts, arg_val);
+                        let binst: |ir|::LoweredInst = inst_at(program, branch_val);
+                        let bcol_from_inst: u32 = match binst.op == |ir|::OP_COLLECTION_LENGTH {
+                            true -> |bounds|::stable_collection_local(program, facts, binst.arg_a),
+                            false -> 0u32
+                        };
+                        (acol != 0u32 && (branch_col == acol || bcol_from_inst == acol)) || (binst.op == |ir|::OP_COLLECTION_LENGTH && binst.arg_a == arg_val)
+                    },
+                    false -> {
+                        let aloc: u32 = |bounds|::stable_local(program, arg_val);
+                        (branch_val != 0u32 && branch_val == arg_val) || (aloc != 0u32 && (branch_loc == aloc || |bounds|::stable_local(program, branch_val) == aloc))
+                    }
+                }
+        }
+    }
+
+    machine order_branch_proves(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        block: u64,
+        lo_arg: u32,
+        lo_subj: |ir|::GuardSubject,
+        hi_arg: u32,
+        hi_subj: |ir|::GuardSubject,
+        strict: bool8,
+        slot: u64,
+        blim: u64
+    ) -> bool8
+        requires slot <= blim
+        terminates by blim - slot {
+        transition slot >= blim || block >= workspace.dominators.length {
+            true -> false,
+            false -> {
+                let yes: bool8 = |flow|::dominator_positive_has(workspace, block, slot);
+                let no: bool8 = |flow|::dominator_negative_has(workspace, block, slot);
+                let br: |bounds|::Branch = |flow|::branches_at(workspace, slot);
+                let fwd: bool8 = expr_matches_arg(program, facts, br.left_value, br.left.local, br.left_collection, lo_arg, lo_subj) && expr_matches_arg(
+                    program,
+                    facts,
+                    br.right_value,
+                    br.right.local,
+                    br.right_collection,
+                    hi_arg,
+                    hi_subj
+                );
+                let rev: bool8 = expr_matches_arg(program, facts, br.left_value, br.left.local, br.left_collection, hi_arg, hi_subj) && expr_matches_arg(
+                    program,
+                    facts,
+                    br.right_value,
+                    br.right.local,
+                    br.right_collection,
+                    lo_arg,
+                    lo_subj
+                );
+                let hit_pos: bool8 = yes && !no && ((fwd && (br.op == |ir|::OP_LT || (!strict && (br.op == |ir|::OP_LE || br.op == |ir|::OP_EQ))))
+                    || (rev && (br.op == |ir|::OP_GT || (!strict && (br.op == |ir|::OP_GE || br.op == |ir|::OP_EQ)))));
+                let hit_neg: bool8 = no && !yes && ((fwd && (br.op == |ir|::OP_GE || (!strict && br.op == |ir|::OP_GT))) || (rev && (br.op == |ir|::OP_LE
+                    || (!strict && br.op == |ir|::OP_LT))));
+                transition hit_pos || hit_neg {
+                    true -> true,
+                    false -> order_branch_proves(program, facts, workspace, block, lo_arg, lo_subj, hi_arg, hi_subj, strict, slot + 1u64, blim)
+                }
+            }
+        }
+    }
+
+    machine caller_subject_for_arg(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        arg_val: u32,
+        want: |ir|::GuardSubject
+    ) -> |ir|::GuardSubject {
+        let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
+        transition arg_val == 0u32 {
+            true -> empty,
+            false ->
+                match {
+                    want.is_length && want.field == 0u32 -> {
+                        let col: u32 = |bounds|::stable_collection_local(program, facts, arg_val);
+                        match col != 0u32 && root_local_is_immutable_shared(program, facts, col) {
+                            true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
+                            false -> empty
+                        }
+                    },
+                    !want.is_length && want.field == 0u32 -> {
+                        let loc: u32 = |bounds|::stable_local(program, arg_val);
+                        match loc != 0u32 && root_local_is_immutable_shared(program, facts, loc) {
+                            true -> |ir|::GuardSubject { local: loc, field: 0u32, is_length: false },
+                            false -> empty
+                        }
+                    },
+                    !want.is_length && want.field > 0u32 -> {
+                        let row: |ir|::LoweredInst = inst_at(program, peel_shared_borrow_or_load(program, arg_val, 4u8));
+                        let base_loc: u32 = |bounds|::stable_local(program, row.arg_a);
+                        match row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && base_loc != 0u32 && root_local_is_immutable_shared(
+                                program,
+                                facts,
+                                base_loc
+                            ) && row.arg_b < 4294967295u32 {
+                            true -> |ir|::GuardSubject { local: base_loc, field: row.arg_b + 1u32, is_length: false },
+                            false -> empty
+                        }
+                    },
+                    _ -> empty
+                }
+        }
+    }
+
+    machine same_subj(
+        a: |ir|::GuardSubject,
+        b: |ir|::GuardSubject
+    ) -> bool8 {
+        a.local != 0u32 && a.local == b.local && a.field == b.field && a.is_length == b.is_length
+    }
+
+    machine caller_comp_proves(
+        program: @|ir|::LoweredProgram,
+        caller_owner: u64,
+        lo: |ir|::GuardSubject,
+        hi: |ir|::GuardSubject,
+        strict: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.comparisons.length
+        terminates by lim - idx {
+        transition idx >= lim || lo.local == 0u32 || hi.local == 0u32 || lo.field != 0u32 || hi.field != 0u32 {
+            true -> false,
+            false -> {
+                let cmp: |ir|::ParameterComparison = |ir|::comparisons_at(program, idx);
+                let cmp_lo: |ir|::GuardSubject = |ir|::GuardSubject { local: cmp.left, field: 0u32, is_length: cmp.left_length };
+                let cmp_hi: |ir|::GuardSubject = |ir|::GuardSubject { local: cmp.right, field: 0u32, is_length: cmp.right_length };
+                let rel_fwd: bool8 = match cmp.relation {
+                    |ir|::ParameterRelation::Less -> true,
+                    |ir|::ParameterRelation::LessOrEqual -> !strict,
+                    |ir|::ParameterRelation::Equal -> !strict
+                };
+                let rel_eq: bool8 = !strict && (cmp.relation in |ir|::ParameterRelation::Equal);
+                let hit: bool8 = cmp.owner == caller_owner && ((rel_fwd && same_subj(cmp_lo, lo) && same_subj(cmp_hi, hi)) || (rel_eq && same_subj(cmp_lo, hi)
+                    && same_subj(cmp_hi, lo)));
+                transition hit {
+                    true -> true,
+                    false -> caller_comp_proves(program, caller_owner, lo, hi, strict, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine caller_guard_proves(
+        program: @|ir|::LoweredProgram,
+        caller_machine_idx: u32,
+        lo: |ir|::GuardSubject,
+        hi: |ir|::GuardSubject,
+        strict: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= |ir|::MAX_ENTRY_GUARDS
+        terminates by lim - idx {
+        transition idx >= lim || lo.local == 0u32 || hi.local == 0u32 {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = |ir|::guards_at(program, idx);
+                let hit: bool8 = g.machine_id == caller_machine_idx && match g.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> !strict && upper_prefix == 0u32 && same_subj(lower, lo) && same_subj(upper, hi),
+                    |ir|::ScalarGuard::LengthBound { value, collection, strict as g_strict } ->
+                        (!strict || g_strict) && same_subj(value, lo) && hi.is_length && hi.field == 0u32 && hi.local == collection.local && !collection.is_length
+                            && collection.field == 0u32,
+                    |ir|::ScalarGuard::SubConstUpper { value, upper, delta } -> (!strict || delta > 0u64) && same_subj(value, lo) && same_subj(upper, hi),
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> caller_guard_proves(program, caller_machine_idx, lo, hi, strict, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine caller_inherits(
+        program: @|ir|::LoweredProgram,
+        caller_owner: u64,
+        flag_loc: u32,
+        flag_val: bool8,
+        lo: |ir|::GuardSubject,
+        hi: |ir|::GuardSubject,
+        strict: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= |ir|::MAX_RESULT_BOOL_GUARDS
+        terminates by lim - idx {
+        transition idx >= lim || flag_loc == 0u32 || lo.local == 0u32 || hi.local == 0u32 {
+            true -> false,
+            false -> {
+                let crbg: |ir|::ResultBoolGuard = |ir|::result_bool_guards_at(program, idx);
+                let hit: bool8 = crbg.row_kind == |ir|::RBG_KIND_ENTRY_COND_ORDER && crbg.owner == caller_owner && crbg.entry_flag_local == flag_loc
+                    && crbg.entry_flag_value == flag_val && (!strict || crbg.strict) && match crbg.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper,.. } -> same_subj(lower, lo) && same_subj(upper, hi),
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> caller_inherits(program, caller_owner, flag_loc, flag_val, lo, hi, strict, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine one_holds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
+        base: u32,
+        callee_owner: u64,
+        rbg: |ir|::ResultBoolGuard,
+        rbg_lim: u64
+    ) -> bool8
+        requires callee_owner < program.machines.length && rbg_lim <= |ir|::MAX_RESULT_BOOL_GUARDS {
+        match rbg.predicate {
+            |ir|::ScalarGuard::Ordered { lower, upper,.. } -> {
+                let flag_arg: u32 = arg_for_local(program, base, callee_owner, rbg.entry_flag_local);
+                let lo_arg: u32 = arg_for_local(program, base, callee_owner, lower.local);
+                let hi_arg: u32 = arg_for_local(program, base, callee_owner, upper.local);
+                let by_flag: bool8 = flag_arm_holds(program, facts, workspace, verdict, block, rbg.entry_flag_local, rbg.entry_flag_value, flag_arg);
+                transition by_flag {
+                    true -> true,
+                    false -> {
+                        let lo_iv: |checks|::Interval = subject_arg_interval(program, workspace, verdict, lo_arg, lower);
+                        let hi_iv: |checks|::Interval = subject_arg_interval(program, workspace, verdict, hi_arg, upper);
+                        let by_iv: bool8 = lo_iv.known && hi_iv.known && match rbg.strict {
+                            true -> lo_iv.maximum < hi_iv.minimum,
+                            false -> lo_iv.maximum <= hi_iv.minimum
+                        };
+                        let by_br: bool8 = !by_iv && order_branch_proves(
+                            program,
+                            facts,
+                            workspace,
+                            block,
+                            lo_arg,
+                            lower,
+                            hi_arg,
+                            upper,
+                            rbg.strict,
+                            0u64,
+                            workspace.branches.length
+                        );
+                        transition by_iv || by_br {
+                            true -> true,
+                            false -> {
+                                let caller_owner: u64 = (caller_machine_idx as u64) -| 1u64;
+                                let c_lo: |ir|::GuardSubject = caller_subject_for_arg(program, facts, lo_arg, lower);
+                                let c_hi: |ir|::GuardSubject = caller_subject_for_arg(program, facts, hi_arg, upper);
+                                let clim: u64 = match program.comparison_count <= program.comparisons.length {
+                                    true -> program.comparison_count,
+                                    false -> program.comparisons.length
+                                };
+                                let glim: u64 = match program.guard_count <= |ir|::MAX_ENTRY_GUARDS {
+                                    true -> program.guard_count,
+                                    false -> |ir|::MAX_ENTRY_GUARDS
+                                };
+                                let f_loc: u32 = |bounds|::stable_local(program, flag_arg);
+                                let f_ok: bool8 = f_loc != 0u32 && root_local_is_immutable_shared(program, facts, f_loc);
+                                caller_comp_proves(program, caller_owner, c_lo, c_hi, rbg.strict, 0u64, clim) || caller_guard_proves(
+                                    program,
+                                    caller_machine_idx,
+                                    c_lo,
+                                    c_hi,
+                                    rbg.strict,
+                                    0u64,
+                                    glim
+                                ) || (f_ok && caller_inherits(program, caller_owner, f_loc, rbg.entry_flag_value, c_lo, c_hi, rbg.strict, 0u64, rbg_lim))
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine scan_rows(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
+        base: u32,
+        callee_owner: u64,
+        callee_id: u32,
+        idx: u64,
+        lim: u64
+    ) -> u32
+        requires callee_owner < program.machines.length && idx <= lim && lim <= |ir|::MAX_RESULT_BOOL_GUARDS
+        terminates by lim - idx {
+        transition idx >= lim {
+            true -> 0u32,
+            false -> {
+                let rbg: |ir|::ResultBoolGuard = |ir|::result_bool_guards_at(program, idx);
+                let applies: bool8 = rbg.row_kind == |ir|::RBG_KIND_ENTRY_COND_ORDER && rbg.owner == callee_owner;
+                let ok: bool8 = !applies || one_holds(program, facts, workspace, verdict, caller_machine_idx, block, base, callee_owner, rbg, lim);
+                transition ok {
+                    false ->
+                        match rbg.entry_flag_local != 0u32 {
+                            true -> rbg.entry_flag_local,
+                            false -> callee_id
+                        },
+                    true -> scan_rows(program, facts, workspace, verdict, caller_machine_idx, block, base, callee_owner, callee_id, idx + 1u64, lim)
+                }
+            }
         }
     }
 }

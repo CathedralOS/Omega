@@ -4232,6 +4232,18 @@ public machine retain_entry_cond_order_disjunction(
                             }
                         }
                     },
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Equal) ->
+                        match_uint_zero_flag(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            target,
+                            slot,
+                            expression.left.arena_index as u64,
+                            expression.right.arena_index as u64,
+                            program
+                        ),
                     _ -> {
                         let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, slot);
                         let lslot: u64 = (subj.local as u64) -| 1u64;
@@ -4248,6 +4260,48 @@ public machine retain_entry_cond_order_disjunction(
         }
     }
 
+    machine match_uint_zero_flag(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        parent_slot: u64,
+        left_idx: u64,
+        right_idx: u64,
+        program: @|ir|::LoweredProgram
+    ) -> BoolFlagMatch {
+        transition left_idx == 0u64 || right_idx == 0u64 || left_idx > parent_slot || right_idx > parent_slot {
+            true -> BoolFlagMatch { .. },
+            false -> {
+                let p_one: u64 = match {
+                    natural(prepared, right_idx - 1u64) == 0i128 -> left_idx,
+                    natural(prepared, left_idx - 1u64) == 0i128 -> right_idx,
+                    _ -> 0u64
+                };
+                transition p_one == 0u64 || p_one > typed.expr_types.length {
+                    true -> BoolFlagMatch { .. },
+                    false -> {
+                        let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, p_one - 1u64);
+                        let lslot: u64 = (subj.local as u64) -| 1u64;
+                        let carrier: u32 = match lslot < program.locals.length {
+                            true -> |tside|::runtime_carrier(typed, |ir|::locals_at(program, lslot).type_id as u32),
+                            false -> 0u32
+                        };
+                        let width: u64 = |pb_flt|::integer_bit_width(typed, carrier);
+                        let uint_ok: bool8 = |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 0u32
+                            && width > 0u64 && width <= 64u64;
+                        match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && lslot < program.locals.length && |ir|::locals_at(program, lslot).is_param
+                                && !|ir|::locals_at(program, lslot).is_mutable && uint_ok {
+                            true -> BoolFlagMatch { local: subj.local, flag_value: false },
+                            false -> BoolFlagMatch { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine try_arm(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -4261,8 +4315,69 @@ public machine retain_entry_cond_order_disjunction(
     ) -> bool8
         reaches |vm|::OsPageMemory {
         let bm: BoolFlagMatch = match_bool_flag(tables, resolved, typed, prepared, target, flag_slot, program);
-        let flag_local: u32 = bm.local;
-        let flag_val: bool8 = bm.flag_value;
+        transition bm.local == 0u32 || ord_slot >= tables.expressions.nodes.length {
+            true -> false,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, ord_slot) {
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) -> {
+                        let a_idx: u64 = expression.left.arena_index as u64;
+                        let b_idx: u64 = expression.right.arena_index as u64;
+                        transition a_idx == 0u64 || b_idx == 0u64 || a_idx > ord_slot || b_idx > ord_slot {
+                            true -> false,
+                            false -> {
+                                let saved: u64 = program.result_bool_guard_count;
+                                let ok_a: bool8 = try_arm_single(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    owner,
+                                    bm.local,
+                                    bm.flag_value,
+                                    a_idx - 1u64,
+                                    program
+                                );
+                                let ok_b: bool8 = ok_a && try_arm_single(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    owner,
+                                    bm.local,
+                                    bm.flag_value,
+                                    b_idx - 1u64,
+                                    program
+                                );
+                                match ok_b {
+                                    true -> true,
+                                    false -> {
+                                        program.result_bool_guard_count = saved;
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> try_arm_single(tables, resolved, typed, prepared, target, owner, bm.local, bm.flag_value, ord_slot, program)
+                }
+        }
+    }
+
+    machine try_arm_single(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        owner: u64,
+        flag_local: u32,
+        flag_val: bool8,
+        ord_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let pair: Pair = binary_pair(tables, typed, ord_slot);
         let fwd_le: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::LessOrEqual;
         let fwd_lt: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Less;
