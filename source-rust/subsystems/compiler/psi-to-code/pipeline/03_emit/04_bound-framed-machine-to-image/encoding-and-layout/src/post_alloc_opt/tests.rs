@@ -4144,7 +4144,7 @@ fn x86_64_backward_liveness_preserves_win64_rsi_and_rdi_restores() {
             ],
         };
         let mut scratch = super::LivenessScratch::default();
-        super::compute_x86_64_live_in_out_into(&fragment, None, &mut scratch);
+        super::compute_x86_64_live_in_out_into(&fragment, None, false, &mut scratch);
         assert_ne!(
             scratch.exit_live[1] & (1u32 << 6),
             0,
