@@ -636,7 +636,6 @@
 84 source/subsystems/compiler/psi/artifact/callable-encoding/catalogs/catalogs.omg
 52 source/subsystems/compiler/psi/artifact/callable-encoding/contracts.omg
 92 source/subsystems/compiler/psi/artifact/callable-encoding/evidence_and_signatures/evidence.omg
-100 source/subsystems/compiler/psi/artifact/callable-encoding/evidence_and_signatures/signatures.omg
 96 source/subsystems/compiler/psi/artifact/callable-encoding/reach_and_proof_declarations/reach_wire_codec.omg
 56 source/subsystems/compiler/psi/artifact/codec/envelope.omg
 72 source/subsystems/compiler/psi/artifact/codec/inspection/module_observation_profile.omg
@@ -678,7 +677,6 @@
 52 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/machine_body_catalog.omg
 56 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg
 64 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/structural_domain_catalog.omg
-100 source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire/structural_field_wire.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/structural/signature_wire/structural_signature_wire.omg
 72 source/subsystems/compiler/psi/artifact/wire/contract_forms/calls/contract_forms/contract_forms.omg
 68 source/subsystems/compiler/psi/artifact/wire/debug_map.omg
@@ -930,7 +928,6 @@
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_classification/scalar_and_literal_classification.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_normalization/custody/custody_reconciliation_and_payload.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_normalization/custody/dependency_traversal_and_classification.omg
-100 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_normalization/initializers/initializer_destination_and_literals.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_uses_and_selections/constant_carriers_and_selections.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/generic_data_substitution/lowering/const_fact_and_initializer_fold.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/generic_data_substitution/substitution/substitution_model.omg
@@ -1021,7 +1018,6 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/components/machine_contracts/contracts.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/components/machine_rows_and_witnesses/rows.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/components/machine_shape_and_components/components.omg
-100 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/components/machine_shape_and_components/shape.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/declare/inhabitation_places_and_observations/byte_observations.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/declare/inhabitation_places_and_observations/calls.omg
 92 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/declare/installed_interrupts.omg

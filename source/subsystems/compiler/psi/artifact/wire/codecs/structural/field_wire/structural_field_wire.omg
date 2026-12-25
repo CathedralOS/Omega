@@ -577,86 +577,82 @@ public machine encode_byte_sequence_carrier(
     }
 }
 
+machine decode_bounded_view_carrier(
+    buffer: @[u8],
+    start_offset: u64,
+    payload_offset: u64,
+    fallback: ByteSequenceCarrierRecord
+) -> DecodeCarrier {
+    let access_read: ReadU8 = read_u8(buffer, payload_offset);
+    let capacity_read: ReadU64 = read_u64_le(buffer, access_read.offset);
+    match {
+        access_read.code != OK -> DecodeCarrier {
+                code: access_read.code,
+                offset: start_offset,
+                value: fallback
+            },
+        access_read.value > TAG_ACCESS_WRITE_ONLY_BORROW -> DecodeCarrier { code: ERR_INVALID_TAG, offset: start_offset, value: fallback },
+        capacity_read.code != OK -> DecodeCarrier {
+                code: capacity_read.code,
+                offset: start_offset,
+                value: fallback
+            },
+        _ ->
+            DecodeCarrier {
+                code: OK,
+                offset: capacity_read.offset,
+                value: ByteSequenceCarrierRecord {
+                    tag: TAG_CARRIER_BOUNDED_VIEW,
+                    access: access_read.value,
+                    capacity: capacity_read.value
+                }
+            }
+    }
+}
+
 public machine decode_byte_sequence_carrier(
     buffer: @[u8],
     offset: u64
 ) -> DecodeCarrier {
     let fallback: ByteSequenceCarrierRecord = ByteSequenceCarrierRecord { tag: 0u8, access: 0u8, capacity: 0u64 };
-    let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
-        false -> DecodeCarrier { code: first_value.code, offset: offset, value: fallback },
-        true ->
-            match first_value.value == TAG_CARRIER_BORROWED_VIEW {
-                true -> {
-                    let second_value: ReadU8 = read_u8(buffer, first_value.offset);
-                    match second_value.code == OK {
-                        false -> DecodeCarrier { code: second_value.code, offset: offset, value: fallback },
-                        true ->
-                            match second_value.value > TAG_ACCESS_WRITE_ONLY_BORROW {
-                                true -> DecodeCarrier { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                false ->
-                                    DecodeCarrier {
-                                        code: OK,
-                                        offset: second_value.offset,
-                                        value: ByteSequenceCarrierRecord {
-                                            tag: TAG_CARRIER_BORROWED_VIEW,
-                                            access: second_value.value,
-                                            capacity: 0u64
-                                        }
-                                    }
-                            }
-                    }
-                },
-                false ->
-                    match first_value.value == TAG_CARRIER_BOUNDED_OWNED {
-                        true -> {
-                            let high_word: ReadU64 = read_u64_le(buffer, first_value.offset);
-                            match high_word.code == OK {
-                                false -> DecodeCarrier { code: high_word.code, offset: offset, value: fallback },
-                                true ->
-                                    DecodeCarrier {
-                                        code: OK,
-                                        offset: high_word.offset,
-                                        value: ByteSequenceCarrierRecord {
-                                            tag: TAG_CARRIER_BOUNDED_OWNED,
-                                            access: 0u8,
-                                            capacity: high_word.value
-                                        }
-                                    }
-                            }
-                        },
-                        false ->
-                            match first_value.value == TAG_CARRIER_BOUNDED_VIEW {
-                                false -> DecodeCarrier { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                true -> {
-                                    let right_value: ReadU8 = read_u8(buffer, first_value.offset);
-                                    match right_value.code == OK {
-                                        false -> DecodeCarrier { code: right_value.code, offset: offset, value: fallback },
-                                        true ->
-                                            match right_value.value > TAG_ACCESS_WRITE_ONLY_BORROW {
-                                                true -> DecodeCarrier { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                                false -> {
-                                                    let r2: ReadU64 = read_u64_le(buffer, right_value.offset);
-                                                    match r2.code == OK {
-                                                        false -> DecodeCarrier { code: r2.code, offset: offset, value: fallback },
-                                                        true ->
-                                                            DecodeCarrier {
-                                                                code: OK,
-                                                                offset: r2.offset,
-                                                                value: ByteSequenceCarrierRecord {
-                                                                    tag: TAG_CARRIER_BOUNDED_VIEW,
-                                                                    access: right_value.value,
-                                                                    capacity: r2.value
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
+    let tag_read: ReadU8 = read_u8(buffer, offset);
+    match {
+        tag_read.code != OK -> DecodeCarrier { code: tag_read.code, offset: offset, value: fallback },
+        tag_read.value == TAG_CARRIER_BORROWED_VIEW -> {
+            let access_read: ReadU8 = read_u8(buffer, tag_read.offset);
+            match {
+                access_read.code != OK -> DecodeCarrier { code: access_read.code, offset: offset, value: fallback },
+                access_read.value > TAG_ACCESS_WRITE_ONLY_BORROW -> DecodeCarrier { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                _ ->
+                    DecodeCarrier {
+                        code: OK,
+                        offset: access_read.offset,
+                        value: ByteSequenceCarrierRecord {
+                            tag: TAG_CARRIER_BORROWED_VIEW,
+                            access: access_read.value,
+                            capacity: 0u64
+                        }
                     }
             }
+        },
+        tag_read.value == TAG_CARRIER_BOUNDED_OWNED -> {
+            let capacity_read: ReadU64 = read_u64_le(buffer, tag_read.offset);
+            match capacity_read.code != OK {
+                true -> DecodeCarrier { code: capacity_read.code, offset: offset, value: fallback },
+                false ->
+                    DecodeCarrier {
+                        code: OK,
+                        offset: capacity_read.offset,
+                        value: ByteSequenceCarrierRecord {
+                            tag: TAG_CARRIER_BOUNDED_OWNED,
+                            access: 0u8,
+                            capacity: capacity_read.value
+                        }
+                    }
+            }
+        },
+        tag_read.value == TAG_CARRIER_BOUNDED_VIEW -> decode_bounded_view_carrier(buffer, offset, tag_read.offset, fallback),
+        _ -> DecodeCarrier { code: ERR_INVALID_TAG, offset: offset, value: fallback }
     }
 }
 
@@ -725,45 +721,50 @@ public machine decode_predicate_byte_sequence_field(
     }
 }
 
+machine encode_structural_field_inline_carrier(
+    buffer: @mutable [u8],
+    offset: u64,
+    has_inline_carrier: bool8,
+    inline_carrier: u64
+) -> WireCursor {
+    match has_inline_carrier {
+        false -> write_u8(buffer, offset, 0u8),
+        true -> {
+            let after_flag: WireCursor = write_u8(buffer, offset, 1u8);
+            match after_flag.code == OK {
+                false -> after_flag,
+                true -> write_u64_le(buffer, after_flag.offset, inline_carrier)
+            }
+        }
+    }
+}
+
 public machine encode_structural_field_header(
     buffer: @mutable [u8],
     offset: u64,
     hdr: StructuralFieldHeader
 ) -> WireCursor {
-    match hdr.field_id == 0u64 || (hdr.has_inline_carrier && hdr.inline_carrier == 0u64) {
-        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        false ->
-            match hdr.relevance != TAG_RELEVANCE_RELEVANT && hdr.relevance != TAG_RELEVANCE_ERASED {
-                true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+    match {
+        hdr.field_id == 0u64 || (hdr.has_inline_carrier && hdr.inline_carrier == 0u64) -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        hdr.relevance != TAG_RELEVANCE_RELEVANT && hdr.relevance != TAG_RELEVANCE_ERASED -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        _ -> {
+            let after_field_id: WireCursor = write_u64_le(buffer, offset, hdr.field_id);
+            match after_field_id.code != OK {
+                true -> after_field_id,
                 false -> {
-                    let first_value: WireCursor = write_u64_le(buffer, offset, hdr.field_id);
-                    match first_value.code == OK {
-                        false -> first_value,
-                        true -> {
-                            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, hdr.identity);
-                            match second_value.code == OK {
-                                false -> second_value,
-                                true -> {
-                                    let r2: WireCursor = write_u32_le(buffer, second_value.offset, hdr.declaration_identity);
-                                    match r2.code == OK {
-                                        false -> r2,
-                                        true -> {
-                                            let r3: WireCursor = write_u8(buffer, r2.offset, hdr.relevance);
-                                            match r3.code == OK {
-                                                false -> r3,
-                                                true ->
-                                                    match hdr.has_inline_carrier {
-                                                        false -> write_u8(buffer, r3.offset, 0u8),
-                                                        true -> {
-                                                            let r4: WireCursor = write_u8(buffer, r3.offset, 1u8);
-                                                            match r4.code == OK {
-                                                                false -> r4,
-                                                                true -> write_u64_le(buffer, r4.offset, hdr.inline_carrier)
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
+                    let after_identity: WireCursor = write_u32_le(buffer, after_field_id.offset, hdr.identity);
+                    match after_identity.code != OK {
+                        true -> after_identity,
+                        false -> {
+                            let after_decl_identity: WireCursor = write_u32_le(buffer, after_identity.offset, hdr.declaration_identity);
+                            match after_decl_identity.code != OK {
+                                true -> after_decl_identity,
+                                false -> {
+                                    let after_relevance: WireCursor = write_u8(buffer, after_decl_identity.offset, hdr.relevance);
+                                    match after_relevance.code != OK {
+                                        true -> after_relevance,
+                                        false ->
+                                            encode_structural_field_inline_carrier(buffer, after_relevance.offset, hdr.has_inline_carrier, hdr.inline_carrier)
                                     }
                                 }
                             }
@@ -771,6 +772,69 @@ public machine encode_structural_field_header(
                     }
                 }
             }
+        }
+    }
+}
+
+machine decode_structural_field_inline_carrier(
+    buffer: @[u8],
+    start_offset: u64,
+    flag_offset: u64,
+    field_id: u64,
+    identity: u32,
+    declaration_identity: u32,
+    relevance: u8,
+    fallback: StructuralFieldHeader
+) -> DecodeStructuralFieldHeader {
+    let flag_read: ReadU8 = read_u8(buffer, flag_offset);
+    match {
+        flag_read.code != OK -> DecodeStructuralFieldHeader { code: flag_read.code, offset: start_offset, value: fallback },
+        flag_read.value == 0u8 ->
+            DecodeStructuralFieldHeader {
+                code: OK,
+                offset: flag_read.offset,
+                value: StructuralFieldHeader {
+                    field_id: field_id,
+                    identity: identity,
+                    declaration_identity: declaration_identity,
+                    relevance: relevance,
+                    has_inline_carrier: false,
+                    inline_carrier: 0u64
+                }
+            },
+        flag_read.value != 1u8 -> DecodeStructuralFieldHeader {
+                code: ERR_INVALID_BOOLEAN,
+                offset: start_offset,
+                value: fallback
+            },
+        _ -> {
+            let carrier_read: ReadU64 = read_u64_le(buffer, flag_read.offset);
+            match {
+                carrier_read.code != OK -> DecodeStructuralFieldHeader {
+                        code: carrier_read.code,
+                        offset: start_offset,
+                        value: fallback
+                    },
+                carrier_read.value == 0u64 -> DecodeStructuralFieldHeader {
+                        code: ERR_ZERO_IDENTITY,
+                        offset: start_offset,
+                        value: fallback
+                    },
+                _ ->
+                    DecodeStructuralFieldHeader {
+                        code: OK,
+                        offset: carrier_read.offset,
+                        value: StructuralFieldHeader {
+                            field_id: field_id,
+                            identity: identity,
+                            declaration_identity: declaration_identity,
+                            relevance: relevance,
+                            has_inline_carrier: true,
+                            inline_carrier: carrier_read.value
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -786,98 +850,32 @@ public machine decode_structural_field_header(
         has_inline_carrier: false,
         inline_carrier: 0u64
     };
-    let first_value: ReadU64 = read_u64_le(buffer, offset);
-    match first_value.code == OK {
-        false -> DecodeStructuralFieldHeader { code: first_value.code, offset: offset, value: fallback },
-        true ->
-            match first_value.value == 0u64 {
-                true -> DecodeStructuralFieldHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                false -> {
-                    let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-                    match second_value.code == OK {
-                        false -> DecodeStructuralFieldHeader { code: second_value.code, offset: offset, value: fallback },
-                        true -> {
-                            let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
-                            match r2.code == OK {
-                                false -> DecodeStructuralFieldHeader { code: r2.code, offset: offset, value: fallback },
-                                true -> {
-                                    let r3: ReadU8 = read_u8(buffer, r2.offset);
-                                    match r3.code == OK {
-                                        false -> DecodeStructuralFieldHeader { code: r3.code, offset: offset, value: fallback },
-                                        true ->
-                                            match r3.value != TAG_RELEVANCE_RELEVANT && r3.value != TAG_RELEVANCE_ERASED {
-                                                true -> DecodeStructuralFieldHeader { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                                false -> {
-                                                    let r4: ReadU8 = read_u8(buffer, r3.offset);
-                                                    match r4.code == OK {
-                                                        false -> DecodeStructuralFieldHeader { code: r4.code, offset: offset, value: fallback },
-                                                        true ->
-                                                            match r4.value == 0u8 {
-                                                                true ->
-                                                                    DecodeStructuralFieldHeader {
-                                                                        code: OK,
-                                                                        offset: r4.offset,
-                                                                        value: StructuralFieldHeader {
-                                                                            field_id: first_value.value,
-                                                                            identity: second_value.value,
-                                                                            declaration_identity: r2.value,
-                                                                            relevance: r3.value,
-                                                                            has_inline_carrier: false,
-                                                                            inline_carrier: 0u64
-                                                                        }
-                                                                    },
-                                                                false ->
-                                                                    match r4.value != 1u8 {
-                                                                        true ->
-                                                                            DecodeStructuralFieldHeader {
-                                                                                code: ERR_INVALID_BOOLEAN,
-                                                                                offset: offset,
-                                                                                value: fallback
-                                                                            },
-                                                                        false -> {
-                                                                            let r5: ReadU64 = read_u64_le(buffer, r4.offset);
-                                                                            match r5.code == OK {
-                                                                                false ->
-                                                                                    DecodeStructuralFieldHeader {
-                                                                                        code: r5.code,
-                                                                                        offset: offset,
-                                                                                        value: fallback
-                                                                                    },
-                                                                                true ->
-                                                                                    match r5.value == 0u64 {
-                                                                                        true ->
-                                                                                            DecodeStructuralFieldHeader {
-                                                                                                code: ERR_ZERO_IDENTITY,
-                                                                                                offset: offset,
-                                                                                                value: fallback
-                                                                                            },
-                                                                                        false ->
-                                                                                            DecodeStructuralFieldHeader {
-                                                                                                code: OK,
-                                                                                                offset: r5.offset,
-                                                                                                value: StructuralFieldHeader {
-                                                                                                    field_id: first_value.value,
-                                                                                                    identity: second_value.value,
-                                                                                                    declaration_identity: r2.value,
-                                                                                                    relevance: r3.value,
-                                                                                                    has_inline_carrier: true,
-                                                                                                    inline_carrier: r5.value
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let field_id_read: ReadU64 = read_u64_le(buffer, offset);
+    let identity_read: ReadU32 = read_u32_le(buffer, field_id_read.offset);
+    let decl_identity_read: ReadU32 = read_u32_le(buffer, identity_read.offset);
+    let relevance_read: ReadU8 = read_u8(buffer, decl_identity_read.offset);
+    match {
+        field_id_read.code != OK -> DecodeStructuralFieldHeader { code: field_id_read.code, offset: offset, value: fallback },
+        field_id_read.value == 0u64 -> DecodeStructuralFieldHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+        identity_read.code != OK -> DecodeStructuralFieldHeader { code: identity_read.code, offset: offset, value: fallback },
+        decl_identity_read.code != OK -> DecodeStructuralFieldHeader {
+                code: decl_identity_read.code,
+                offset: offset,
+                value: fallback
+            },
+        relevance_read.code != OK -> DecodeStructuralFieldHeader { code: relevance_read.code, offset: offset, value: fallback },
+        relevance_read.value != TAG_RELEVANCE_RELEVANT && relevance_read.value != TAG_RELEVANCE_ERASED ->
+            DecodeStructuralFieldHeader { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+        _ ->
+            decode_structural_field_inline_carrier(
+                buffer,
+                offset,
+                relevance_read.offset,
+                field_id_read.value,
+                identity_read.value,
+                decl_identity_read.value,
+                relevance_read.value,
+                fallback
+            )
     }
 }

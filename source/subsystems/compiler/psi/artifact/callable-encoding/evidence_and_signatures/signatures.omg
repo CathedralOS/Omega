@@ -366,58 +366,52 @@ public machine decode_argument_substitution(
     buffer: @[u8],
     offset: u64
 ) -> DecodedArgumentSubstitution {
-    let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code != OK {
-        true -> DecodedArgumentSubstitution { code: first_value.code, offset: offset, row: empty_arg_sub() },
-        false -> {
-            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-            match second_value.code != OK {
-                true -> DecodedArgumentSubstitution {
-                        code: second_value.code,
-                        offset: offset,
-                        row: empty_arg_sub()
-                    },
-                false -> {
-                    let r_flag: ReadU8 = read_u8(buffer, second_value.offset);
-                    match r_flag.code != OK {
-                        true -> DecodedArgumentSubstitution { code: r_flag.code, offset: offset, row: empty_arg_sub() },
-                        false ->
-                            match r_flag.value > 1u8 {
-                                true -> DecodedArgumentSubstitution { code: ERR_INVALID_BOOL, offset: offset, row: empty_arg_sub() },
-                                false ->
-                                    match r_flag.value == 0u8 {
-                                        true ->
-                                            DecodedArgumentSubstitution {
-                                                code: OK,
-                                                offset: r_flag.offset,
-                                                row: ArgumentSubstitutionRow {
-                                                    argument_position: first_value.value,
-                                                    parameter_position: second_value.value,
-                                                    has_steps: false,
-                                                    step_count: 0u32
-                                                }
-                                            },
-                                        false -> {
-                                            let r_cnt: ReadU32 = read_bounded_count(buffer, r_flag.offset, 1u64);
-                                            match r_cnt.code != OK {
-                                                true -> DecodedArgumentSubstitution { code: r_cnt.code, offset: offset, row: empty_arg_sub() },
-                                                false ->
-                                                    DecodedArgumentSubstitution {
-                                                        code: OK,
-                                                        offset: r_cnt.offset,
-                                                        row: ArgumentSubstitutionRow {
-                                                            argument_position: first_value.value,
-                                                            parameter_position: second_value.value,
-                                                            has_steps: true,
-                                                            step_count: r_cnt.value
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
+    let argument_position: ReadU32 = read_u32_le(buffer, offset);
+    let parameter_position: ReadU32 = read_u32_le(buffer, argument_position.offset);
+    let has_steps_flag: ReadU8 = read_u8(buffer, parameter_position.offset);
+    match {
+        argument_position.code != OK -> DecodedArgumentSubstitution {
+                code: argument_position.code,
+                offset: offset,
+                row: empty_arg_sub()
+            },
+        parameter_position.code != OK -> DecodedArgumentSubstitution {
+                code: parameter_position.code,
+                offset: offset,
+                row: empty_arg_sub()
+            },
+        has_steps_flag.code != OK -> DecodedArgumentSubstitution {
+                code: has_steps_flag.code,
+                offset: offset,
+                row: empty_arg_sub()
+            },
+        has_steps_flag.value > 1u8 -> DecodedArgumentSubstitution { code: ERR_INVALID_BOOL, offset: offset, row: empty_arg_sub() },
+        has_steps_flag.value == 0u8 ->
+            DecodedArgumentSubstitution {
+                code: OK,
+                offset: has_steps_flag.offset,
+                row: ArgumentSubstitutionRow {
+                    argument_position: argument_position.value,
+                    parameter_position: parameter_position.value,
+                    has_steps: false,
+                    step_count: 0u32
                 }
+            },
+        _ -> {
+            let step_count: ReadU32 = read_bounded_count(buffer, has_steps_flag.offset, 1u64);
+            match step_count.code != OK {
+                true -> DecodedArgumentSubstitution { code: step_count.code, offset: offset, row: empty_arg_sub() },
+                false ->
+                    DecodedArgumentSubstitution {
+                        code: OK,
+                        offset: step_count.offset,
+                        row: ArgumentSubstitutionRow {
+                            argument_position: argument_position.value,
+                            parameter_position: parameter_position.value,
+                            has_steps: true,
+                            step_count: step_count.value
+                        }
+                    }
             }
         }
     }
@@ -428,38 +422,23 @@ public machine encode_dependency(
     offset: u64,
     row: LifetimeDependencyRow
 ) -> WireCursor {
-    match row.tag > DEP_STORED || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY {
-        true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-        false -> {
-            let needed: u64 = match row.tag == DEP_REFERENT {
-                true -> 6u64,
-                false -> 10u64
-            };
-            match has_space(buffer.length, offset, needed) {
-                false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-                true -> {
-                    let c0: WireCursor = write_u8(buffer, offset, row.tag);
-                    match c0.code != OK {
-                        true -> WireCursor { code: c0.code, offset: offset },
-                        false -> {
-                            let c1: WireCursor = write_u32_le(buffer, c0.offset, row.argument_index);
-                            match c1.code != OK {
-                                true -> WireCursor { code: c1.code, offset: offset },
-                                false -> {
-                                    let c2: WireCursor = write_u8(buffer, c1.offset, row.access);
-                                    match c2.code != OK {
-                                        true -> WireCursor { code: c2.code, offset: offset },
-                                        false ->
-                                            match row.tag == DEP_REFERENT {
-                                                true -> c2,
-                                                false -> write_u32_le(buffer, c2.offset, row.step_count)
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let needed: u64 = match row.tag == DEP_REFERENT {
+        true -> 6u64,
+        false -> 10u64
+    };
+    match {
+        row.tag > DEP_STORED || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        !has_space(buffer.length, offset, needed) -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let after_tag: WireCursor = write_u8(buffer, offset, row.tag);
+            let after_arg: WireCursor = write_u32_le(buffer, after_tag.offset, row.argument_index);
+            let after_access: WireCursor = write_u8(buffer, after_arg.offset, row.access);
+            match {
+                after_tag.code != OK -> WireCursor { code: after_tag.code, offset: offset },
+                after_arg.code != OK -> WireCursor { code: after_arg.code, offset: offset },
+                after_access.code != OK -> WireCursor { code: after_access.code, offset: offset },
+                row.tag == DEP_REFERENT -> after_access,
+                _ -> write_u32_le(buffer, after_access.offset, row.step_count)
             }
         }
     }
@@ -469,72 +448,68 @@ public machine decode_dependency(
     buffer: @[u8],
     offset: u64
 ) -> DecodedLifetimeDependency {
-    let r_tag: ReadU8 = read_u8(buffer, offset);
-    match r_tag.code != OK {
-        true -> DecodedLifetimeDependency { code: r_tag.code, offset: offset, row: empty_lifetime_dep() },
-        false ->
-            match r_tag.value > DEP_STORED {
+    let tag_read: ReadU8 = read_u8(buffer, offset);
+    let arg_read: ReadU32 = read_u32_le(buffer, tag_read.offset);
+    let access_read: ReadU8 = read_u8(buffer, arg_read.offset);
+    match {
+        tag_read.code != OK -> DecodedLifetimeDependency {
+                code: tag_read.code,
+                offset: offset,
+                row: empty_lifetime_dep()
+            },
+        tag_read.value > DEP_STORED -> DecodedLifetimeDependency {
+                code: ERR_INVALID_TAG,
+                offset: offset,
+                row: empty_lifetime_dep()
+            },
+        arg_read.code != OK -> DecodedLifetimeDependency {
+                code: arg_read.code,
+                offset: offset,
+                row: empty_lifetime_dep()
+            },
+        access_read.code != OK -> DecodedLifetimeDependency {
+                code: access_read.code,
+                offset: offset,
+                row: empty_lifetime_dep()
+            },
+        access_read.value < ACCESS_OWNED || access_read.value > ACCESS_WRITE_ONLY ->
+            DecodedLifetimeDependency {
+                code: ERR_INVALID_TAG,
+                offset: offset,
+                row: empty_lifetime_dep()
+            },
+        tag_read.value == DEP_REFERENT ->
+            DecodedLifetimeDependency {
+                code: OK,
+                offset: access_read.offset,
+                row: LifetimeDependencyRow {
+                    tag: DEP_REFERENT,
+                    argument_index: arg_read.value,
+                    access: access_read.value,
+                    step_count: 0u32
+                }
+            },
+        _ -> {
+            let steps_read: ReadU32 = read_bounded_count(buffer, access_read.offset, 1u64);
+            match steps_read.code != OK {
                 true -> DecodedLifetimeDependency {
-                        code: ERR_INVALID_TAG,
+                        code: steps_read.code,
                         offset: offset,
                         row: empty_lifetime_dep()
                     },
-                false -> {
-                    let r_idx: ReadU32 = read_u32_le(buffer, r_tag.offset);
-                    match r_idx.code != OK {
-                        true -> DecodedLifetimeDependency { code: r_idx.code, offset: offset, row: empty_lifetime_dep() },
-                        false -> {
-                            let r_acc: ReadU8 = read_u8(buffer, r_idx.offset);
-                            match r_acc.code != OK {
-                                true -> DecodedLifetimeDependency { code: r_acc.code, offset: offset, row: empty_lifetime_dep() },
-                                false ->
-                                    match r_acc.value < ACCESS_OWNED || r_acc.value > ACCESS_WRITE_ONLY {
-                                        true -> DecodedLifetimeDependency {
-                                                code: ERR_INVALID_TAG,
-                                                offset: offset,
-                                                row: empty_lifetime_dep()
-                                            },
-                                        false ->
-                                            match r_tag.value == DEP_REFERENT {
-                                                true ->
-                                                    DecodedLifetimeDependency {
-                                                        code: OK,
-                                                        offset: r_acc.offset,
-                                                        row: LifetimeDependencyRow {
-                                                            tag: DEP_REFERENT,
-                                                            argument_index: r_idx.value,
-                                                            access: r_acc.value,
-                                                            step_count: 0u32
-                                                        }
-                                                    },
-                                                false -> {
-                                                    let r_steps: ReadU32 = read_bounded_count(buffer, r_acc.offset, 1u64);
-                                                    match r_steps.code != OK {
-                                                        true -> DecodedLifetimeDependency {
-                                                                code: r_steps.code,
-                                                                offset: offset,
-                                                                row: empty_lifetime_dep()
-                                                            },
-                                                        false ->
-                                                            DecodedLifetimeDependency {
-                                                                code: OK,
-                                                                offset: r_steps.offset,
-                                                                row: LifetimeDependencyRow {
-                                                                    tag: DEP_STORED,
-                                                                    argument_index: r_idx.value,
-                                                                    access: r_acc.value,
-                                                                    step_count: r_steps.value
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
+                false ->
+                    DecodedLifetimeDependency {
+                        code: OK,
+                        offset: steps_read.offset,
+                        row: LifetimeDependencyRow {
+                            tag: DEP_STORED,
+                            argument_index: arg_read.value,
+                            access: access_read.value,
+                            step_count: steps_read.value
                         }
                     }
-                }
             }
+        }
     }
 }
 
@@ -571,117 +546,121 @@ public machine encode_structural_parameter(
     }
 }
 
+machine decode_structural_parameter_counts(
+    buffer: @[u8],
+    start_offset: u64,
+    counts_offset: u64,
+    slot_id: u32,
+    position: u32,
+    structural_type_id: u32,
+    multiplicity: u8,
+    access: u8
+) -> DecodedStructuralParameter {
+    let qual_read: ReadU32 = read_bounded_count(buffer, counts_offset, 4u64);
+    let projected_read: ReadU32 = read_bounded_count(buffer, qual_read.offset, MIN_QUAL_ENTRY_BYTES);
+    let additional_read: ReadU32 = read_bounded_count(buffer, projected_read.offset, MIN_QUAL_ENTRY_BYTES);
+    match {
+        qual_read.code != OK -> DecodedStructuralParameter {
+                code: qual_read.code,
+                offset: start_offset,
+                row: empty_structural_param()
+            },
+        projected_read.code != OK -> DecodedStructuralParameter {
+                code: projected_read.code,
+                offset: start_offset,
+                row: empty_structural_param()
+            },
+        additional_read.code != OK -> DecodedStructuralParameter {
+                code: additional_read.code,
+                offset: start_offset,
+                row: empty_structural_param()
+            },
+        _ -> {
+            let tail_min: u64 = (qual_read.value as u64) * 4u64 + (projected_read.value as u64) * MIN_QUAL_ENTRY_BYTES + (additional_read.value as u64) * MIN_QUAL_ENTRY_BYTES;
+            match additional_read.offset <= buffer.length && tail_min <= buffer.length - additional_read.offset {
+                false -> DecodedStructuralParameter {
+                        code: ERR_COUNT_EXCEEDS_REMAINING,
+                        offset: start_offset,
+                        row: empty_structural_param()
+                    },
+                true ->
+                    DecodedStructuralParameter {
+                        code: OK,
+                        offset: additional_read.offset,
+                        row: StructuralParameterRow {
+                            slot_id: slot_id,
+                            position: position,
+                            structural_type_id: structural_type_id,
+                            multiplicity: multiplicity,
+                            access: access,
+                            qualification_count: qual_read.value,
+                            projected_qualification_count: projected_read.value,
+                            additional_input_qualification_count: additional_read.value
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine decode_structural_parameter(
     buffer: @[u8],
     offset: u64
 ) -> DecodedStructuralParameter {
-    let first_value: ReadU32 = read_id(buffer, offset);
-    match first_value.code != OK {
-        true -> DecodedStructuralParameter {
-                code: first_value.code,
+    let slot_read: ReadU32 = read_id(buffer, offset);
+    let position_read: ReadU32 = read_u32_le(buffer, slot_read.offset);
+    let type_read: ReadU32 = read_id(buffer, position_read.offset);
+    let multiplicity_read: ReadU8 = read_u8(buffer, type_read.offset);
+    let access_read: ReadU8 = read_u8(buffer, multiplicity_read.offset);
+    match {
+        slot_read.code != OK -> DecodedStructuralParameter {
+                code: slot_read.code,
                 offset: offset,
                 row: empty_structural_param()
             },
-        false -> {
-            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-            match second_value.code != OK {
-                true -> DecodedStructuralParameter {
-                        code: second_value.code,
-                        offset: offset,
-                        row: empty_structural_param()
-                    },
-                false -> {
-                    let r2: ReadU32 = read_id(buffer, second_value.offset);
-                    match r2.code != OK {
-                        true -> DecodedStructuralParameter { code: r2.code, offset: offset, row: empty_structural_param() },
-                        false -> {
-                            let r3: ReadU8 = read_u8(buffer, r2.offset);
-                            match r3.code != OK {
-                                true -> DecodedStructuralParameter { code: r3.code, offset: offset, row: empty_structural_param() },
-                                false ->
-                                    match r3.value < MULT_UNRESTRICTED || r3.value > MULT_LINEAR {
-                                        true -> DecodedStructuralParameter {
-                                                code: ERR_INVALID_TAG,
-                                                offset: offset,
-                                                row: empty_structural_param()
-                                            },
-                                        false -> {
-                                            let r4: ReadU8 = read_u8(buffer, r3.offset);
-                                            match r4.code != OK {
-                                                true -> DecodedStructuralParameter { code: r4.code, offset: offset, row: empty_structural_param() },
-                                                false ->
-                                                    match r4.value < ACCESS_OWNED || r4.value > ACCESS_WRITE_ONLY {
-                                                        true ->
-                                                            DecodedStructuralParameter {
-                                                                code: ERR_INVALID_TAG,
-                                                                offset: offset,
-                                                                row: empty_structural_param()
-                                                            },
-                                                        false -> {
-                                                            let r5: ReadU32 = read_bounded_count(buffer, r4.offset, 4u64);
-                                                            match r5.code != OK {
-                                                                true ->
-                                                                    DecodedStructuralParameter { code: r5.code, offset: offset, row: empty_structural_param() },
-                                                                false -> {
-                                                                    let r6: ReadU32 = read_bounded_count(buffer, r5.offset, MIN_QUAL_ENTRY_BYTES);
-                                                                    match r6.code != OK {
-                                                                        true ->
-                                                                            DecodedStructuralParameter {
-                                                                                code: r6.code,
-                                                                                offset: offset,
-                                                                                row: empty_structural_param()
-                                                                            },
-                                                                        false -> {
-                                                                            let r7: ReadU32 = read_bounded_count(buffer, r6.offset, MIN_QUAL_ENTRY_BYTES);
-                                                                            match r7.code != OK {
-                                                                                true ->
-                                                                                    DecodedStructuralParameter {
-                                                                                        code: r7.code,
-                                                                                        offset: offset,
-                                                                                        row: empty_structural_param()
-                                                                                    },
-                                                                                false -> {
-                                                                                    let tail_min: u64 = (r5.value as u64) * 4u64 + (r6.value as u64) * MIN_QUAL_ENTRY_BYTES + (r7.value as u64) * MIN_QUAL_ENTRY_BYTES;
-                                                                                    match r7.offset <= buffer.length && tail_min <= buffer.length - r7.offset {
-                                                                                        false ->
-                                                                                            DecodedStructuralParameter {
-                                                                                                code: ERR_COUNT_EXCEEDS_REMAINING,
-                                                                                                offset: offset,
-                                                                                                row: empty_structural_param()
-                                                                                            },
-                                                                                        true ->
-                                                                                            DecodedStructuralParameter {
-                                                                                                code: OK,
-                                                                                                offset: r7.offset,
-                                                                                                row: StructuralParameterRow {
-                                                                                                    slot_id: first_value.value,
-                                                                                                    position: second_value.value,
-                                                                                                    structural_type_id: r2.value,
-                                                                                                    multiplicity: r3.value,
-                                                                                                    access: r4.value,
-                                                                                                    qualification_count: r5.value,
-                                                                                                    projected_qualification_count: r6.value,
-                                                                                                    additional_input_qualification_count: r7.value
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        position_read.code != OK -> DecodedStructuralParameter {
+                code: position_read.code,
+                offset: offset,
+                row: empty_structural_param()
+            },
+        type_read.code != OK -> DecodedStructuralParameter {
+                code: type_read.code,
+                offset: offset,
+                row: empty_structural_param()
+            },
+        multiplicity_read.code != OK -> DecodedStructuralParameter {
+                code: multiplicity_read.code,
+                offset: offset,
+                row: empty_structural_param()
+            },
+        multiplicity_read.value < MULT_UNRESTRICTED || multiplicity_read.value > MULT_LINEAR ->
+            DecodedStructuralParameter {
+                code: ERR_INVALID_TAG,
+                offset: offset,
+                row: empty_structural_param()
+            },
+        access_read.code != OK -> DecodedStructuralParameter {
+                code: access_read.code,
+                offset: offset,
+                row: empty_structural_param()
+            },
+        access_read.value < ACCESS_OWNED || access_read.value > ACCESS_WRITE_ONLY ->
+            DecodedStructuralParameter {
+                code: ERR_INVALID_TAG,
+                offset: offset,
+                row: empty_structural_param()
+            },
+        _ ->
+            decode_structural_parameter_counts(
+                buffer,
+                offset,
+                access_read.offset,
+                slot_read.value,
+                position_read.value,
+                type_read.value,
+                multiplicity_read.value,
+                access_read.value
+            )
     }
 }
 
