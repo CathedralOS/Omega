@@ -353,6 +353,94 @@ machine expand_rep_read_record(
     }
 }
 
+data WorklistStep [copy] {
+    status: u64;
+    done: bool8;
+    next_sp: u64;
+    next_rem: u64;
+}
+
+machine step_rep_read_item(
+    item: ValueDesc,
+    domain_table: @[DomainInfo],
+    records: @[RecordShapeDesc],
+    pending: @mutable [ValueDesc],
+    sp: @mutable u64,
+    top: u64,
+    visited: @mutable [bool8],
+    rem_unvisited: u64
+) -> WorklistStep
+    requires records.length <= visited.length
+    requires top <= pending.length
+    requires rem_unvisited <= records.length {
+    let ast: u64 = authorized_domains(@item.domains[..], item.domain_count, access_read(), domain_table);
+    match ast != auth_ok() {
+        true -> WorklistStep {
+                status: ast,
+                done: true,
+                next_sp: top,
+                next_rem: rem_unvisited
+            },
+        false -> expand_rep_read_if_record(item, domain_table, records, pending, sp, top, visited, rem_unvisited)
+    }
+}
+
+machine expand_rep_read_if_record(
+    item: ValueDesc,
+    domain_table: @[DomainInfo],
+    records: @[RecordShapeDesc],
+    pending: @mutable [ValueDesc],
+    sp: @mutable u64,
+    top: u64,
+    visited: @mutable [bool8],
+    rem_unvisited: u64
+) -> WorklistStep
+    requires records.length <= visited.length
+    requires top <= pending.length
+    requires rem_unvisited <= records.length {
+    let record_id: u64 = item.record_id;
+    match !item.is_record || record_id >= records.length {
+        true -> WorklistStep {
+                status: auth_ok(),
+                done: false,
+                next_sp: top,
+                next_rem: rem_unvisited
+            },
+        false ->
+            match visited[record_id] {
+                true -> WorklistStep {
+                        status: auth_ok(),
+                        done: false,
+                        next_sp: top,
+                        next_rem: rem_unvisited
+                    },
+                false ->
+                    match rem_unvisited == 0u64 {
+                        true -> WorklistStep {
+                                status: err_capacity(),
+                                done: true,
+                                next_sp: top,
+                                next_rem: 0u64
+                            },
+                        false -> {
+                            visited[record_id] = true;
+                            let next_rem: u64 = rem_unvisited - 1u64;
+                            let st: u64 = expand_rep_read_record(records[record_id], domain_table, pending, sp);
+                            match st != auth_ok() {
+                                true -> WorklistStep { status: st, done: true, next_sp: top, next_rem: next_rem },
+                                false -> WorklistStep {
+                                        status: auth_ok(),
+                                        done: false,
+                                        next_sp: $sp,
+                                        next_rem: next_rem
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 machine rep_read_loop(
     domain_table: @[DomainInfo],
     records: @[RecordShapeDesc],
@@ -373,37 +461,13 @@ machine rep_read_loop(
         false -> {
             let top: u64 = cur_sp - 1u64;
             $sp = top;
-            let item: ValueDesc = pending[top];
-            let record_id: u64 = item.record_id;
-            let ast: u64 = authorized_domains(@item.domains[..], item.domain_count, access_read(), domain_table);
-            match ast != auth_ok() {
-                true -> ast,
+            let step: WorklistStep = step_rep_read_item(pending[top], domain_table, records, pending, sp, top, visited, rem_unvisited);
+            match step.done {
+                true -> step.status,
                 false ->
-                    match !item.is_record || record_id >= records.length {
-                        true -> rep_read_loop(domain_table, records, pending, sp, top, visited, rem_unvisited),
-                        false ->
-                            match visited[record_id] {
-                                true -> rep_read_loop(domain_table, records, pending, sp, top, visited, rem_unvisited),
-                                false ->
-                                    match rem_unvisited == 0u64 {
-                                        true -> err_capacity(),
-                                        false -> {
-                                            visited[record_id] = true;
-                                            let next_rem: u64 = rem_unvisited - 1u64;
-                                            let st: u64 = expand_rep_read_record(records[record_id], domain_table, pending, sp);
-                                            match st != auth_ok() {
-                                                true -> st,
-                                                false -> {
-                                                    let next_sp: u64 = $sp;
-                                                    match next_sp <= pending.length && AUTH_MEASURE_STRIDE * next_rem + next_sp < AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp {
-                                                        false -> err_capacity(),
-                                                        true -> rep_read_loop(domain_table, records, pending, sp, next_sp, visited, next_rem)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
+                    match step.next_sp <= pending.length && step.next_rem <= records.length && AUTH_MEASURE_STRIDE * step.next_rem + step.next_sp < AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp {
+                        false -> err_capacity(),
+                        true -> rep_read_loop(domain_table, records, pending, sp, step.next_sp, visited, step.next_rem)
                     }
             }
         }
@@ -433,6 +497,21 @@ public machine representation_read_authorized_into(
     }
 }
 
+machine check_one_zero_domain(
+    info: DomainInfo,
+    contained: bool8,
+    is_establishment: bool8
+) -> u64 {
+    match is_establishment && !contained && info.has_predicates {
+        true -> err_zero_unestablished_domain(),
+        false ->
+            match info.issuance == issuance_unrestricted() || (info.issuance == issuance_only() && info.route_allowed) {
+                true -> auth_ok(),
+                false -> err_zero_authority()
+            }
+    }
+}
+
 machine check_zero_domains_loop(
     domains: @[u64],
     count: u64,
@@ -444,36 +523,18 @@ machine check_zero_domains_loop(
     requires index <= domains.length
     terminates by domains.length - index {
     match index < count && index < domains.length {
+        false -> auth_ok(),
         true -> {
             let depth: u64 = domains[index];
             let st: u64 = match depth < domain_table.length {
                 false -> auth_ok(),
-                true -> {
-                    let info: DomainInfo = domain_table[depth];
-                    match is_establishment {
-                        true ->
-                            match !contained && info.has_predicates {
-                                true -> err_zero_unestablished_domain(),
-                                false ->
-                                    match info.issuance == issuance_unrestricted() || (info.issuance == issuance_only() && info.route_allowed) {
-                                        true -> auth_ok(),
-                                        false -> err_zero_authority()
-                                    }
-                            },
-                        false ->
-                            match info.issuance == issuance_unrestricted() || (info.issuance == issuance_only() && info.route_allowed) {
-                                true -> auth_ok(),
-                                false -> err_zero_authority()
-                            }
-                    }
-                }
+                true -> check_one_zero_domain(domain_table[depth], contained, is_establishment)
             };
             match st != auth_ok() {
                 true -> st,
                 false -> check_zero_domains_loop(domains, count, index + 1u64, contained, is_establishment, domain_table)
             }
-        },
-        false -> auth_ok()
+        }
     }
 }
 
@@ -543,6 +604,85 @@ machine push_zero_fields_loop(
     }
 }
 
+machine expand_zero_view_or_bytes(
+    entry_value: ValueDesc,
+    record: RecordShapeDesc,
+    domain_table: @[DomainInfo]
+) -> u64 {
+    let key: u64 = record.shape_kind;
+    match key == shape_element_view() {
+        true ->
+            match record.element_view_access == view_access_none() || record.element_view_access == view_access_shared() {
+                true -> auth_ok(),
+                false -> err_zero_mutable_view()
+            },
+        false ->
+            match key == shape_reference() {
+                true -> err_zero_reference(),
+                false ->
+                    match key == shape_byte_seq() {
+                        false -> auth_ok(),
+                        true ->
+                            match record.byte_seq_borrowed && !record.byte_seq_shared_readable {
+                                true -> err_zero_borrowed_bytes(),
+                                false ->
+                                    match any_domain_fails_empty_bytes_loop(@entry_value.domains[..], entry_value.domain_count, 0u64, domain_table) {
+                                        true -> err_zero_nonempty_bytes(),
+                                        false -> auth_ok()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine expand_zero_fixed_array(
+    record: RecordShapeDesc,
+    pending: @mutable [ZeroItem],
+    sp: @mutable u64
+) -> u64 {
+    match record.array_zero_length {
+        true -> auth_ok(),
+        false -> {
+            let current: u64 = $sp;
+            match current < pending.length {
+                false -> err_capacity(),
+                true -> {
+                    pending[current] = ZeroItem { value: record.element_value, contained: false };
+                    $sp = current + 1u64;
+                    auth_ok()
+                }
+            }
+        }
+    }
+}
+
+machine expand_zero_composite_shape(
+    entry_value: ValueDesc,
+    record: RecordShapeDesc,
+    domain_table: @[DomainInfo],
+    pending: @mutable [ZeroItem],
+    sp: @mutable u64
+) -> u64 {
+    let key: u64 = record.shape_kind;
+    match key == shape_record() || key == shape_sum() {
+        true ->
+            match any_field_fails_empty_bytes_loop(@record.field_byte_pred_holds_empty[..], record.field_count, 0u64) {
+                true -> err_zero_nonempty_bytes(),
+                false ->
+                    match push_zero_fields_loop(@record.field_values[..], record.field_count, 0u64, pending, sp) {
+                        true -> auth_ok(),
+                        false -> err_capacity()
+                    }
+            },
+        false ->
+            match key == shape_fixed_array() {
+                true -> expand_zero_fixed_array(record, pending, sp),
+                false -> expand_zero_view_or_bytes(entry_value, record, domain_table)
+            }
+    }
+}
+
 machine expand_missing_zero_record(
     entry_value: ValueDesc,
     record: RecordShapeDesc,
@@ -552,76 +692,141 @@ machine expand_missing_zero_record(
 ) -> u64 {
     match record.has_erased_zero_case {
         true -> err_zero_erased_witness(),
-        false -> {
-            let key: u64 = record.shape_kind;
-            match key == shape_type_param() {
+        false ->
+            match record.shape_kind == shape_type_param() {
                 true -> err_zero_rigid(),
                 false ->
-                    match key == shape_opaque() {
+                    match record.shape_kind == shape_opaque() {
                         true -> err_zero_opaque(),
-                        false ->
-                            match key == shape_record() || key == shape_sum() {
-                                true ->
-                                    match any_field_fails_empty_bytes_loop(@record.field_byte_pred_holds_empty[..], record.field_count, 0u64) {
-                                        true -> err_zero_nonempty_bytes(),
-                                        false ->
-                                            match push_zero_fields_loop(@record.field_values[..], record.field_count, 0u64, pending, sp) {
-                                                true -> auth_ok(),
-                                                false -> err_capacity()
-                                            }
-                                    },
-                                false ->
-                                    match key == shape_fixed_array() {
-                                        true ->
-                                            match !record.array_zero_length {
-                                                false -> auth_ok(),
-                                                true -> {
-                                                    let current: u64 = $sp;
-                                                    match current < pending.length {
-                                                        false -> err_capacity(),
-                                                        true -> {
-                                                            pending[current] = ZeroItem { value: record.element_value, contained: false };
-                                                            $sp = current + 1u64;
-                                                            auth_ok()
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        false ->
-                                            match key == shape_element_view() {
-                                                true ->
-                                                    match record.element_view_access == view_access_none() || record.element_view_access == view_access_shared() {
-                                                        true -> auth_ok(),
-                                                        false -> err_zero_mutable_view()
-                                                    },
-                                                false ->
-                                                    match key == shape_reference() {
-                                                        true -> err_zero_reference(),
-                                                        false ->
-                                                            match key == shape_byte_seq() {
-                                                                true ->
-                                                                    match record.byte_seq_borrowed && !record.byte_seq_shared_readable {
-                                                                        true -> err_zero_borrowed_bytes(),
-                                                                        false ->
-                                                                            match any_domain_fails_empty_bytes_loop(
-                                                                                    @entry_value.domains[..],
-                                                                                    entry_value.domain_count,
-                                                                                    0u64,
-                                                                                    domain_table
-                                                                                ) {
-                                                                                true -> err_zero_nonempty_bytes(),
-                                                                                false -> auth_ok()
-                                                                            }
-                                                                    },
-                                                                false -> auth_ok()
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                        false -> expand_zero_composite_shape(entry_value, record, domain_table, pending, sp)
                     }
             }
+    }
+}
+
+machine expand_missing_zero_slot(
+    entry_value: ValueDesc,
+    record_id: u64,
+    slot: u64,
+    domain_table: @[DomainInfo],
+    records: @[RecordShapeDesc],
+    pending: @mutable [ZeroItem],
+    sp: @mutable u64,
+    top: u64,
+    visited: @mutable [bool8],
+    rem_unvisited: u64
+) -> WorklistStep
+    requires record_id < records.length && slot < visited.length
+    requires top <= pending.length {
+    match visited[slot] {
+        true -> WorklistStep {
+                status: auth_ok(),
+                done: false,
+                next_sp: top,
+                next_rem: rem_unvisited
+            },
+        false ->
+            match rem_unvisited == 0u64 {
+                true -> WorklistStep {
+                        status: err_capacity(),
+                        done: true,
+                        next_sp: top,
+                        next_rem: 0u64
+                    },
+                false -> {
+                    visited[slot] = true;
+                    let next_rem: u64 = rem_unvisited - 1u64;
+                    let st: u64 = expand_missing_zero_record(entry_value, records[record_id], domain_table, pending, sp);
+                    match st != auth_ok() {
+                        true -> WorklistStep { status: st, done: true, next_sp: top, next_rem: next_rem },
+                        false -> WorklistStep {
+                                status: auth_ok(),
+                                done: false,
+                                next_sp: $sp,
+                                next_rem: next_rem
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine expand_missing_zero_if_record(
+    item: ZeroItem,
+    domain_table: @[DomainInfo],
+    records: @[RecordShapeDesc],
+    pending: @mutable [ZeroItem],
+    sp: @mutable u64,
+    top: u64,
+    visited: @mutable [bool8],
+    rem_unvisited: u64
+) -> WorklistStep
+    requires records.length <= MAX_AUTH_RECORDS
+    requires records.length * 2u64 <= visited.length
+    requires top <= pending.length
+    requires rem_unvisited <= records.length * 2u64 {
+    let entry_value: ValueDesc = item.value;
+    let record_id: u64 = entry_value.record_id;
+    match !entry_value.is_record || record_id >= records.length {
+        true -> WorklistStep {
+                status: auth_ok(),
+                done: false,
+                next_sp: top,
+                next_rem: rem_unvisited
+            },
+        false -> {
+            let cbit: u64 = match item.contained {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let slot: u64 = (record_id << 1u64) | cbit;
+            match slot >= visited.length {
+                true -> WorklistStep {
+                        status: err_capacity(),
+                        done: true,
+                        next_sp: top,
+                        next_rem: rem_unvisited
+                    },
+                false -> expand_missing_zero_slot(entry_value, record_id, slot, domain_table, records, pending, sp, top, visited, rem_unvisited)
+            }
         }
+    }
+}
+
+machine step_missing_zero_item(
+    item: ZeroItem,
+    is_establishment: bool8,
+    domain_table: @[DomainInfo],
+    records: @[RecordShapeDesc],
+    pending: @mutable [ZeroItem],
+    sp: @mutable u64,
+    top: u64,
+    visited: @mutable [bool8],
+    rem_unvisited: u64
+) -> WorklistStep
+    requires records.length <= MAX_AUTH_RECORDS
+    requires records.length * 2u64 <= visited.length
+    requires top <= pending.length
+    requires rem_unvisited <= records.length * 2u64 {
+    let entry_value: ValueDesc = item.value;
+    let destination: u64 = check_zero_domains_loop(@entry_value.domains[..], entry_value.domain_count, 0u64, item.contained, is_establishment, domain_table);
+    match destination != auth_ok() {
+        true -> WorklistStep {
+                status: destination,
+                done: true,
+                next_sp: top,
+                next_rem: rem_unvisited
+            },
+        false ->
+            match entry_value.is_callable {
+                true -> WorklistStep {
+                        status: err_zero_callable(),
+                        done: true,
+                        next_sp: top,
+                        next_rem: rem_unvisited
+                    },
+                false -> expand_missing_zero_if_record(item, domain_table, records, pending, sp, top, visited, rem_unvisited)
+            }
     }
 }
 
@@ -646,69 +851,13 @@ machine missing_zero_loop(
         false -> {
             let top: u64 = cur_sp - 1u64;
             $sp = top;
-            let item: ZeroItem = pending[top];
-            let entry_value: ValueDesc = item.value;
-            let record_id: u64 = entry_value.record_id;
-            let destination: u64 = check_zero_domains_loop(
-                @entry_value.domains[..],
-                entry_value.domain_count,
-                0u64,
-                item.contained,
-                is_establishment,
-                domain_table
-            );
-            match destination != auth_ok() {
-                true -> destination,
+            let step: WorklistStep = step_missing_zero_item(pending[top], is_establishment, domain_table, records, pending, sp, top, visited, rem_unvisited);
+            match step.done {
+                true -> step.status,
                 false ->
-                    match entry_value.is_callable {
-                        true -> err_zero_callable(),
-                        false ->
-                            match !entry_value.is_record || record_id >= records.length {
-                                true -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, top, visited, rem_unvisited),
-                                false -> {
-                                    let cbit: u64 = match item.contained {
-                                        true -> 1u64,
-                                        false -> 0u64
-                                    };
-                                    let slot: u64 = (record_id << 1u64) | cbit;
-                                    match slot >= visited.length {
-                                        true -> err_capacity(),
-                                        false ->
-                                            match visited[slot] {
-                                                true -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, top, visited, rem_unvisited),
-                                                false ->
-                                                    match rem_unvisited == 0u64 {
-                                                        true -> err_capacity(),
-                                                        false -> {
-                                                            visited[slot] = true;
-                                                            let next_rem: u64 = rem_unvisited - 1u64;
-                                                            let st: u64 = expand_missing_zero_record(entry_value, records[record_id], domain_table, pending, sp);
-                                                            match st != auth_ok() {
-                                                                true -> st,
-                                                                false -> {
-                                                                    let next_sp: u64 = $sp;
-                                                                    match next_sp <= pending.length && AUTH_MEASURE_STRIDE * next_rem + next_sp < AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp {
-                                                                        false -> err_capacity(),
-                                                                        true ->
-                                                                            missing_zero_loop(
-                                                                                is_establishment,
-                                                                                domain_table,
-                                                                                records,
-                                                                                pending,
-                                                                                sp,
-                                                                                next_sp,
-                                                                                visited,
-                                                                                next_rem
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
+                    match step.next_sp <= pending.length && step.next_rem <= records.length * 2u64 && AUTH_MEASURE_STRIDE * step.next_rem + step.next_sp < AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp {
+                        false -> err_capacity(),
+                        true -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, step.next_sp, visited, step.next_rem)
                     }
             }
         }

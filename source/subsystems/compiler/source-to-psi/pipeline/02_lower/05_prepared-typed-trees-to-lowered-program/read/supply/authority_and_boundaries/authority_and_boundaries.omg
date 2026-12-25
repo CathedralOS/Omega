@@ -84,6 +84,17 @@ public machine record_requires_explicit_disposal(
     |bnd|::record_requires_explicit_disposal(records, child_edges, target_record_index, visiting)
 }
 
+public machine record_requires_explicit_disposal_worklist(
+    records: @[|bnd|::RecordDisposalNode],
+    child_edges: @[u64],
+    target_record_index: u64,
+    visited: @mutable [bool8],
+    worklist: @mutable [u64]
+) -> bool8
+    requires records.length <= visited.length {
+    |bnd|::record_requires_explicit_disposal_worklist(records, child_edges, target_record_index, visited, worklist)
+}
+
 public machine classify_core_primitive_execution(
     primitive_kind: u8,
     operation: u8,
@@ -122,7 +133,7 @@ public machine validate_pinned_field_mut_target(
 }
 
 public machine dedup_constrained_arg_ref(
-    cache: @mutable [|bnd|::ConstrainedArgRefEntry],
+    entries: @mutable [|bnd|::ConstrainedArgRefEntry],
     count: u64,
     carrier: u32,
     domain: u32,
@@ -130,6 +141,6 @@ public machine dedup_constrained_arg_ref(
     has_constrained_descendant: bool8,
     single_unarged_constraint: bool8
 ) -> |bnd|::ConstrainedArgDedupResult
-    requires count <= cache.length {
-    |bnd|::dedup_constrained_arg_ref(cache, count, carrier, domain, candidate_ref, has_constrained_descendant, single_unarged_constraint)
+    requires count <= entries.length {
+    |bnd|::dedup_constrained_arg_ref(entries, count, carrier, domain, candidate_ref, has_constrained_descendant, single_unarged_constraint)
 }
