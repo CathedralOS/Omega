@@ -465,7 +465,7 @@ impl MemberFrontier<'_> {
                 segments[0].to_owned(),
                 segments[1..]
                     .iter()
-                    .map(|segment| (*segment).to_owned())
+                    .map(|segment| Box::from(*segment))
                     .collect(),
                 None,
             )
@@ -478,7 +478,7 @@ impl MemberFrontier<'_> {
                         "product parameter `{full_path}` names no formal in this build occurrence's package"
                     ));
                 }
-                (Some(member_chain[0].as_str()), member_chain[1].as_str())
+                (Some(member_chain[0].as_ref()), member_chain[1].as_ref())
             }
             BuildOperation::FieldDescription => {
                 if member_chain.is_empty() || member_chain.len() > 2 {
@@ -486,7 +486,7 @@ impl MemberFrontier<'_> {
                         "product field `{full_path}` names no field in this build occurrence's package"
                     ));
                 }
-                (None, member_chain.last().map(String::as_str).unwrap_or(""))
+                (None, member_chain.last().map(Box::as_ref).unwrap_or(""))
             }
             BuildOperation::CaseDescription => {
                 if member_chain.len() != 1 {
@@ -494,7 +494,7 @@ impl MemberFrontier<'_> {
                         "product case `{full_path}` names no case in this build occurrence's package"
                     ));
                 }
-                (None, member_chain[0].as_str())
+                (None, member_chain[0].as_ref())
             }
             _ => return Err("Product member has an invalid operation".into()),
         };
@@ -711,13 +711,13 @@ impl MemberFrontier<'_> {
         let raw_text: String = if !path_names.is_empty() {
             path_names
                 .iter()
-                .map(|name| name.text.as_str())
+                .map(|name| name.text.as_ref())
                 .collect::<Vec<_>>()
                 .join("::")
         } else if operand.structural_type.is_valid() {
             match graph.types.get(operand.structural_type) {
                 crate::declaration_selection::product_operands::ProductOperandType::Named(id) => {
-                    graph.names.get(*id).text.clone()
+                    graph.names.get(*id).text.as_ref().to_owned()
                 }
                 crate::declaration_selection::product_operands::ProductOperandType::Unit => {
                     "Unit".to_owned()
@@ -981,7 +981,7 @@ impl MemberFrontier<'_> {
         target_source: SourceId,
         supplier: PackageKeyIdentity,
         full_path: &str,
-        member_chain: &[String],
+        member_chain: &[Box<str>],
         app_info: Option<(
             &ProductStaticOperandGraph,
             &crate::declaration_selection::product_operands::ProductStaticApplication,
@@ -1020,8 +1020,8 @@ impl MemberFrontier<'_> {
 
         if member_chain.len() == 2 {
             // Variant payload field: `Owner::Case::field`
-            let case_name = member_chain[0].as_str();
-            let field_name = member_chain[1].as_str();
+            let case_name = member_chain[0].as_ref();
+            let field_name = member_chain[1].as_ref();
             let mut variants = syntax
                 .items
                 .data_members(declaration.members)
@@ -1070,7 +1070,7 @@ impl MemberFrontier<'_> {
             });
         }
 
-        let name = member_chain[0].as_str();
+        let name = member_chain[0].as_ref();
         let mut fields = syntax
             .items
             .data_members(declaration.members)

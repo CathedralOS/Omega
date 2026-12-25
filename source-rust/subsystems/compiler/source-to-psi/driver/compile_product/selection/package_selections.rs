@@ -257,7 +257,7 @@ impl PackageHandoffDeclarations {
         .map_err(invalid)?;
         let lookup = |operand: &ProductDeclarationOperand| -> Result<(Option<SourceId>, String),Vec<Diagnostic>> {
             if !operand.path.starts_with('|') {
-                return Ok((None, operand.path.clone()));
+                return Ok((None, operand.path.as_ref().to_owned()));
             }
             let owner = rejoin_author_id(operand.source_span.source_id)
                 .ok_or_else(|| invalid(format!("missing selection author for {}", operand.path)))?;
@@ -324,7 +324,7 @@ impl PackageHandoffDeclarations {
             if let Some((_, previous)) = result
                 .deferred_services
                 .iter()
-                .find(|(path, _)| path.as_ref() == operand.path.as_str())
+                .find(|(path, _)| path.as_ref() == operand.path.as_ref())
             {
                 if *previous != key {
                     return Err(invalid(
@@ -334,7 +334,7 @@ impl PackageHandoffDeclarations {
             } else {
                 result
                     .deferred_services
-                    .push((Box::from(operand.path.as_str()), key));
+                    .push((Box::from(operand.path.as_ref()), key));
             }
         }
         let has_provider_selections = policy
@@ -388,7 +388,7 @@ impl PackageHandoffDeclarations {
                 Ok((
                     SideTableProviderSelectionIdentity {
                         symbol,
-                        path: Box::from(operand.path.as_str()),
+                        path: Box::from(operand.path.as_ref()),
                         application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
                         application_graph: application
                             .as_ref()
@@ -777,7 +777,7 @@ fn capture_service_descriptions_without_materializing(
         if let Some((_, previous)) = result
             .deferred_services
             .iter()
-            .find(|(path, _)| path.as_ref() == operand.path.as_str())
+            .find(|(path, _)| path.as_ref() == operand.path.as_ref())
         {
             if *previous != key {
                 return None;
@@ -785,7 +785,7 @@ fn capture_service_descriptions_without_materializing(
         } else {
             result
                 .deferred_services
-                .push((Box::from(operand.path.as_str()), key));
+                .push((Box::from(operand.path.as_ref()), key));
         }
     }
     Some(result)
@@ -922,7 +922,7 @@ fn capture_operand_type(
                 .text
                 .clone();
             if BuiltinTypeAtom::is_builtin_type_spelling(&name_text) {
-                return Ok(name_text);
+                return Ok(name_text.into_string());
             }
             let (decl_span, identity) = resolve_product_type_declaration(
                 syntax,
@@ -966,7 +966,7 @@ fn capture_operand_type(
                 .span(lifetimes)
                 .ok_or_else(|| invalid("applied provider generic lifetimes are missing"))?
                 .iter()
-                .map(|entry| entry.text.clone())
+                .map(|entry| entry.text.as_ref().to_owned())
                 .collect();
             let arg_handles: Vec<_> = graph
                 .type_arguments
@@ -1131,12 +1131,12 @@ fn capture_operand_type(
             )?;
             let lifetime_prefix = match lifetime {
                 Some(handle) => {
-                    let text = graph
+                    let text: &str = graph
                         .names
                         .try_get(handle)
                         .ok_or_else(|| invalid("applied provider reference lifetime is missing"))?
                         .text
-                        .as_str();
+                        .as_ref();
                     format!("{text} ")
                 }
                 None => String::new(),
@@ -1723,10 +1723,10 @@ fn format_anchored_operand_type(
         ProductOperandType::Named(name_handle) => {
             let entry = graph.names.try_get(*name_handle)?;
             if BuiltinTypeAtom::is_builtin_type_spelling(&entry.text) {
-                return Some(entry.text.clone());
+                return Some(entry.text.as_ref().to_owned());
             }
             let decl_span = entry.declaration?;
-            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
             qualified_declaration_identity(files, decl_span, decl_name).ok()
         }
         ProductOperandType::Generic {
@@ -1736,13 +1736,13 @@ fn format_anchored_operand_type(
         } => {
             let entry = graph.names.try_get(*name)?;
             let decl_span = entry.declaration?;
-            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
             let base_id = qualified_declaration_identity(files, decl_span, decl_name).ok()?;
             let mut parts: Vec<String> = graph
                 .names
                 .span(*lifetimes)?
                 .iter()
-                .map(|lt| lt.text.clone())
+                .map(|lt| lt.text.as_ref().to_owned())
                 .collect();
             for &arg in graph.type_arguments.span(*arguments)? {
                 parts.push(format_anchored_operand_type(
@@ -1812,7 +1812,7 @@ fn format_anchored_operand_type(
                         let entry = graph.names.try_get(*name_handle)?;
                         let decl_span = entry.declaration?;
                         let decl_name =
-                            decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+                            decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
                         formatted_constraints.push(
                             qualified_declaration_identity(files, decl_span, decl_name).ok()?,
                         );
@@ -1827,7 +1827,7 @@ fn format_anchored_operand_type(
                         let entry = graph.names.try_get(*name_handle)?;
                         let decl_span = entry.declaration?;
                         let decl_name =
-                            decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+                            decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
                         let base_dom =
                             qualified_declaration_identity(files, decl_span, decl_name).ok()?;
                         let mut parts = Vec::new();
@@ -2276,7 +2276,7 @@ fn capture_applied_provider_operand(
             ))
         })?
         .iter()
-        .map(|entry| entry.text.clone())
+        .map(|entry| entry.text.as_ref().to_owned())
         .collect();
     let argument_handles: Vec<_> = captured_graph
         .static_arguments
@@ -2466,7 +2466,7 @@ impl crate::InterpretedProviderSelections {
 
         let lookup = |operand: &ProductDeclarationOperand| -> Result<(Option<SourceId>, String), Vec<Diagnostic>> {
             if !operand.path.starts_with('|') {
-                return Ok((None, operand.path.clone()));
+                return Ok((None, operand.path.as_ref().to_owned()));
             }
             super::super::ProductNames {
                 sources: files,
@@ -2568,7 +2568,7 @@ impl crate::InterpretedProviderSelections {
             Ok((
                 SideTableProviderSelectionIdentity {
                     symbol,
-                    path: Box::from(operand.path.as_str()),
+                    path: Box::from(operand.path.as_ref()),
                     application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
                     application_graph: application
                         .as_ref()
@@ -2884,14 +2884,14 @@ pub(crate) fn validate_native_access_provider_arguments(
             graph.types.try_get(operand.structural_type)
             && let Some(entry) = graph.names.try_get(*name_handle)
         {
-            return entry.text.clone();
+            return entry.text.as_ref().to_owned();
         }
         if let Some(entries) = graph.names.span(operand.path)
             && !entries.is_empty()
         {
             return entries
                 .iter()
-                .map(|entry| entry.text.as_str())
+                .map(|entry| entry.text.as_ref())
                 .collect::<Vec<_>>()
                 .join("::");
         }
@@ -2992,7 +2992,7 @@ pub(crate) fn validate_native_access_provider_arguments(
             | Some(ProductOperandType::Generic { name: nh, .. }) => graph
                 .names
                 .try_get(*nh)
-                .map(|entry| entry.text.clone())
+                .map(|entry| entry.text.as_ref().to_owned())
                 .unwrap_or_else(|| "<unknown>".to_owned()),
             _ => "<unknown>".to_owned(),
         };
@@ -3213,7 +3213,7 @@ machine build() {}
         span: SourceSpan,
     ) -> arena::Handle<ProductStaticOperand> {
         let name_handle = graph.names.insert(ProductOperandName {
-            text: name.to_owned(),
+            text: Box::from(name),
             source_span: span,
             ..Default::default()
         });
@@ -3229,13 +3229,13 @@ machine build() {}
         span: SourceSpan,
     ) -> arena::Handle<ProductStaticOperand> {
         let u64_name = graph.names.insert(ProductOperandName {
-            text: "u64".to_owned(),
+            text: Box::from("u64"),
             source_span: span,
             ..Default::default()
         });
         let u64_ty = graph.types.insert(ProductOperandType::Named(u64_name));
         let holder_name = graph.names.insert(ProductOperandName {
-            text: "Holder".to_owned(),
+            text: Box::from("Holder"),
             source_span: span,
             ..Default::default()
         });
@@ -3264,7 +3264,7 @@ machine build() {}
     ) -> ProductStaticOperandGraph {
         let mut graph = ProductStaticOperandGraph::default();
         let path = graph.names.insert_many([ProductOperandName {
-            text: root_name.to_owned(),
+            text: Box::from(root_name),
             source_span: span,
             ..Default::default()
         }]);
@@ -3377,7 +3377,7 @@ machine build() {}
             captured_provider
                 .names
                 .iter()
-                .any(|(_, entry)| entry.text == "Holder" && entry.declaration.is_some()),
+                .any(|(_, entry)| entry.text.as_ref() == "Holder" && entry.declaration.is_some()),
             "nested user type Holder must retain its declaration anchor"
         );
 
@@ -3478,7 +3478,7 @@ machine build() {}
         let make_constrained = |domains: &[&str]| {
             root_graph("Qualified", build_span, |graph| {
                 let tag_name = graph.names.insert(ProductOperandName {
-                    text: "Tag".to_owned(),
+                    text: Box::from("Tag"),
                     source_span: build_span,
                     ..Default::default()
                 });
@@ -3487,7 +3487,7 @@ machine build() {}
                     .iter()
                     .map(|domain| {
                         let domain_name = graph.names.insert(ProductOperandName {
-                            text: (*domain).to_owned(),
+                            text: Box::from(*domain),
                             source_span: build_span,
                             ..Default::default()
                         });
@@ -3541,7 +3541,7 @@ machine build() {}
             captured_lr
                 .names
                 .iter()
-                .any(|(_, entry)| entry.text == "Tag::Left" && entry.declaration.is_some()),
+                .any(|(_, entry)| entry.text.as_ref() == "Tag::Left" && entry.declaration.is_some()),
             "domain declaration anchor must be retained"
         );
 

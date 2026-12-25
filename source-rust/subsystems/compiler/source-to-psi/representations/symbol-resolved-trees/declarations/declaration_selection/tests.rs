@@ -19,7 +19,7 @@ fn wire_request_formation_names_unknown_and_repeated_facts() {
             .into_iter()
             .chain(facts.iter().copied())
             .map(|name| super::ProductDeclarationOperand {
-                path: name.to_owned(),
+                path: Box::from(name),
                 source_span: source_span(2, 5),
                 application: None,
             })

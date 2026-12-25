@@ -162,7 +162,7 @@ fn native_supply_requires_exact_formation_and_service_commitments() {
     );
     assert_eq!(
         local.producer.callable_identity.as_ref(),
-        formation.callable_identity
+        formation.callable_identity.as_ref()
     );
     assert_eq!(
         local.requirement_identity.as_ref(),
@@ -440,12 +440,12 @@ machine main() { }
         operation: BuildOperation::ProviderSelection,
         operands: vec![
             ProductDeclarationOperand {
-                path: "Logger".to_owned(),
+                path: Box::from("Logger"),
                 source_span: build_span,
                 application: None,
             },
             ProductDeclarationOperand {
-                path: provider.to_owned(),
+                path: Box::from(provider),
                 source_span: build_span,
                 application: None,
             },
@@ -497,8 +497,8 @@ machine main() { }
         },
     }];
     let root_binding_requests = vec![ProductEntryBinding {
-        slot: "linux_x86_64::ProgramEntry".to_owned(),
-        implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
+        slot: Box::from("linux_x86_64::ProgramEntry"),
+        implementation: RootBindingSelection::AuthoredPath(Box::from("main")),
         source_span: build_span,
     }];
     let activation = source_admission::RetainedDeclaration::from_source_occurrence(

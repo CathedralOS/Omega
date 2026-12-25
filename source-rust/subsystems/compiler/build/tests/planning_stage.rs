@@ -126,7 +126,7 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
                 };
                 // Rows keep the authored, file-qualified service and provider names.
                 if matches!(
-                    service.path.as_str(),
+                    service.path.as_ref(),
                     "|console|::Console" | "|process|::ProcessExit"
                 ) {
                     let span = event
@@ -134,7 +134,7 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
                         .expect("provider selection author")
                         .span;
                     let author = &source[span.start..span.end];
-                    alpha.push((service.path.as_str(), provider.path.as_str(), author));
+                    alpha.push((service.path.as_ref(), provider.path.as_ref(), author));
                 }
             }
         }
@@ -464,7 +464,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
         computed
             .root_binding_requests
             .iter()
-            .any(|binding| binding.slot == "alpha_bootstrap::ProgramEntry")
+            .any(|binding| binding.slot.as_ref() == "alpha_bootstrap::ProgramEntry")
     );
     assert_eq!(computed.native_binding_requests.len(), 4);
     for (target, syscall) in [("linux_x86_64", 39), ("linux_arm64", 172)] {

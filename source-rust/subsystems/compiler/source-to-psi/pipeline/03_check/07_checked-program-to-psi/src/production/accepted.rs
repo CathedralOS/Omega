@@ -262,7 +262,7 @@ fn extract_build_companions(
                                     published
                                 } else {
                                     ProductDeclarationOperand {
-                                        path: path.to_string(),
+                                        path: path.clone(),
                                         source_span: *operand_span,
                                         application: None,
                                     }
@@ -485,8 +485,8 @@ fn extract_build_companions(
                                         author: *author,
                                         author_package: metadata.author_package,
                                         root_scope: metadata.root_scope,
-                                        callable_identity: metadata.callable_identity.to_string(),
-                                        declaration_path: metadata.declaration_path.to_string(),
+                                        callable_identity: metadata.callable_identity.clone(),
+                                        declaration_path: metadata.declaration_path.clone(),
                                         source_occurrence_digest: metadata.source_occurrence_digest,
                                         resolution_stratum: metadata.resolution_stratum,
                                     };
@@ -576,12 +576,12 @@ fn extract_build_companions(
                         } => crate::declaration_selection::BuildSelectionRequest::Entry(
                             crate::declaration_selection::RootBindingRequest {
                                 source_span: *source_span,
-                                slot: slot.to_string(),
+                                slot: slot.clone(),
                                 implementation: if *delegated {
                                     crate::declaration_selection::RootBindingOperand::Description
                                 } else {
                                     crate::declaration_selection::RootBindingOperand::AuthoredPath(
-                                        implementation.to_string(),
+                                        implementation.clone(),
                                     )
                                 },
                             },
@@ -597,7 +597,7 @@ fn extract_build_companions(
                                         crate::declaration_selection::BuildOperation::ServiceDescription,
                                     operands: Box::new([
                                         crate::declaration_selection::ProductDeclarationOperand {
-                                            path: service_path.to_string(),
+                                            path: service_path.clone(),
                                             source_span: *source_span,
                                             application: None,
                                         },

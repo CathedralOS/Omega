@@ -1739,7 +1739,7 @@ machine main() -> u64 {
     let grant_request = Arc::new(crate::declaration_selection::ProductDeclarationRequest {
         operation: crate::declaration_selection::BuildOperation::BoundaryAcceptance,
         operands: vec![crate::declaration_selection::ProductDeclarationOperand {
-            path: "claimed_axiom".to_owned(),
+            path: Box::from("claimed_axiom"),
             source_span: grant_span,
             application: None,
         }]
@@ -8334,8 +8334,8 @@ public const PLUGIN_ENTRY: LayoutStorage<PluginEntry, PluginEntryLayout> = 0;
 
     // Positive twin: explicit `satisfies PluginInit::init` passes.
     let valid_req = vec![ProductEntryBinding {
-        slot: "InitSlot".to_owned(),
-        implementation: RootBindingSelection::AuthoredPath("valid_init".to_owned()),
+        slot: Box::from("InitSlot"),
+        implementation: RootBindingSelection::AuthoredPath(Box::from("valid_init")),
         source_span: span,
     }];
     let (_, bindings) = partition_root_and_callback_bindings_from_side_tables(
@@ -8354,8 +8354,8 @@ public const PLUGIN_ENTRY: LayoutStorage<PluginEntry, PluginEntryLayout> = 0;
 
     // Negative twin: structural signature coincidence without `satisfies` must fail closed.
     let invalid_req = vec![ProductEntryBinding {
-        slot: "InitSlot".to_owned(),
-        implementation: RootBindingSelection::AuthoredPath("structural_init".to_owned()),
+        slot: Box::from("InitSlot"),
+        implementation: RootBindingSelection::AuthoredPath(Box::from("structural_init")),
         source_span: span,
     }];
     let err = partition_root_and_callback_bindings_from_side_tables(

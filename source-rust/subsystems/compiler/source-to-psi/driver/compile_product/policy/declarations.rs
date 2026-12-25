@@ -228,7 +228,7 @@ pub fn admit_from_side_tables(
         };
         if let Some((_, previous)) = service_descriptions
             .iter()
-            .find(|(path, _)| path.as_ref() == operand.path.as_str())
+            .find(|(path, _)| path.as_ref() == operand.path.as_ref())
         {
             if *previous != symbol {
                 return Err(refuse(
@@ -238,7 +238,7 @@ pub fn admit_from_side_tables(
                 ));
             }
         } else {
-            service_descriptions.push((Box::from(operand.path.as_str()), symbol));
+            service_descriptions.push((operand.path.clone(), symbol));
         }
     }
     Ok(SideTableAdmittedProductDeclarations {
@@ -338,7 +338,7 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
             let request = Arc::new(ProductDeclarationRequest {
                 operation: BuildOperation::ServiceAudit,
                 operands: vec![ProductDeclarationOperand {
-                    path: path.to_owned(),
+                    path: Box::from(path),
                     source_span: occ,
                     application: None,
                 }]

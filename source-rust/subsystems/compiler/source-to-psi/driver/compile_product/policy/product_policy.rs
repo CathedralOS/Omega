@@ -208,14 +208,14 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
             .map_err(|error| vec![error])?;
             native_export_constants.push(SideTableAdmittedNativeExportConstant {
                 symbol,
-                declaration_path: Box::from(path.as_str()),
+                declaration_path: path.clone(),
                 target: export.target,
                 source_span,
             });
         } else {
             native_export_machines.push(SideTableAdmittedNativeExportMachine {
                 symbol,
-                declaration_path: Box::from(path.as_str()),
+                declaration_path: path.clone(),
                 target: export.target,
                 source_span,
             });
@@ -337,7 +337,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
             source_span: build_span,
             operation: BuildOperation::ServiceAudit,
             operands: vec![ProductDeclarationOperand {
-                path: "Clock".to_owned(),
+                path: Box::from("Clock"),
                 source_span: build_span,
                 application: None,
             }]
@@ -347,7 +347,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
             source_span: build_span,
             operation: BuildOperation::BoundaryAcceptance,
             operands: vec![ProductDeclarationOperand {
-                path: "host_tick".to_owned(),
+                path: Box::from("host_tick"),
                 source_span: build_span,
                 application: None,
             }]
@@ -358,12 +358,12 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
             operation: BuildOperation::RepresentationSelection,
             operands: vec![
                 ProductDeclarationOperand {
-                    path: "Handle".to_owned(),
+                    path: Box::from("Handle"),
                     source_span: build_span,
                     application: None,
                 },
                 ProductDeclarationOperand {
-                    path: "HandleStorage".to_owned(),
+                    path: Box::from("HandleStorage"),
                     source_span: build_span,
                     application: None,
                 },
@@ -374,7 +374,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
             source_span: build_span,
             operation: BuildOperation::NativeBinding,
             operands: vec![ProductDeclarationOperand {
-                path: "Clock::now".to_owned(),
+                path: Box::from("Clock::now"),
                 source_span: build_span,
                 application: None,
             }]
@@ -582,8 +582,8 @@ public machine main() -> u64 { 0u64 }";
             }),
             author_package: Some(pkg),
             root_scope: true,
-            declaration_path: "Clock::now".to_owned(),
-            callable_identity: "Clock::now".to_owned(),
+            declaration_path: Box::from("Clock::now"),
+            callable_identity: Box::from("Clock::now"),
             source_occurrence_digest: [0u8; 32],
             resolution_stratum: source_admission::SourceResolutionStratum::Base,
         };

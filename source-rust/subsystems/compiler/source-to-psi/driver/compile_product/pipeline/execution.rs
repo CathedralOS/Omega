@@ -516,7 +516,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         && let Some(binding) = prepared_product.root_bindings.iter().find(|binding| {
             selected_binding
                 .as_ref()
-                .is_none_or(|selected| binding.slot.as_ref() == selected.slot.as_str())
+                .is_none_or(|selected| binding.slot.as_ref() == selected.slot.as_ref())
         }) {
         Some(
             crate::driver::side_table_pipeline::entry_specialization_for_symbol(

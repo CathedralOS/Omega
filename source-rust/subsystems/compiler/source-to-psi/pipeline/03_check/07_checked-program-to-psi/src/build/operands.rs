@@ -8,7 +8,7 @@ use terminal_check_tables::program::{LoweredBuildOperand, LoweredBuildType};
 
 fn name((text, source_span): &(Box<str>, source_text::SourceSpan)) -> ProductOperandName {
     ProductOperandName {
-        text: text.to_string(),
+        text: text.clone(),
         source_span: *source_span,
         ..Default::default()
     }
@@ -22,7 +22,7 @@ fn capture_type(
         LoweredBuildType::Unit => ProductOperandType::Unit,
         LoweredBuildType::Named(text, span) => {
             let ident = graph.names.insert(ProductOperandName {
-                text: text.to_string(),
+                text: text.clone(),
                 source_span: *span,
                 ..Default::default()
             });
@@ -193,7 +193,7 @@ pub(crate) fn publish(operand: &LoweredBuildOperand) -> Result<ProductDeclaratio
         None
     };
     Ok(ProductDeclarationOperand {
-        path,
+        path: path.into_boxed_str(),
         source_span,
         application,
     })

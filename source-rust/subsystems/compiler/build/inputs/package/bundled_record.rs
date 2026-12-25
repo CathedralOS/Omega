@@ -309,7 +309,7 @@ fn read_native_binding_source<Context>(
     input.record(|input| {
         Ok(NativeBindingSource {
             producer: read_native_binding_producer(input)?,
-            requirement_path: String::read(input)?,
+            requirement_path: Box::<str>::read(input)?,
             source_occurrence_digest: <[u8; 32]>::read(input)?,
             resolution_stratum: SourceResolutionStratum::read(input)?,
         })

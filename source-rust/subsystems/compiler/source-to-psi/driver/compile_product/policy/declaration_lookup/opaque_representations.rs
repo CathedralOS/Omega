@@ -548,12 +548,12 @@ public data LocalCarrier { bits: u64 }",
                 operation: BuildOperation::RepresentationSelection,
                 operands: vec![
                     ProductDeclarationOperand {
-                        path: opaque.to_owned(),
+                        path: Box::from(opaque),
                         source_span: occ,
                         application: None,
                     },
                     ProductDeclarationOperand {
-                        path: carrier.to_owned(),
+                        path: Box::from(carrier),
                         source_span: occ,
                         application: None,
                     },

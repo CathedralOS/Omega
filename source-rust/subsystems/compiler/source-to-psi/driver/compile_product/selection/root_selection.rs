@@ -54,7 +54,7 @@ pub(in super::super) fn test_groups<'a>(
                     if member.application.is_valid() || method.text.is_empty() {
                         return None;
                     }
-                    Some(method.text.as_str())
+                    Some(method.text.as_ref())
                 } else {
                     None
                 };

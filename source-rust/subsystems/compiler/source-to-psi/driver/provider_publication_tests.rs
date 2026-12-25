@@ -85,7 +85,7 @@ fn publish(main: &str, selection: Option<(&str, ProductTarget)>) -> crate::Publi
             source_span: build_span,
             operands: ["Service", provider]
                 .map(|path| ProductDeclarationOperand {
-                    path: path.to_owned(),
+                    path: Box::from(path),
                     application: None,
                     source_span: build_span,
                 })

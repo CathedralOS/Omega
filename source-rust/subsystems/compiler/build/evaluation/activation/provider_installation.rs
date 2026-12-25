@@ -64,7 +64,7 @@ pub(super) fn check_backings_for_summary(
         };
         let Some(declaration) = resolved_backings
             .iter()
-            .find(|decl| decl.operand_path.as_ref() == operand.path.as_str())
+            .find(|decl| decl.operand_path.as_ref() == operand.path.as_ref())
         else {
             return Err(refuse(
                 "side-table Build invocation requires a resolved provider declaration for authored readiness backing",

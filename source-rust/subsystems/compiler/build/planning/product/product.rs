@@ -136,9 +136,9 @@ impl<'a> PublishedProduct<'a> {
     }
 }
 
-fn target_slot(profile: TargetProfile) -> String {
+fn target_slot(profile: TargetProfile) -> Box<str> {
     let contract = profile.program_entry_slot().source_contract();
-    format!("{}::{}", contract.owner, contract.slot_name)
+    format!("{}::{}", contract.owner, contract.slot_name).into_boxed_str()
 }
 
 pub(super) fn target_entry(
@@ -151,7 +151,7 @@ pub(super) fn target_entry(
         source_span: declaration.source().source_span(declaration.span()),
         implementation: RootBindingSelection::Described(DescribedProductEntry {
             declaration: declaration.clone(),
-            machine_name: machine_name.to_owned(),
+            machine_name: Box::from(machine_name),
             slot: slot.clone(),
         }),
         slot,
@@ -166,7 +166,7 @@ pub(super) fn authored_target_entry(
     ProductEntryBinding {
         source_span,
         slot: target_slot(profile),
-        implementation: RootBindingSelection::AuthoredPath(path.to_owned()),
+        implementation: RootBindingSelection::AuthoredPath(Box::from(path)),
     }
 }
 
@@ -946,7 +946,7 @@ impl<'a> ProductStage<'a> {
                             .request
                             .operands
                             .first()
-                            .map(|operand| operand.path.clone())
+                            .map(|operand| operand.path.as_ref().to_owned())
                             .unwrap_or_default();
                         let (export_name, ordinal, section) = match &export.locator {
                             semantic_vocabulary::ForeignExportCandidate::PeByName {
