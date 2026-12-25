@@ -97,12 +97,12 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
             {
                 let fast_answer = {
                     let entries = shared.read().unwrap_or_else(|error| error.into_inner());
-                    let start = entries.partition_point(|entry| entry.root.as_path() < root);
+                    let start = entries.partition_point(|entry| entry.root.as_ref() < root);
                     entries[start..]
                         .iter()
-                        .take_while(|entry| entry.root == root)
+                        .take_while(|entry| entry.root.as_ref() == root)
                         .find(|entry| {
-                            entry.mount_root == mount_root
+                            entry.mount_root.as_ref() == mount_root.as_path()
                                 && (Arc::ptr_eq(&entry.tree, &tree) || entry.tree == tree)
                         })
                         .and_then(|entry| {
@@ -115,7 +115,7 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
                             }
                             let contains = !excluded_by(&combined_excluded, source)
                                 && lookup_sorted_by(&entry.by_path, |&unit| {
-                                    entry.units[unit as usize].path.as_path().cmp(source)
+                                    entry.units[unit as usize].path.as_ref().cmp(source)
                                 })
                                 .is_some();
                             if !selected_build && !contains {
@@ -129,7 +129,8 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
                                 .iter()
                                 .filter_map(|&unit_index| {
                                     let path = &entry.units[unit_index as usize].path;
-                                    (!excluded_by(&combined_excluded, path)).then(|| path.clone())
+                                    (!excluded_by(&combined_excluded, path))
+                                        .then(|| path.to_path_buf())
                                 })
                                 .collect();
                             Some(Some(paths))
@@ -234,12 +235,12 @@ fn owner_inventory_at<'a>(
         if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount.as_ref()) {
             let shared_hit = {
                 let entries = shared.read().unwrap_or_else(|error| error.into_inner());
-                let start = entries.partition_point(|entry| entry.root.as_path() < root);
+                let start = entries.partition_point(|entry| entry.root.as_ref() < root);
                 entries[start..]
                     .iter()
-                    .take_while(|entry| entry.root == root)
+                    .take_while(|entry| entry.root.as_ref() == root)
                     .find(|entry| {
-                        entry.mount_root == *mount_root
+                        entry.mount_root.as_ref() == mount_root.as_path()
                             && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
                     })
                     .map(|entry| {
@@ -280,13 +281,16 @@ fn owner_inventory_at<'a>(
                         .units
                         .iter()
                         .map(|unit| crate::source_assembly::SharedLogicalInventoryUnit {
-                            path: unit.path.clone(),
+                            path: unit.path.as_path().into(),
                             declares_operator_family: unit.declares_operator_family,
                             syntax: unit.syntax.as_ref().map(Arc::clone),
                         })
                         .collect();
                 if shared_units.len() == base_parsed.units.len() {
-                    let boundaries_arc: Arc<[PathBuf]> = Arc::from(base_boundaries);
+                    let boundaries_arc: Arc<[Box<Path>]> = base_boundaries
+                        .into_iter()
+                        .map(PathBuf::into_boxed_path)
+                        .collect();
                     let by_path_arc: Arc<[u32]> = Arc::from(base_parsed.by_path.as_slice());
                     let operator_family_indices: Arc<[u32]> = shared_units
                         .iter()
@@ -296,20 +300,20 @@ fn owner_inventory_at<'a>(
                         .collect();
                     {
                         let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
-                        let start = entries.partition_point(|entry| entry.root.as_path() < root);
+                        let start = entries.partition_point(|entry| entry.root.as_ref() < root);
                         let already_present = entries[start..]
                             .iter()
-                            .take_while(|entry| entry.root == root)
+                            .take_while(|entry| entry.root.as_ref() == root)
                             .any(|entry| {
-                                entry.mount_root == *mount_root
+                                entry.mount_root.as_ref() == mount_root.as_path()
                                     && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
                             });
                         if !already_present {
                             entries.insert(
                                 start,
                                 crate::source_assembly::SharedLogicalInventoryRecord {
-                                    root: root.to_path_buf(),
-                                    mount_root: mount_root.clone(),
+                                    root: Box::from(root),
+                                    mount_root: mount_root.as_path().into(),
                                     tree: Arc::clone(tree),
                                     boundaries: Arc::clone(&boundaries_arc),
                                     units: Arc::clone(&shared_units),
@@ -353,12 +357,12 @@ pub(super) fn fast_operator_family_lookup(
     source: &Path,
     selected_build: bool,
 ) -> Option<Option<Vec<PathBuf>>> {
-    let start = entries.partition_point(|entry| entry.root.as_path() < root);
+    let start = entries.partition_point(|entry| entry.root.as_ref() < root);
     entries[start..]
         .iter()
-        .take_while(|entry| entry.root == root)
+        .take_while(|entry| entry.root.as_ref() == root)
         .find(|entry| {
-            entry.mount_root == mount_root
+            entry.mount_root.as_ref() == mount_root
                 && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
         })
         .and_then(|entry| {
@@ -367,7 +371,7 @@ pub(super) fn fast_operator_family_lookup(
             }
             let contains = !excluded_by(combined_excluded, source)
                 && lookup_sorted_by(&entry.by_path, |&unit| {
-                    entry.units[unit as usize].path.as_path().cmp(source)
+                    entry.units[unit as usize].path.as_ref().cmp(source)
                 })
                 .is_some();
             if !selected_build && !contains {
@@ -381,7 +385,7 @@ pub(super) fn fast_operator_family_lookup(
                 .iter()
                 .filter_map(|&unit_index| {
                     let path = &entry.units[unit_index as usize].path;
-                    (!excluded_by(combined_excluded, path)).then(|| path.clone())
+                    (!excluded_by(combined_excluded, path)).then(|| path.to_path_buf())
                 })
                 .collect();
             Some(Some(paths))
@@ -687,7 +691,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                         .as_ref()
                         .is_some_and(|unit| unit.declares_operator_family());
                     crate::source_assembly::SharedLogicalInventoryUnit {
-                        path,
+                        path: path.into_boxed_path(),
                         declares_operator_family,
                         syntax: maybe_unit,
                     }
@@ -706,10 +710,14 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 .map(|(index, _)| index as u32)
                 .collect();
             Some(crate::source_assembly::SharedLogicalInventoryRecord {
-                root: state.root,
-                mount_root: state.mount_root,
+                root: state.root.into_boxed_path(),
+                mount_root: state.mount_root.into_boxed_path(),
                 tree: state.tree,
-                boundaries: Arc::from(state.boundaries),
+                boundaries: state
+                    .boundaries
+                    .into_iter()
+                    .map(PathBuf::into_boxed_path)
+                    .collect(),
                 units: shared_units,
                 by_path: Arc::from(by_path),
                 operator_family_indices,
@@ -720,7 +728,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
     let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
     let mut appended = false;
     for record in records {
-        let start = entries.partition_point(|entry| entry.root.as_path() < record.root.as_path());
+        let start = entries.partition_point(|entry| entry.root.as_ref() < record.root.as_ref());
         let already_present = entries[start..]
             .iter()
             .take_while(|entry| entry.root == record.root)
@@ -772,14 +780,14 @@ fn excluded_by(roots: &[PathBuf], path: &Path) -> bool {
 /// entry file inside a subdirectory).
 fn can_filter_base_inventory(
     root: &Path,
-    boundaries: &[PathBuf],
+    boundaries: &[Box<Path>],
     excluded_paths: &[PathBuf],
 ) -> bool {
     if excluded_paths.is_empty() || boundaries.is_empty() {
         return true;
     }
     for boundary in boundaries {
-        if boundary == root {
+        if boundary.as_ref() == root {
             continue;
         }
         if !excluded_by(excluded_paths, boundary)
@@ -807,7 +815,7 @@ fn filter_shared_inventory(
             units: shared_units
                 .iter()
                 .map(|unit| LogicalSourceUnit {
-                    path: unit.path.clone(),
+                    path: unit.path.to_path_buf(),
                     declares_operator_family: unit.declares_operator_family,
                     syntax: unit.syntax.as_ref().map(Arc::clone),
                 })
@@ -824,7 +832,7 @@ fn filter_shared_inventory(
         let new_index = units.len() as u32;
         old_to_new[old_index] = Some(new_index);
         units.push(LogicalSourceUnit {
-            path: unit.path.clone(),
+            path: unit.path.to_path_buf(),
             declares_operator_family: unit.declares_operator_family,
             syntax: unit.syntax.as_ref().map(Arc::clone),
         });

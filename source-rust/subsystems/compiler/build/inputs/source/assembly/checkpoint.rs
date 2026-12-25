@@ -71,7 +71,7 @@ pub struct ProductEntrySources<'a> {
 }
 
 pub(super) struct ProductSourceSelection<'a> {
-    roots: Arc<[std::path::PathBuf]>, // Product root paths captured at `prepare_in_project` and consumed once here.
+    roots: Arc<[super::RecordedPath]>, // Product root paths captured at `prepare_in_project` and consumed once here.
     pub(super) generated: &'a [build_consent::build_output::PackageGeneratedSource], // Root package's own Build-generated sources.
     entries: ProductEntrySources<'a>,
     declarations: &'a [Arc<ProductDeclarationRequest>], // Build-evaluated declaration requests whose operand files must enter Product scope.
@@ -108,7 +108,7 @@ impl ProductSourceSelection<'_> {
         if let Some(named) = &storage.entry
             && named.selected_by(self.entries.bindings)
         {
-            imports.seed(named.path.clone(), Product);
+            imports.seed(named.path.to_path_buf(), Product);
         }
         seed_operand_files(
             imports,
@@ -122,7 +122,7 @@ impl ProductSourceSelection<'_> {
             seed_described_entries(imports, packages, self.entries.bindings);
         }
         for root in self.roots.iter() {
-            imports.seed(root.clone(), Product);
+            imports.seed(root.to_path_buf(), Product);
         }
         Ok(())
     }
@@ -531,11 +531,14 @@ impl ImmutableSourceParseCheckpoint {
             predecessors
                 .iter()
                 .map(|path| path.to_path_buf())
-                .chain(project.build.iter().map(|(path, _)| path.clone())),
+                .chain(project.build.iter().map(|(path, _)| path.to_path_buf())),
         );
         let mut imports = ImportQueue::default();
         if let Some((path, _)) = &project.build {
-            imports.seed(path.clone(), source_provenance::DependencyScope::Build);
+            imports.seed(
+                path.to_path_buf(),
+                source_provenance::DependencyScope::Build,
+            );
         }
         let package_imports = load_imports(
             &mut source_storage,
@@ -550,12 +553,18 @@ impl ImmutableSourceParseCheckpoint {
             None => append_default_build(&mut source_storage, timings, catalogue)?,
         });
         Ok(Self {
-            root_path: root_path.to_path_buf(),
+            root_path: super::RecordedPath::from_path(root_path),
             source_storage: Arc::new(source_storage),
             build_source,
             package_imports: package_imports.into(),
             package_source_inputs: package_inputs.map(PackageCompilationInputs::source_inputs),
-            product_roots: Some(project.product.into()),
+            product_roots: Some(
+                project
+                    .product
+                    .into_iter()
+                    .map(super::RecordedPath::from_boxed)
+                    .collect(),
+            ),
         })
     }
 

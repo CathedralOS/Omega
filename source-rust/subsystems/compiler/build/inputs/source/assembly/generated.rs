@@ -30,7 +30,7 @@ pub(super) fn admit_generated_files(
         let source = Arc::from(entry.source_text()?);
         let admitted = source_storage.admit_source(
             SourceContents {
-                path: entry.logical_path,
+                path: entry.logical_path.to_path_buf(),
                 source,
                 scope: entry.scope,
             },
