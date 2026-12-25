@@ -1,4 +1,9 @@
 use collections/byte_observation.omg as byte_obs;
+use numeric/integer.omg as int_ops;
+
+const SWAR_LO_BITS: u64 = 0x0101010101010101u64;
+const SWAR_LO7_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;
+const SWAR_HI_BITS: u64 = 0x8080808080808080u64;
 
 public machine slice_index<Element [copy]>(
     items: @[Element],
@@ -210,6 +215,107 @@ public machine bytes_compare(
             left.length - offset >= 4u64 && |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) ->
                 compare_prefix(left, right, offset + 4u64, left_total, right_total),
             _ -> compare_tail_bytes(left, right, offset, left_total, right_total)
+        }
+    }
+}
+
+// Fill a byte slice with `value` using 32 B unrolled 64-bit word stores,
+// followed by 8 B, 4 B, and byte tails.
+public machine fill_bytes(
+    output: @mutable [u8],
+    value: u8
+)
+    reaches none {
+    let word64: u64 = (value as u64) *% SWAR_LO_BITS;
+    let word32: u32 = (word64 & 0xffffffffu64) as u32;
+    fill_step(output, value, word32, word64, 0u64)
+
+    machine fill_step(
+        target: @mutable [u8],
+        byte_value: u8,
+        word32: u32,
+        word64: u64,
+        offset: u64
+    )
+        requires offset <= target.length
+        reaches none
+        terminates by target.length - offset {
+        transition {
+            target.length >= 32u64 && offset <= target.length - 32u64 -> {
+                |byte_obs|::store_u64_le(target, offset, word64);
+                |byte_obs|::store_u64_le(target, offset + 8u64, word64);
+                |byte_obs|::store_u64_le(target, offset + 16u64, word64);
+                |byte_obs|::store_u64_le(target, offset + 24u64, word64);
+                fill_step(target, byte_value, word32, word64, offset + 32u64)
+            },
+            target.length >= 8u64 && offset <= target.length - 8u64 -> {
+                |byte_obs|::store_u64_le(target, offset, word64);
+                fill_step(target, byte_value, word32, word64, offset + 8u64)
+            },
+            target.length >= 4u64 && offset <= target.length - 4u64 -> {
+                |byte_obs|::store_u32_le(target, offset, word32);
+                fill_step(target, byte_value, word32, word64, offset + 4u64)
+            },
+            offset < target.length -> {
+                target [offset] = byte_value;
+                fill_step(target, byte_value, word32, word64, offset + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Find the first index `>= start` where `bytes[index] == target`, or
+// `bytes.length` if absent. Scans 8 bytes per iteration using zero-borrow SWAR.
+public machine find_byte(
+    bytes: @[u8],
+    target: u8,
+    start: u64
+) -> u64
+    requires start <= bytes.length
+    ensures result >= start && result <= bytes.length
+    reaches none {
+    let splat: u64 = (target as u64) *% SWAR_LO_BITS;
+    let found: u64 = scan_step(bytes, target, splat, start);
+    transition found >= start && found <= bytes.length {
+        true -> found,
+        false -> bytes.length
+    }
+
+    machine scan_step(
+        haystack: @[u8],
+        needle: u8,
+        splat: u64,
+        offset: u64
+    ) -> u64
+        requires offset <= haystack.length
+        ensures result <= haystack.length
+        reaches none
+        terminates by haystack.length - offset {
+        transition {
+            haystack.length - offset >= 8u64 -> {
+                let word: u64 = |byte_obs|::load_u64_le(haystack, offset);
+                let diff: u64 = word ^ splat;
+                let non_zero: u64 = (((diff & SWAR_LO7_BITS) +% SWAR_LO7_BITS) | diff) & SWAR_HI_BITS;
+                let matched: u64 = non_zero ^ SWAR_HI_BITS;
+                transition matched != 0u64 {
+                    true -> {
+                        let lane: u64 = (|int_ops|::trailing_zeros_u64(matched) as u64) >> 3u64;
+                        let position: u64 = offset +| lane;
+                        transition lane < 8u64 && position >= offset && position < haystack.length {
+                            true -> position,
+                            false -> offset
+                        }
+                    },
+                    false -> scan_step(haystack, needle, splat, offset + 8u64)
+                }
+            },
+            offset < haystack.length ->
+                match haystack[offset] == needle {
+                    true -> offset,
+                    false -> scan_step(haystack, needle, splat, offset + 1u64)
+                },
+            _ -> haystack.length
         }
     }
 }

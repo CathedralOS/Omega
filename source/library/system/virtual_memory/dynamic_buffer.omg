@@ -1,6 +1,5 @@
 use virtual_memory/pages.omg;
 use virtual_memory/virtual_memory.omg as vm;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/memory/each.omg;
 use {omega}/language/core/memory/region.omg;
@@ -229,44 +228,7 @@ public machine copy_bytes_range(
     byte_count: u64
 ) -> bool8
     reaches none {
-    transition {
-        input_offset > input.length || byte_count > input.length - input_offset -> false,
-        output_offset > output.length || byte_count > output.length - output_offset -> false,
-        byte_count == 0u64 -> true,
-        _ -> {
-            copy_bytes_step(@input[input_offset..input_offset + byte_count], @mutable output[output_offset..output_offset + byte_count], 0u64, byte_count);
-            true
-        }
-    }
-
-    machine copy_bytes_step(
-        source_window: @[u8],
-        destination_window: @mutable [u8],
-        offset: u64,
-        total: u64
-    )
-        requires total <= source_window.length, total <= destination_window.length, offset <= total
-        reaches none
-        terminates by total - offset {
-        transition {
-            total >= 32u64 && offset <= total - 32u64 -> {
-                |byte_obs|::store_u64_le(destination_window, offset, |byte_obs|::load_u64_le(source_window, offset));
-                |byte_obs|::store_u64_le(destination_window, offset + 8u64, |byte_obs|::load_u64_le(source_window, offset + 8u64));
-                |byte_obs|::store_u64_le(destination_window, offset + 16u64, |byte_obs|::load_u64_le(source_window, offset + 16u64));
-                |byte_obs|::store_u64_le(destination_window, offset + 24u64, |byte_obs|::load_u64_le(source_window, offset + 24u64));
-                copy_bytes_step(source_window, destination_window, offset + 32u64, total)
-            },
-            total >= 8u64 && offset <= total - 8u64 -> {
-                |byte_obs|::store_u64_le(destination_window, offset, |byte_obs|::load_u64_le(source_window, offset));
-                copy_bytes_step(source_window, destination_window, offset + 8u64, total)
-            },
-            offset < total -> {
-                destination_window[offset] = source_window[offset];
-                copy_bytes_step(source_window, destination_window, offset + 1u64, total)
-            },
-            _ -> {}
-        }
-    }
+    |slice_ops|::copy_bytes_range(input, output, input_offset, output_offset, byte_count)
 }
 
 // Allocates a growable buffer starting at one 4 KiB OS page (or `initial_capacity`
@@ -361,49 +323,7 @@ public machine ensure_capacity<T [copy]>(
                 false ->
                     match |pages|::allocate_zeroed::<T>(next_capacity) {
                         |pages|::ZeroedAllocation::Failed -> GrowOutcome::<T>::Failed { buffer: move buffer },
-                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> {
-                            let live_count: u64 = buffer.length;
-                            let next_capacity_actual: u64 = fresh_run.count;
-                            match live_count <= next_capacity_actual {
-                                false -> {
-                                    |pages|::release_plain::<T>(move fresh_run);
-                                    GrowOutcome::<T>::Failed { buffer: move buffer }
-                                },
-                                true -> {
-                                    mutable next_buffer: DynamicBuffer<T> = DynamicBuffer::<T> { run: move fresh_run, length: 0u64, high_water: 0u64 };
-                                    let source_slice: @[T] = |pages|::as_slice::<T>(@buffer.run);
-                                    let copied: bool8 = copy_slice_into_buffer::<T>(source_slice, @mutable next_buffer, live_count);
-                                    match copied {
-                                        false -> {
-                                            release::<T>(move next_buffer);
-                                            GrowOutcome::<T>::Failed { buffer: move buffer }
-                                        },
-                                        true -> {
-                                            let { run as next_run, length as _, high_water as _ } = move next_buffer;
-                                            let { run as old_run, length as old_length, high_water as old_hw } = move buffer;
-                                            match old_length <= next_run.count {
-                                                false -> {
-                                                    |pages|::release_plain::<T>(move next_run);
-                                                    GrowOutcome::<T>::Failed {
-                                                        buffer: DynamicBuffer::<T> { run: move old_run, length: old_length, high_water: old_hw }
-                                                    }
-                                                },
-                                                true -> {
-                                                    |pages|::release_plain::<T>(move old_run);
-                                                    GrowOutcome::<T>::Ok {
-                                                        buffer: DynamicBuffer::<T> {
-                                                            run: move next_run,
-                                                            length: old_length,
-                                                            high_water: old_length
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> migrate_into_fresh_run::<T>(move buffer, move fresh_run)
                     }
             }
         }
@@ -425,39 +345,7 @@ public machine ensure_capacity_bytes(
                 false ->
                     match |pages|::allocate_zeroed::<u8>(next_capacity) {
                         |pages|::ZeroedAllocation::Failed -> GrowOutcome::<u8>::Failed { buffer: move buffer },
-                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> {
-                            let live_count: u64 = buffer.length;
-                            let next_capacity_actual: u64 = fresh_run.count;
-                            match live_count <= next_capacity_actual {
-                                false -> {
-                                    |pages|::release_plain::<u8>(move fresh_run);
-                                    GrowOutcome::<u8>::Failed { buffer: move buffer }
-                                },
-                                true -> {
-                                    mutable next_buffer: DynamicBuffer<u8> = DynamicBuffer::<u8> { run: move fresh_run, length: 0u64, high_water: 0u64 };
-                                    let source_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-                                    let copied: bool8 = copy_bytes_into_buffer(source_slice, @mutable next_buffer, live_count);
-                                    match copied {
-                                        false -> {
-                                            release::<u8>(move next_buffer);
-                                            GrowOutcome::<u8>::Failed { buffer: move buffer }
-                                        },
-                                        true -> {
-                                            let { run as next_run, length as _, high_water as _ } = move next_buffer;
-                                            let { run as old_run, length as old_length, high_water as _ } = move buffer;
-                                            |pages|::release_plain::<u8>(move old_run);
-                                            GrowOutcome::<u8>::Ok {
-                                                buffer: DynamicBuffer::<u8> {
-                                                    run: move next_run,
-                                                    length: old_length,
-                                                    high_water: old_length
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> migrate_bytes_into_fresh_run(move buffer, move fresh_run)
                     }
             }
         }
@@ -538,33 +426,7 @@ public machine extend_from_slice<T [copy]>(
                     let needed_length: u64 = buffer.length + items.length;
                     match ensure_capacity::<T>(move buffer, needed_length) {
                         GrowOutcome::Failed { buffer as unchanged } -> GrowOutcome::<T>::Failed { buffer: move unchanged },
-                        GrowOutcome::Ok { buffer as grown } -> {
-                            mutable working: DynamicBuffer<T> = move grown;
-                            let write_offset: u64 = working.length;
-                            let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable working.run);
-                            let copied: bool8 = |slice_ops|::copy_range::<T>(items, destination_slice, 0u64, write_offset, items.length);
-                            match copied {
-                                false -> GrowOutcome::<T>::Failed { buffer: move working },
-                                true -> {
-                                    let next_high_water: u64 = max_u64(working.high_water, needed_length);
-                                    let { run as updated_run, length as old_len, high_water as old_hw } = move working;
-                                    match needed_length <= next_high_water && next_high_water <= updated_run.count {
-                                        false ->
-                                            GrowOutcome::<T>::Failed {
-                                                buffer: DynamicBuffer::<T> { run: move updated_run, length: old_len, high_water: old_hw }
-                                            },
-                                        true ->
-                                            GrowOutcome::<T>::Ok {
-                                                buffer: DynamicBuffer::<T> {
-                                                    run: move updated_run,
-                                                    length: needed_length,
-                                                    high_water: next_high_water
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
+                        GrowOutcome::Ok { buffer as grown } -> append_into_grown::<T>(move grown, items, needed_length)
                     }
                 }
             }
@@ -586,33 +448,7 @@ public machine extend_bytes(
                     let needed_length: u64 = buffer.length + bytes.length;
                     match ensure_capacity_bytes(move buffer, needed_length) {
                         GrowOutcome::Failed { buffer as unchanged } -> GrowOutcome::<u8>::Failed { buffer: move unchanged },
-                        GrowOutcome::Ok { buffer as grown } -> {
-                            mutable working: DynamicBuffer<u8> = move grown;
-                            let write_offset: u64 = working.length;
-                            let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable working.run);
-                            let copied: bool8 = copy_bytes_range(bytes, destination_slice, 0u64, write_offset, bytes.length);
-                            match copied {
-                                false -> GrowOutcome::<u8>::Failed { buffer: move working },
-                                true -> {
-                                    let next_high_water: u64 = max_u64(working.high_water, needed_length);
-                                    let { run as updated_run, length as old_len, high_water as old_hw } = move working;
-                                    match needed_length <= next_high_water && next_high_water <= updated_run.count {
-                                        false ->
-                                            GrowOutcome::<u8>::Failed {
-                                                buffer: DynamicBuffer::<u8> { run: move updated_run, length: old_len, high_water: old_hw }
-                                            },
-                                        true ->
-                                            GrowOutcome::<u8>::Ok {
-                                                buffer: DynamicBuffer::<u8> {
-                                                    run: move updated_run,
-                                                    length: needed_length,
-                                                    high_water: next_high_water
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
+                        GrowOutcome::Ok { buffer as grown } -> append_bytes_into_grown(move grown, bytes, needed_length)
                     }
                 }
             }
@@ -1036,46 +872,7 @@ machine grow_in_place<T [copy]>(
                 false -> {
                     transition |pages|::allocate_zeroed::<T>(next_capacity) {
                         |pages|::ZeroedAllocation::Failed -> false,
-                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> {
-                            let live_count: u64 = slot.length;
-                            let next_capacity_actual: u64 = fresh_run.count;
-                            transition live_count <= next_capacity_actual {
-                                false -> {
-                                    |pages|::release_plain::<T>(move fresh_run);
-                                    false
-                                },
-                                true -> {
-                                    mutable next_buffer: DynamicBuffer<T> = DynamicBuffer::<T> { run: move fresh_run, length: 0u64, high_water: 0u64 };
-                                    let source_slice: @[T] = |pages|::as_slice::<T>(@slot.run);
-                                    let copied: bool8 = copy_slice_into_buffer::<T>(source_slice, @mutable next_buffer, live_count);
-                                    transition copied {
-                                        false -> {
-                                            release::<T>(move next_buffer);
-                                            false
-                                        },
-                                        true -> {
-                                            let { run as next_run, length as _, high_water as _ } = move next_buffer;
-                                            transition live_count <= next_run.count && next_run.count >= required_capacity {
-                                                false -> {
-                                                    |pages|::release_plain::<T>(move next_run);
-                                                    false
-                                                },
-                                                true -> {
-                                                    let replacement: DynamicBuffer<T> = DynamicBuffer::<T> {
-                                                        run: move next_run,
-                                                        length: live_count,
-                                                        high_water: live_count
-                                                    };
-                                                    let old_buffer: DynamicBuffer<T> = swap_buffer::<T>(slot, move replacement);
-                                                    release::<T>(move old_buffer);
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> install_fresh_run_in_place::<T>(slot, move fresh_run, required_capacity)
                     }
                 }
             }
@@ -1107,46 +904,7 @@ public machine ensure_capacity_bytes_in_place(
                 false -> {
                     transition |pages|::allocate_zeroed::<u8>(next_capacity) {
                         |pages|::ZeroedAllocation::Failed -> false,
-                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> {
-                            let live_count: u64 = slot.length;
-                            let next_capacity_actual: u64 = fresh_run.count;
-                            transition live_count <= next_capacity_actual {
-                                false -> {
-                                    |pages|::release_plain::<u8>(move fresh_run);
-                                    false
-                                },
-                                true -> {
-                                    mutable next_buffer: DynamicBuffer<u8> = DynamicBuffer::<u8> { run: move fresh_run, length: 0u64, high_water: 0u64 };
-                                    let source_slice: @[u8] = |pages|::as_slice::<u8>(@slot.run);
-                                    let copied: bool8 = copy_bytes_into_buffer(source_slice, @mutable next_buffer, live_count);
-                                    transition copied {
-                                        false -> {
-                                            release::<u8>(move next_buffer);
-                                            false
-                                        },
-                                        true -> {
-                                            let { run as next_run, length as _, high_water as _ } = move next_buffer;
-                                            transition live_count <= next_run.count && next_run.count >= required_capacity {
-                                                false -> {
-                                                    |pages|::release_plain::<u8>(move next_run);
-                                                    false
-                                                },
-                                                true -> {
-                                                    let replacement: DynamicBuffer<u8> = DynamicBuffer::<u8> {
-                                                        run: move next_run,
-                                                        length: live_count,
-                                                        high_water: live_count
-                                                    };
-                                                    let old_buffer: DynamicBuffer<u8> = swap_buffer::<u8>(slot, move replacement);
-                                                    release::<u8>(move old_buffer);
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> install_fresh_bytes_run_in_place(slot, move fresh_run, required_capacity)
                     }
                 }
             }
@@ -1388,5 +1146,247 @@ public machine ensure_len_zeroed_in_place<T [copy]>(
     transition min_length <= len::<T>(@($slot)) {
         true -> true,
         false -> resize_zeroed_in_place::<T>(slot, min_length)
+    }
+}
+
+machine migrate_into_fresh_run<T [copy]>(
+    buffer: DynamicBuffer<T>,
+    fresh_run: |pages|::PageBuffer<T>
+) -> GrowOutcome<T>
+    reaches |vm|::OsPageMemory {
+    let live_count: u64 = buffer.length;
+    let next_capacity_actual: u64 = fresh_run.count;
+    match live_count <= next_capacity_actual {
+        false -> {
+            |pages|::release_plain::<T>(move fresh_run);
+            GrowOutcome::<T>::Failed { buffer: move buffer }
+        },
+        true -> {
+            mutable next_buffer: DynamicBuffer<T> = DynamicBuffer::<T> { run: move fresh_run, length: 0u64, high_water: 0u64 };
+            let source_slice: @[T] = |pages|::as_slice::<T>(@buffer.run);
+            let copied: bool8 = copy_slice_into_buffer::<T>(source_slice, @mutable next_buffer, live_count);
+            match copied {
+                false -> {
+                    release::<T>(move next_buffer);
+                    GrowOutcome::<T>::Failed { buffer: move buffer }
+                },
+                true -> {
+                    let { run as next_run, length as _, high_water as _ } = move next_buffer;
+                    let { run as old_run, length as old_length, high_water as old_hw } = move buffer;
+                    match old_length <= next_run.count {
+                        false -> {
+                            |pages|::release_plain::<T>(move next_run);
+                            GrowOutcome::<T>::Failed {
+                                buffer: DynamicBuffer::<T> { run: move old_run, length: old_length, high_water: old_hw }
+                            }
+                        },
+                        true -> {
+                            |pages|::release_plain::<T>(move old_run);
+                            GrowOutcome::<T>::Ok {
+                                buffer: DynamicBuffer::<T> {
+                                    run: move next_run,
+                                    length: old_length,
+                                    high_water: old_length
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine migrate_bytes_into_fresh_run(
+    buffer: DynamicBuffer<u8>,
+    fresh_run: |pages|::PageBuffer<u8>
+) -> GrowOutcome<u8>
+    reaches |vm|::OsPageMemory {
+    let live_count: u64 = buffer.length;
+    let next_capacity_actual: u64 = fresh_run.count;
+    match live_count <= next_capacity_actual {
+        false -> {
+            |pages|::release_plain::<u8>(move fresh_run);
+            GrowOutcome::<u8>::Failed { buffer: move buffer }
+        },
+        true -> {
+            mutable next_buffer: DynamicBuffer<u8> = DynamicBuffer::<u8> { run: move fresh_run, length: 0u64, high_water: 0u64 };
+            let source_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+            let copied: bool8 = copy_bytes_into_buffer(source_slice, @mutable next_buffer, live_count);
+            match copied {
+                false -> {
+                    release::<u8>(move next_buffer);
+                    GrowOutcome::<u8>::Failed { buffer: move buffer }
+                },
+                true -> {
+                    let { run as next_run, length as _, high_water as _ } = move next_buffer;
+                    let { run as old_run, length as old_length, high_water as _ } = move buffer;
+                    |pages|::release_plain::<u8>(move old_run);
+                    GrowOutcome::<u8>::Ok {
+                        buffer: DynamicBuffer::<u8> {
+                            run: move next_run,
+                            length: old_length,
+                            high_water: old_length
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_into_grown<T [copy]>(
+    grown: DynamicBuffer<T>,
+    items: @[T],
+    needed_length: u64
+) -> GrowOutcome<T>
+    reaches none {
+    mutable working: DynamicBuffer<T> = move grown;
+    let write_offset: u64 = working.length;
+    let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable working.run);
+    let copied: bool8 = |slice_ops|::copy_range::<T>(items, destination_slice, 0u64, write_offset, items.length);
+    match copied {
+        false -> GrowOutcome::<T>::Failed { buffer: move working },
+        true -> {
+            let next_high_water: u64 = max_u64(working.high_water, needed_length);
+            let { run as updated_run, length as old_len, high_water as old_hw } = move working;
+            match needed_length <= next_high_water && next_high_water <= updated_run.count {
+                false -> GrowOutcome::<T>::Failed {
+                        buffer: DynamicBuffer::<T> { run: move updated_run, length: old_len, high_water: old_hw }
+                    },
+                true -> GrowOutcome::<T>::Ok {
+                        buffer: DynamicBuffer::<T> {
+                            run: move updated_run,
+                            length: needed_length,
+                            high_water: next_high_water
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine append_bytes_into_grown(
+    grown: DynamicBuffer<u8>,
+    bytes: @[u8],
+    needed_length: u64
+) -> GrowOutcome<u8>
+    reaches none {
+    mutable working: DynamicBuffer<u8> = move grown;
+    let write_offset: u64 = working.length;
+    let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable working.run);
+    let copied: bool8 = copy_bytes_range(bytes, destination_slice, 0u64, write_offset, bytes.length);
+    match copied {
+        false -> GrowOutcome::<u8>::Failed { buffer: move working },
+        true -> {
+            let next_high_water: u64 = max_u64(working.high_water, needed_length);
+            let { run as updated_run, length as old_len, high_water as old_hw } = move working;
+            match needed_length <= next_high_water && next_high_water <= updated_run.count {
+                false -> GrowOutcome::<u8>::Failed {
+                        buffer: DynamicBuffer::<u8> { run: move updated_run, length: old_len, high_water: old_hw }
+                    },
+                true -> GrowOutcome::<u8>::Ok {
+                        buffer: DynamicBuffer::<u8> {
+                            run: move updated_run,
+                            length: needed_length,
+                            high_water: next_high_water
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine install_fresh_run_in_place<T [copy]>(
+    slot: @mutable DynamicBuffer<T>,
+    fresh_run: |pages|::PageBuffer<T>,
+    required_capacity: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures !result || slot.run.count >= required_capacity {
+    let live_count: u64 = slot.length;
+    let next_capacity_actual: u64 = fresh_run.count;
+    transition live_count <= next_capacity_actual {
+        false -> {
+            |pages|::release_plain::<T>(move fresh_run);
+            false
+        },
+        true -> {
+            mutable next_buffer: DynamicBuffer<T> = DynamicBuffer::<T> { run: move fresh_run, length: 0u64, high_water: 0u64 };
+            let source_slice: @[T] = |pages|::as_slice::<T>(@slot.run);
+            let copied: bool8 = copy_slice_into_buffer::<T>(source_slice, @mutable next_buffer, live_count);
+            transition copied {
+                false -> {
+                    release::<T>(move next_buffer);
+                    false
+                },
+                true -> {
+                    let { run as next_run, length as _, high_water as _ } = move next_buffer;
+                    transition live_count <= next_run.count && next_run.count >= required_capacity {
+                        false -> {
+                            |pages|::release_plain::<T>(move next_run);
+                            false
+                        },
+                        true -> {
+                            let replacement: DynamicBuffer<T> = DynamicBuffer::<T> {
+                                run: move next_run,
+                                length: live_count,
+                                high_water: live_count
+                            };
+                            let old_buffer: DynamicBuffer<T> = swap_buffer::<T>(slot, move replacement);
+                            release::<T>(move old_buffer);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine install_fresh_bytes_run_in_place(
+    slot: @mutable DynamicBuffer<u8>,
+    fresh_run: |pages|::PageBuffer<u8>,
+    required_capacity: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures !result || slot.run.count >= required_capacity {
+    let live_count: u64 = slot.length;
+    let next_capacity_actual: u64 = fresh_run.count;
+    transition live_count <= next_capacity_actual {
+        false -> {
+            |pages|::release_plain::<u8>(move fresh_run);
+            false
+        },
+        true -> {
+            mutable next_buffer: DynamicBuffer<u8> = DynamicBuffer::<u8> { run: move fresh_run, length: 0u64, high_water: 0u64 };
+            let source_slice: @[u8] = |pages|::as_slice::<u8>(@slot.run);
+            let copied: bool8 = copy_bytes_into_buffer(source_slice, @mutable next_buffer, live_count);
+            transition copied {
+                false -> {
+                    release::<u8>(move next_buffer);
+                    false
+                },
+                true -> {
+                    let { run as next_run, length as _, high_water as _ } = move next_buffer;
+                    transition live_count <= next_run.count && next_run.count >= required_capacity {
+                        false -> {
+                            |pages|::release_plain::<u8>(move next_run);
+                            false
+                        },
+                        true -> {
+                            let replacement: DynamicBuffer<u8> = DynamicBuffer::<u8> {
+                                run: move next_run,
+                                length: live_count,
+                                high_water: live_count
+                            };
+                            let old_buffer: DynamicBuffer<u8> = swap_buffer::<u8>(slot, move replacement);
+                            release::<u8>(move old_buffer);
+                            true
+                        }
+                    }
+                }
+            }
+        }
     }
 }

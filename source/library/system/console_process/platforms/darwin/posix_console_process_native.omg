@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 // Shared Darwin native child-process provider over `/usr/lib/libSystem.B.dylib`
 // (`_pipe`, `___ioctl`, `___fcntl`, `_fork`, `_setpgid`, `_chdir`, `_open`, `_dup2`,
 // `_execv`, `_execve`, `_waitpid`, `_kill`, `_read`, `_write`, `_close`, `__exit`,
@@ -286,16 +287,8 @@ machine copy_nul_path(
         destination: @mutable [u8; 4096],
         remaining: u64
     )
-        requires remaining <= source.length && source.length < PATH_BUF_CAP
-        terminates by remaining {
-        transition remaining > 0 {
-            true -> {
-                let index: u64 = remaining - 1;
-                destination[index] = source[index];
-                copy_bytes(source, destination, index)
-            },
-            false -> {}
-        }
+        requires remaining <= source.length && source.length < PATH_BUF_CAP {
+        _ = |slice_ops|::copy_bytes_range(source, @mutable destination[..], 0u64, 0u64, remaining);
     }
 }
 
@@ -349,15 +342,8 @@ machine append_slab_cstr(
             && count <= source.length
             && count <= SLAB_CAP
             && dst_off + count < slab.length
-            && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
-            true -> {
-                slab[dst_off + entry_index] = source[entry_index];
-                copy_in(slab, dst_off, source, entry_index + 1, count)
-            },
-            false -> {}
-        }
+            && entry_index <= count {
+        _ = |slice_ops|::copy_bytes_range(source, slab, entry_index, dst_off + entry_index, count - entry_index);
     }
 }
 
