@@ -6701,7 +6701,7 @@ machine eval_alpha_with_heap(
         @mutable heap_mem[..],
         |tape|::FRAME_STACK_ORIGIN,
         0u64,
-        4000u64
+        65536u64
     )
 
     machine read_word_le(
@@ -10383,4 +10383,70 @@ public machine test_wide_128_bit_integers_on_alpha_vm()
     require_true(!|wide|::emit_wide_mul(@mutable bad_t, @mutable bad_code[..], 3u8, 17u8, 18u8, 19u8, 20u8, 21u8));
     require_true(!|wide|::emit_wide_compare(@mutable bad_t, @mutable bad_code[..], 9u8, false, false, 16u8, 17u8, 18u8, 19u8, 20u8));
     require_true(!|wide|::emit_wide_bitwise(@mutable bad_t, @mutable bad_code[..], 5u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    require_true(!|wide|::emit_wide_div_rem(@mutable bad_t, @mutable bad_code[..], false, false, 16u8, 17u8, 18u8, 19u8, 20u8, 20u8));
+
+    // 10. 128-bit unsigned and signed division / remainder + divide-by-zero trap.
+    mutable dt: |tape|::Tape;
+    mutable dcode: [u8; 8192];
+    dt.writing = true;
+    // Unsigned: ((2^64-1)*(2^64-1) + 7) = (8, 2^64-2) divided by (2^64-1, 0) -> q=(2^64-1, 0), r=(7, 0).
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 16u8, 8u64);
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 17u8, 18446744073709551614u64);
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 18u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 19u8, 0u64);
+    require_true(|wide|::emit_wide_div_rem(@mutable dt, @mutable dcode[..], false, false, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 20u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 21u8, 0u64);
+    require_true(|wide|::emit_wide_div_rem(@mutable dt, @mutable dcode[..], true, false, 16u8, 17u8, 18u8, 19u8, 22u8, 23u8));
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 22u8, 7u64);
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 23u8, 0u64);
+
+    // Signed: (-100) / 7 == -14, (-100) % 7 == -2, (-100) / (-7) == +14.
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 16u8, 18446744073709551516u64);
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 17u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 18u8, 7u64);
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 19u8, 0u64);
+    require_true(|wide|::emit_wide_div_rem(@mutable dt, @mutable dcode[..], false, true, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 20u8, 18446744073709551602u64);
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 21u8, 18446744073709551615u64);
+    require_true(|wide|::emit_wide_div_rem(@mutable dt, @mutable dcode[..], true, true, 16u8, 17u8, 18u8, 19u8, 22u8, 23u8));
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 22u8, 18446744073709551614u64);
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 23u8, 18446744073709551615u64);
+
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 18u8, 18446744073709551609u64);
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 19u8, 18446744073709551615u64);
+    require_true(|wide|::emit_wide_div_rem(@mutable dt, @mutable dcode[..], false, true, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 20u8, 14u64);
+    emit_assert_reg_eq(@mutable dt, @mutable dcode[..], 21u8, 0u64);
+
+    |tape|::immediate(@mutable dt, @mutable dcode[..], 0u8, 0u64);
+    |tape|::byte(@mutable dt, @mutable dcode[..], |tape|::HALT);
+    |tape|::byte(@mutable dt, @mutable dcode[..], 0u8);
+    match dt.length <= dcode.length {
+        true -> {
+            let dran: AlphaFullRunOutcome = eval_alpha_full_tape(@dcode[..], dt.length, @stdin[..0]);
+            require_true(dran.halted && dran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // Division by zero must trap.
+    mutable zt: |tape|::Tape;
+    mutable zcode: [u8; 2048];
+    zt.writing = true;
+    |tape|::immediate(@mutable zt, @mutable zcode[..], 16u8, 42u64);
+    |tape|::immediate(@mutable zt, @mutable zcode[..], 17u8, 0u64);
+    |tape|::immediate(@mutable zt, @mutable zcode[..], 18u8, 0u64);
+    |tape|::immediate(@mutable zt, @mutable zcode[..], 19u8, 0u64);
+    require_true(|wide|::emit_wide_div_rem(@mutable zt, @mutable zcode[..], false, false, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    |tape|::immediate(@mutable zt, @mutable zcode[..], 0u8, 0u64);
+    |tape|::byte(@mutable zt, @mutable zcode[..], |tape|::HALT);
+    |tape|::byte(@mutable zt, @mutable zcode[..], 0u8);
+    match zt.length <= zcode.length {
+        true -> {
+            let zran: AlphaFullRunOutcome = eval_alpha_full_tape(@zcode[..], zt.length, @stdin[..0]);
+            require_true(!zran.halted);
+        },
+        false -> require_true(false)
+    };
 }

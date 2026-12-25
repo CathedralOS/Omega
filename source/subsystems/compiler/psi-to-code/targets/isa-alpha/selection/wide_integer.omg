@@ -760,3 +760,191 @@ public machine emit_wide_saturating_sub_u128(
         }
     }
 }
+
+// Negates `(lo, hi)` in place (two's complement). Clobbers `R3`, `R4`.
+machine emit_negate_pair_in_place(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    lo: u8,
+    hi: u8
+) {
+    |tape|::immediate(t, out, 3u8, 0u64);
+    |tape|::pair(t, out, |tape|::SUB, 3u8, lo);
+    |tape|::pair(t, out, |tape|::MOV, lo, 3u8);
+    |tape|::immediate(t, out, 4u8, 0u64);
+    |tape|::pair(t, out, |tape|::SUB, 4u8, hi);
+    |tape|::pair(t, out, |tape|::MOV, hi, 4u8);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, lo);
+    let no_borrow: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 3u8, 1u64);
+    |tape|::pair(t, out, |tape|::SUB, hi, 3u8);
+    |tape|::resolve(t, out, no_borrow);
+}
+
+// Unsigned 128-bit restoring binary division:
+// IN: dividend `(R10=lo, R11=hi)`, divisor `(R12=lo, R13=hi)`.
+// OUT: quotient `(R10=lo, R11=hi)`, remainder `(R14=lo, R15=hi)`.
+// Traps on division by zero. Clobbers `R3..R9`, `R10`, `R11`, `R14`, `R15`.
+machine emit_div_rem_u128_core(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8]
+) {
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 12u8);
+    let check_hi: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let nonzero_lo: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, check_hi);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 13u8);
+    let trap_zero: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let nonzero_hi: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, trap_zero);
+    |tape|::byte(t, out, |tape|::TRAP);
+    |tape|::resolve(t, out, nonzero_lo);
+    |tape|::resolve(t, out, nonzero_hi);
+
+    |tape|::immediate(t, out, 14u8, 0u64);
+    |tape|::immediate(t, out, 15u8, 0u64);
+    |tape|::immediate(t, out, 6u8, 128u64);
+    let loop_head: u64 = t.length;
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 6u8);
+    let done: u64 = |tape|::forward(t, out);
+
+    // R7 = msb(R11), R8 = msb(R10), R9 = msb(R15), R5 = msb(R14).
+    emit_high_bit(t, out, 7u8, 11u8);
+    emit_high_bit(t, out, 8u8, 10u8);
+    emit_high_bit(t, out, 9u8, 15u8);
+    emit_high_bit(t, out, 5u8, 14u8);
+
+    |tape|::pair(t, out, |tape|::ADD, 10u8, 10u8);
+    |tape|::pair(t, out, |tape|::ADD, 11u8, 11u8);
+    |tape|::pair(t, out, |tape|::ADD, 11u8, 8u8);
+    |tape|::pair(t, out, |tape|::ADD, 14u8, 14u8);
+    |tape|::pair(t, out, |tape|::ADD, 14u8, 7u8);
+    |tape|::pair(t, out, |tape|::ADD, 15u8, 15u8);
+    |tape|::pair(t, out, |tape|::ADD, 15u8, 5u8);
+
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 9u8);
+    let check_r_ge_d: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let do_sub_carry: u64 = |tape|::forward(t, out);
+
+    |tape|::resolve(t, out, check_r_ge_d);
+    let skip_hi: u64 = emit_jump_u64_less(t, out, 15u8, 13u8);
+    |tape|::pair(t, out, |tape|::JEQ, 15u8, 13u8);
+    let hi_eq: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let do_sub_hi: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, hi_eq);
+    let skip_lo: u64 = emit_jump_u64_less(t, out, 14u8, 12u8);
+
+    |tape|::resolve(t, out, do_sub_carry);
+    |tape|::resolve(t, out, do_sub_hi);
+    |tape|::immediate(t, out, 5u8, 0u64);
+    let set_borrow: u64 = emit_jump_u64_less(t, out, 14u8, 12u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    let no_borrow: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, set_borrow);
+    |tape|::immediate(t, out, 5u8, 1u64);
+    |tape|::resolve(t, out, no_borrow);
+
+    |tape|::pair(t, out, |tape|::SUB, 14u8, 12u8);
+    |tape|::pair(t, out, |tape|::SUB, 15u8, 13u8);
+    |tape|::pair(t, out, |tape|::SUB, 15u8, 5u8);
+    |tape|::immediate(t, out, 3u8, 1u64);
+    |tape|::pair(t, out, |tape|::ADD, 10u8, 3u8);
+
+    |tape|::resolve(t, out, skip_hi);
+    |tape|::resolve(t, out, skip_lo);
+    |tape|::immediate(t, out, 3u8, 1u64);
+    |tape|::pair(t, out, |tape|::SUB, 6u8, 3u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    |tape|::word(t, out, loop_head);
+    |tape|::resolve(t, out, done);
+}
+
+// 128-bit unsigned or signed division (`is_rem == false`) or remainder
+// (`is_rem == true`). Traps on division by zero. Uses `R128`/`R129` staging
+// registers for sign bits when `signed` is true. Clobbers `R3..R15`, `R128`, `R129`.
+public machine emit_wide_div_rem(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    is_rem: bool8,
+    signed: bool8,
+    left_lo: u8,
+    left_hi: u8,
+    right_lo: u8,
+    right_hi: u8,
+    dst_lo: u8,
+    dst_hi: u8
+) -> bool8 {
+    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
+            || dst_lo == dst_hi {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            match signed {
+                false -> {
+                    emit_div_rem_u128_core(t, out);
+                    match is_rem {
+                        true -> {
+                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+                        },
+                        false -> {
+                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+                        }
+                    };
+                },
+                true -> {
+                    // Record sign bits in staging R128 (n_neg) and R129 (d_neg).
+                    emit_high_bit(t, out, 128u8, 11u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 128u8);
+                    let n_nonneg: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
+                    |tape|::resolve(t, out, n_nonneg);
+
+                    emit_high_bit(t, out, 129u8, 13u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 129u8);
+                    let d_nonneg: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 12u8, 13u8);
+                    |tape|::resolve(t, out, d_nonneg);
+
+                    emit_div_rem_u128_core(t, out);
+
+                    match is_rem {
+                        true -> {
+                            |tape|::byte(t, out, |tape|::JZ);
+                            |tape|::byte(t, out, 128u8);
+                            let rem_done: u64 = |tape|::forward(t, out);
+                            emit_negate_pair_in_place(t, out, 14u8, 15u8);
+                            |tape|::resolve(t, out, rem_done);
+                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+                        },
+                        false -> {
+                            |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
+                            let quot_done: u64 = |tape|::forward(t, out);
+                            emit_negate_pair_in_place(t, out, 10u8, 11u8);
+                            |tape|::resolve(t, out, quot_done);
+                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+                        }
+                    };
+                }
+            };
+            true
+        }
+    }
+}
