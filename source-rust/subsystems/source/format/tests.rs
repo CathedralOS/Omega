@@ -663,3 +663,34 @@ machine run(
 ";
     assert_formats_to(input, expected);
 }
+
+#[test]
+fn formats_sources_under_build_and_target_without_mutating_the_original_inode() {
+    let root = temp_dir_path("source_directories");
+    let original = "machine f() -> bool8 { true }\n";
+    let mut paths = Vec::new();
+    for name in ["build", "target", ".agents", ".git"] {
+        let directory = root.join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("source.omg");
+        std::fs::write(&file, original).unwrap();
+        if !name.starts_with('.') {
+            paths.push(file);
+        }
+    }
+    let snapshot = root.join("snapshot");
+    std::fs::hard_link(&paths[0], &snapshot).unwrap();
+    let check = format_paths(std::slice::from_ref(&root), true).unwrap();
+    assert_eq!(check.changed_files, paths);
+    assert_eq!(std::fs::read_to_string(&paths[0]).unwrap(), original);
+    let applied = format_paths(std::slice::from_ref(&root), false).unwrap();
+    assert_eq!(applied.changed_files, paths);
+    assert_eq!(std::fs::read_to_string(snapshot).unwrap(), original);
+    for file in paths {
+        assert_eq!(
+            std::fs::read_to_string(file).unwrap(),
+            format_text(original).unwrap()
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -12,7 +12,7 @@
 //    redundant default import-alias removals). If output equals input, we skip verification
 //    because the input already parsed identically.
 //
-// Directory traversal (`format_paths`) skips symlinks as well as `.git`, `target`, `build`, and
+// Directory traversal (`format_paths`) skips symlinks as well as `.git` and
 // `.agents`, then sorts and deduplicates paths so `--check` reports stay deterministic across
 // filesystems.
 
@@ -103,8 +103,7 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
     }
 
     if !check {
-        std::fs::write(path, formatted_source.as_bytes())
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        crate::atomic_file::write_and_sync_atomic(path, formatted_source.as_bytes())?;
     }
     Ok(FormatOutcome::Changed)
 }
@@ -132,6 +131,13 @@ enum ChildEntryKind {
     NeedsMetadata, // Filesystem where `DirEntry::file_type` failed and requires an `lstat` fallback.
 }
 
+fn skip_directory(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(std::ffi::OsStr::to_str),
+        Some(".git" | ".agents")
+    )
+}
+
 fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut children: Vec<(PathBuf, ChildEntryKind)> = Vec::new();
     for entry in std::fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))? {
@@ -140,10 +146,7 @@ fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Resu
         let entry_kind = match directory_entry.file_type() {
             Ok(file_type) if file_type.is_symlink() => continue,
             Ok(file_type) if file_type.is_dir() => {
-                if let Some(directory_name) =
-                    child_path.file_name().and_then(std::ffi::OsStr::to_str)
-                    && matches!(directory_name, ".git" | "target" | "build" | ".agents")
-                {
+                if skip_directory(&child_path) {
                     continue;
                 }
                 ChildEntryKind::Directory
@@ -173,10 +176,7 @@ fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Resu
                     continue;
                 }
                 if child_metadata.is_dir() {
-                    if let Some(directory_name) =
-                        child_path.file_name().and_then(std::ffi::OsStr::to_str)
-                        && matches!(directory_name, ".git" | "target" | "build" | ".agents")
-                    {
+                    if skip_directory(&child_path) {
                         continue;
                     }
                     collect_omg_files_in_dir(&child_path, source_files)?;

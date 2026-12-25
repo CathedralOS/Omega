@@ -2,6 +2,10 @@
 // formatter and syntax workspace. Only path requests walk directories.
 use {cli_options}/format.omg as options;
 use {system}/console/console.omg;
+use file_identity.omg as identity;
+use staged_file.omg as stage;
+use project_build/inputs/host_target.omg as hosted;
+use {backend_target}/target_profile.omg as targets;
 use filesystem_error.omg as errors;
 use parsed_file.omg as parsed;
 use read_file.omg as input;
@@ -402,8 +406,7 @@ machine has_omg_extension(
 machine is_skipped_dir_name(
     name: @[u8]
 ) -> bool8 {
-    |tokens|::bytes_equal(name, ".") || |tokens|::bytes_equal(name, "..") || |tokens|::bytes_equal(name, ".git") || |tokens|::bytes_equal(name, "target")
-        || |tokens|::bytes_equal(name, "build") || |tokens|::bytes_equal(name, ".agents")
+    |tokens|::bytes_equal(name, ".") || |tokens|::bytes_equal(name, "..") || |tokens|::bytes_equal(name, ".git") || |tokens|::bytes_equal(name, ".agents")
 }
 
 machine copy_bytes_at(
@@ -500,16 +503,45 @@ machine write_formatted_file(
     path: @[u8],
     data: @[u8]
 ) -> bool8
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
     requires |bytes|::no_nul(path) {
-    match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, data) {
-        |fs|::UnitResult::Ok -> true,
-        |fs|::UnitResult::Error { kind } -> {
+    match blocks? |identity|::metadata(path) {
+        |fs|::MetadataResult::Error { kind } -> {
             report_fs_error(path, kind);
             false
-        }
+        },
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_file(@meta) {
+                false -> {
+                    report_fs_error(path, |fs|::ErrorKind::InvalidInput);
+                    false
+                },
+                true -> {
+                    let windows: bool8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS;
+                    let start: u64 = |identity|::name_start(path, windows, path.length);
+                    mutable sibling: [u8; 4160];
+                    let length: u64 = blocks? |stage|::prepare(@path[..start], meta.permissions, data, @mutable sibling[..]);
+                    transition length > 0 && length <= sibling.length {
+                        false -> {
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(": cannot stage formatted source");
+                            false
+                        },
+                        true -> {
+                            let published: |fs|::UnitResult = blocks? |stage|::publish(@sibling[..length], path);
+                            match published {
+                                |fs|::UnitResult::Ok -> true,
+                                |fs|::UnitResult::Error { kind } -> {
+                                    report_fs_error(path, kind);
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -663,7 +695,7 @@ machine format_source_bytes(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
     crashes? Trap {
@@ -766,7 +798,7 @@ machine format_single_file(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap

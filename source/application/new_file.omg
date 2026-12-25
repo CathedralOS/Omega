@@ -34,7 +34,7 @@ public machine save(
     blocks?
     terminates? {
     let windows: bool8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS;
-    let start: u64 = name_start(path, windows, path.length);
+    let start: u64 = |identity|::name_start(path, windows, path.length);
     let name: @[u8] = @path[start..];
     mutable sibling: [u8; 4160];
     let prefix: |codec|::WriteResult = |codec|::write_bytes(@mutable sibling[..], 0, @path[..start]);
@@ -47,26 +47,6 @@ public machine save(
             let owner: u64 = blocks? |process_id|::current();
             let result: Outcome = blocks? try_stage(path, contents, @mutable sibling[..], start, owner, 0);
             report(path, start, failure, result, windows)
-        }
-    }
-}
-
-machine name_start(
-    path: @[u8],
-    windows: bool8,
-    end: u64
-) -> u64
-    requires end <= path.length
-    ensures result <= end
-    terminates by end {
-    transition end > 0 {
-        false -> 0,
-        true -> {
-            let last: u8 = path[end - 1];
-            match last == 47 || (windows && (last == 92 || (end == 2 && last == 58))) {
-                true -> end,
-                false -> name_start(path, windows, end - 1)
-            }
         }
     }
 }

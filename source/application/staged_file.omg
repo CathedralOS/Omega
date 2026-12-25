@@ -1,6 +1,6 @@
-// Prepare a complete sibling file for commit.omg. Only the caller can
-// publish it, after checking the current source against the planning snapshot.
-// Mirrors write_and_sync_atomic in source-rust/subsystems/source/rewrite/transaction.rs.
+// Stage a complete sibling for source format and rewrite. The caller decides
+// when to publish, so rewrite can verify its source and journal the edit.
+// Mirrors source-rust/subsystems/source/atomic_file.rs.
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {platform_custody}/capabilities/host_capability.omg as custody;
@@ -139,5 +139,25 @@ public machine discard(
             _ = blocks? |filesystem|::Filesystem::remove(path as + |paths|::Path);
         },
         false -> {}
+    }
+}
+
+public machine publish(
+    staged: @[u8],
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?
+    requires |bytes|::no_nul(path) {
+    transition |bytes|::no_nul(staged) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> {
+            let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::rename(staged as + |paths|::Path, path as + |paths|::Path);
+            match result {
+                |filesystem|::UnitResult::Ok -> {},
+                |filesystem|::UnitResult::Error { kind as _ } -> blocks? discard(staged)
+            };
+            result
+        }
     }
 }

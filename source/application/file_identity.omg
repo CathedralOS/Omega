@@ -52,3 +52,23 @@ public machine from_metadata(
         _ -> |output|::ObjectIdentity::Unavailable
     }
 }
+
+public machine name_start(
+    path: @[u8],
+    windows: bool8,
+    end: u64
+) -> u64
+    requires end <= path.length
+    ensures result <= end
+    terminates by end {
+    transition end > 0 {
+        false -> 0,
+        true -> {
+            let last: u8 = path[end - 1];
+            match last == 47 || (windows && (last == 92 || (end == 2 && last == 58))) {
+                true -> end,
+                false -> name_start(path, windows, end - 1)
+            }
+        }
+    }
+}
