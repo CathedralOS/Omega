@@ -2286,95 +2286,53 @@ machine sort_edges_heapsort(
     }
 }
 
-machine validate_plan_closure(
+const GRAPH_SCRATCH_SMALL_PKGS: u64 = 32u64;
+const GRAPH_SCRATCH_SMALL_EDGES: u64 = 64u64;
+const GRAPH_SCRATCH_MEDIUM_PKGS: u64 = 128u64;
+const GRAPH_SCRATCH_MEDIUM_EDGES: u64 = 256u64;
+
+machine run_plan_closure_with_scratch(
     plan: @ValidatedBuildPlan,
-    plan_buffers: @DynamicPlanBuffers
+    plan_buffers: @DynamicPlanBuffers,
+    dep_count: u64,
+    sorted_packages: @mutable [|dep_graph|::PackageKeyDigest],
+    sorted_edges: @mutable [|dep_graph|::PackageDependencyEdge],
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    inbound: @mutable [u64],
+    visited: @mutable [bool8],
+    stack: @mutable [u64]
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    let dep_count: u64 = plan.dependency_count;
-    transition dep_count >= 0x7FFF_FFFF_FFFF_FFFFu64 {
+    requires dep_count < 0x7FFF_FFFF_FFFF_FFFFu64 {
+    let resolved_view: @[ResolvedDependencyPlan] = |dynamic_buffer|::as_slice::<ResolvedDependencyPlan>(@plan_buffers.resolved_dependencies);
+    let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@plan_buffers.normalized_pool);
+    transition dep_count > resolved_view.length || plan.normalized_pool_len > pool_view.length || sorted_packages.length < dep_count + 1u64 || sorted_edges.length < dep_count
+            || offsets.length < dep_count + 2u64 || targets.length < dep_count || inbound.length < dep_count + 1u64 || visited.length < dep_count + 1u64
+            || stack.length < dep_count + 1u64 {
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
         false -> {
-            let pkg_cap: u64 = dep_count + 1u64;
-            let off_cap: u64 = pkg_cap + 1u64;
-            let edge_cap: u64 = match dep_count > 0u64 {
-                true -> dep_count,
-                false -> 1u64
-            };
-            transition allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
-                DynamicGraphScratchOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
-                DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
-                    mutable scratch: DynamicGraphScratch = move initial_scratch;
-                    transition size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
-                        false -> {
-                            release_dynamic_graph_scratch(move scratch);
-                            PLAN_ERR_CAPACITY_EXCEEDED
-                        },
-                        true -> {
-                            let status: u8 = run_plan_closure_with_scratch(
-                                plan,
-                                plan_buffers,
-                                dep_count,
-                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages),
-                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.offsets),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.targets),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.inbound),
-                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.visited),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack)
-                            );
-                            release_dynamic_graph_scratch(move scratch);
-                            status
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine run_plan_closure_with_scratch(
-        plan: @ValidatedBuildPlan,
-        plan_buffers: @DynamicPlanBuffers,
-        dep_count: u64,
-        sorted_packages: @mutable [|dep_graph|::PackageKeyDigest],
-        sorted_edges: @mutable [|dep_graph|::PackageDependencyEdge],
-        offsets: @mutable [u64],
-        targets: @mutable [u64],
-        inbound: @mutable [u64],
-        visited: @mutable [bool8],
-        stack: @mutable [u64]
-    ) -> u8
-        requires dep_count < 0x7FFF_FFFF_FFFF_FFFFu64 {
-        let resolved_view: @[ResolvedDependencyPlan] = |dynamic_buffer|::as_slice::<ResolvedDependencyPlan>(@plan_buffers.resolved_dependencies);
-        let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@plan_buffers.normalized_pool);
-        transition dep_count > resolved_view.length || plan.normalized_pool_len > pool_view.length || sorted_packages.length < dep_count + 1u64
-                || sorted_edges.length < dep_count || offsets.length < dep_count + 2u64 || targets.length < dep_count || inbound.length < dep_count + 1u64
-                || visited.length < dep_count + 1u64 || stack.length < dep_count + 1u64 {
-            true -> PLAN_ERR_CAPACITY_EXCEEDED,
-            false -> {
-                sorted_packages[0u64] = plan.root_package_digest;
-                let raw_pkg_count: u64 = collect_raw_packages(resolved_view, dep_count, sorted_packages, 1u64, 0u64);
-                let pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, raw_pkg_count);
-                let edge_count: u64 = collect_raw_edges(plan.root_package_digest, resolved_view, dep_count, sorted_edges, 0u64, 0u64);
-                sort_edges_heapsort(sorted_edges, @pool_view[0u64..plan.normalized_pool_len], edge_count);
-                let closure_code: u8 = |dep_graph|::validate_canonical_closure(
-                    @plan.root_package_digest,
-                    plan.declaration_kind,
-                    @sorted_packages[0u64..pkg_count],
-                    @sorted_edges[0u64..edge_count],
-                    @pool_view[0u64..plan.normalized_pool_len],
-                    offsets,
-                    targets,
-                    inbound,
-                    visited,
-                    stack
-                );
-                match closure_code {
-                    |dep_graph|::CLOSURE_OK -> PLAN_OK,
-                    |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
-                    |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
-                    _ -> PLAN_ERR_CLOSURE_INVALID
-                }
+            sorted_packages[0u64] = plan.root_package_digest;
+            let raw_pkg_count: u64 = collect_raw_packages(resolved_view, dep_count, sorted_packages, 1u64, 0u64);
+            let pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, raw_pkg_count);
+            let edge_count: u64 = collect_raw_edges(plan.root_package_digest, resolved_view, dep_count, sorted_edges, 0u64, 0u64);
+            sort_edges_heapsort(sorted_edges, @pool_view[0u64..plan.normalized_pool_len], edge_count);
+            let closure_code: u8 = |dep_graph|::validate_canonical_closure(
+                @plan.root_package_digest,
+                plan.declaration_kind,
+                @sorted_packages[0u64..pkg_count],
+                @sorted_edges[0u64..edge_count],
+                @pool_view[0u64..plan.normalized_pool_len],
+                offsets,
+                targets,
+                inbound,
+                visited,
+                stack
+            );
+            match closure_code {
+                |dep_graph|::CLOSURE_OK -> PLAN_OK,
+                |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
+                |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
+                _ -> PLAN_ERR_CLOSURE_INVALID
             }
         }
     }
@@ -2437,6 +2395,143 @@ machine validate_plan_closure(
                 }
             }
         }
+    }
+}
+
+machine validate_plan_closure_leaf(
+    plan: @ValidatedBuildPlan,
+    plan_buffers: @DynamicPlanBuffers
+) -> u8 {
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; 1];
+    mutable empty_edges: [|dep_graph|::PackageDependencyEdge; 0] = [];
+    mutable offsets: [u64; 2];
+    mutable empty_targets: [u64; 0] = [];
+    mutable inbound: [u64; 1];
+    mutable visited: [bool8; 1];
+    mutable stack: [u64; 1];
+    run_plan_closure_with_scratch(
+        plan,
+        plan_buffers,
+        0u64,
+        @mutable sorted_packages[..],
+        @mutable empty_edges[..],
+        @mutable offsets[..],
+        @mutable empty_targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    )
+}
+
+machine validate_plan_closure_small(
+    plan: @ValidatedBuildPlan,
+    plan_buffers: @DynamicPlanBuffers,
+    dep_count: u64
+) -> u8
+    requires dep_count < GRAPH_SCRATCH_SMALL_PKGS {
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable offsets: [u64; GRAPH_SCRATCH_SMALL_PKGS + 1u64];
+    mutable targets: [u64; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable inbound: [u64; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable visited: [bool8; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable stack: [u64; GRAPH_SCRATCH_SMALL_PKGS];
+    run_plan_closure_with_scratch(
+        plan,
+        plan_buffers,
+        dep_count,
+        @mutable sorted_packages[..],
+        @mutable sorted_edges[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    )
+}
+
+machine validate_plan_closure_medium(
+    plan: @ValidatedBuildPlan,
+    plan_buffers: @DynamicPlanBuffers,
+    dep_count: u64
+) -> u8
+    requires dep_count < GRAPH_SCRATCH_MEDIUM_PKGS {
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable offsets: [u64; GRAPH_SCRATCH_MEDIUM_PKGS + 1u64];
+    mutable targets: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable inbound: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable visited: [bool8; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable stack: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
+    run_plan_closure_with_scratch(
+        plan,
+        plan_buffers,
+        dep_count,
+        @mutable sorted_packages[..],
+        @mutable sorted_edges[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    )
+}
+
+machine validate_plan_closure_dynamic(
+    plan: @ValidatedBuildPlan,
+    plan_buffers: @DynamicPlanBuffers,
+    dep_count: u64
+) -> u8
+    requires dep_count < 0x7FFF_FFFF_FFFF_FFFFu64
+    reaches |vm|::OsPageMemory {
+    let pkg_cap: u64 = dep_count + 1u64;
+    let off_cap: u64 = pkg_cap + 1u64;
+    let edge_cap: u64 = match dep_count > 0u64 {
+        true -> dep_count,
+        false -> 1u64
+    };
+    transition allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
+        DynamicGraphScratchOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
+        DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
+            mutable scratch: DynamicGraphScratch = move initial_scratch;
+            transition size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
+                false -> {
+                    release_dynamic_graph_scratch(move scratch);
+                    PLAN_ERR_CAPACITY_EXCEEDED
+                },
+                true -> {
+                    let status: u8 = run_plan_closure_with_scratch(
+                        plan,
+                        plan_buffers,
+                        dep_count,
+                        |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages),
+                        |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.offsets),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.targets),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.inbound),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.visited),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack)
+                    );
+                    release_dynamic_graph_scratch(move scratch);
+                    status
+                }
+            }
+        }
+    }
+}
+
+machine validate_plan_closure(
+    plan: @ValidatedBuildPlan,
+    plan_buffers: @DynamicPlanBuffers
+) -> u8
+    reaches |vm|::OsPageMemory {
+    let dep_count: u64 = plan.dependency_count;
+    transition {
+        dep_count >= 0x7FFF_FFFF_FFFF_FFFFu64 -> PLAN_ERR_CAPACITY_EXCEEDED,
+        dep_count == 0u64 -> validate_plan_closure_leaf(plan, plan_buffers),
+        dep_count < GRAPH_SCRATCH_SMALL_PKGS -> validate_plan_closure_small(plan, plan_buffers, dep_count),
+        dep_count < GRAPH_SCRATCH_MEDIUM_PKGS -> validate_plan_closure_medium(plan, plan_buffers, dep_count),
+        _ -> validate_plan_closure_dynamic(plan, plan_buffers, dep_count)
     }
 }
 
@@ -2738,8 +2833,121 @@ machine size_dynamic_graph_scratch(
     }
 }
 
-// Multi-package graph validation backed by growable `DynamicBuffer<T>`
-// scratch — zero fixed package/edge caps.
+machine plan_package_graph_small(
+    root_role: u8,
+    package_digests: @[|dep_graph|::PackageKeyDigest],
+    root_package_index: u64,
+    graph_edges: @[GraphEdgeInput],
+    alias_pool: @[u8]
+) -> GraphPlanOutcome {
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_SMALL_EDGES];
+    mutable offsets: [u64; GRAPH_SCRATCH_SMALL_PKGS + 1u64];
+    mutable targets: [u64; GRAPH_SCRATCH_SMALL_EDGES];
+    mutable inbound: [u64; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable visited: [bool8; GRAPH_SCRATCH_SMALL_PKGS];
+    mutable stack: [u64; GRAPH_SCRATCH_SMALL_PKGS];
+    plan_package_graph_slices(
+        root_role,
+        package_digests,
+        root_package_index,
+        graph_edges,
+        alias_pool,
+        @mutable sorted_packages[..],
+        @mutable sorted_edges[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    )
+}
+
+machine plan_package_graph_medium(
+    root_role: u8,
+    package_digests: @[|dep_graph|::PackageKeyDigest],
+    root_package_index: u64,
+    graph_edges: @[GraphEdgeInput],
+    alias_pool: @[u8]
+) -> GraphPlanOutcome {
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_MEDIUM_EDGES];
+    mutable offsets: [u64; GRAPH_SCRATCH_MEDIUM_PKGS + 1u64];
+    mutable targets: [u64; GRAPH_SCRATCH_MEDIUM_EDGES];
+    mutable inbound: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable visited: [bool8; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable stack: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
+    plan_package_graph_slices(
+        root_role,
+        package_digests,
+        root_package_index,
+        graph_edges,
+        alias_pool,
+        @mutable sorted_packages[..],
+        @mutable sorted_edges[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    )
+}
+
+machine plan_package_graph_dynamic(
+    root_role: u8,
+    package_digests: @[|dep_graph|::PackageKeyDigest],
+    root_package_index: u64,
+    graph_edges: @[GraphEdgeInput],
+    alias_pool: @[u8]
+) -> GraphPlanOutcome
+    requires package_digests.length > 0u64 && package_digests.length < 18446744073709551615u64
+    reaches |vm|::OsPageMemory {
+    let pkg_cap: u64 = package_digests.length;
+    let off_cap: u64 = pkg_cap + 1u64;
+    let edge_cap: u64 = match graph_edges.length > 0u64 {
+        true -> graph_edges.length,
+        false -> 1u64
+    };
+    let fail_outcome: GraphPlanOutcome = GraphPlanOutcome {
+        status: PLAN_ERR_CAPACITY_EXCEEDED,
+        closure_code: |dep_graph|::CLOSURE_ERR_SCRATCH_TOO_SMALL,
+        package_count: package_digests.length,
+        edge_count: graph_edges.length
+    };
+    transition allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
+        DynamicGraphScratchOutcome::Failed -> fail_outcome,
+        DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
+            mutable scratch: DynamicGraphScratch = move initial_scratch;
+            transition size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
+                false -> {
+                    release_dynamic_graph_scratch(move scratch);
+                    fail_outcome
+                },
+                true -> {
+                    let outcome: GraphPlanOutcome = plan_package_graph_slices(
+                        root_role,
+                        package_digests,
+                        root_package_index,
+                        graph_edges,
+                        alias_pool,
+                        |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages),
+                        |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.offsets),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.targets),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.inbound),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.visited),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack)
+                    );
+                    release_dynamic_graph_scratch(move scratch);
+                    outcome
+                }
+            }
+        }
+    }
+}
+
+// Multi-package graph validation with zero-syscall small/medium stack tiers
+// and growable `DynamicBuffer<T>` fallback for larger graphs.
 public machine plan_package_graph(
     root_role: u8,
     package_digests: @[|dep_graph|::PackageKeyDigest],
@@ -2748,58 +2956,19 @@ public machine plan_package_graph(
     alias_pool: @[u8]
 ) -> GraphPlanOutcome
     reaches |vm|::OsPageMemory {
-    transition package_digests.length == 0u64 || package_digests.length == 18446744073709551615u64 || root_package_index >= package_digests.length {
-        true ->
+    transition {
+        package_digests.length == 0u64 || package_digests.length == 18446744073709551615u64 || root_package_index >= package_digests.length ->
             GraphPlanOutcome {
                 status: PLAN_ERR_CAPACITY_EXCEEDED,
                 closure_code: |dep_graph|::CLOSURE_ERR_SCRATCH_TOO_SMALL,
                 package_count: package_digests.length,
                 edge_count: graph_edges.length
             },
-        false -> {
-            let pkg_cap: u64 = package_digests.length;
-            let off_cap: u64 = pkg_cap + 1u64;
-            let edge_cap: u64 = match graph_edges.length > 0u64 {
-                true -> graph_edges.length,
-                false -> 1u64
-            };
-            let fail_outcome: GraphPlanOutcome = GraphPlanOutcome {
-                status: PLAN_ERR_CAPACITY_EXCEEDED,
-                closure_code: |dep_graph|::CLOSURE_ERR_SCRATCH_TOO_SMALL,
-                package_count: package_digests.length,
-                edge_count: graph_edges.length
-            };
-            transition allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
-                DynamicGraphScratchOutcome::Failed -> fail_outcome,
-                DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
-                    mutable scratch: DynamicGraphScratch = move initial_scratch;
-                    transition size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
-                        false -> {
-                            release_dynamic_graph_scratch(move scratch);
-                            fail_outcome
-                        },
-                        true -> {
-                            let outcome: GraphPlanOutcome = plan_package_graph_slices(
-                                root_role,
-                                package_digests,
-                                root_package_index,
-                                graph_edges,
-                                alias_pool,
-                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages),
-                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.offsets),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.targets),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.inbound),
-                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.visited),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack)
-                            );
-                            release_dynamic_graph_scratch(move scratch);
-                            outcome
-                        }
-                    }
-                }
-            }
-        }
+        package_digests.length <= GRAPH_SCRATCH_SMALL_PKGS && graph_edges.length <= GRAPH_SCRATCH_SMALL_EDGES ->
+            plan_package_graph_small(root_role, package_digests, root_package_index, graph_edges, alias_pool),
+        package_digests.length <= GRAPH_SCRATCH_MEDIUM_PKGS && graph_edges.length <= GRAPH_SCRATCH_MEDIUM_EDGES ->
+            plan_package_graph_medium(root_role, package_digests, root_package_index, graph_edges, alias_pool),
+        _ -> plan_package_graph_dynamic(root_role, package_digests, root_package_index, graph_edges, alias_pool)
     }
 }
 

@@ -8,6 +8,47 @@ public data ProductEdge = |multi_file|::MultiFileProductEdge;
 public const MAX_TAPE_BYTES: u64 = |native_driver|::MAX_TAPE_BYTES;
 public const ARTIFACT_CAPACITY: u64 = |native_driver|::MAX_ARTIFACT_BYTES;
 
+public data ByteBuffer [linear] {
+    bytes: |dyn|::DynamicBuffer<u8>;
+}
+
+public data ByteBufferOutcome {
+    case Ok(buffer: ByteBuffer);
+    case Failed;
+}
+
+public machine allocate_byte_buffer(
+    byte_count: u64
+) -> ByteBufferOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<u8>(byte_count) {
+        |dyn|::CreateOutcome::Failed -> ByteBufferOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> ByteBufferOutcome::Ok { buffer: ByteBuffer { bytes: move buffer } }
+    }
+}
+
+public machine byte_buffer_mut_slice(
+    buffer: @mutable ByteBuffer
+) -> @mutable [u8]
+    reaches none {
+    |dyn|::as_mut_slice::<u8>(@mutable buffer.bytes)
+}
+
+public machine byte_buffer_slice(
+    buffer: @ByteBuffer
+) -> @[u8]
+    reaches none {
+    |dyn|::as_slice::<u8>(@buffer.bytes)
+}
+
+public machine release_byte_buffer(
+    buffer: ByteBuffer
+)
+    reaches |vm|::OsPageMemory {
+    let { bytes } = move buffer;
+    |dyn|::release::<u8>(move bytes);
+}
+
 public data Workspace [linear] {
     frontend: |multi_file|::MultiFileCompileWorkspace;
     backend: |native_driver|::AlphaNativeWorkspace;

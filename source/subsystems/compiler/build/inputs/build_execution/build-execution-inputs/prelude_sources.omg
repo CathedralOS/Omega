@@ -505,47 +505,83 @@ public machine extend_supplied(
             transition {
                 verified != PRELUDE_OK -> verified,
                 requests.count == 0 -> PRELUDE_OK,
-                requests.count <= SMALL_PREPARE_EDGES -> {
-                    mutable small_active: [bool8; |imports|::CATALOG_FILE_COUNT];
-                    mutable small_edges: [|imports|::Occurrence; SMALL_PREPARE_EDGES];
-                    mutable small_expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
-                    mutable chosen_hdr: |imports|::SelectionHeader = |imports|::selection_header_empty();
-                    let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
-                        capture_only: requests.capture_only,
-                        count: requests.count,
-                        used: requests.used,
-                        entry_length: requests.entry_length,
-                        local_count: requests.local_count,
-                        package_count: requests.package_count
-                    };
-                    transition |imports|::select_slices(
-                            imp_hdr,
-                            @requests.edges[..],
-                            requests.packages.length,
-                            @mutable chosen_hdr,
-                            @mutable small_active[..],
-                            @mutable small_edges[..],
-                            @mutable small_expanded[..]
-                        ) {
-                        true ->
-                            finish_extend_supplied(
-                                requests.count,
-                                chosen_hdr,
-                                @small_active[..],
-                                @small_edges[..],
-                                first,
-                                end,
-                                start,
-                                files,
-                                bytes,
-                                selection,
-                                prepared
-                            ),
-                        false -> extend_supplied_large(requests, first, end, start, files, bytes, selection, prepared)
-                    }
-                },
+                requests.count <= TINY_PREPARE_EDGES -> extend_supplied_tiny(requests, first, end, start, files, bytes, selection, prepared),
+                requests.count <= SMALL_PREPARE_EDGES -> extend_supplied_small(requests, first, end, start, files, bytes, selection, prepared),
                 _ -> extend_supplied_large(requests, first, end, start, files, bytes, selection, prepared)
             }
+        }
+    }
+
+    machine extend_supplied_tiny(
+        requests: @|imports|::EntryImports,
+        first: u64,
+        end: u64,
+        start: u64,
+        files: @mutable [|custody|::SourceFile],
+        bytes: @mutable [u8],
+        selection: @mutable |sources|::SourceSelection,
+        prepared: @mutable PreparedSources
+    ) -> u8 {
+        mutable tiny_active: [bool8; |imports|::CATALOG_FILE_COUNT];
+        mutable tiny_edges: [|imports|::Occurrence; TINY_PREPARE_EDGES];
+        mutable tiny_expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
+        mutable chosen_hdr: |imports|::SelectionHeader = |imports|::selection_header_empty();
+        let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
+            capture_only: requests.capture_only,
+            count: requests.count,
+            used: requests.used,
+            entry_length: requests.entry_length,
+            local_count: requests.local_count,
+            package_count: requests.package_count
+        };
+        transition |imports|::select_slices(
+                imp_hdr,
+                @requests.edges[..],
+                requests.packages.length,
+                @mutable chosen_hdr,
+                @mutable tiny_active[..],
+                @mutable tiny_edges[..],
+                @mutable tiny_expanded[..]
+            ) {
+            true -> finish_extend_supplied(requests.count, chosen_hdr, @tiny_active[..], @tiny_edges[..], first, end, start, files, bytes, selection, prepared),
+            false -> extend_supplied_small(requests, first, end, start, files, bytes, selection, prepared)
+        }
+    }
+
+    machine extend_supplied_small(
+        requests: @|imports|::EntryImports,
+        first: u64,
+        end: u64,
+        start: u64,
+        files: @mutable [|custody|::SourceFile],
+        bytes: @mutable [u8],
+        selection: @mutable |sources|::SourceSelection,
+        prepared: @mutable PreparedSources
+    ) -> u8 {
+        mutable small_active: [bool8; |imports|::CATALOG_FILE_COUNT];
+        mutable small_edges: [|imports|::Occurrence; SMALL_PREPARE_EDGES];
+        mutable small_expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
+        mutable chosen_hdr: |imports|::SelectionHeader = |imports|::selection_header_empty();
+        let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
+            capture_only: requests.capture_only,
+            count: requests.count,
+            used: requests.used,
+            entry_length: requests.entry_length,
+            local_count: requests.local_count,
+            package_count: requests.package_count
+        };
+        transition |imports|::select_slices(
+                imp_hdr,
+                @requests.edges[..],
+                requests.packages.length,
+                @mutable chosen_hdr,
+                @mutable small_active[..],
+                @mutable small_edges[..],
+                @mutable small_expanded[..]
+            ) {
+            true ->
+                finish_extend_supplied(requests.count, chosen_hdr, @small_active[..], @small_edges[..], first, end, start, files, bytes, selection, prepared),
+            false -> extend_supplied_large(requests, first, end, start, files, bytes, selection, prepared)
         }
     }
 
@@ -1328,44 +1364,30 @@ public machine prepare_sources_slices_into(
                                                     );
                                                     transition units.status == PRELUDE_OK {
                                                         false -> fail_into(units.status, out_units, out_roots, out_file_count, out_byte_count, out_import_count),
-                                                        true -> {
-                                                            $out_units = units;
-                                                            reset_source_roots(out_roots);
-                                                            $out_file_count = count;
-                                                            $out_byte_count = used;
-                                                            $out_import_count = 0u64;
-                                                            |sources|::share_prelude(out_roots);
-                                                            transition retain_namespaces(@files[..count], used, @($out_units), out_roots, 1) && retain_imports_slices(
-                                                                    entry_source_id,
-                                                                    chosen,
-                                                                    @selection_active[..],
-                                                                    @selection_edges[..],
-                                                                    @files[..count],
-                                                                    imports_header.local_count,
-                                                                    selected_buf,
-                                                                    requests_buf,
-                                                                    retained_buf,
-                                                                    imports_out,
-                                                                    count,
-                                                                    out_units,
-                                                                    out_import_count
-                                                                ) {
-                                                                false ->
-                                                                    fail_into(
-                                                                        PRELUDE_INCOMPLETE,
-                                                                        out_units,
-                                                                        out_roots,
-                                                                        out_file_count,
-                                                                        out_byte_count,
-                                                                        out_import_count
-                                                                    ),
-                                                                true -> {
-                                                                    copy_bools(selection_flags, @pending_flags[..], 0, count);
-                                                                    $selection_flag_len = count;
-                                                                    PRELUDE_OK
-                                                                }
-                                                            }
-                                                        }
+                                                        true ->
+                                                            finalize_activated_slices(
+                                                                units,
+                                                                entry_source_id,
+                                                                chosen,
+                                                                @selection_active[..],
+                                                                @selection_edges[..],
+                                                                @files[..count],
+                                                                used,
+                                                                imports_header.local_count,
+                                                                selected_buf,
+                                                                requests_buf,
+                                                                retained_buf,
+                                                                imports_out,
+                                                                count,
+                                                                @pending_flags[..],
+                                                                selection_flags,
+                                                                selection_flag_len,
+                                                                out_units,
+                                                                out_roots,
+                                                                out_file_count,
+                                                                out_byte_count,
+                                                                out_import_count
+                                                            )
                                                     }
                                                 }
                                             }
@@ -1376,6 +1398,60 @@ public machine prepare_sources_slices_into(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    machine finalize_activated_slices(
+        units: PreludeSources,
+        entry_source_id: u64,
+        chosen: |imports|::SelectionHeader,
+        selection_active: @[bool8],
+        selection_edges: @[|imports|::Occurrence],
+        files: @[|custody|::SourceFile],
+        used: u64,
+        local_count: u64,
+        selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+        requests_buf: @mutable [|bindings|::ResolvedImportRow],
+        retained_buf: @mutable [|bindings|::RetainedImportBinding],
+        imports_out: @mutable [|sources|::SourceImportBinding],
+        count: u64,
+        pending_flags: @[bool8],
+        selection_flags: @mutable [bool8],
+        selection_flag_len: @mutable u64,
+        out_units: @mutable PreludeSources,
+        out_roots: @mutable |sources|::SourceRoots,
+        out_file_count: @mutable u64,
+        out_byte_count: @mutable u64,
+        out_import_count: @mutable u64
+    ) -> u8
+        requires count <= pending_flags.length && count <= selection_flags.length {
+        $out_units = units;
+        reset_source_roots(out_roots);
+        $out_file_count = count;
+        $out_byte_count = used;
+        $out_import_count = 0u64;
+        |sources|::share_prelude(out_roots);
+        transition retain_namespaces(files, used, @($out_units), out_roots, 1) && retain_imports_slices(
+                entry_source_id,
+                chosen,
+                selection_active,
+                selection_edges,
+                files,
+                local_count,
+                selected_buf,
+                requests_buf,
+                retained_buf,
+                imports_out,
+                count,
+                out_units,
+                out_import_count
+            ) {
+            false -> fail_into(PRELUDE_INCOMPLETE, out_units, out_roots, out_file_count, out_byte_count, out_import_count),
+            true -> {
+                copy_bools(selection_flags, pending_flags, 0, count);
+                $selection_flag_len = count;
+                PRELUDE_OK
             }
         }
     }
@@ -1452,7 +1528,9 @@ public machine prepare_sources_slices(
     header
 }
 
+const TINY_PREPARE_FILES: u64 = 128u64;
 const SMALL_PREPARE_FILES: u64 = 256u64;
+const TINY_PREPARE_EDGES: u64 = 32u64;
 const SMALL_PREPARE_EDGES: u64 = 512u64;
 
 machine prepare_sources_with_scratch_into(
@@ -1785,7 +1863,7 @@ machine prepare_sources_large_files_into(
     }
 }
 
-machine prepare_sources_tier_edges_into(
+machine prepare_sources_tiny_edges_into(
     imp_hdr: |imports|::EntryImportsHeader,
     imports_in: @|imports|::EntryImports,
     decision: |vocabulary|::BuildPreludeDecision,
@@ -1800,12 +1878,31 @@ machine prepare_sources_tier_edges_into(
     selected_buf: @mutable [|bindings|::SelectedSourceEntry],
     out: @mutable PreparedSources
 ) -> u8 {
-    transition imp_hdr.count <= SMALL_PREPARE_EDGES {
-        true -> {
-            mutable small_edges: [|imports|::Occurrence; SMALL_PREPARE_EDGES];
-            mutable small_requests: [|bindings|::ResolvedImportRow; SMALL_PREPARE_EDGES];
-            mutable small_retained: [|bindings|::RetainedImportBinding; SMALL_PREPARE_EDGES];
-            let status: u8 = prepare_sources_with_scratch_into(
+    mutable tiny_edges: [|imports|::Occurrence; TINY_PREPARE_EDGES];
+    mutable tiny_requests: [|bindings|::ResolvedImportRow; TINY_PREPARE_EDGES];
+    mutable tiny_retained: [|bindings|::RetainedImportBinding; TINY_PREPARE_EDGES];
+    let status: u8 = prepare_sources_with_scratch_into(
+        imp_hdr,
+        imports_in,
+        decision,
+        entry_source_id,
+        files,
+        file_count,
+        bytes,
+        byte_count,
+        selection,
+        pending_flags,
+        scratch_flags,
+        selected_buf,
+        @mutable tiny_edges[..],
+        @mutable tiny_requests[..],
+        @mutable tiny_retained[..],
+        out
+    );
+    transition status == PRELUDE_OK {
+        true -> PRELUDE_OK,
+        false ->
+            prepare_sources_small_edges_into(
                 imp_hdr,
                 imports_in,
                 decision,
@@ -1818,31 +1915,49 @@ machine prepare_sources_tier_edges_into(
                 pending_flags,
                 scratch_flags,
                 selected_buf,
-                @mutable small_edges[..],
-                @mutable small_requests[..],
-                @mutable small_retained[..],
                 out
-            );
-            transition status == PRELUDE_OK {
-                true -> PRELUDE_OK,
-                false ->
-                    prepare_sources_large_edges_into(
-                        imp_hdr,
-                        imports_in,
-                        decision,
-                        entry_source_id,
-                        files,
-                        file_count,
-                        bytes,
-                        byte_count,
-                        selection,
-                        pending_flags,
-                        scratch_flags,
-                        selected_buf,
-                        out
-                    )
-            }
-        },
+            )
+    }
+}
+
+machine prepare_sources_small_edges_into(
+    imp_hdr: |imports|::EntryImportsHeader,
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    pending_flags: @mutable [bool8],
+    scratch_flags: @mutable [bool8],
+    selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+    out: @mutable PreparedSources
+) -> u8 {
+    mutable small_edges: [|imports|::Occurrence; SMALL_PREPARE_EDGES];
+    mutable small_requests: [|bindings|::ResolvedImportRow; SMALL_PREPARE_EDGES];
+    mutable small_retained: [|bindings|::RetainedImportBinding; SMALL_PREPARE_EDGES];
+    let status: u8 = prepare_sources_with_scratch_into(
+        imp_hdr,
+        imports_in,
+        decision,
+        entry_source_id,
+        files,
+        file_count,
+        bytes,
+        byte_count,
+        selection,
+        pending_flags,
+        scratch_flags,
+        selected_buf,
+        @mutable small_edges[..],
+        @mutable small_requests[..],
+        @mutable small_retained[..],
+        out
+    );
+    transition status == PRELUDE_OK {
+        true -> PRELUDE_OK,
         false ->
             prepare_sources_large_edges_into(
                 imp_hdr,
@@ -1860,6 +1975,137 @@ machine prepare_sources_tier_edges_into(
                 out
             )
     }
+}
+
+machine prepare_sources_tier_edges_into(
+    imp_hdr: |imports|::EntryImportsHeader,
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    pending_flags: @mutable [bool8],
+    scratch_flags: @mutable [bool8],
+    selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+    out: @mutable PreparedSources
+) -> u8 {
+    transition {
+        imp_hdr.count <= TINY_PREPARE_EDGES ->
+            prepare_sources_tiny_edges_into(
+                imp_hdr,
+                imports_in,
+                decision,
+                entry_source_id,
+                files,
+                file_count,
+                bytes,
+                byte_count,
+                selection,
+                pending_flags,
+                scratch_flags,
+                selected_buf,
+                out
+            ),
+        imp_hdr.count <= SMALL_PREPARE_EDGES ->
+            prepare_sources_small_edges_into(
+                imp_hdr,
+                imports_in,
+                decision,
+                entry_source_id,
+                files,
+                file_count,
+                bytes,
+                byte_count,
+                selection,
+                pending_flags,
+                scratch_flags,
+                selected_buf,
+                out
+            ),
+        _ ->
+            prepare_sources_large_edges_into(
+                imp_hdr,
+                imports_in,
+                decision,
+                entry_source_id,
+                files,
+                file_count,
+                bytes,
+                byte_count,
+                selection,
+                pending_flags,
+                scratch_flags,
+                selected_buf,
+                out
+            )
+    }
+}
+
+machine prepare_sources_tiny_files_into(
+    imp_hdr: |imports|::EntryImportsHeader,
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    out: @mutable PreparedSources
+) -> u8 {
+    mutable pending_flags: [bool8; TINY_PREPARE_FILES];
+    mutable scratch_flags: [bool8; TINY_PREPARE_FILES];
+    mutable selected_buf: [|bindings|::SelectedSourceEntry; TINY_PREPARE_FILES];
+    prepare_sources_tier_edges_into(
+        imp_hdr,
+        imports_in,
+        decision,
+        entry_source_id,
+        files,
+        file_count,
+        bytes,
+        byte_count,
+        selection,
+        @mutable pending_flags[..],
+        @mutable scratch_flags[..],
+        @mutable selected_buf[..],
+        out
+    )
+}
+
+machine prepare_sources_small_files_into(
+    imp_hdr: |imports|::EntryImportsHeader,
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    out: @mutable PreparedSources
+) -> u8 {
+    mutable pending_flags: [bool8; SMALL_PREPARE_FILES];
+    mutable scratch_flags: [bool8; SMALL_PREPARE_FILES];
+    mutable selected_buf: [|bindings|::SelectedSourceEntry; SMALL_PREPARE_FILES];
+    prepare_sources_tier_edges_into(
+        imp_hdr,
+        imports_in,
+        decision,
+        entry_source_id,
+        files,
+        file_count,
+        bytes,
+        byte_count,
+        selection,
+        @mutable pending_flags[..],
+        @mutable scratch_flags[..],
+        @mutable selected_buf[..],
+        out
+    )
 }
 
 public machine prepare_sources_into(
@@ -1905,28 +2151,12 @@ public machine prepare_sources_into(
                 local_count: imports_in.local_count,
                 package_count: imports_in.package_count
             };
-            match file_count +| CATALOG_COUNT <= SMALL_PREPARE_FILES {
-                true -> {
-                    mutable pending_flags: [bool8; SMALL_PREPARE_FILES];
-                    mutable scratch_flags: [bool8; SMALL_PREPARE_FILES];
-                    mutable selected_buf: [|bindings|::SelectedSourceEntry; SMALL_PREPARE_FILES];
-                    prepare_sources_tier_edges_into(
-                        imp_hdr,
-                        imports_in,
-                        decision,
-                        entry_source_id,
-                        files,
-                        file_count,
-                        bytes,
-                        byte_count,
-                        selection,
-                        @mutable pending_flags[..],
-                        @mutable scratch_flags[..],
-                        @mutable selected_buf[..],
-                        out
-                    )
-                },
-                false -> prepare_sources_large_files_into(imp_hdr, imports_in, decision, entry_source_id, files, file_count, bytes, byte_count, selection, out)
+            transition {
+                file_count +| CATALOG_COUNT <= TINY_PREPARE_FILES ->
+                    prepare_sources_tiny_files_into(imp_hdr, imports_in, decision, entry_source_id, files, file_count, bytes, byte_count, selection, out),
+                file_count +| CATALOG_COUNT <= SMALL_PREPARE_FILES ->
+                    prepare_sources_small_files_into(imp_hdr, imports_in, decision, entry_source_id, files, file_count, bytes, byte_count, selection, out),
+                _ -> prepare_sources_large_files_into(imp_hdr, imports_in, decision, entry_source_id, files, file_count, bytes, byte_count, selection, out)
             }
         }
     }

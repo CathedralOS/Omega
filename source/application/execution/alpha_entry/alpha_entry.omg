@@ -77,6 +77,37 @@ public data BuildSources {
     members: [|member|::Entry; ALPHA_MAX_BUILD_MEMBERS];
 }
 
+public data AlphaByteBuffer = |compiler|::ByteBuffer;
+public data AlphaByteBufferOutcome = |compiler|::ByteBufferOutcome;
+
+public machine allocate_byte_buffer(
+    byte_count: u64
+) -> AlphaByteBufferOutcome
+    reaches |vm|::OsPageMemory {
+    |compiler|::allocate_byte_buffer(byte_count)
+}
+
+public machine byte_buffer_mut_slice(
+    buffer: @mutable AlphaByteBuffer
+) -> @mutable [u8]
+    reaches none {
+    |compiler|::byte_buffer_mut_slice(buffer)
+}
+
+public machine byte_buffer_slice(
+    buffer: @AlphaByteBuffer
+) -> @[u8]
+    reaches none {
+    |compiler|::byte_buffer_slice(buffer)
+}
+
+public machine release_byte_buffer(
+    buffer: AlphaByteBuffer
+)
+    reaches |vm|::OsPageMemory {
+    |compiler|::release_byte_buffer(move buffer);
+}
+
 public data AlphaCompileWorkspace [linear] {
     catalog_files: [|compiler|::SourceFile; ALPHA_MAX_CATALOG_FILES];
     builds: BuildSources;
