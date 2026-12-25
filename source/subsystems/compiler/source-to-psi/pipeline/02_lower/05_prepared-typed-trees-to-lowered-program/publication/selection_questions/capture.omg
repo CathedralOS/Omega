@@ -172,6 +172,23 @@ machine validate_designated_loop(
 }
 
 // Validate Build selection designation inputs with O(1) empty and single-input fast paths.
+machine validate_single_designated_input(
+    row: DesignatedInputRow,
+    attached: @[u64],
+    attached_count: u64
+) -> u64
+    requires attached_count <= attached.length {
+    let attached_ok: bool8 = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
+    match row.target_id != row.ledger_target_id || !attached_ok {
+        true -> DESIG_UNATTACHED_OR_MISMATCH,
+        false ->
+            match row.has_static_pos && row.static_pos != row.argument_ordinal {
+                true -> DESIG_BAD_ORDINAL,
+                false -> DESIG_OK
+            }
+    }
+}
+
 public machine validate_designated_inputs(
     request_matches: bool8,
     owner_matches: bool8,
@@ -202,18 +219,7 @@ public machine validate_designated_inputs(
                                 true -> DESIG_OK,
                                 false ->
                                     match input_count == 1u64 {
-                                        true -> {
-                                            let row: DesignatedInputRow = inputs[0u64];
-                                            let attached_ok: bool8 = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
-                                            match row.target_id != row.ledger_target_id || !attached_ok {
-                                                true -> DESIG_UNATTACHED_OR_MISMATCH,
-                                                false ->
-                                                    match row.has_static_pos && row.static_pos != row.argument_ordinal {
-                                                        true -> DESIG_BAD_ORDINAL,
-                                                        false -> DESIG_OK
-                                                    }
-                                            }
-                                        },
+                                        true -> validate_single_designated_input(inputs[0u64], attached, attached_count),
                                         false -> validate_designated_loop(inputs, input_count, attached, attached_count, 0u64, seen, 0u64)
                                     }
                             }

@@ -1,0 +1,635 @@
+// Open static-callback generic template declaration-form checks (pass 1d-callbacks).
+
+use super::*;
+use crate::SourceOrigin;
+use crate::body::{Body, Signature, ValueType};
+use arena::IdTable;
+use semantic_vocabulary::ScalarType;
+use symbol_resolved_trees::side_table::SymbolId;
+use syntax_trees::item::{Item, TypeParameterKind};
+
+pub(super) fn lower_open_callback_template_forms(
+    scope: &DeclarationFormsScope<'_>,
+    forms: &mut Vec<terminal_check_tables::compilation::GenericForms>,
+) {
+    let input = &scope.input;
+    let target = scope.target;
+    let primary_generic_machines = scope.primary_generic_machines;
+    let entry_id = scope.entry_id;
+
+    // 1d. Open static-callback generic template checks (requirements, ensures,
+    // crash ceilings, and opaque `F::ensures(...)` result relations).
+    if !primary_generic_machines.is_empty() {
+        for &(idx, handle) in primary_generic_machines {
+            let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
+                continue;
+            };
+            if machine_def.bodyless || machine_def.boundary {
+                continue;
+            }
+            let type_params = input
+                .syntax
+                .items
+                .type_parameters(machine_def.type_parameters);
+            if type_params.is_empty()
+                || !type_params
+                    .iter()
+                    .all(|tp| matches!(tp.kind, TypeParameterKind::Const { .. }))
+            {
+                continue;
+            }
+            let state_handles = input.syntax.items.state_handles(machine_def.states);
+            if state_handles.len() != 1 {
+                continue;
+            }
+            let mut context = SideTableContext::new(
+                input.syntax,
+                input.dense_index,
+                input.resolved,
+                input.typed,
+                input.prepared,
+            );
+            context.target = target;
+            context.active_type_parameters = Some(machine_def.type_parameters);
+            let mut data_items = Vec::new();
+            let mut machine_sources = Vec::new();
+            let mut boundary_items = Vec::new();
+            let mut nested_in_conformance = Vec::new();
+            for &root_item in &input.syntax.roots.items {
+                context.bind_root_machine(root_item);
+                declarations::index_item_tree(
+                    &mut context,
+                    root_item,
+                    None,
+                    false,
+                    &mut data_items,
+                    &mut machine_sources,
+                    &mut boundary_items,
+                    &mut nested_in_conformance,
+                );
+            }
+            let mut visiting_data = Vec::new();
+            let mut lowered_monomorphic_data = Vec::new();
+            for &(symbol_id, data_handle) in &data_items {
+                let Item::Data(data_def) = input.syntax.items.item(data_handle) else {
+                    continue;
+                };
+                if !data_def.type_parameters.is_empty()
+                    || data_def.generic_instance.is_some()
+                    || !scope.is_primary_source(data_def.name.source_span().source_id)
+                {
+                    continue;
+                }
+                let _ = declarations::lower_monomorphic_data_topological(
+                    &mut context,
+                    entry_id,
+                    symbol_id,
+                    data_handle,
+                    &data_items,
+                    &[],
+                    &mut visiting_data,
+                    &mut lowered_monomorphic_data,
+                );
+                visiting_data.clear();
+            }
+
+            let mut binder_entries: Vec<(
+                SymbolId,
+                String,
+                syntax_trees::item::StateSignatureHandle,
+            )> = Vec::new();
+            let mut all_callback_binders = true;
+            for tp in type_params {
+                let TypeParameterKind::Const { type_reference } = tp.kind else {
+                    all_callback_binders = false;
+                    break;
+                };
+                let Some(param_sym) = input.resolved.parameter_symbol(tp.name.source_span()) else {
+                    all_callback_binders = false;
+                    break;
+                };
+                let Some(sig_handle) =
+                    declarations::resolve_callback_bound_signature_handle(&context, type_reference)
+                else {
+                    all_callback_binders = false;
+                    break;
+                };
+                binder_entries.push((
+                    param_sym,
+                    tp.name.as_str(input.syntax).to_owned(),
+                    sig_handle,
+                ));
+            }
+            if !all_callback_binders || binder_entries.is_empty() {
+                continue;
+            }
+
+            // Build abstract requirement signatures for each static callback binder
+            // (`MachineId(2)`, `MachineId(3)`, ...), keeping `MachineId(1)` for the
+            // open generic template itself.
+            let mut requirement_ids: Vec<MachineId> = Vec::with_capacity(binder_entries.len());
+            let mut requirement_sigs: Vec<(SymbolId, String, Signature)> =
+                Vec::with_capacity(binder_entries.len());
+            let mut binders_ok = true;
+            for (binder_offset, (param_sym, binder_name, sig_handle)) in
+                binder_entries.iter().enumerate()
+            {
+                let req_id = MachineId::new((binder_offset as u64) + 2)
+                    .expect("nonzero requirement machine id");
+                let state_sig = input.syntax.items.state_signature(*sig_handle).clone();
+                let param_handles = input
+                    .syntax
+                    .items
+                    .state_parameters(state_sig.parameters)
+                    .to_vec();
+                let mut parameters = Vec::with_capacity(param_handles.len());
+                let mut erased = Vec::new();
+                let mut borrowed = Vec::new();
+                let mut sig_ok = true;
+                for param_handle in param_handles {
+                    let param = input.syntax.items.state_parameter(param_handle);
+                    let Some(raw_ty) = context.type_reference_type(param.type_reference) else {
+                        sig_ok = false;
+                        break;
+                    };
+                    let Ok(Some(value_type)) =
+                        context.lower_parameter_carrier(req_id, param.type_reference, raw_ty, &[])
+                    else {
+                        sig_ok = false;
+                        break;
+                    };
+                    if matches!(value_type, ValueType::Rigid(_)) {
+                        sig_ok = false;
+                        break;
+                    }
+                    let position = parameters.len();
+                    if param.relevance == language_core::BindingRelevance::Erased {
+                        erased.push(position);
+                    }
+                    let (access, is_slice_ref) =
+                        if let syntax_trees::types::TypeReferenceNode::Reference {
+                            access,
+                            referee,
+                            ..
+                        } = input
+                            .syntax
+                            .type_references
+                            .type_reference(param.type_reference)
+                        {
+                            let is_slice = matches!(
+                                input.syntax.type_references.type_reference(*referee),
+                                syntax_trees::types::TypeReferenceNode::Slice { .. }
+                            );
+                            (Some(*access), is_slice)
+                        } else {
+                            (context.reference_access(raw_ty), false)
+                        };
+                    if let Some(access) = access {
+                        let (referent, home) = if is_slice_ref {
+                            (crate::body::BorrowedReferent::Slice, None)
+                        } else {
+                            let home = match value_type {
+                                ValueType::Scalar(scalar, qualification) => {
+                                    context.intern_scalar_element_record(scalar, qualification);
+                                    Some(context.scalar_home_identity(scalar, qualification))
+                                }
+                                _ => None,
+                            };
+                            (crate::body::BorrowedReferent::Value, home)
+                        };
+                        borrowed.push(crate::body::Borrowed {
+                            position,
+                            proof_fields: Vec::new(),
+                            access,
+                            referent,
+                            regions: crate::body::Regions::NONE,
+                            home,
+                        });
+                    }
+                    parameters.push(value_type);
+                }
+                if !sig_ok {
+                    binders_ok = false;
+                    break;
+                }
+                let result = if state_sig.return_type.is_valid() {
+                    let Some(ret_ty) = context.type_reference_type(state_sig.return_type) else {
+                        binders_ok = false;
+                        break;
+                    };
+                    let Ok(lowered) = context.lower_type_for_reference(
+                        req_id,
+                        state_sig.return_type,
+                        ret_ty,
+                        &[],
+                    ) else {
+                        binders_ok = false;
+                        break;
+                    };
+                    if matches!(lowered, Some(ValueType::Rigid(_))) {
+                        binders_ok = false;
+                        break;
+                    }
+                    lowered
+                } else {
+                    None
+                };
+                let reaches = if !state_sig.service_reaches.is_empty() {
+                    crate::body::Ceiling::Authored(
+                        context.lower_service_reaches(state_sig.service_reaches),
+                    )
+                } else if !state_sig.service_reach_keyword_source_spans.is_empty() {
+                    crate::body::Ceiling::Authored(Vec::new())
+                } else {
+                    crate::body::Ceiling::Inferred
+                };
+                let mut req_sig = crate::body::Signature {
+                    operational: crate::body::OperationalCeilings {
+                        suspension: Some(state_sig.suspends),
+                        blocking: Some(state_sig.blocks),
+                        must_suspend: state_sig.suspend_modality
+                            == language_core::OperationalModality::Must,
+                        must_block: state_sig.block_modality
+                            == language_core::OperationalModality::Must,
+                        must_crash: false,
+                    },
+                    parameters,
+                    erased,
+                    borrowed,
+                    result,
+                    membership_requires: Vec::new(),
+                    membership_ensures: Vec::new(),
+                    termination_premises: Vec::new(),
+                    content_ensures: Vec::new(),
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    crashes: crate::body::CrashCeiling::DeclaredNone,
+                    reaches,
+                    invokes: crate::body::Ceiling::Authored(Vec::new()),
+                    // On an open callback template, termination premises on a `terminates?`
+                    // callback are discharged at each specialization site via
+                    // `CallbackDependencies::has_unmet_termination_premise`; treating the
+                    // abstract binder as terminating here keeps template checking focused
+                    // on fixed non-terminating calls and logical/crash contracts.
+                    termination: crate::body::Termination::Promised,
+                    ranking: None,
+                };
+                if contracts::lower_state_signature_contracts(
+                    &mut context,
+                    req_id,
+                    &[],
+                    *sig_handle,
+                    &mut req_sig,
+                    None,
+                )
+                .is_err()
+                {
+                    binders_ok = false;
+                    break;
+                }
+                requirement_ids.push(req_id);
+                requirement_sigs.push((*param_sym, binder_name.clone(), req_sig.clone()));
+                context
+                    .open_callback_binders
+                    .push((*param_sym, req_id, req_sig));
+            }
+            if !binders_ok {
+                continue;
+            }
+
+            let entry_state = input.syntax.items.state(state_handles[0]).clone();
+            let owner_symbol = input
+                .resolved
+                .item_symbol(input.dense_index, handle)
+                .map_or(idx as u32 + 1, |s| s.raw());
+            let Ok(owner_sig) = declarations::lower_machine_signature(
+                &mut context,
+                entry_id,
+                None,
+                owner_symbol,
+                machine_def,
+                Some(&entry_state),
+            ) else {
+                continue;
+            };
+            let mut signatures = IdTable::default();
+            signatures.push(owner_sig);
+            for (_, _, req_sig) in &requirement_sigs {
+                signatures.push(req_sig.clone());
+            }
+
+            let (requires_texts, ensures_texts) = context.take_machine_contract_texts(entry_id);
+            let formal_names: Vec<String> = input
+                .syntax
+                .items
+                .state_parameters(entry_state.parameters)
+                .iter()
+                .map(|&param_handle| {
+                    input
+                        .syntax
+                        .items
+                        .state_parameter(param_handle)
+                        .name
+                        .as_str(input.syntax)
+                        .to_owned()
+                })
+                .collect();
+            let mut owner_names = terminal_check_tables::names::MachineNames {
+                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                declared: Some(machine_def.name.source_span()),
+                state: String::from("entry"),
+                formals: formal_names,
+                requires: requires_texts,
+                ensures: ensures_texts,
+                ..Default::default()
+            };
+            let Ok(owner_body) = bodies::lower_open_generic_callback_body(
+                &mut context,
+                &signatures,
+                entry_id,
+                handle,
+                &entry_state,
+                &mut owner_names,
+            ) else {
+                continue;
+            };
+            let mut check_bodies = IdTable::default();
+            check_bodies.push(owner_body);
+            for (_, _, req_sig) in &requirement_sigs {
+                check_bodies.push(Body {
+                    assembly_target_requirement: Default::default(),
+                    slots: req_sig.parameters.clone(),
+                    statements: Vec::new(),
+                    has_selected_call: false,
+                });
+            }
+
+            let mut planned_declarations = Vec::with_capacity(1 + requirement_sigs.len());
+            planned_declarations.push(PlannedDeclaration {
+                member_path: None,
+                machine: entry_id,
+                origin: Some(SourceOrigin::Authored(machine_def.name.source_span())),
+                name: machine_def.name.as_str(input.syntax),
+                state: "entry",
+                scalar: None,
+                nominal: None,
+            });
+            for (offset, (_, binder_name, _)) in requirement_sigs.iter().enumerate() {
+                let req_id = requirement_ids[offset];
+                planned_declarations.push(PlannedDeclaration {
+                    member_path: None,
+                    machine: req_id,
+                    origin: None,
+                    name: binder_name.as_str(),
+                    state: "entry",
+                    scalar: None,
+                    nominal: None,
+                });
+            }
+
+            let empty_callables = crate::callables::CallableNamespace::default();
+            let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+            let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
+            let Ok(mut elaboration) = crate::elaboration::lower_side_table_program_with_options(
+                None,
+                &mut planned_declarations,
+                &context.scalar_applications,
+                &check_bodies,
+                &signatures,
+                &[],
+                &context.records,
+                &requirement_ids,
+                None,
+                &empty_callables,
+                &empty_boundaries,
+                &empty_field_openings,
+                &[],
+                &context.nominal,
+                &[],
+                &[],
+                &[],
+                terminal_codec::TerminalPublication::Portable,
+            ) else {
+                continue;
+            };
+            if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
+                continue;
+            }
+            // Register any services referenced by the open template or its binder
+            // requirements (e.g. `reaches Clock`) so Stage 06's envelope validator
+            // finds every `ServiceId` in `module.interfaces.services`.
+            if !context.service_keys.is_empty() {
+                let mut svc_identities =
+                    std::mem::take(&mut elaboration.module.identities).into_builder();
+                for (index, key) in context.service_keys.iter().enumerate() {
+                    let svc_id = semantic_vocabulary::ServiceId::new((index as u64) + 1)
+                        .expect("nonzero service id");
+                    let name = match key {
+                        context::ServiceKey::Declaration(owner)
+                        | context::ServiceKey::Applied(owner, _) => context
+                            .item_for_symbol(owner.raw())
+                            .and_then(|item| match input.syntax.items.item(item) {
+                                Item::Trait(trait_def) => {
+                                    Some(trait_def.name.as_str(input.syntax).to_owned())
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| format!("service#{}", svc_id.get())),
+                        context::ServiceKey::Intrinsic(intrinsic) => intrinsic.name().to_owned(),
+                        context::ServiceKey::Unresolved(_) => format!("service#{}", svc_id.get()),
+                    };
+                    let identity = svc_identities.intern(&name);
+                    elaboration
+                        .module
+                        .interfaces
+                        .services
+                        .push(terminal_psi::ServiceDeclaration {
+                            id: svc_id,
+                            identity,
+                            parents: Vec::new(),
+                        });
+                }
+                elaboration.module.identities = svc_identities.build();
+            }
+            // Attach opaque callback result-relation equations (`F::ensures(args..., result)`)
+            // as `AppliedOperation` rows on `entry_id` so every call to `F` establishes
+            // `F::ensures(actuals..., call_result)` in Stage 06.
+            let mut applied_ops = Vec::new();
+            for (offset, (binder_sym, _, req_sig)) in requirement_sigs.iter().enumerate() {
+                let req_id = requirement_ids[offset];
+                if !req_sig.erased.is_empty()
+                    || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
+                {
+                    continue;
+                }
+                let mut values = Vec::new();
+                let mut scalar_count = 0u64;
+                let mut place_count = 0u64;
+                let mut ok = true;
+                for (position, &ty) in req_sig.parameters.iter().enumerate() {
+                    if req_sig.borrowed(position).is_some() {
+                        let Ok(record) = contracts::callback_subject_record_type(
+                            &context, entry_id, req_sig, position, ty,
+                        ) else {
+                            ok = false;
+                            break;
+                        };
+                        place_count += 1;
+                        let place =
+                            semantic_vocabulary::PlaceId::new(place_count).expect("nonzero place");
+                        values.push(semantic_vocabulary::ClauseValue {
+                            carrier: semantic_vocabulary::ClauseCarrier::Structural(record),
+                            operand: semantic_vocabulary::ClauseOperand::Input(
+                                semantic_vocabulary::StructuralCaseSubject::new(place, Vec::new()),
+                            ),
+                        });
+                    } else {
+                        match ty {
+                            ValueType::Scalar(scalar_type, _) => {
+                                scalar_count += 1;
+                                let value = semantic_vocabulary::ValueId::new(scalar_count)
+                                    .expect("nonzero value");
+                                values.push(semantic_vocabulary::ClauseValue {
+                                    carrier: semantic_vocabulary::ClauseCarrier::Scalar(
+                                        scalar_type,
+                                    ),
+                                    operand: semantic_vocabulary::ClauseOperand::Scalar(
+                                        semantic_vocabulary::ScalarTerm::value(value, scalar_type),
+                                    ),
+                                });
+                            }
+                            ValueType::Record(record, _, _) => {
+                                place_count += 1;
+                                let place = semantic_vocabulary::PlaceId::new(place_count)
+                                    .expect("nonzero place");
+                                values.push(semantic_vocabulary::ClauseValue {
+                                    carrier: semantic_vocabulary::ClauseCarrier::Structural(record),
+                                    operand: semantic_vocabulary::ClauseOperand::Input(
+                                        semantic_vocabulary::StructuralCaseSubject::new(
+                                            place,
+                                            Vec::new(),
+                                        ),
+                                    ),
+                                });
+                            }
+                            ValueType::Rigid(_) => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                if let Some(result_ty) = req_sig.result {
+                    match result_ty {
+                        ValueType::Scalar(scalar_type, _) => {
+                            let value = semantic_vocabulary::ValueId::new(scalar_count + 1)
+                                .expect("nonzero result value");
+                            values.push(semantic_vocabulary::ClauseValue {
+                                carrier: semantic_vocabulary::ClauseCarrier::Scalar(scalar_type),
+                                operand: semantic_vocabulary::ClauseOperand::Scalar(
+                                    semantic_vocabulary::ScalarTerm::value(value, scalar_type),
+                                ),
+                            });
+                        }
+                        ValueType::Record(record, _, _) => {
+                            let place = semantic_vocabulary::PlaceId::new(place_count + 1)
+                                .expect("nonzero result place");
+                            values.push(semantic_vocabulary::ClauseValue {
+                                carrier: semantic_vocabulary::ClauseCarrier::Structural(record),
+                                operand: semantic_vocabulary::ClauseOperand::Input(
+                                    semantic_vocabulary::StructuralCaseSubject::new(
+                                        place,
+                                        Vec::new(),
+                                    ),
+                                ),
+                            });
+                        }
+                        ValueType::Rigid(_) => continue,
+                    }
+                }
+                let Ok(arg_count) = u32::try_from(values.len()) else {
+                    continue;
+                };
+                values.push(semantic_vocabulary::ClauseValue {
+                    carrier: semantic_vocabulary::ClauseCarrier::Scalar(ScalarType::Boolean),
+                    operand: semantic_vocabulary::ClauseOperand::Application {
+                        declaration: contracts::callback_result_relation_declaration(*binder_sym),
+                        arguments: (0..arg_count).collect(),
+                    },
+                });
+                values.push(semantic_vocabulary::ClauseValue {
+                    carrier: semantic_vocabulary::ClauseCarrier::Scalar(ScalarType::Boolean),
+                    operand: semantic_vocabulary::ClauseOperand::Scalar(
+                        semantic_vocabulary::ScalarTerm::Boolean(true),
+                    ),
+                });
+                applied_ops.push(terminal_check_tables::AppliedOperation {
+                    callee: req_id,
+                    site: None,
+                    statement: semantic_vocabulary::Proposition::DeclarationIdentity(
+                        semantic_vocabulary::ClauseIdentity {
+                            values,
+                            left: arg_count,
+                            right: arg_count + 1,
+                        },
+                    ),
+                });
+            }
+            if let Some(owner_tables) = elaboration.tables.machines.get_mut(entry_id) {
+                owner_tables.applied_operations.extend(applied_ops);
+            }
+            // Populate machine envelopes and static_reach_parameters so Stage 06
+            // admits silent callback termination premises on open templates.
+            let mut envelopes = Vec::with_capacity(elaboration.module.machines.len());
+            for machine in &elaboration.module.machines {
+                let termination = if machine.contract.termination
+                    == semantic_vocabulary::Termination::Terminates
+                {
+                    terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    }
+                } else {
+                    terminal_psi::TerminalCallableTermination::NotGuaranteed
+                };
+                envelopes.push(Some(terminal_psi::TerminalMachineEnvelope {
+                    machine: machine.id,
+                    envelope: terminal_psi::TerminalCallableEnvelope {
+                        service_reach: machine.published_service_ceiling.clone(),
+                        invocations: machine
+                            .published_synchronous_entries
+                            .iter()
+                            .copied()
+                            .map(terminal_psi::TerminalCallableInvocation::Service)
+                            .collect(),
+                        suspends: machine.published_may_suspend,
+                        blocks: machine.published_may_block,
+                        termination,
+                    },
+                }));
+            }
+            elaboration.module.execution.callables.machine_envelopes = envelopes;
+
+            let mut names = terminal_check_tables::CheckingRows::default();
+            names.push(owner_names);
+            for (_, binder_name, _) in &requirement_sigs {
+                names.push(terminal_check_tables::names::MachineNames {
+                    machine: binder_name.clone(),
+                    state: String::from("entry"),
+                    ..Default::default()
+                });
+            }
+            elaboration.names = names;
+            context.populate_elaboration_boundary_diagnostics(&mut elaboration);
+
+            forms.push(terminal_check_tables::compilation::GenericForms {
+                template: symbols::SymbolHandle::from_arena_index(owner_symbol),
+                name: machine_def.name.as_str(input.syntax).to_owned(),
+                forms: Ok(vec![elaboration]),
+                applies: Some(Vec::new()),
+            });
+        }
+    }
+}
