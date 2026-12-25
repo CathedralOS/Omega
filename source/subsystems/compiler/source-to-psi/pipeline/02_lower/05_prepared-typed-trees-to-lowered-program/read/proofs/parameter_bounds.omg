@@ -630,7 +630,17 @@ public machine collect(
                                                 |ir|::EMBED_GUARD_NONE,
                                                 0u32,
                                                 program
-                                            ),
+                                            ) || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                target,
+                                                generation,
+                                                a - 1,
+                                                b - 1,
+                                                program
+                                            )),
                                         false ->
                                             (expression.operator in |exprs|::BinaryOperator::LessOrEqual && |pb_lin|::binary_pair(tables, typed, id - 1).valid
                                                 && |pb_lin|::embedded_sum(
@@ -669,7 +679,17 @@ public machine collect(
                                                 |ir|::EMBED_GUARD_NONE,
                                                 0u32,
                                                 program
-                                            )
+                                            ) || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                target,
+                                                generation,
+                                                a - 1,
+                                                b - 1,
+                                                program
+                                            ))
                                     },
                                 Target::Record { symbol, subject as record_subject } ->
                                     |embed_equations|::retain_embed_comparison(
@@ -689,7 +709,17 @@ public machine collect(
                                         |ir|::EMBED_GUARD_NONE,
                                         0u32,
                                         program
-                                    ) == true,
+                                    ) == true || (expression.operator in |exprs|::BinaryOperator::Equal && retain_mod_zero_general(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
+                                    )),
                                 _ -> false
                             },
                         expression.operator in |exprs|::BinaryOperator::Or ->
@@ -3160,7 +3190,7 @@ machine retain_const_set_disjunction(
         false -> {
             let min_v: i128 = find_min_i128(@values[..], 0u64, res.count, values[0]);
             let max_v: i128 = find_max_i128(@values[..], 0u64, res.count, values[0]);
-            let span_ok: bool8 = min_v <= max_v && min_v >= -1000000i128 && max_v <= 1000000i128 && (max_v - min_v) <= 32i128;
+            let span_ok: bool8 = min_v <= max_v && min_v >= -1000000i128 && max_v <= 1000000i128 && (max_v - min_v) <= 64i128;
             let p_slot: u64 = (res.local as u64) -| 1u64;
             transition !span_ok || p_slot >= program.locals.length || machine_index >= program.machines.length {
                 true -> false,
@@ -3417,7 +3447,7 @@ machine retain_const_set_disjunction(
         remaining: u64,
         acc: u64
     ) -> u64
-        requires count <= values.length && remaining <= 32u64
+        requires count <= values.length && remaining <= 64u64
         terminates by remaining {
         transition remaining == 0u64 {
             true -> acc,
@@ -3441,7 +3471,7 @@ machine retain_const_set_disjunction(
         cur: i128,
         remaining: u64
     ) -> bool8
-        requires count <= values.length && remaining <= 32u64
+        requires count <= values.length && remaining <= 64u64
         terminates by remaining {
         transition remaining == 0u64 {
             true -> true,
@@ -4272,6 +4302,358 @@ machine retain_merge_extents_adj(
                     }
                 }
             }
+        }
+    }
+}
+
+// P12-1: Lower constant-divisor and param-divisor modulo-zero equations:
+//   - `embed(val) % C == 0` (Machine requires/ensures, Record requires)
+//   - `embed(val) % embed(param) == 0` (Machine requires/ensures)
+//   - raw unsigned `(val % C) == 0` (Machine requires, Record requires)
+// Encodes constant divisor `C > 0` in `terms[1] = { coeff: C, first: empty, second: empty }`.
+machine retain_mod_zero_general(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    generation: u32,
+    lhs: u64,
+    rhs: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let mod_one: u64 = match {
+        |pb_lin|::natural(prepared, rhs) == 0i128 && lhs < tables.expressions.nodes.length -> lhs + 1u64,
+        |pb_lin|::natural(prepared, lhs) == 0i128 && rhs < tables.expressions.nodes.length -> rhs + 1u64,
+        _ -> 0u64
+    };
+    transition mod_one == 0u64 || mod_one > tables.expressions.nodes.length || mod_one > typed.expr_types.length {
+        true -> false,
+        false -> emit_mod_zero_from_slot(tables, resolved, typed, prepared, target, generation, mod_one - 1u64, program)
+    }
+
+    machine unwrap_embed_arg(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        generation: u32,
+        embed_sym: u32,
+        slot: u64
+    ) -> u64 {
+        transition embed_sym == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length
+                || slot >= typed.expr_types.length || |rside|::expr_syms_get(resolved, slot) != embed_sym || (|tside|::call_targets_get(typed, slot) != 0u32
+                && |tside|::call_targets_get(typed, slot) != embed_sym) || |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, slot)) != |tside|::TY_KIND_MATHEMATICAL_INTEGER {
+            true -> 0u64,
+            false -> unwrap_embed_call_node(tables, generation, slot)
+        }
+    }
+
+    machine unwrap_embed_call_node(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        slot: u64
+    ) -> u64
+        requires slot < tables.expressions.nodes.length {
+        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+            |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                let ce: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                let first: u64 = ce.arguments.start.arena_index as u64;
+                transition ce.receiver.arena_index == 0u32 && ce.machine_arguments.count == 0u32 && ce.lifetime_arguments.count == 0u32 && ce.evidence_arguments.count == 0u32
+                        && ce.arguments.count == 1u32 && ce.arguments.start.generation == generation && first > 0u64 && first <= tables.expressions.expression_handles.length {
+                    false -> 0u64,
+                    true -> {
+                        let ah: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                        let ai: u64 = ah.arena_index as u64;
+                        match ah.generation == generation && ai > 0u64 && ai <= slot {
+                            true -> ai,
+                            false -> 0u64
+                        }
+                    }
+                }
+            },
+            _ -> 0u64
+        }
+    }
+
+    machine is_result_name(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        machine_sym: u32,
+        slot: u64
+    ) -> bool8 {
+        machine_sym != 0u32 && slot < resolved.result_owner.length && slot < tables.expressions.nodes.length && |rside|::result_owner_get(resolved, slot) == machine_sym
+            && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
+    }
+
+    machine parse_result_field_one_based(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        machine_sym: u32,
+        generation: u32,
+        slot: u64
+    ) -> u32 {
+        transition slot >= tables.expressions.nodes.length || slot >= typed.member_fields.length {
+            true -> 0u32,
+            false -> {
+                let field_one: u32 = |tside|::member_fields_get(typed, slot);
+                transition field_one == 0u32 {
+                    true -> 0u32,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Member { slot as mslot } if (mslot as u64) < tables.expressions.member_expressions.length -> {
+                                let me: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, mslot);
+                                let ri: u64 = me.receiver.arena_index as u64;
+                                match me.receiver.generation == generation && ri > 0u64 && ri <= slot && is_result_name(
+                                        tables,
+                                        resolved,
+                                        machine_sym,
+                                        ri - 1u64
+                                    ) {
+                                    true -> field_one,
+                                    false -> 0u32
+                                }
+                            },
+                            _ -> 0u32
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_target_atom(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: Target,
+        generation: u32,
+        slot: u64,
+        program: @|ir|::LoweredProgram
+    ) -> |ir|::EmbedAtom {
+        let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+        transition slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
+            true -> empty,
+            false -> {
+                let cty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, slot));
+                let ok_ty: bool8 = cty == |tside|::TYPE_ADDRESS || (|tside|::type_kind(@typed.pool, cty) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+                    @typed.pool,
+                    cty
+                ) == 0u32 && |tside|::type_data_b(@typed.pool, cty) <= 64u32);
+                transition !ok_ty {
+                    true -> empty,
+                    false -> parse_typed_target_atom(tables, resolved, typed, prepared, target, generation, slot, program)
+                }
+            }
+        }
+    }
+
+    machine parse_typed_target_atom(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: Target,
+        generation: u32,
+        slot: u64,
+        program: @|ir|::LoweredProgram
+    ) -> |ir|::EmbedAtom {
+        let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+        match target {
+            Target::Record { symbol, subject as rec_subj } -> {
+                mutable path: |ir|::FieldBound = |ir|::FieldBound { owner: symbol, .. };
+                match symbol != 0u32 && |data_bounds|::projection(tables, resolved, typed, prepared, slot, rec_subj, @mutable path) && path.depth == 1u64
+                        && path.offsets[0] < 4294967295u32 {
+                    true -> |ir|::EmbedAtom {
+                            kind: |ir|::EMBED_ATOM_SELF,
+                            field: path.offsets[0] + 1u32,
+                            ..
+                        },
+                    false -> empty
+                }
+            },
+            Target::Machine { machine_index, postcondition } -> {
+                transition machine_index >= program.machines.length || machine_index >= (program.machine_count as u64) {
+                    true -> empty,
+                    false -> {
+                        let mrow: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
+                        let rf: u32 = match postcondition {
+                            true -> parse_result_field_one_based(tables, resolved, typed, mrow.sym_id, generation, slot),
+                            false -> 0u32
+                        };
+                        match {
+                            postcondition && is_result_name(tables, resolved, mrow.sym_id, slot) ->
+                                |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_RESULT, field: 0u32, .. },
+                            rf != 0u32 -> |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_RESULT, field: rf, .. },
+                            _ -> {
+                                let subj: |ir|::GuardSubject = |pb_lin|::subject(tables, resolved, typed, prepared, program, target, slot);
+                                match {
+                                    subj.local != 0u32 && !subj.is_length ->
+                                        |ir|::EmbedAtom {
+                                            kind: |ir|::EMBED_ATOM_PARAM,
+                                            local: subj.local,
+                                            field: subj.field,
+                                            ..
+                                        },
+                                    subj.local != 0u32 && subj.is_length && subj.field == 0u32 ->
+                                        |ir|::EmbedAtom {
+                                            kind: |ir|::EMBED_ATOM_PARAM_LENGTH,
+                                            local: subj.local,
+                                            field: 0u32,
+                                            ..
+                                        },
+                                    _ -> empty
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            Target::Boundary { .. } -> empty,
+            Target::Domain { .. } -> empty
+        }
+    }
+
+    machine parse_div_term(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: Target,
+        generation: u32,
+        is_math: bool8,
+        embed_sym: u32,
+        rslot: u64,
+        program: @|ir|::LoweredProgram
+    ) -> |ir|::EmbedMonomial {
+        let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+        let c: i128 = |pb_lin|::natural(prepared, rslot);
+        transition c >= 1i128 && c <= 9223372036854775807i128 {
+            true -> |ir|::EmbedMonomial { coeff: c as i64, first: empty, second: empty },
+            false -> {
+                let darg_one: u64 = match is_math {
+                    true -> unwrap_embed_arg(tables, resolved, typed, generation, embed_sym, rslot),
+                    false -> 0u64
+                };
+                transition darg_one == 0u64 {
+                    true -> |ir|::EmbedMonomial { .. },
+                    false -> {
+                        let da: |ir|::EmbedAtom = parse_target_atom(tables, resolved, typed, prepared, target, generation, darg_one - 1u64, program);
+                        match da.kind == |ir|::EMBED_ATOM_PARAM {
+                            true -> |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: da },
+                            false -> |ir|::EmbedMonomial { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_mod_zero_from_slot(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: Target,
+        generation: u32,
+        mod_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        requires mod_slot < tables.expressions.nodes.length && mod_slot < typed.expr_types.length {
+        match |exprs|::expr_nodes_get(@tables.expressions, mod_slot) {
+            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Modulo) -> {
+                let ml: u64 = expression.left.arena_index as u64;
+                let mr: u64 = expression.right.arena_index as u64;
+                let mty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, mod_slot));
+                let is_math: bool8 = |tside|::type_kind(@typed.pool, mty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER;
+                let is_post: bool8 = match target {
+                    Target::Machine { postcondition,.. } -> postcondition,
+                    Target::Record { .. } -> false,
+                    Target::Boundary { .. } -> false,
+                    Target::Domain { .. } -> false
+                };
+                let is_uint: bool8 = !is_post && |tside|::type_kind(@typed.pool, mty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, mty) == 0u32
+                    && |tside|::type_data_b(@typed.pool, mty) <= 64u32;
+                transition (!is_math && !is_uint) || expression.left.generation != generation || expression.right.generation != generation || ml == 0u64
+                        || mr == 0u64 || ml > mod_slot || mr > mod_slot {
+                    true -> false,
+                    false -> emit_mod_zero_operands(tables, resolved, typed, prepared, target, generation, is_math, ml - 1u64, mr - 1u64, program)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine emit_mod_zero_operands(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: Target,
+        generation: u32,
+        is_math: bool8,
+        lslot: u64,
+        rslot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let embed_sym: u32 = match is_math {
+            true ->
+                |rside|::find_direct_child_in_namespace(
+                    resolved,
+                    |rside|::ROOT_SYMBOL,
+                    |rside|::lookup_name_id(@resolved.names, "embed"),
+                    |rside|::NS_BUILTIN_FUNCTION
+                ),
+            false -> 0u32
+        };
+        let val_slot_one: u64 = match is_math {
+            true -> unwrap_embed_arg(tables, resolved, typed, generation, embed_sym, lslot),
+            false ->
+                match lslot < tables.expressions.nodes.length {
+                    true -> lslot + 1u64,
+                    false -> 0u64
+                }
+        };
+        transition val_slot_one == 0u64 {
+            true -> false,
+            false -> {
+                let val_atom: |ir|::EmbedAtom = parse_target_atom(tables, resolved, typed, prepared, target, generation, val_slot_one - 1u64, program);
+                let div_term: |ir|::EmbedMonomial = parse_div_term(tables, resolved, typed, prepared, target, generation, is_math, embed_sym, rslot, program);
+                let div_ok: bool8 = div_term.coeff > 0i64 && (div_term.second.kind == |ir|::EMBED_ATOM_NONE || div_term.second.kind == |ir|::EMBED_ATOM_PARAM);
+                transition val_atom.kind == |ir|::EMBED_ATOM_NONE || !div_ok {
+                    true -> false,
+                    false -> commit_mod_zero_eq(target, val_atom, div_term, program)
+                }
+            }
+        }
+    }
+
+    machine commit_mod_zero_eq(
+        target: Target,
+        val_atom: |ir|::EmbedAtom,
+        div_term: |ir|::EmbedMonomial,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+        mutable eq: |ir|::EmbedEquation = |ir|::EmbedEquation {
+            relation: |ir|::EMBED_REL_MOD_ZERO,
+            guard_kind: |ir|::EMBED_GUARD_NONE,
+            term_count: 2u8,
+            ..
+        };
+        eq.terms[0] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: val_atom };
+        eq.terms[1] = div_term;
+        match target {
+            Target::Machine { machine_index, postcondition } if machine_index < program.machines.length && machine_index < 4294967294u64 -> {
+                eq.machine_id = (machine_index + 1u64) as u32;
+                eq.is_ensures = postcondition;
+                |ir|::append_embed_equation(program, eq, 0u32)
+            },
+            Target::Record { symbol,.. } if symbol != 0u32 -> {
+                eq.record_sym = symbol;
+                |ir|::append_embed_equation(program, eq, symbol)
+            },
+            _ -> false
         }
     }
 }

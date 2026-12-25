@@ -7848,3 +7848,644 @@ machine run_pass11_ne_tighten(
     );
     run_checker_kind(@program)
 }
+
+// =============================================================================
+// Shard 1 Pass 12: constant/param EMBED_REL_MOD_ZERO, EstablishedEmbed mod-zero
+// propagation, return ensures mod-zero (OP_MUL, active eq, LinearRelation,
+// finite-domain divisor), and depth-1/depth-2 non-length @mutable PFB preservation
+// =============================================================================
+public trait Shard1Pass12Tests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_pass12_const_mod_zero_call_twins()
+    satisfies Shard1Pass12Tests::run
+    crashes? Trap {
+    // offset % 64 == 0 -> call requiring (offset + 64) % 64 == 0 passes; +32 refuses!
+    require_true(check_p12_const_mod_call(64i64, 64u64, 64i64) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p12_const_mod_call(64i64, 32u64, 64i64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // offset % 64 == 0 -> call requiring offset % 16 == 0 passes; % 128 == 0 refuses!
+    require_true(check_p12_const_mod_call(64i64, 0u64, 16i64) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p12_const_mod_call(64i64, 0u64, 128i64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_pass12_established_mod_zero_call_twins()
+    satisfies Shard1Pass12Tests::run
+    crashes? Trap {
+    // Lemma call establishes base % 8 == 0 -> callee requiring base % 8 == 0 passes;
+    // skipping lemma call refuses fail-closed!
+    require_true(check_p12_established_mod(true, 8i64) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p12_established_mod(false, 8i64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // Established base % 8 == 0 does NOT prove base % 16 == 0!
+    require_true(check_p12_established_mod(true, 16i64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_pass12_ensures_mod_mul_and_const_twins()
+    satisfies Shard1Pass12Tests::run
+    crashes? Trap {
+    // Return (q * 16) proves ensures result % 16 == 0; returning (q * 16 + 8) refuses!
+    require_true(check_p12_ensures_mod_mul(0u64) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p12_ensures_mod_mul(8u64) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_pass12_ensures_mod_linear_sub_twins()
+    satisfies Shard1Pass12Tests::run
+    crashes? Trap {
+    // lemma_align16_sub: total % 16 == 0, left % 16 == 0, right + left == total -> ensures right % 16 == 0
+    require_true(check_p12_ensures_mod_sub(true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p12_ensures_mod_sub(false) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_pass12_ensures_mod_finite_domain_twins()
+    satisfies Shard1Pass12Tests::run
+    crashes? Trap {
+    // lemma_align16_divides: base % 16 == 0, align in {1, 2, 4, 8, 16} -> ensures base % align == 0;
+    // omitting NotEqual(3) leaves 3 unexcluded -> refuses fail-closed!
+    require_true(check_p12_ensures_finite_domain(true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p12_ensures_finite_domain(false) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_pass12_mut_param_depth2_bool_pfb_twins()
+    satisfies Shard1Pass12Tests::run
+    crashes? Trap {
+    // @mutable struct param with !scan.cycle.checked_rankings (depth=2, !is_length):
+    // helper writing sibling field preserves PFB; helper mutating scan.cycle.checked_rankings refuses!
+    require_true(check_p12_mut_depth2_pfb(false) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p12_mut_depth2_pfb(true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine check_p12_const_mod_call(
+    caller_div: i64,
+    add_step: u64,
+    callee_div: i64
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    // Callee m1(off: u64) requires off % callee_div == 0
+    let c_off: u32 = |ir|::append_local(@mutable program, 3501u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b1);
+    let p_c: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_off, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, p_c, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3501u32,
+            spec_id: 3501u32,
+            param_start: c_off -| 1u32,
+            param_count: 1u32,
+            local_start: c_off -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable eq1: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m1,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq1.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: c_off, field: 0u32, .. }
+    };
+    eq1.terms[1] = |ir|::EmbedMonomial { coeff: callee_div, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq1, 0u32);
+
+    // Caller m2(off: u64) requires off <= 1024, off % caller_div == 0 -> calls m1(off + add_step)
+    let p_off: u32 = |ir|::append_local(@mutable program, 3502u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(@mutable program, (p_off -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 1024i128 });
+    let b2: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b2);
+    let vp: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_off, 0u32, 0u64);
+    let arg_v: u32 = match add_step == 0u64 {
+        true -> vp,
+        false -> {
+            let vc: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, add_step);
+            |ir|::append_inst(@mutable program, b2, |ir|::OP_ADD, |types|::TYPE_U64, vp, vc, 0u64)
+        }
+    };
+    let ab: u32 = push_arg(@mutable program, arg_v);
+    let res: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3501u32, ab, 1u64);
+    |ir|::set_block_terminator(@mutable program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let m2: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3502u32,
+            spec_id: 3502u32,
+            param_start: p_off -| 1u32,
+            param_count: 1u32,
+            local_start: p_off -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable eq2: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m2,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq2.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: p_off, field: 0u32, .. }
+    };
+    eq2.terms[1] = |ir|::EmbedMonomial { coeff: caller_div, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq2, 0u32);
+    run_checker_kind(@program)
+}
+
+machine check_p12_established_mod(
+    call_lemma: bool8,
+    want_div: i64
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    // m1: producer() -> u64 ensures result % 8 == 0 (body returns 16u64)
+    let b1: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b1);
+    let c16: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 16u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, c16, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3511u32,
+            spec_id: 3511u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable eq1: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m1,
+        is_ensures: true,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq1.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_RESULT, field: 0u32, .. }
+    };
+    eq1.terms[1] = |ir|::EmbedMonomial { coeff: 8i64, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq1, 0u32);
+
+    // m2: consumer(x: u64) requires x % want_div == 0
+    let c_x: u32 = |ir|::append_local(@mutable program, 3512u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b2);
+    let vx: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, c_x, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b2, |ir|::TERM_RETURN, vx, 0u32, 0u32, 0u32);
+    let m2: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3512u32,
+            spec_id: 3512u32,
+            param_start: c_x -| 1u32,
+            param_count: 1u32,
+            local_start: c_x -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable eq2: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m2,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq2.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: c_x, field: 0u32, .. }
+    };
+    eq2.terms[1] = |ir|::EmbedMonomial { coeff: want_div, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq2, 0u32);
+
+    // m3: caller(raw: u64) -> calls m1() if call_lemma else passes raw directly to m2
+    let p_raw: u32 = |ir|::append_local(@mutable program, 3513u32, |types|::TYPE_U64, true, false);
+    let b3: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b3);
+    let vraw: u32 = |ir|::append_inst(@mutable program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, p_raw, 0u32, 0u64);
+    let pass_v: u32 = match call_lemma {
+        true -> |ir|::append_inst(@mutable program, b3, |ir|::OP_CALL, |types|::TYPE_U64, 3511u32, 0u32, 0u64),
+        false -> vraw
+    };
+    let ab: u32 = push_arg(@mutable program, pass_v);
+    let res: u32 = |ir|::append_inst(@mutable program, b3, |ir|::OP_CALL, |types|::TYPE_U64, 3512u32, ab, 1u64);
+    |ir|::set_block_terminator(@mutable program, b3, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3513u32,
+            spec_id: 3513u32,
+            param_start: p_raw -| 1u32,
+            param_count: 1u32,
+            local_start: p_raw -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b3,
+            block_start: b3 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(@program)
+}
+
+machine check_p12_ensures_mod_mul(
+    bad_add: u64
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    let pq: u32 = |ir|::append_local(@mutable program, 3521u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(@mutable program, (pq -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 1000i128 });
+    let b1: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b1);
+    let vq: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, pq, 0u32, 0u64);
+    let c16: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 16u64);
+    let prod: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_MUL, |types|::TYPE_U64, vq, c16, 0u64);
+    let ret_v: u32 = match bad_add == 0u64 {
+        true -> prod,
+        false -> {
+            let cb: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, bad_add);
+            |ir|::append_inst(@mutable program, b1, |ir|::OP_ADD, |types|::TYPE_U64, prod, cb, 0u64)
+        }
+    };
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, ret_v, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3521u32,
+            spec_id: 3521u32,
+            param_start: pq -| 1u32,
+            param_count: 1u32,
+            local_start: pq -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable eq1: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m1,
+        is_ensures: true,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq1.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_RESULT, field: 0u32, .. }
+    };
+    eq1.terms[1] = |ir|::EmbedMonomial { coeff: 16i64, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq1, 0u32);
+    run_checker_kind(@program)
+}
+
+machine check_p12_ensures_mod_sub(
+    have_left_mod: bool8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    let ptot: u32 = |ir|::append_local(@mutable program, 3531u32, |types|::TYPE_U64, true, false);
+    let pleft: u32 = |ir|::append_local(@mutable program, 3532u32, |types|::TYPE_U64, true, false);
+    let pright: u32 = |ir|::append_local(@mutable program, 3533u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b1);
+    let vr: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, pright, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, vr, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3531u32,
+            spec_id: 3531u32,
+            param_start: ptot -| 1u32,
+            param_count: 3u32,
+            local_start: ptot -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    // requires total % 16 == 0, [left % 16 == 0], right + left == total
+    mutable eq_t: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m1,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq_t.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: ptot, field: 0u32, .. }
+    };
+    eq_t.terms[1] = |ir|::EmbedMonomial { coeff: 16i64, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq_t, 0u32);
+    match have_left_mod {
+        true -> {
+            mutable eq_l: |ir|::EmbedEquation = |ir|::EmbedEquation {
+                machine_id: m1,
+                is_ensures: false,
+                relation: |ir|::EMBED_REL_MOD_ZERO,
+                term_count: 2u8,
+                ..
+            };
+            eq_l.terms[0] = |ir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty,
+                second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: pleft, field: 0u32, .. }
+            };
+            eq_l.terms[1] = |ir|::EmbedMonomial { coeff: 16i64, first: empty, second: empty };
+            _ = |ir|::append_embed_equation(@mutable program, eq_l, 0u32);
+        },
+        false -> {}
+    };
+    _ = |ir|::append_guard(
+        @mutable program,
+        |ir|::EntryGuard {
+            machine_id: m1,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::LinearRelation {
+                left_a: |ir|::GuardSubject { local: pright, field: 0u32, is_length: false },
+                left_b: |ir|::GuardSubject { local: pleft, field: 0u32, is_length: false },
+                right: |ir|::GuardSubject { local: ptot, field: 0u32, is_length: false },
+                right_const: 0u64,
+                equal: true
+            },
+            ..
+        },
+        0u32
+    );
+    // ensures right % 16 == 0
+    mutable eq_e: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m1,
+        is_ensures: true,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq_e.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: pright, field: 0u32, .. }
+    };
+    eq_e.terms[1] = |ir|::EmbedMonomial { coeff: 16i64, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq_e, 0u32);
+    run_checker_kind(@program)
+}
+
+machine check_p12_ensures_finite_domain(
+    exclude_three: bool8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    let pbase: u32 = |ir|::append_local(@mutable program, 3541u32, |types|::TYPE_U64, true, false);
+    let palign: u32 = |ir|::append_local(@mutable program, 3542u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(@mutable program, (palign -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 4i128 });
+    let b1: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b1);
+    let vb: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, pbase, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, vb, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3541u32,
+            spec_id: 3541u32,
+            param_start: pbase -| 1u32,
+            param_count: 2u32,
+            local_start: pbase -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable eq_r: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m1,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq_r.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: pbase, field: 0u32, .. }
+    };
+    eq_r.terms[1] = |ir|::EmbedMonomial { coeff: 16i64, first: empty, second: empty };
+    _ = |ir|::append_embed_equation(@mutable program, eq_r, 0u32);
+    match exclude_three {
+        true -> {
+            _ = |ir|::append_guard(
+                @mutable program,
+                |ir|::EntryGuard {
+                    machine_id: m1,
+                    carrier: |types|::TYPE_U64,
+                    predicate: |ir|::ScalarGuard::NotEqual {
+                        subject: |ir|::GuardSubject { local: palign, field: 0u32, is_length: false },
+                        value: 3i128
+                    },
+                    ..
+                },
+                0u32
+            );
+        },
+        false -> {}
+    };
+    mutable eq_e: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: m1,
+        is_ensures: true,
+        relation: |ir|::EMBED_REL_MOD_ZERO,
+        term_count: 2u8,
+        ..
+    };
+    eq_e.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: pbase, field: 0u32, .. }
+    };
+    eq_e.terms[1] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty,
+        second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: palign, field: 0u32, .. }
+    };
+    _ = |ir|::append_embed_equation(@mutable program, eq_e, 0u32);
+    run_checker_kind(@program)
+}
+
+machine check_p12_mut_depth2_pfb(
+    mutate_nested_flag: bool8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    // Inner { checked: bool8 (0), count: u64 (1) }
+    let inner_sym: u32 = 50u32;
+    let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+    let mut_inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, inner_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    |ir|::set_fields_at(@mutable program, 0u64, |ir|::SourceField { symbol: 51u32, type_id: |types|::TYPE_BOOL, erased: false,.. });
+    |ir|::set_fields_at(@mutable program, 1u64, |ir|::SourceField { symbol: 52u32, type_id: |types|::TYPE_U64, erased: false,.. });
+    _ = |types|::set_sym_type_at(@mutable program.types, 50u64, |types|::TYPE_BOOL);
+    _ = |types|::set_sym_type_at(@mutable program.types, 51u64, |types|::TYPE_U64);
+    |ir|::set_record_at(@mutable program, (inner_sym -| 1u32) as u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    // Outer { cycle: Inner (0), other: u64 (1) }
+    let outer_sym: u32 = 53u32;
+    let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
+    |ir|::set_fields_at(@mutable program, 2u64, |ir|::SourceField { symbol: 54u32, type_id: inner_ty, erased: false,.. });
+    |ir|::set_fields_at(@mutable program, 3u64, |ir|::SourceField { symbol: 55u32, type_id: |types|::TYPE_U64, erased: false,.. });
+    _ = |types|::set_sym_type_at(@mutable program.types, 53u64, inner_ty);
+    _ = |types|::set_sym_type_at(@mutable program.types, 54u64, |types|::TYPE_U64);
+    program.field_count = 4u64;
+    |ir|::set_record_at(@mutable program, (outer_sym -| 1u32) as u64, |ir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    let mut_outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, outer_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+
+    // m1: helper(s: @mutable Outer) writes s.other = 1u64 (or mutates s.cycle.checked = true)
+    let h_s: u32 = |ir|::append_local(@mutable program, 3552u32, mut_outer_ty, true, true);
+    let b1: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b1);
+    let hp: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, mut_outer_ty, h_s, 0u32, 0u64);
+    match mutate_nested_flag {
+        false -> {
+            let c1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+            _ = |ir|::append_inst(@mutable program, b1, |ir|::OP_FIELD_WRITE, |types|::TYPE_U64, hp, c1, 1u64);
+        },
+        true -> {
+            let f0: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_FIELD_READ, mut_inner_ty, hp, 0u32, 0u64);
+            let ct: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 1u64);
+            _ = |ir|::append_inst(@mutable program, b1, |ir|::OP_FIELD_WRITE, |types|::TYPE_BOOL, f0, ct, 0u64);
+        }
+    };
+    let u1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, u1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3552u32,
+            spec_id: 3552u32,
+            param_start: h_s -| 1u32,
+            param_count: 1u32,
+            local_start: h_s -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+
+    // m2: target(s: @mutable Outer) requires !s.cycle.checked (depth=2, !is_length, [0, 0] == 0)
+    let t_s: u32 = |ir|::append_local(@mutable program, 3553u32, mut_outer_ty, true, true);
+    let b2: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b2);
+    let u2: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b2, |ir|::TERM_RETURN, u2, 0u32, 0u32, 0u32);
+    let m2: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3553u32,
+            spec_id: 3553u32,
+            param_start: t_s -| 1u32,
+            param_count: 1u32,
+            local_start: t_s -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable pb_t: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+        is_length: false,
+        owner: (m2 -| 1u32) as u64,
+        param_local: t_s,
+        depth: 2u64,
+        lower: true,
+        upper: true,
+        strict: false,
+        endpoint: 0u64,
+        ..
+    };
+    pb_t.offsets[0] = 0u32;
+    pb_t.offsets[1] = 0u32;
+    _ = |ir|::append_param_field_bound(@mutable program, pb_t);
+
+    // m3: caller(s: @mutable Outer) requires !s.cycle.checked -> calls m1(s), then m2(s)
+    let c_s: u32 = |ir|::append_local(@mutable program, 3554u32, mut_outer_ty, true, true);
+    let b3: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b3);
+    let cp1: u32 = |ir|::append_inst(@mutable program, b3, |ir|::OP_PARAM, mut_outer_ty, c_s, 0u32, 0u64);
+    let ab1: u32 = push_arg(@mutable program, cp1);
+    _ = |ir|::append_inst(@mutable program, b3, |ir|::OP_CALL, |types|::TYPE_U64, 3552u32, ab1, 1u64);
+    let cp2: u32 = |ir|::append_inst(@mutable program, b3, |ir|::OP_LOAD_LOCAL, mut_outer_ty, c_s, 0u32, 0u64);
+    let ab2: u32 = push_arg(@mutable program, cp2);
+    let r3: u32 = |ir|::append_inst(@mutable program, b3, |ir|::OP_CALL, |types|::TYPE_U64, 3553u32, ab2, 1u64);
+    |ir|::set_block_terminator(@mutable program, b3, |ir|::TERM_RETURN, r3, 0u32, 0u32, 0u32);
+    let m3: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 3554u32,
+            spec_id: 3554u32,
+            param_start: c_s -| 1u32,
+            param_count: 1u32,
+            local_start: c_s -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b3,
+            block_start: b3 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable pb_c: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+        is_length: false,
+        owner: (m3 -| 1u32) as u64,
+        param_local: c_s,
+        depth: 2u64,
+        lower: true,
+        upper: true,
+        strict: false,
+        endpoint: 0u64,
+        ..
+    };
+    pb_c.offsets[0] = 0u32;
+    pb_c.offsets[1] = 0u32;
+    _ = |ir|::append_param_field_bound(@mutable program, pb_c);
+    run_checker_kind(@program)
+}
