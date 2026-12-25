@@ -25,6 +25,8 @@ public data FrameAccessKind [copy] {
     case FloatStore64Access;
     case PackedLoad128Access;
     case PackedStore128Access;
+    case PackedLoad256Access;
+    case PackedStore256Access;
 }
 
 public data MemoryEffectClass [copy] {
@@ -173,6 +175,12 @@ public machine classify_x86_64_frame_memory_request(
         FrameAccessKind::ScalarStoreAccess -> true,
         FrameAccessKind::FloatStore64Access -> true,
         FrameAccessKind::PackedStore128Access -> true,
+        FrameAccessKind::PackedStore256Access -> true,
+        _ -> false
+    };
+    let is_wide_256: bool8 = match access {
+        FrameAccessKind::PackedLoad256Access -> true,
+        FrameAccessKind::PackedStore256Access -> true,
         _ -> false
     };
     let is_activation_base: bool8 = match slot_class {
@@ -183,7 +191,8 @@ public machine classify_x86_64_frame_memory_request(
         FrameSlotClass::IncomingSlot -> true,
         _ -> false
     };
-    let slot_policy_ok: bool8 = frame_slot_policy_ok(is_address, is_store, is_activation_base, is_incoming, member_offset, displacement, alignment_bytes);
+    let slot_policy_ok: bool8 = frame_slot_policy_ok(is_address, is_store, is_activation_base, is_incoming, member_offset, displacement, alignment_bytes)
+        && (!is_wide_256 || alignment_bytes == 1u16);
     let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     let width_ok: bool8 = match access {
         FrameAccessKind::ScalarLoadAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
@@ -192,7 +201,9 @@ public machine classify_x86_64_frame_memory_request(
         FrameAccessKind::FloatLoad64Access -> true,
         FrameAccessKind::FloatStore64Access -> true,
         FrameAccessKind::PackedLoad128Access -> true,
-        FrameAccessKind::PackedStore128Access -> true
+        FrameAccessKind::PackedStore128Access -> true,
+        FrameAccessKind::PackedLoad256Access -> true,
+        FrameAccessKind::PackedStore256Access -> true
     };
     transition {
         !slot_policy_ok || !width_ok -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
@@ -316,6 +327,40 @@ public machine classify_x86_64_frame_memory_request(
                                 pointer_operand: 0u8,
                                 index_operand: 0u8,
                                 access_bytes: 16u16
+                            }
+                    },
+                FrameAccessKind::PackedLoad256Access ->
+                    match operand_count == 1u8 && first_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 0u8,
+                                write_operand_mask: 1u8,
+                                writes_rflags: false,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectReadFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: 32u16
+                            }
+                    },
+                FrameAccessKind::PackedStore256Access ->
+                    match operand_count == 1u8 && first_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 1u8,
+                                write_operand_mask: 0u8,
+                                writes_rflags: false,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectWriteFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: 32u16
                             }
                     }
             }
