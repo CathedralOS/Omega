@@ -62,7 +62,13 @@ fn reject_foreign_incomplete_and_invalid_review_records() {
     bytes.truncate(bytes.len() - 2);
     assert!(decode_installation_assumptions(&bytes).is_err());
     assert!(decode_installation_assumptions(&review_bytes(2, 1)).is_err());
-    for tag in [0, 17, u16::MAX] {
+    let next_unused_tag = TargetProfile::ALL
+        .iter()
+        .map(|profile| u16::from(profile.identity_tag()))
+        .max()
+        .unwrap_or(0)
+        + 1;
+    for tag in [0, next_unused_tag, u16::MAX] {
         assert!(decode_installation_assumptions(&review_bytes(0, tag)).is_err());
     }
     let mut legacy = review_bytes(0, 5);
