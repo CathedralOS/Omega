@@ -1565,3 +1565,27 @@ public machine test_core_resident_and_alpha_console_scalar_graph()
     require_true(|sg|::collect_instruction_scalar_operands(write_desc, @index_pool[..], @mutable collected[..]) == 1u64 && collected[0u64] == 77u32);
     require_true(!|sg|::instruction_structural_result(write_desc).has_result);
 }
+
+public machine test_atomic_cell_reference_source_leaf_resolution()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap {
+    // Supported Atomic / AtomicBoundedInteger resolve for borrowed reference projections.
+    let cell_ok: |rg|::OptFieldTypeTag = |rg|::resolve_reference_source_leaf_type(|rg|::FIELD_TYPE_ATOMIC_CELL, true);
+    require_true(cell_ok.has && cell_ok.kind == |rg|::FIELD_TYPE_ATOMIC_CELL);
+    let bnd_ok: |rg|::OptFieldTypeTag = |rg|::resolve_reference_source_leaf_type(|rg|::FIELD_TYPE_ATOMIC_BOUNDED_INT, true);
+    require_true(bnd_ok.has && bnd_ok.kind == |rg|::FIELD_TYPE_ATOMIC_BOUNDED_INT);
+    let scalar_ok: |rg|::OptFieldTypeTag = |rg|::resolve_reference_source_leaf_type(|rg|::FIELD_TYPE_SCALAR_LEAF, false);
+    require_true(scalar_ok.has && scalar_ok.kind == |rg|::FIELD_TYPE_SCALAR_LEAF);
+
+    // Unsupported atomics, structural fields, and unknown tags fail closed.
+    require_true(!|rg|::resolve_reference_source_leaf_type(|rg|::FIELD_TYPE_ATOMIC_CELL, false).has);
+    require_true(!|rg|::resolve_reference_source_leaf_type(|rg|::FIELD_TYPE_ATOMIC_BOUNDED_INT, false).has);
+    require_true(!|rg|::resolve_reference_source_leaf_type(|rg|::FIELD_TYPE_STRUCTURAL, true).has);
+    require_true(!|rg|::resolve_reference_source_leaf_type(99u8, true).has);
+
+    // canonical_leaf_type_tag keeps atomic cells non-copyable by value.
+    require_true(|rg|::canonical_leaf_type_tag(|rg|::FIELD_TYPE_SCALAR_LEAF).has);
+    require_true(!|rg|::canonical_leaf_type_tag(|rg|::FIELD_TYPE_ATOMIC_CELL).has);
+    require_true(!|rg|::canonical_leaf_type_tag(|rg|::FIELD_TYPE_ATOMIC_BOUNDED_INT).has);
+    require_true(!|rg|::canonical_leaf_type_tag(99u8).has);
+}

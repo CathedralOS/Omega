@@ -407,7 +407,11 @@ public machine check_hoisted_length(
     }
 }
 
-// Mirrors `entry_lengths.rs::collect_hoisted`.
+// Mirrors `entry_lengths.rs::collect_hoisted` (`029fcb37`): forwards all verified
+// whole-view length observations of each immutable borrowed-view parameter to one
+// canonical observation (preferring an entry-block read when present) for both
+// surviving functions (including preheader-hoisted loads) and pruned callees, and
+// maps synthesized entry `InstructionScratch` loads to that same canonical value.
 public machine collect_hoisted_entry_lengths(
     machine_id: u64,
     legalized_entry_block: u64,
@@ -423,8 +427,42 @@ public machine collect_hoisted_entry_lengths(
 ) -> HoistedCollectResult
     ensures result.hoisted_count <= hoisted_out.length && result.forwarded_count <= forwarded_out.length
     reaches none {
+    let empty_entry_leg: [ObservedLengthInst; 0] = [];
+    collect_hoisted_entry_lengths_with_entry_block(
+        machine_id,
+        legalized_entry_block,
+        selected_entry_source_block,
+        entry_insts,
+        all_insts_and_terms,
+        vregs,
+        mem_accesses,
+        param_contracts,
+        @empty_entry_leg[..],
+        legalized_insts,
+        hoisted_out,
+        forwarded_out
+    )
+}
+
+public machine collect_hoisted_entry_lengths_with_entry_block(
+    machine_id: u64,
+    legalized_entry_block: u64,
+    selected_entry_source_block: u64,
+    entry_insts: @[SelectedEntryInst],
+    all_insts_and_terms: @[SelectedEntryInst],
+    vregs: @[SelectedVregInfo],
+    mem_accesses: @[MemoryAccessRow],
+    param_contracts: @[StructuralParamContract],
+    legalized_entry_insts: @[ObservedLengthInst],
+    legalized_insts: @[ObservedLengthInst],
+    hoisted_out: @mutable [HoistedLengthRow],
+    forwarded_out: @mutable [ForwardedLengthRow]
+) -> HoistedCollectResult
+    ensures result.hoisted_count <= hoisted_out.length && result.forwarded_count <= forwarded_out.length
+    reaches none {
+    let f_len: u64 = forward_all_params(machine_id, param_contracts, legalized_entry_insts, legalized_insts, forwarded_out, 0u64, 0u64);
     match selected_entry_source_block != legalized_entry_block {
-        true -> HoistedCollectResult { hoisted_count: 0u64, forwarded_count: 0u64 },
+        true -> HoistedCollectResult { hoisted_count: 0u64, forwarded_count: f_len },
         false ->
             walk_entry(
                 machine_id,
@@ -434,13 +472,117 @@ public machine collect_hoisted_entry_lengths(
                 vregs,
                 mem_accesses,
                 param_contracts,
+                legalized_entry_insts,
                 legalized_insts,
                 hoisted_out,
-                forwarded_out,
                 0u64,
                 0u64,
-                0u64
+                f_len,
+                forwarded_out.length
             )
+    }
+
+    machine find_first_obs(
+        place: u64,
+        elements: bool8,
+        rows: @[ObservedLengthInst],
+        index: u64
+    ) -> OptObservedLength
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none {
+        match index >= rows.length {
+            true -> OptObservedLength { has: false, place: 0u64, value: 0u64 },
+            false -> {
+                let obs: OptObservedLength = observed_entry_length(rows[index], elements);
+                match obs.has && obs.place == place {
+                    true -> obs,
+                    false -> find_first_obs(place, elements, rows, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_canonical_obs(
+        place: u64,
+        elements: bool8,
+        entry_leg: @[ObservedLengthInst],
+        all_leg: @[ObservedLengthInst]
+    ) -> OptObservedLength
+        reaches none {
+        let entry_hit: OptObservedLength = find_first_obs(place, elements, entry_leg, 0u64);
+        match entry_hit.has {
+            true -> entry_hit,
+            false -> find_first_obs(place, elements, all_leg, 0u64)
+        }
+    }
+
+    machine forward_param_obs(
+        mid: u64,
+        place: u64,
+        elements: bool8,
+        canonical_val: u64,
+        linsts: @[ObservedLengthInst],
+        f_out: @mutable [ForwardedLengthRow],
+        index: u64,
+        f_len: u64
+    ) -> u64
+        requires index <= linsts.length && f_len <= f_out.length
+        ensures result <= f_out.length
+        terminates by linsts.length - index
+        reaches none {
+        match index >= linsts.length {
+            true -> f_len,
+            false -> {
+                let obs: OptObservedLength = observed_entry_length(linsts[index], elements);
+                match obs.has && obs.place == place && obs.value != canonical_val && f_len < f_out.length {
+                    true -> {
+                        f_out[f_len] = ForwardedLengthRow {
+                            machine_id: mid,
+                            value_id: obs.value,
+                            first_value_id: canonical_val
+                        };
+                        forward_param_obs(mid, place, elements, canonical_val, linsts, f_out, index + 1u64, f_len + 1u64)
+                    },
+                    false -> forward_param_obs(mid, place, elements, canonical_val, linsts, f_out, index + 1u64, f_len)
+                }
+            }
+        }
+    }
+
+    machine forward_all_params(
+        mid: u64,
+        contracts: @[StructuralParamContract],
+        entry_leg: @[ObservedLengthInst],
+        linsts: @[ObservedLengthInst],
+        f_out: @mutable [ForwardedLengthRow],
+        p_idx: u64,
+        f_len: u64
+    ) -> u64
+        requires p_idx <= contracts.length && f_len <= f_out.length
+        ensures result <= f_out.length
+        terminates by contracts.length - p_idx
+        reaches none {
+        match p_idx >= contracts.length {
+            true -> f_len,
+            false -> {
+                let place: u64 = contracts[p_idx].place;
+                let fs: OptFixedShape = find_fixed_view_shape(contracts, place);
+                let shape_ok: bool8 = fs.has && (fs.shape_kind == SHAPE_BORROWED_BYTE_VIEW_SHARED || fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED);
+                match !shape_ok {
+                    true -> forward_all_params(mid, contracts, entry_leg, linsts, f_out, p_idx + 1u64, f_len),
+                    false -> {
+                        let elements: bool8 = fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED;
+                        let canonical: OptObservedLength = find_canonical_obs(place, elements, entry_leg, linsts);
+                        let next_f_len: u64 = match canonical.has {
+                            true -> forward_param_obs(mid, place, elements, canonical.value, linsts, f_out, 0u64, f_len),
+                            false -> f_len
+                        };
+                        forward_all_params(mid, contracts, entry_leg, linsts, f_out, p_idx + 1u64, next_f_len)
+                    }
+                }
+            }
+        }
     }
 
     machine walk_entry(
@@ -451,140 +593,61 @@ public machine collect_hoisted_entry_lengths(
         vs: @[SelectedVregInfo],
         mems: @[MemoryAccessRow],
         contracts: @[StructuralParamContract],
+        entry_leg: @[ObservedLengthInst],
         linsts: @[ObservedLengthInst],
         h_out: @mutable [HoistedLengthRow],
-        f_out: @mutable [ForwardedLengthRow],
         at: u64,
         h_len: u64,
-        f_len: u64
+        f_len: u64,
+        f_out_len: u64
     ) -> HoistedCollectResult
-        requires at <= einsts.length && h_len <= h_out.length && f_len <= f_out.length
-        ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
+        requires at <= einsts.length && h_len <= h_out.length && f_len <= f_out_len
+        ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out_len
         terminates by einsts.length - at
         reaches none {
         match at >= einsts.length {
             true -> HoistedCollectResult { hoisted_count: h_len, forwarded_count: f_len },
             false -> {
                 let hp: OptHoistedPair = check_hoisted_length(entry_blk, einsts, at, all_insts, vs, mems, contracts);
-                match !hp.has {
-                    true -> walk_entry(mid, entry_blk, einsts, all_insts, vs, mems, contracts, linsts, h_out, f_out, at + 1u64, h_len, f_len),
-                    false -> {
-                        let fs: OptFixedShape = find_fixed_view_shape(contracts, hp.place);
-                        let shape_ok: bool8 = fs.has && (fs.shape_kind == SHAPE_BORROWED_BYTE_VIEW_SHARED || fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED);
-                        match !shape_ok {
-                            true -> walk_entry(mid, entry_blk, einsts, all_insts, vs, mems, contracts, linsts, h_out, f_out, at + 1u64, h_len, f_len),
-                            false -> {
-                                let elements: bool8 = fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED;
-                                let next_res: HoistedCollectResult = bind_observations(
-                                    mid,
-                                    hp.place,
-                                    hp.vreg_id,
-                                    elements,
-                                    linsts,
-                                    h_out,
-                                    f_out,
-                                    0u64,
-                                    false,
-                                    0u64,
-                                    h_len,
-                                    f_len
-                                );
-                                walk_entry(
-                                    mid,
-                                    entry_blk,
-                                    einsts,
-                                    all_insts,
-                                    vs,
-                                    mems,
-                                    contracts,
-                                    linsts,
-                                    h_out,
-                                    f_out,
-                                    at + 1u64,
-                                    next_res.hoisted_count,
-                                    next_res.forwarded_count
-                                )
-                            }
-                        }
-                    }
-                }
+                let next_h_len: u64 = match hp.has {
+                    false -> h_len,
+                    true -> record_hoisted_scratch(mid, hp.place, hp.vreg_id, contracts, entry_leg, linsts, h_out, h_len)
+                };
+                walk_entry(mid, entry_blk, einsts, all_insts, vs, mems, contracts, entry_leg, linsts, h_out, at + 1u64, next_h_len, f_len, f_out_len)
             }
         }
     }
 
-    machine bind_observations(
+    machine record_hoisted_scratch(
         mid: u64,
         place: u64,
         vreg_id: u64,
-        elements: bool8,
+        contracts: @[StructuralParamContract],
+        entry_leg: @[ObservedLengthInst],
         linsts: @[ObservedLengthInst],
         h_out: @mutable [HoistedLengthRow],
-        f_out: @mutable [ForwardedLengthRow],
-        index: u64,
-        has_first: bool8,
-        first_val: u64,
-        h_len: u64,
-        f_len: u64
-    ) -> HoistedCollectResult
-        requires index <= linsts.length && h_len <= h_out.length && f_len <= f_out.length
-        ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
-        terminates by linsts.length - index
+        h_len: u64
+    ) -> u64
+        requires h_len <= h_out.length
+        ensures result <= h_out.length
         reaches none {
-        match index >= linsts.length {
-            true -> HoistedCollectResult { hoisted_count: h_len, forwarded_count: f_len },
+        let fs: OptFixedShape = find_fixed_view_shape(contracts, place);
+        let shape_ok: bool8 = fs.has && (fs.shape_kind == SHAPE_BORROWED_BYTE_VIEW_SHARED || fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED);
+        match !shape_ok || h_len >= h_out.length {
+            true -> h_len,
             false -> {
-                let obs: OptObservedLength = observed_entry_length(linsts[index], elements);
-                match !obs.has || obs.place != place {
-                    true -> bind_observations(mid, place, vreg_id, elements, linsts, h_out, f_out, index + 1u64, has_first, first_val, h_len, f_len),
-                    false ->
-                        match !has_first {
-                            true ->
-                                match h_len < h_out.length {
-                                    true -> {
-                                        h_out[h_len] = HoistedLengthRow { machine_id: mid, vreg_id: vreg_id, first_value_id: obs.value };
-                                        bind_observations(
-                                            mid,
-                                            place,
-                                            vreg_id,
-                                            elements,
-                                            linsts,
-                                            h_out,
-                                            f_out,
-                                            index + 1u64,
-                                            true,
-                                            obs.value,
-                                            h_len + 1u64,
-                                            f_len
-                                        )
-                                    },
-                                    false -> bind_observations(mid, place, vreg_id, elements, linsts, h_out, f_out, index + 1u64, true, obs.value, h_len, f_len)
-                                },
-                            false ->
-                                match f_len < f_out.length {
-                                    true -> {
-                                        f_out[f_len] = ForwardedLengthRow {
-                                            machine_id: mid,
-                                            value_id: obs.value,
-                                            first_value_id: first_val
-                                        };
-                                        bind_observations(
-                                            mid,
-                                            place,
-                                            vreg_id,
-                                            elements,
-                                            linsts,
-                                            h_out,
-                                            f_out,
-                                            index + 1u64,
-                                            true,
-                                            first_val,
-                                            h_len,
-                                            f_len + 1u64
-                                        )
-                                    },
-                                    false -> bind_observations(mid, place, vreg_id, elements, linsts, h_out, f_out, index + 1u64, true, first_val, h_len, f_len)
-                                }
-                        }
+                let elements: bool8 = fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED;
+                let canonical: OptObservedLength = find_canonical_obs(place, elements, entry_leg, linsts);
+                match canonical.has {
+                    false -> h_len,
+                    true -> {
+                        h_out[h_len] = HoistedLengthRow {
+                            machine_id: mid,
+                            vreg_id: vreg_id,
+                            first_value_id: canonical.value
+                        };
+                        h_len + 1u64
+                    }
                 }
             }
         }

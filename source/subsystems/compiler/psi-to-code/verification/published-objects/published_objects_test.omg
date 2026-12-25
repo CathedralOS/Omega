@@ -1182,7 +1182,9 @@ public machine test_fact_transport_entry_lengths_and_widening()
     require_true(hoisted_out[0u64].machine_id == 7u64 && hoisted_out[0u64].vreg_id == 101u64 && hoisted_out[0u64].first_value_id == 3u64);
     require_true(forwarded_out[0u64].machine_id == 7u64 && forwarded_out[0u64].value_id == 9u64 && forwarded_out[0u64].first_value_id == 3u64);
 
-    // Negative control: redefining `res_id` (101) elsewhere in the function disqualifies hoisting.
+    // Negative control: redefining `res_id` (101) disqualifies hoisting of the
+    // scratch load, while immutable borrowed-view parameter length observations
+    // still forward to canonical `val 3` (`029fcb37`).
     let redef_all: [|ftew|::SelectedEntryInst; 2] = [
         entry_insts[0u64],
         |ftew|::SelectedEntryInst {
@@ -1210,7 +1212,8 @@ public machine test_fact_transport_entry_lengths_and_widening()
         @mutable hoisted_out[..],
         @mutable forwarded_out[..]
     );
-    require_true(hres_redef.hoisted_count == 0u64 && hres_redef.forwarded_count == 0u64);
+    require_true(hres_redef.hoisted_count == 0u64 && hres_redef.forwarded_count == 1u64);
+    require_true(forwarded_out[0u64].value_id == 9u64 && forwarded_out[0u64].first_value_id == 3u64);
 
     // 3. `widening_requires_a_value_preserving_single_register_conversion`
     let u32_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
@@ -3908,4 +3911,126 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
         @mutable rf_forwarded[..]
     );
     require_true(rf_mut.hoisted_count == 0u64 && rf_mut.forwarded_count == 0u64);
+}
+
+public machine test_immutable_view_parameter_lengths_forward_and_map_entry_scratch()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap {
+    let elem_obs_pre: |ftew|::ObservedLengthInst = |ftew|::ObservedLengthInst {
+        kind: |ftew|::LENGTH_KIND_ELEMENT_VIEW,
+        length_byte_offset: 8u64,
+        source_place: 1u64,
+        source_path_len: 0u64,
+        indices_len: 0u64,
+        source_access: |ftew|::ACCESS_SHARED_BORROW,
+        ownership_len: 0u64,
+        has_result: true,
+        result_value: 5u64,
+        result_is_integer: true,
+        result_signed: false,
+        result_bits: 64u16
+    };
+    mutable elem_obs_entry: |ftew|::ObservedLengthInst = elem_obs_pre;
+    elem_obs_entry.result_value = 8u64;
+    mutable elem_obs_ptr: |ftew|::ObservedLengthInst = elem_obs_pre;
+    elem_obs_ptr.length_byte_offset = 0u64;
+    elem_obs_ptr.result_value = 12u64;
+    let contract_elem: [|ftew|::StructuralParamContract; 1] = [|ftew|::StructuralParamContract { place: 1u64, decl_is_parameter: true, decl_position: 0u64, semantic_position: 0u64, semantic_structural_type: 1u64, semantic_access: |ftew|::ACCESS_SHARED_BORROW, semantic_multiplicity: 0u64, target_place: 1u64, target_structural_type: 1u64, target_access: |ftew|::ACCESS_SHARED_BORROW, target_multiplicity: 0u64, module_type_matches_contract: true, is_canonical_view_descriptor: true, is_view_descriptor_parameter: true, shape_kind: |ftew|::SHAPE_BORROWED_ELEMENT_VIEW_SHARED }];
+    let entry_insts: [|ftew|::SelectedEntryInst; 1] = [|ftew|::SelectedEntryInst { inst_id: 70u64, is_load64: true, byte_offset: 8u64, use_count: 1u8, use0: 200u64, use1: 0u64, def_count: 1u8, def0: 201u64, def1: 0u64 }];
+    let empty_entry_sel: [|ftew|::SelectedEntryInst; 0] = [];
+    let vregs: [|ftew|::SelectedVregInfo; 2] = [
+        |ftew|::SelectedVregInfo {
+            vreg_id: 200u64,
+            origin_kind: |ftew|::VREG_ORIGIN_STRUCTURAL_PARAM,
+            origin_place: 1u64,
+            origin_param_index: 0u64,
+            origin_inst: 0u64,
+            origin_operand: 0u64,
+            origin_source_value: 0u64,
+            has_def_site: false,
+            def_site_id: 0u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 64u16,
+            scalar_is_address: true
+        },
+        |ftew|::SelectedVregInfo {
+            vreg_id: 201u64,
+            origin_kind: |ftew|::VREG_ORIGIN_INST_SCRATCH,
+            origin_place: 0u64,
+            origin_param_index: 0u64,
+            origin_inst: 70u64,
+            origin_operand: 1u64,
+            origin_source_value: 0u64,
+            has_def_site: false,
+            def_site_id: 0u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 64u16,
+            scalar_is_address: false
+        }
+    ];
+    let mems: [|ftew|::MemoryAccessRow; 1] = [|ftew|::MemoryAccessRow { inst_id: 70u64, place: 1u64, byte_offset: 8u64, byte_count: 8u64, role: |ftew|::MEM_ROLE_READ_PLACE, origin_kind: |ftew|::MEM_ORIGIN_BLOCK, origin_block: 0u64 }];
+    let all_leg: [|ftew|::ObservedLengthInst; 3] = [elem_obs_pre, elem_obs_entry, elem_obs_ptr];
+    let entry_leg: [|ftew|::ObservedLengthInst; 1] = [elem_obs_entry];
+    mutable hoisted_out: [|ftew|::HoistedLengthRow; 4];
+    mutable forwarded_out: [|ftew|::ForwardedLengthRow; 4];
+
+    // 1. Entry-block read (val 8) takes precedence over earlier preheader read (val 5);
+    //    pointer-word read (byte_offset 0, val 12) is ignored; entry scratch vreg 201 maps to 8.
+    let res_ok: |ftew|::HoistedCollectResult = |ftew|::collect_hoisted_entry_lengths_with_entry_block(
+        9u64,
+        0u64,
+        0u64,
+        @entry_insts[..],
+        @entry_insts[..],
+        @vregs[..],
+        @mems[..],
+        @contract_elem[..],
+        @entry_leg[..],
+        @all_leg[..],
+        @mutable hoisted_out[..],
+        @mutable forwarded_out[..]
+    );
+    require_true(res_ok.hoisted_count == 1u64 && res_ok.forwarded_count == 1u64);
+    require_true(hoisted_out[0u64].vreg_id == 201u64 && hoisted_out[0u64].first_value_id == 8u64);
+    require_true(forwarded_out[0u64].value_id == 5u64 && forwarded_out[0u64].first_value_id == 8u64);
+
+    // 2. Surviving function without entry scratch load (preheader-hoisted) or pruned callee
+    //    still forwards val 5 -> canonical val 8 (and val 8 -> val 5 when no entry read).
+    let res_no_scratch: |ftew|::HoistedCollectResult = |ftew|::collect_hoisted_entry_lengths_with_entry_block(
+        9u64,
+        0u64,
+        1u64,
+        @empty_entry_sel[..],
+        @empty_entry_sel[..],
+        @vregs[..],
+        @mems[..],
+        @contract_elem[..],
+        @entry_leg[..],
+        @all_leg[..],
+        @mutable hoisted_out[..],
+        @mutable forwarded_out[..]
+    );
+    require_true(res_no_scratch.hoisted_count == 0u64 && res_no_scratch.forwarded_count == 1u64);
+    require_true(forwarded_out[0u64].value_id == 5u64 && forwarded_out[0u64].first_value_id == 8u64);
+
+    // 3. Negative: mismatched TerminalModule contract type emits neither hoist nor forward.
+    mutable bad_contract: [|ftew|::StructuralParamContract; 1] = contract_elem;
+    bad_contract[0u64].module_type_matches_contract = false;
+    let res_bad: |ftew|::HoistedCollectResult = |ftew|::collect_hoisted_entry_lengths_with_entry_block(
+        9u64,
+        0u64,
+        0u64,
+        @entry_insts[..],
+        @entry_insts[..],
+        @vregs[..],
+        @mems[..],
+        @bad_contract[..],
+        @entry_leg[..],
+        @all_leg[..],
+        @mutable hoisted_out[..],
+        @mutable forwarded_out[..]
+    );
+    require_true(res_bad.hoisted_count == 0u64 && res_bad.forwarded_count == 0u64);
 }

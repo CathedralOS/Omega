@@ -1,0 +1,587 @@
+// 1:1 port of `post_alloc_opt/aarch64/peephole/borrow.rs`:
+// Whole-word field transfer encoding (`LDP`/`STP` + trailing `LDR`/`STR`),
+// resident prefix validation, register read/rewrite helpers for admitted
+// integer ops, copy coalescing with CFG liveness over caller-owned slices,
+// and pure-diamond select validation.
+
+use ldpstp.omg as ldp;
+
+public const BORROW_MOV_OPCODE: u32 = 0xaa00_03e0u32;
+
+public data BorrowEncodeResult [copy] {
+    ok: bool8;
+    word_count: u64;
+}
+
+public data BorrowCoalesceResult [copy] {
+    ok: bool8;
+    out_len: u64;
+}
+
+public data BorrowBlockSpan [copy] {
+    succ_start: u64;
+    succ_len: u64;
+    word_start: u64;
+    word_len: u64;
+    has_cbz_branch: bool8;
+    cbz_reg: u32;
+    is_writeback_exit: bool8;
+}
+
+// Mirrors `borrow.rs::mov`.
+public machine encode_borrow_mov(
+    destination: u32,
+    source: u32
+) -> u32 {
+    BORROW_MOV_OPCODE | ((source & 31u32) <<% 16u32) | (destination & 31u32)
+}
+
+// Mirrors `borrow.rs::transfers`: emits `LDP`/`STP` pairs plus an optional
+// trailing `LDR`/`STR` for odd field counts.
+public machine encode_borrow_transfers(
+    is_load: bool8,
+    base: u32,
+    fields: @[u32],
+    out_words: @mutable [u32]
+) -> BorrowEncodeResult
+    ensures result.word_count <= out_words.length {
+    walk_pairs(is_load, base, fields, out_words, 0u64, 0u64)
+
+    machine walk_pairs(
+        load_flag: bool8,
+        base_reg: u32,
+        regs: @[u32],
+        dst: @mutable [u32],
+        pair_idx: u64,
+        out_len: u64
+    ) -> BorrowEncodeResult
+        requires pair_idx <= regs.length && out_len <= dst.length
+        ensures result.word_count <= dst.length
+        terminates by regs.length - pair_idx {
+        let pos: u64 = pair_idx *% 2u64;
+        transition pair_idx >= regs.length || (pos / 2u64) != pair_idx || pos >= regs.length {
+            true -> BorrowEncodeResult { ok: true, word_count: out_len },
+            false -> {
+                let rem: u64 = regs.length - pos;
+                transition rem >= 2u64 {
+                    true -> emit_pair(load_flag, base_reg, regs, dst, pair_idx, pos, out_len),
+                    false -> emit_single(load_flag, base_reg, regs[pos], dst, pair_idx, out_len)
+                }
+            }
+        }
+    }
+
+    machine emit_pair(
+        load_flag: bool8,
+        base_reg: u32,
+        regs: @[u32],
+        dst: @mutable [u32],
+        pair_idx: u64,
+        pos: u64,
+        out_len: u64
+    ) -> BorrowEncodeResult
+        requires pair_idx < regs.length && pos < regs.length && regs.length - pos >= 2u64 && out_len <= dst.length
+        ensures result.word_count <= dst.length {
+        transition pair_idx > 31u64 || out_len >= dst.length || regs.length - pos < 2u64 {
+            true -> BorrowEncodeResult { ok: false, word_count: 0u64 },
+            false -> {
+                let next_pos: u64 = pos + 1u64;
+                transition next_pos >= regs.length {
+                    true -> BorrowEncodeResult { ok: false, word_count: 0u64 },
+                    false -> {
+                        let enc: |ldp|::OptWord = |ldp|::encode_ldp_stp(
+                            load_flag,
+                            |ldp|::PREG_X,
+                            regs[pos],
+                            regs[next_pos],
+                            base_reg,
+                            16i64 * (pair_idx as i64)
+                        );
+                        transition !enc.some {
+                            true -> BorrowEncodeResult { ok: false, word_count: 0u64 },
+                            false -> {
+                                dst[out_len] = enc.word;
+                                walk_pairs(load_flag, base_reg, regs, dst, pair_idx + 1u64, out_len + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_single(
+        load_flag: bool8,
+        base_reg: u32,
+        reg: u32,
+        dst: @mutable [u32],
+        pair_idx: u64,
+        out_len: u64
+    ) -> BorrowEncodeResult
+        requires out_len <= dst.length
+        ensures result.word_count <= dst.length {
+        transition out_len >= dst.length || pair_idx > 2047u64 {
+            true -> BorrowEncodeResult { ok: false, word_count: 0u64 },
+            false -> {
+                let load_bit: u32 = match load_flag {
+                    true -> 1u32 <<% 22u32,
+                    false -> 0u32
+                };
+                let word: u32 = 0xf900_0000u32 | load_bit | ((pair_idx as u32) <<% 11u32) | ((base_reg & 31u32) <<% 5u32) | (reg & 31u32);
+                dst[out_len] = word;
+                BorrowEncodeResult { ok: true, word_count: out_len + 1u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `borrow.rs::valid_resident`.
+public machine is_valid_resident_prefix(
+    base: u32,
+    fields: @[u32],
+    expected_words: @[u32],
+    unavailable: u32,
+    scratch_words: @mutable [u32]
+) -> bool8 {
+    transition base >= 32u32 {
+        true -> false,
+        false -> {
+            let unique_ok: bool8 = check_fields(fields, 0u64, unavailable | (1u32 <<% base));
+            transition unique_ok {
+                false -> false,
+                true -> {
+                    let enc: BorrowEncodeResult = encode_borrow_transfers(true, base, fields, scratch_words);
+                    enc.ok && enc.word_count == expected_words.length && words_eq(@scratch_words[..], expected_words, 0u64, enc.word_count)
+                }
+            }
+        }
+    }
+
+    machine is_allocatable_field_reg(
+        reg: u32
+    ) -> bool8 {
+        reg <= 17u32 || (reg >= 19u32 && reg <= 28u32)
+    }
+
+    machine check_fields(
+        fs: @[u32],
+        index: u64,
+        used: u32
+    ) -> bool8
+        requires index <= fs.length
+        terminates by fs.length - index {
+        transition index >= fs.length {
+            true -> true,
+            false -> {
+                let reg: u32 = fs[index];
+                transition !is_allocatable_field_reg(reg) || (used & (1u32 <<% reg)) != 0u32 {
+                    true -> false,
+                    false -> check_fields(fs, index + 1u64, used | (1u32 <<% reg))
+                }
+            }
+        }
+    }
+
+    machine words_eq(
+        left: @[u32],
+        right: @[u32],
+        index: u64,
+        count: u64
+    ) -> bool8
+        requires count <= left.length && count <= right.length && index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> true,
+            false -> {
+                transition left[index] != right[index] {
+                    true -> false,
+                    false -> words_eq(left, right, index + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `borrow.rs::binary`.
+public machine is_borrow_binary_word(
+    instruction_word: u32
+) -> bool8 {
+    let top: u32 = instruction_word >> 24u32;
+    top == 0x8bu32 || top == 0xcbu32 || top == 0xaau32 || top == 0xcau32 || top == 0x93u32 || top == 0x9bu32 || top == 0xebu32
+}
+
+// Mirrors `borrow.rs::reads`.
+public machine borrow_word_reads(
+    instruction_word: u32
+) -> u32 {
+    let rn_bit: u32 = 1u32 <<% ((instruction_word >> 5u32) & 31u32);
+    let rm_bit: u32 = match is_borrow_binary_word(instruction_word) {
+        true -> 1u32 <<% ((instruction_word >> 16u32) & 31u32),
+        false -> 0u32
+    };
+    (rn_bit | rm_bit) & 0x7fff_ffffu32
+}
+
+// Mirrors `borrow.rs::rewrite`.
+public machine rewrite_borrow_word_reg(
+    instruction_word: u32,
+    from_reg: u32,
+    to_reg: u32
+) -> u32 {
+    let rn_clear: u32 = (31u32 <<% 5u32) ^ 0xffff_ffffu32;
+    let rm_clear: u32 = (31u32 <<% 16u32) ^ 0xffff_ffffu32;
+    let step1: u32 = match ((instruction_word >> 5u32) & 31u32) == from_reg {
+        true -> (instruction_word & rn_clear) | ((to_reg & 31u32) <<% 5u32),
+        false -> instruction_word
+    };
+    match is_borrow_binary_word(step1) && ((step1 >> 16u32) & 31u32) == from_reg {
+        true -> (step1 & rm_clear) | ((to_reg & 31u32) <<% 16u32),
+        false -> step1
+    }
+}
+
+// Mirrors `borrow.rs::coalesce` CFG liveness fixpoint over caller-owned slices.
+public machine compute_borrow_block_liveness(
+    blocks: @[BorrowBlockSpan],
+    succs: @[u64],
+    words: @[u32],
+    prefix_end: u64,
+    pinned: u32,
+    uses: @mutable [u32],
+    defs: @mutable [u32],
+    tail: @mutable [u32],
+    entry: @mutable [u32]
+) -> bool8 {
+    let bcnt: u64 = blocks.length;
+    transition bcnt <= uses.length && bcnt <= defs.length && bcnt <= tail.length && bcnt <= entry.length && prefix_end <= bcnt {
+        false -> false,
+        true -> {
+            seed_blocks(blocks, words, prefix_end, pinned, uses, defs, tail, entry, 0u64);
+            let budget: u64 = match bcnt == 0u64 {
+                true -> 1u64,
+                false -> bcnt
+            };
+            iterate_liveness(blocks, succs, prefix_end, uses, defs, tail, entry, budget)
+        }
+    }
+
+    machine summarize_words(
+        ws: @[u32],
+        scan: u64,
+        end_idx: u64,
+        cur_use: u32,
+        cur_def: u32
+    ) -> PairU32
+        requires scan <= end_idx && end_idx <= ws.length
+        terminates by end_idx - scan {
+        transition scan >= end_idx {
+            true -> PairU32 { first: cur_use, second: cur_def },
+            false -> {
+                let word: u32 = ws[scan];
+                let rd_bit: u32 = 1u32 <<% (word & 31u32);
+                let next_use: u32 = cur_use | (borrow_word_reads(word) & (cur_def ^ 0xffff_ffffu32));
+                summarize_words(ws, scan + 1u64, end_idx, next_use, cur_def | rd_bit)
+            }
+        }
+    }
+
+    machine seed_blocks(
+        blks: @[BorrowBlockSpan],
+        ws: @[u32],
+        p_end: u64,
+        pin_mask: u32,
+        u_arr: @mutable [u32],
+        d_arr: @mutable [u32],
+        t_arr: @mutable [u32],
+        e_arr: @mutable [u32],
+        index: u64
+    )
+        requires blks.length <= u_arr.length && blks.length <= d_arr.length
+        requires blks.length <= t_arr.length && blks.length <= e_arr.length && index <= blks.length
+        terminates by blks.length - index {
+        transition index >= blks.length {
+            true -> {},
+            false -> {
+                u_arr[index] = 0u32;
+                d_arr[index] = 0u32;
+                t_arr[index] = 0u32;
+                seed_one(blks[index], index, ws, p_end, pin_mask, u_arr, d_arr, t_arr);
+                e_arr[index] = u_arr[index];
+                seed_blocks(blks, ws, p_end, pin_mask, u_arr, d_arr, t_arr, e_arr, index + 1u64);
+            }
+        }
+    }
+
+    machine seed_one(
+        blk: BorrowBlockSpan,
+        index: u64,
+        ws: @[u32],
+        p_end: u64,
+        pin_mask: u32,
+        u_arr: @mutable [u32],
+        d_arr: @mutable [u32],
+        t_arr: @mutable [u32]
+    )
+        requires index < u_arr.length && index < d_arr.length && index < t_arr.length {
+        transition index < p_end {
+            true -> {},
+            false -> {
+                transition blk.is_writeback_exit {
+                    true -> {
+                        u_arr[index] = pin_mask;
+                    },
+                    false -> {
+                        let w_end: u64 = blk.word_start +% blk.word_len;
+                        transition w_end >= blk.word_start && w_end <= ws.length {
+                            false -> {},
+                            true -> {
+                                let pair: PairU32 = summarize_words(ws, blk.word_start, w_end, 0u32, 0u32);
+                                u_arr[index] = pair.first;
+                                d_arr[index] = pair.second;
+                                match blk.has_cbz_branch {
+                                    true -> {
+                                        t_arr[index] = 1u32 <<% (blk.cbz_reg & 31u32);
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine or_succ_live(
+        succ_list: @[u64],
+        scan: u64,
+        end_idx: u64,
+        e_arr: @[u32],
+        acc: u32
+    ) -> u32
+        requires scan <= end_idx && end_idx <= succ_list.length
+        terminates by end_idx - scan {
+        transition scan >= end_idx {
+            true -> acc,
+            false -> {
+                let target: u64 = succ_list[scan];
+                let next_acc: u32 = match target < e_arr.length {
+                    true -> acc | e_arr[target],
+                    false -> acc
+                };
+                or_succ_live(succ_list, scan + 1u64, end_idx, e_arr, next_acc)
+            }
+        }
+    }
+
+    machine sweep_desc(
+        blks: @[BorrowBlockSpan],
+        succ_list: @[u64],
+        p_end: u64,
+        u_arr: @[u32],
+        d_arr: @[u32],
+        t_arr: @mutable [u32],
+        e_arr: @mutable [u32],
+        remaining: u64,
+        changed: bool8
+    ) -> bool8
+        requires blks.length <= u_arr.length && blks.length <= d_arr.length
+        requires blks.length <= t_arr.length && blks.length <= e_arr.length && remaining <= blks.length
+        terminates by remaining {
+        transition remaining <= p_end {
+            true -> changed,
+            false -> {
+                let index: u64 = remaining - 1u64;
+                let blk: BorrowBlockSpan = blks[index];
+                let s_end: u64 = blk.succ_start +% blk.succ_len;
+                let new_tail: u32 = match s_end >= blk.succ_start && s_end <= succ_list.length {
+                    true -> or_succ_live(succ_list, blk.succ_start, s_end, @e_arr[..], t_arr[index]),
+                    false -> t_arr[index]
+                };
+                t_arr[index] = new_tail;
+                let next_live: u32 = u_arr[index] | (new_tail & (d_arr[index] ^ 0xffff_ffffu32));
+                let step_chg: bool8 = changed || next_live != e_arr[index];
+                e_arr[index] = next_live;
+                sweep_desc(blks, succ_list, p_end, u_arr, d_arr, t_arr, e_arr, index, step_chg)
+            }
+        }
+    }
+
+    machine iterate_liveness(
+        blks: @[BorrowBlockSpan],
+        succ_list: @[u64],
+        p_end: u64,
+        u_arr: @[u32],
+        d_arr: @[u32],
+        t_arr: @mutable [u32],
+        e_arr: @mutable [u32],
+        budget: u64
+    ) -> bool8
+        requires blks.length <= u_arr.length && blks.length <= d_arr.length
+        requires blks.length <= t_arr.length && blks.length <= e_arr.length && p_end <= blks.length
+        terminates by budget {
+        transition budget == 0u64 {
+            true -> false,
+            false -> {
+                let changed: bool8 = sweep_desc(blks, succ_list, p_end, u_arr, d_arr, t_arr, e_arr, blks.length, false);
+                transition !changed {
+                    true -> true,
+                    false -> iterate_liveness(blks, succ_list, p_end, u_arr, d_arr, t_arr, e_arr, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+data PairU32 [copy] {
+    first: u32;
+    second: u32;
+}
+
+// Mirrors the straight-line copy propagation + dead-write pruning core of `borrow.rs::coalesce`.
+public machine coalesce_borrow_block_copies(
+    ops: @mutable [u32],
+    scratch_mask: u32,
+    keep_flags: @mutable [bool8]
+) -> BorrowCoalesceResult {
+    let count: u64 = ops.length;
+    transition count <= keep_flags.length {
+        false -> BorrowCoalesceResult { ok: false, out_len: 0u64 },
+        true -> {
+            propagate_all(ops, 0u64, count);
+            prune_dead(ops, count, scratch_mask ^ 0xffff_ffffu32, keep_flags);
+            let out_len: u64 = compact(ops, keep_flags, 0u64, 0u64, count);
+            BorrowCoalesceResult { ok: true, out_len: out_len }
+        }
+    }
+
+    machine propagate_one(
+        buf: @mutable [u32],
+        scan: u64,
+        len: u64,
+        dst_reg: u32,
+        src_reg: u32
+    )
+        requires len <= buf.length && scan <= len
+        terminates by len - scan {
+        transition scan >= len {
+            true -> {},
+            false -> {
+                let next_w: u32 = rewrite_borrow_word_reg(buf[scan], dst_reg, src_reg);
+                buf[scan] = next_w;
+                let kills: bool8 = (next_w & 31u32) == dst_reg || (next_w & 31u32) == src_reg;
+                transition kills {
+                    true -> {},
+                    false -> propagate_one(buf, scan + 1u64, len, dst_reg, src_reg)
+                }
+            }
+        }
+    }
+
+    machine propagate_all(
+        buf: @mutable [u32],
+        index: u64,
+        len: u64
+    )
+        requires len <= buf.length && index <= len
+        terminates by len - index {
+        transition index >= len {
+            true -> {},
+            false -> {
+                let word: u32 = buf[index];
+                let dst_reg: u32 = word & 31u32;
+                let src_reg: u32 = (word >> 16u32) & 31u32;
+                transition (word & 0xffe0_ffe0u32) == BORROW_MOV_OPCODE && dst_reg != 31u32 && src_reg != 31u32 {
+                    true -> {
+                        propagate_one(buf, index + 1u64, len, dst_reg, src_reg);
+                        propagate_all(buf, index + 1u64, len);
+                    },
+                    false -> propagate_all(buf, index + 1u64, len)
+                }
+            }
+        }
+    }
+
+    machine prune_dead(
+        buf: @[u32],
+        remaining: u64,
+        live: u32,
+        keep: @mutable [bool8]
+    )
+        requires remaining <= buf.length && remaining <= keep.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let index: u64 = remaining - 1u64;
+                let word: u32 = buf[index];
+                let dst_reg: u32 = word & 31u32;
+                let dst_bit: u32 = 1u32 <<% dst_reg;
+                transition dst_reg != 31u32 && (live & dst_bit) == 0u32 {
+                    true -> {
+                        keep[index] = false;
+                        prune_dead(buf, index, live, keep);
+                    },
+                    false -> {
+                        keep[index] = true;
+                        let next_live: u32 = (live & (dst_bit ^ 0xffff_ffffu32)) | borrow_word_reads(word);
+                        prune_dead(buf, index, next_live, keep);
+                    }
+                }
+            }
+        }
+    }
+
+    machine compact(
+        buf: @mutable [u32],
+        keep: @[bool8],
+        read_idx: u64,
+        write_idx: u64,
+        len: u64
+    ) -> u64
+        requires len <= buf.length && len <= keep.length && read_idx <= len && write_idx <= read_idx
+        terminates by len - read_idx {
+        transition read_idx >= len {
+            true -> write_idx,
+            false -> {
+                transition keep[read_idx] {
+                    true -> {
+                        buf[write_idx] = buf[read_idx];
+                        compact(buf, keep, read_idx + 1u64, write_idx + 1u64, len)
+                    },
+                    false -> compact(buf, keep, read_idx + 1u64, write_idx, len)
+                }
+            }
+        }
+    }
+}
+
+// Validates the pure-arm body length and register/flag constraints of `borrow.rs::diamond`.
+public machine borrow_diamond_arm_valid(
+    arm_words: @[u32]
+) -> bool8 {
+    transition arm_words.length < 2u64 || arm_words.length > 20u64 {
+        true -> false,
+        false -> check_words(arm_words, 0u64)
+    }
+
+    machine check_words(
+        ws: @[u32],
+        index: u64
+    ) -> bool8
+        requires index <= ws.length
+        terminates by ws.length - index {
+        transition index >= ws.length {
+            true -> true,
+            false -> {
+                let word: u32 = ws[index];
+                let dst: u32 = word & 31u32;
+                let is_cmp_sub_imm: bool8 = (word & 0xffc0_0000u32) == 0xf100_0000u32;
+                transition dst == 31u32 || is_cmp_sub_imm {
+                    true -> false,
+                    false -> check_words(ws, index + 1u64)
+                }
+            }
+        }
+    }
+}

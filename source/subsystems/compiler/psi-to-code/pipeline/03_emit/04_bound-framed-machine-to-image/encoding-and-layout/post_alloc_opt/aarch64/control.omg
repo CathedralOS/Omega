@@ -119,3 +119,109 @@ public machine flags_unused_along_straight_path(
         }
     }
 }
+
+public data ControlRowFlags [copy] {
+    is_empty: bool8;
+    has_branch: bool8;
+    is_control_none: bool8;
+    has_fixup: bool8;
+    is_external_barrier: bool8;
+    word: u32;
+}
+
+public data RepeatedTestPlan [copy] {
+    redirect: bool8;
+    new_taken_block: u64;
+}
+
+// Mirrors `control.rs::inert`.
+public machine is_inert_control_row(
+    row: ControlRowFlags
+) -> bool8 {
+    row.is_empty && !row.has_branch && row.is_control_none && !row.has_fixup && !row.is_external_barrier
+}
+
+// Mirrors `control.rs::leaves_inputs_unchanged`.
+public machine leaves_inputs_unchanged(
+    row: ControlRowFlags,
+    inputs_mask: u64
+) -> bool8 {
+    transition !row.is_control_none || row.has_branch || row.has_fixup || row.is_external_barrier || row.is_empty {
+        true -> false,
+        false -> {
+            let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(row.word);
+            !dec.is_barrier && (dec.writes & inputs_mask) == 0u64
+        }
+    }
+}
+
+// Mirrors `control.rs::thread_repeated_tests` redirect decision for a source guard block
+// targeting a compare-only guard block (and optional single-predecessor fallthrough check).
+public machine plan_repeated_test_redirect(
+    source_compare: u32,
+    source_pred: u8,
+    source_taken_block: u64,
+    target_compare: u32,
+    target_pred: u8,
+    target_taken_block: u64,
+    target_fallthrough_block: u64,
+    inverted_source_pred: u8,
+    has_matching_prior_guard: bool8,
+    source_incoming_count: u8,
+    source_body_preserves_inputs: bool8,
+    target_fallthrough_is_next: bool8,
+    target_fallthrough_flags_dead: bool8
+) -> RepeatedTestPlan {
+    let no_redirect: RepeatedTestPlan = RepeatedTestPlan { redirect: false, new_taken_block: source_taken_block };
+    transition source_compare == target_compare {
+        true -> {
+            transition {
+                source_pred == target_pred && target_taken_block != source_taken_block ->
+                    RepeatedTestPlan { redirect: true, new_taken_block: target_taken_block },
+                inverted_source_pred == target_pred && target_fallthrough_block != source_taken_block ->
+                    RepeatedTestPlan { redirect: true, new_taken_block: target_fallthrough_block },
+                _ -> no_redirect
+            }
+        },
+        false -> {
+            let fallthrough_ok: bool8 = has_matching_prior_guard && source_incoming_count == 1u8 && source_body_preserves_inputs && target_fallthrough_is_next
+                && target_fallthrough_block != source_taken_block && target_fallthrough_flags_dead;
+            match fallthrough_ok {
+                true -> RepeatedTestPlan { redirect: true, new_taken_block: target_fallthrough_block },
+                false -> no_redirect
+            }
+        }
+    }
+}
+
+// Mirrors `control.rs::append_counter_test`: returns the compare word to append
+// after an in-place loop counter update (or directly on an inert latch jump).
+public machine select_counter_test_append(
+    header_compare: u32,
+    header_prefix_inert: bool8,
+    body_all_inert: bool8,
+    slot_matches_site: bool8,
+    update_eligible: bool8,
+    update_word: u32
+) -> |ldp|::OptWord {
+    let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
+    transition !header_prefix_inert || !is_guard_compare(header_compare) {
+        true -> none_res,
+        false -> {
+            transition body_all_inert {
+                true -> {
+                    match !slot_matches_site {
+                        true -> |ldp|::OptWord { some: true, word: header_compare },
+                        false -> none_res
+                    }
+                },
+                false -> {
+                    match update_eligible && can_append_counter_test(header_compare, update_word) {
+                        true -> |ldp|::OptWord { some: true, word: header_compare },
+                        false -> none_res
+                    }
+                }
+            }
+        }
+    }
+}
