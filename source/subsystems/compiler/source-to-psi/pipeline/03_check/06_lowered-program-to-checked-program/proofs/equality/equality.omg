@@ -9,6 +9,7 @@
 
 use abstraction.omg as abs;
 use declarations_and_search.omg as ds;
+use product_identity.omg as pi;
 use rearrangement.omg as rear;
 
 // 1. abstraction.omg
@@ -468,7 +469,7 @@ public machine equality_prove_identity_with_decomposition_slice(
     requires sum_count <= sums.length
     requires total_sum_case_count <= sum_cases.length
     ensures result.next_node_count <= nodes.length {
-    |ds|::prove_identity_with_decomposition_slice(
+    |pi|::prove_identity_with_decomposition_slice(
         nodes,
         node_count,
         carrier,

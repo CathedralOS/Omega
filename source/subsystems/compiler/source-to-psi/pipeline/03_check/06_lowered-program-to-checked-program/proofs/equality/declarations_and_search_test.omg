@@ -5,6 +5,7 @@
 use abstraction.omg;
 use rearrangement.omg;
 use declarations_and_search.omg as equality_core;
+use product_identity.omg as product_id;
 use equality.omg as eq_ep;
 
 public trait DeclarationsAndSearchTests {
@@ -1314,7 +1315,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
             mutable unproved_path: [u64; 8];
             mutable decomp_stack: [|equality_core|::ProductDecomposeFrame; 16];
 
-            let unproved_rec: |equality_core|::IdentityProveResult = |equality_core|::prove_identity_with_decomposition_slice(
+            let unproved_rec: |equality_core|::IdentityProveResult = |product_id|::prove_identity_with_decomposition_slice(
                 @mutable nodes[..],
                 proved_by_ctor.next_node_count,
                 outer_carrier,
@@ -1346,7 +1347,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
             // 4. Quotient soundness fallback discharges `4 == 5` via proved representative relation `6 == 7`.
             let quotient_citations: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 0u64, from_term: 6u64, to_term: 7u64, proof_id: 50u64 }];
             let quotient_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(900u64);
-            let quotient_proved: |equality_core|::IdentityProveResult = |equality_core|::prove_identity_with_quotient_fallback(
+            let quotient_proved: |equality_core|::IdentityProveResult = |product_id|::prove_identity_with_quotient_fallback(
                 @mutable nodes[..],
                 unproved_rec.next_node_count,
                 quotient_carrier,
