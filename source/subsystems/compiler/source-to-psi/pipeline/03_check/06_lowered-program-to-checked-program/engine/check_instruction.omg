@@ -5358,7 +5358,18 @@ machine check_instruction(
                                     verdict.exact_arithmetic_proved[inst_slot] = true;
                                     |check_workspace|::record_discharged_obligation(verdict);
                                 },
-                                false ->
+                                false -> {
+                                    let embed_u64_mul_ok: bool8 = op == |lpir|::OP_MUL && inst.imm_u64 == 0u64 && !is_signed && bit_width == 64u32
+                                        && |embed_equations|::proves_u64_mul_fits(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        workspace,
+                                        machine_idx,
+                                        block_local_slot,
+                                        inst.arg_a,
+                                        inst.arg_b
+                                    );
                                     match (op == |lpir|::OP_MUL && inst.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_mul_fits(
                                             program,
                                             facts,
@@ -5367,8 +5378,14 @@ machine check_instruction(
                                             inst.arg_b,
                                             @workspace.branches[..],
                                             @workspace.dominators[block_local_slot]
-                                        )) || (!is_signed && bit_width == 128u32 && inst.imm_u64 == 0u64 && u128_exact_fits(program, verdict, inst, a, b)) {
+                                        )) || (!is_signed && bit_width == 128u32 && inst.imm_u64 == 0u64 && u128_exact_fits(program, verdict, inst, a, b))
+                                            || embed_u64_mul_ok {
                                         true -> {
+                                            match embed_u64_mul_ok {
+                                                true ->
+                                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)),
+                                                false -> {}
+                                            };
                                             verdict.exact_arithmetic_proved[inst_slot] = true;
                                             |check_workspace|::record_discharged_obligation(verdict);
                                         },
@@ -5386,7 +5403,8 @@ machine check_instruction(
                                                     ),
                                                 false -> {}
                                             }
-                                    }
+                                    };
+                                }
                             };
                         },
                         false -> {

@@ -139,6 +139,10 @@ machine check_block(
                         ) || !|result_checks|::proves_deref_ensures(program, machine_idx, states) || machine_idx == 0 || !|result_fields|::proves(
                             program,
                             facts,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            block_local_slot,
                             (machine_idx as u64) - 1,
                             block
                         ) || !|result_checks|::proves_ensures_comparisons(program, facts, machine_idx) || !|result_checks|::proves_ensures_guards(

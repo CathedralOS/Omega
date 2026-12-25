@@ -8899,3 +8899,327 @@ public machine test_mut_slice_ordered_window_twins()
     require_ok(run_mut_slice_ordered_window_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_mut_slice_ordered_window_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// ---------------------------------------------------------------------------
+// Pass 6B Stage 3 self-host embed-equation positive + fail-closed negative twins
+// ---------------------------------------------------------------------------
+
+// Twin 6B-1: `embed_equations::proves_u64_mul_fits` (`retire_plain`/`adopt_zeroed_page`/`chunk_bytes`).
+// mode 0 = `EMBED_REL_LE` proves `count * stride <= u64::MAX` -> exact `OP_MUL` OK
+// mode 1 = `EMBED_REL_LE` only proves `count * stride <= 2^64` (off by +1) -> REFUSED ARITHMETIC_OVERFLOW
+machine run_embed_u64_mul_fits_case(
+    mode: u32
+) -> u8 {
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    program.progress[0u64].may_diverge = true;
+    let p_count: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let p_stride: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let vc: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_count, 0u32, 0u64);
+    let vs: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_stride, 0u32, 0u64);
+    let prod: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_MUL, |lowered_types|::TYPE_U64, vc, vs, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, prod, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 1220u32,
+            spec_id: 1220u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    // count * stride - C <= 0, where C = u64::MAX (mode 0) or 2^64 (mode 1)
+    mutable eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+        machine_id: 1u32,
+        record_sym: 0u32,
+        is_ensures: false,
+        relation: |lpir|::EMBED_REL_LE,
+        term_count: 3u8,
+        ..
+    };
+    eq.terms[0] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: p_count,
+            field: 0u32,
+            type_id: 0u32
+        },
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: p_stride,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    eq.terms[1] = |lpir|::EmbedMonomial {
+        coeff: -9223372036854775808i64,
+        first: |lpir|::EmbedAtom { .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    eq.terms[2] = |lpir|::EmbedMonomial {
+        coeff: match mode == 0u32 {
+            true -> -9223372036854775807i64,
+            false -> -9223372036854775808i64
+        },
+        first: |lpir|::EmbedAtom { .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    program.embed_equations[0u64] = eq;
+    program.embed_equation_count = 1u64;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    verdict.refusal.kind
+}
+
+public machine test_embed_u64_mul_fits_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    crashes? Trap {
+    require_ok(run_embed_u64_mul_fits_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_embed_u64_mul_fits_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+// Twin 6B-2: `field_restoration::establishes_path` `ScalarGuard::NoWrap` via
+// `embed_equations::proves_no_wrap` (`empty_at_address`/`adopt_zeroed`/`split2`).
+// mode 0 = `EMBED_REL_EQ` proves `new_base + new_len == base + len` && `NoWrap(base, len)` -> OK
+// mode 1 = `EMBED_REL_EQ` proves `new_base + new_len == base + len + 1` -> REFUSED DOMAIN_RESTORATION
+machine run_embed_no_wrap_struct_init_case(
+    mode: u32
+) -> u8 {
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    program.progress[0u64].may_diverge = true;
+    let reg_sym: u32 = 28u32;
+    let reg_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, reg_sym, 0u32, 0u32);
+    program.types.sym_types[(reg_sym -| 1u32) as u64] = match reg_ty <= 65535u32 {
+        true -> reg_ty as u16,
+        false -> 0u16
+    };
+    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
+    program.types.sym_types[1u64] = |lowered_types|::TYPE_U64 as u16;
+    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. }; // base (0)
+    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64, .. }; // len (1)
+    program.field_count = 2u64;
+    |lpir|::set_record_at(@mutable program, (reg_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    // Guard 1 (slot 0): record invariant `NoWrap(base: field 1, len: field 2, strict_u64: false)`
+    _ = |lpir|::append_guard(
+        @mutable program,
+        |lpir|::EntryGuard {
+            machine_id: 0u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::NoWrap {
+                base: |lpir|::GuardSubject { local: 0u32, field: 1u32, is_length: false },
+                length: |lpir|::GuardSubject { local: 0u32, field: 2u32, is_length: false },
+                strict_u64: false
+            }
+        },
+        0u32
+    );
+    _ = |lpir|::append_field_bound(@mutable program, |lpir|::FieldBound { owner: reg_sym, alternative: 1u32,.. });
+
+    let p_base: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let p_len: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let p_nb: u32 = |lpir|::append_local(@mutable program, 3u32, |lowered_types|::TYPE_U64, true, false);
+    let p_nl: u32 = |lpir|::append_local(@mutable program, 4u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_base, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_len, 0u32, 0u64);
+    let vnb: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_nb, 0u32, 0u64);
+    let vnl: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_nl, 0u32, 0u64);
+    program.args[0u64] = vnb;
+    program.args[1u64] = vnl;
+    program.arg_count = 2u32;
+    let built: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STRUCT_INIT, reg_ty, 0u32, 2u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 1221u32,
+            spec_id: 1221u32,
+            param_start: 0u32,
+            param_count: 4u32,
+            local_start: 0u32,
+            local_count: 4u32,
+            return_type: reg_ty,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    // Entry guard: NoWrap(p_base, p_len, false)
+    _ = |lpir|::append_guard(
+        @mutable program,
+        |lpir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::NoWrap {
+                base: |lpir|::GuardSubject { local: p_base, field: 0u32, is_length: false },
+                length: |lpir|::GuardSubject { local: p_len, field: 0u32, is_length: false },
+                strict_u64: false
+            }
+        },
+        0u32
+    );
+    // EmbedEquation: p_nb + p_nl - p_base - p_len - (0 or 1) == 0
+    mutable eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+        machine_id: 1u32,
+        record_sym: 0u32,
+        is_ensures: false,
+        relation: |lpir|::EMBED_REL_EQ,
+        term_count: match mode == 0u32 {
+            true -> 4u8,
+            false -> 5u8
+        },
+        ..
+    };
+    eq.terms[0] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_nb, .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    eq.terms[1] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_nl, .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    eq.terms[2] = |lpir|::EmbedMonomial {
+        coeff: -1i64,
+        first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_base, .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    eq.terms[3] = |lpir|::EmbedMonomial {
+        coeff: -1i64,
+        first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_len, .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    eq.terms[4] = |lpir|::EmbedMonomial {
+        coeff: -1i64,
+        first: |lpir|::EmbedAtom { .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    program.embed_equations[0u64] = eq;
+    program.embed_equation_count = 1u64;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    verdict.refusal.kind
+}
+
+public machine test_embed_no_wrap_struct_init_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    crashes? Trap {
+    require_ok(run_embed_no_wrap_struct_init_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_embed_no_wrap_struct_init_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+}
+
+// Twin 6B-3: `result_fields::proves` fallback to `embed_equations::proves_result_field_identity`
+// (`SlabChunk::retire_chunk`).
+// mode 0 = `EMBED_REL_EQ` proves `out_len == chunk.byte_length` -> `ResultFieldIdentity` OK
+// mode 1 = `EMBED_REL_EQ` proves `out_len == chunk.byte_length + 1` -> REFUSED POSTCONDITION
+machine run_embed_result_field_identity_case(
+    mode: u32
+) -> u8 {
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    program.progress[0u64].may_diverge = true;
+    let reg_sym: u32 = 29u32;
+    let reg_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, reg_sym, 0u32, 0u32);
+    program.types.sym_types[(reg_sym -| 1u32) as u64] = match reg_ty <= 65535u32 {
+        true -> reg_ty as u16,
+        false -> 0u16
+    };
+    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
+    program.types.sym_types[1u64] = |lowered_types|::TYPE_U64 as u16;
+    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. }; // base (0)
+    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64, .. }; // length (1)
+    program.field_count = 2u64;
+    |lpir|::set_record_at(@mutable program, (reg_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+
+    let p_in: u32 = |lpir|::append_local(@mutable program, 1u32, reg_ty, true, false);
+    let p_out_len: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let vin: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, reg_ty, p_in, 0u32, 0u64);
+    let vbase: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vin, 0u32, 0u64);
+    let vlen: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_out_len, 0u32, 0u64);
+    program.args[0u64] = vbase;
+    program.args[1u64] = vlen;
+    program.arg_count = 2u32;
+    let built: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STRUCT_INIT, reg_ty, 0u32, 2u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 1222u32,
+            spec_id: 1222u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: reg_ty,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    // ensures result.length (1) == p_in.length (1)
+    program.result_field_identities[0u64] = |lpir|::ResultFieldIdentity {
+        owner: 0u64,
+        parameter: p_in,
+        position: 1u32,
+        source_has_field: true,
+        source_position: 1u32,
+        result_is_length: false
+    };
+    program.result_field_identity_count = 1u64;
+    // EmbedEquation: p_out_len - p_in.length - (0 or 1) == 0
+    mutable eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+        machine_id: 1u32,
+        record_sym: 0u32,
+        is_ensures: false,
+        relation: |lpir|::EMBED_REL_EQ,
+        term_count: match mode == 0u32 {
+            true -> 2u8,
+            false -> 3u8
+        },
+        ..
+    };
+    eq.terms[0] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_out_len, .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    eq.terms[1] = |lpir|::EmbedMonomial {
+        coeff: -1i64,
+        first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_in, field: 2u32, .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    eq.terms[2] = |lpir|::EmbedMonomial {
+        coeff: -1i64,
+        first: |lpir|::EmbedAtom { .. },
+        second: |lpir|::EmbedAtom { .. }
+    };
+    program.embed_equations[0u64] = eq;
+    program.embed_equation_count = 1u64;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    verdict.refusal.kind
+}
+
+public machine test_embed_result_field_identity_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    crashes? Trap {
+    require_ok(run_embed_result_field_identity_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_embed_result_field_identity_case(1u32) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
