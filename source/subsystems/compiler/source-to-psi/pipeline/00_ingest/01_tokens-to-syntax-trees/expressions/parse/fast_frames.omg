@@ -37,17 +37,24 @@ machine fast_simple_prefix_frame_leaf(
             transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Borrow {
-                        expression: |values|::TableBorrowExpression { target: handle, access: tag }
-                    });
-                    |values|::expr_spans_set(table, expr_slot, location);
-                    table.count = expr_slot + 1u64;
-                    stack.fast_handle = |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: handle.generation
-                    };
-                    stack.fast_pos = position;
-                    |st|::FAST_LEAF_VALUE_POP
+                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                    let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                    transition expr_slot < nd_view.length && expr_slot < sp_view.length {
+                        false -> |st|::FAST_LEAF_INCOMPLETE,
+                        true -> {
+                            nd_view[expr_slot] = |values|::ExpressionNode::Borrow {
+                                expression: |values|::TableBorrowExpression { target: handle, access: tag }
+                            };
+                            sp_view[expr_slot] = location;
+                            table.count = expr_slot + 1u64;
+                            stack.fast_handle = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: handle.generation
+                            };
+                            stack.fast_pos = position;
+                            |st|::FAST_LEAF_VALUE_POP
+                        }
+                    }
                 }
             }
         },
@@ -61,17 +68,24 @@ machine fast_simple_prefix_frame_leaf(
                         tag == 4u8 -> |values|::UnaryOperator::BitwiseNot,
                         _ -> |values|::UnaryOperator::Dereference
                     };
-                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Unary {
-                        expression: |values|::TableUnaryExpression { operator: operation, operand: handle }
-                    });
-                    |values|::expr_spans_set(table, expr_slot, location);
-                    table.count = expr_slot + 1u64;
-                    stack.fast_handle = |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: handle.generation
-                    };
-                    stack.fast_pos = position;
-                    |st|::FAST_LEAF_VALUE_POP
+                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                    let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                    transition expr_slot < nd_view.length && expr_slot < sp_view.length {
+                        false -> |st|::FAST_LEAF_INCOMPLETE,
+                        true -> {
+                            nd_view[expr_slot] = |values|::ExpressionNode::Unary {
+                                expression: |values|::TableUnaryExpression { operator: operation, operand: handle }
+                            };
+                            sp_view[expr_slot] = location;
+                            table.count = expr_slot + 1u64;
+                            stack.fast_handle = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: handle.generation
+                            };
+                            stack.fast_pos = position;
+                            |st|::FAST_LEAF_VALUE_POP
+                        }
+                    }
                 }
             }
         },
@@ -107,10 +121,12 @@ machine fast_prefix_frame_leaf(
             transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Borrow {
+                    let wv_40: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                    wv_40[expr_slot] = |values|::ExpressionNode::Borrow {
                         expression: |values|::TableBorrowExpression { target: handle, access: access }
-                    });
-                    |values|::expr_spans_set(table, expr_slot, saved_prefix.location);
+                    };
+                    let wv_41: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                    wv_41[expr_slot] = saved_prefix.location;
                     table.count = expr_slot + 1u64;
                     stack.fast_handle = |rel|::PageHandle {
                         arena_index: (expr_slot + 1u64) as u32,
@@ -126,10 +142,12 @@ machine fast_prefix_frame_leaf(
             transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Unary {
+                    let wv_42: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                    wv_42[expr_slot] = |values|::ExpressionNode::Unary {
                         expression: |values|::TableUnaryExpression { operator: operator, operand: handle }
-                    });
-                    |values|::expr_spans_set(table, expr_slot, saved_prefix.location);
+                    };
+                    let wv_43: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                    wv_43[expr_slot] = saved_prefix.location;
                     table.count = expr_slot + 1u64;
                     stack.fast_handle = |rel|::PageHandle {
                         arena_index: (expr_slot + 1u64) as u32,
@@ -171,6 +189,8 @@ machine fast_prefix_frame_leaf(
 machine fast_binary_frame_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    starts: @[u32],
     limit: u64,
     source_id: u32,
     constant_position: bool8,
@@ -188,12 +208,12 @@ machine fast_binary_frame_leaf(
     position: u64,
     depth: u64
 ) -> u8
-    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length {
     let is_in_tok: bool8 = match code == |tokens|::KIND_IDENTIFIER && position < limit {
         false -> false,
         true -> {
-            let i_start: u64 = |tokens|::stream_start(stream, position) as u64;
-            let i_end: u64 = |tokens|::stream_start(stream, position + 1u64) as u64;
+            let i_start: u64 = starts[position] as u64;
+            let i_end: u64 = starts[position + 1u64] as u64;
             match i_start < i_end && i_end <= source.length {
                 false -> false,
                 true -> {
@@ -209,36 +229,43 @@ machine fast_binary_frame_leaf(
             transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Binary {
-                        expression: |values|::TableBinaryExpression {
-                            left: left,
-                            operator: infix.operator,
-                            right: handle,
-                            policy: infix.policy,
-                            negation: false
+                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                    let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                    transition expr_slot < nd_view.length && expr_slot < sp_view.length {
+                        false -> |st|::FAST_LEAF_INCOMPLETE,
+                        true -> {
+                            nd_view[expr_slot] = |values|::ExpressionNode::Binary {
+                                expression: |values|::TableBinaryExpression {
+                                    left: left,
+                                    operator: infix.operator,
+                                    right: handle,
+                                    policy: infix.policy,
+                                    negation: false
+                                }
+                            };
+                            sp_view[expr_slot] = |rel|::SyntaxSourceSpan {
+                                source_id: op_sid as u32,
+                                span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
+                            };
+                            table.count = expr_slot + 1u64;
+                            stack.fast_handle = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: generation
+                            };
+                            stack.fast_pos = position;
+                            |st|::FAST_LEAF_VALUE_POP
                         }
-                    });
-                    |values|::expr_spans_set(table, expr_slot, |rel|::SyntaxSourceSpan {
-                        source_id: op_sid as u32,
-                        span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
-                    });
-                    table.count = expr_slot + 1u64;
-                    stack.fast_handle = |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: generation
-                    };
-                    stack.fast_pos = position;
-                    |st|::FAST_LEAF_VALUE_POP
+                    }
                 }
             }
         },
-        next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || position + 1u64 >= limit || |tokens|::stream_kind(stream, position + 1u64) != |st|::FAST_GREATER) && !(stack.goal in |st|::Goal::ConstInteger) -> {
+        next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || position + 1u64 >= limit || kinds[position + 1u64] != |st|::FAST_GREATER) && !(stack.goal in |st|::Goal::ConstInteger) -> {
             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
                 (infix.precedence == 3u8 || infix.precedence == 4u8) && (next_infix.precedence == 3u8 || next_infix.precedence == 4u8) -> {
-                    let after_op: u64 = |st|::fast_next_pos(stream, position, limit);
+                    let after_op: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
                     let is_generic_call: bool8 = (infix.operator in |values|::BinaryOperator::Less) && (next_infix.operator in |values|::BinaryOperator::Greater)
-                        && after_op < limit && |tokens|::stream_kind(stream, after_op) == |input|::PUNCT_LEFT_PAREN;
+                        && after_op < limit && kinds[after_op] == |input|::PUNCT_LEFT_PAREN;
                     stack.fast_error = match is_generic_call {
                         true -> |st|::ExpressionError::GenericCall,
                         false -> |st|::ExpressionError::ChainedComparison
@@ -251,32 +278,39 @@ machine fast_binary_frame_leaf(
                     transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
-                            |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Binary {
-                                expression: |values|::TableBinaryExpression {
-                                    left: left,
-                                    operator: infix.operator,
-                                    right: handle,
-                                    policy: infix.policy,
-                                    negation: false
+                            let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                            let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                            transition expr_slot < nd_view.length && expr_slot < sp_view.length {
+                                false -> |st|::FAST_LEAF_INCOMPLETE,
+                                true -> {
+                                    nd_view[expr_slot] = |values|::ExpressionNode::Binary {
+                                        expression: |values|::TableBinaryExpression {
+                                            left: left,
+                                            operator: infix.operator,
+                                            right: handle,
+                                            policy: infix.policy,
+                                            negation: false
+                                        }
+                                    };
+                                    sp_view[expr_slot] = |rel|::SyntaxSourceSpan {
+                                        source_id: op_sid as u32,
+                                        span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
+                                    };
+                                    table.count = expr_slot + 1u64;
+                                    stack.fast_handle = |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: generation
+                                    };
+                                    stack.fast_pos = position;
+                                    |st|::FAST_LEAF_VALUE_POP
                                 }
-                            });
-                            |values|::expr_spans_set(table, expr_slot, |rel|::SyntaxSourceSpan {
-                                source_id: op_sid as u32,
-                                span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
-                            });
-                            table.count = expr_slot + 1u64;
-                            stack.fast_handle = |rel|::PageHandle {
-                                arena_index: (expr_slot + 1u64) as u32,
-                                generation: generation
-                            };
-                            stack.fast_pos = position;
-                            |st|::FAST_LEAF_VALUE_POP
+                            }
                         }
                     }
                 },
                 next_infix.policy != |domain|::ARITH_EXACT && constant_position -> {
-                    let op_start: u32 = |tokens|::stream_start(stream, position);
-                    let op_end: u32 = |tokens|::stream_start(stream, position + 1u64);
+                    let op_start: u32 = starts[position];
+                    let op_end: u32 = starts[position + 1u64];
                     stack.fast_error = |st|::ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
                     stack.fast_pos = position;
                     |st|::FAST_LEAF_REFUSED
@@ -290,13 +324,13 @@ machine fast_binary_frame_leaf(
                                 left: handle,
                                 infix: next_infix,
                                 source_id: source_id,
-                                span_start: |tokens|::stream_start(stream, position),
-                                span_end: |tokens|::stream_start(stream, position + 1u64)
+                                span_start: starts[position],
+                                span_end: starts[position + 1u64]
                             }
                         ) {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
-                            stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
+                            stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
                             |st|::FAST_LEAF_OPERAND
                         }
                     }
@@ -311,6 +345,8 @@ machine fast_binary_frame_leaf(
 machine fast_simple_call_frame_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    starts: @[u32],
     limit: u64,
     source_id: u32,
     table: @mutable |values|::ExpressionTable,
@@ -323,7 +359,7 @@ machine fast_simple_call_frame_leaf(
     parent_depth: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length {
     transition {
         code == |input|::PUNCT_COMMA -> {
             let p_idx: u64 = stack.lists.pending_count;
@@ -334,9 +370,9 @@ machine fast_simple_call_frame_leaf(
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
                             stack.lists.pending_count = p_idx + 1u64;
-                            let after: u64 = |st|::fast_next_pos(stream, position, limit);
+                            let after: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
                             let after_code: u8 = match after < limit {
-                                true -> |tokens|::stream_kind(stream, after),
+                                true -> kinds[after],
                                 false -> |tokens|::TAG_INVALID
                             };
                             stack.fast_pos = after;
@@ -365,12 +401,19 @@ machine fast_simple_call_frame_leaf(
                                 true -> p_end - val_base,
                                 false -> 0u64
                             };
-                            transition val_base <= p_end && p_end <= |dyn|::len::<|rel|::PageHandle>(@stack.pending) && parent_depth < |dyn|::len::<u32>(@stack.starts) && used <= table.expression_handles.length && count <= table.expression_handles.length - used
-                                    && count <= 4294967295u64 - used {
+                            transition val_base <= p_end && p_end <= |dyn|::len::<|rel|::PageHandle>(@stack.pending) && parent_depth < |dyn|::len::<u32>(@stack.starts)
+                                    && used <= table.expression_handles.length && count <= table.expression_handles.length - used && count <= 4294967295u64 - used {
                                 false -> |st|::FAST_LEAF_INCOMPLETE,
                                 true -> {
                                     let call_start: u32 = |dyn|::as_slice::<u32>(@stack.starts)[parent_depth];
-                                    |st|::fast_copy_handles(|values|::expr_expression_handles_mut_slice(table), used, |dyn|::as_slice::<|rel|::PageHandle>(@stack.pending), val_base, count, 0u64);
+                                    |st|::fast_copy_handles(
+                                        |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable table.expression_handles),
+                                        used,
+                                        |dyn|::as_slice::<|rel|::PageHandle>(@stack.pending),
+                                        val_base,
+                                        count,
+                                        0u64
+                                    );
                                     table.handle_count = (used + count) as u32;
                                     stack.lists.page_used = (used + count) as u32;
                                     stack.lists.pending_count = val_base;
@@ -384,15 +427,15 @@ machine fast_simple_call_frame_leaf(
                                     };
                                     let call_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                         source_id: source_id as u32,
-                                        span: |rel|::SyntaxSpan {
-                                            start: call_start,
-                                            end: |tokens|::stream_start(stream, position + 1u64)
-                                        }
+                                        span: |rel|::SyntaxSpan { start: call_start, end: starts[position + 1u64] }
                                     };
                                     let built: |rel|::PageHandle = |st|::fast_emit_plain_call(source, table, callee, handles, call_loc);
                                     transition {
                                         built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
-                                            stack.fast_error = |st|::ExpressionError::NonCallableDescription { start: call_loc.span.start, end: call_loc.span.end };
+                                            stack.fast_error = |st|::ExpressionError::NonCallableDescription {
+                                                start: call_loc.span.start,
+                                                end: call_loc.span.end
+                                            };
                                             stack.fast_pos = position;
                                             |st|::FAST_LEAF_REFUSED
                                         },
@@ -405,7 +448,7 @@ machine fast_simple_call_frame_leaf(
                                                 false -> {}
                                             };
                                             stack.fast_handle = built;
-                                            stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
+                                            stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
                                             |st|::FAST_LEAF_VALUE_POP
                                         }
                                     }
@@ -423,6 +466,8 @@ machine fast_simple_call_frame_leaf(
 machine fast_arguments_frame_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    starts: @[u32],
     limit: u64,
     source_id: u32,
     table: @mutable |values|::ExpressionTable,
@@ -433,7 +478,7 @@ machine fast_arguments_frame_leaf(
     parent_depth: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.frames.length {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length && parent_depth < stack.frames.length {
     transition {
         code == |input|::PUNCT_COMMA -> {
             let p_idx: u64 = stack.lists.pending_count;
@@ -444,9 +489,9 @@ machine fast_arguments_frame_leaf(
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
                             stack.lists.pending_count = p_idx + 1u64;
-                            let after: u64 = |st|::fast_next_pos(stream, position, limit);
+                            let after: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
                             let after_code: u8 = match after < limit {
-                                true -> |tokens|::stream_kind(stream, after),
+                                true -> kinds[after],
                                 false -> |tokens|::TAG_INVALID
                             };
                             stack.fast_pos = after;
@@ -476,7 +521,21 @@ machine fast_arguments_frame_leaf(
                                     let call_frame: |st|::CallFrame = call_frames[parent_depth];
                                     transition call_frame.purpose {
                                         |st|::ArgumentsPurpose::Call { callee } ->
-                                            fast_close_call_leaf(source, stream, limit, source_id, table, stack, call_frame, callee, p_end, position, parent_depth),
+                                            fast_close_call_leaf(
+                                                source,
+                                                stream,
+                                                kinds,
+                                                starts,
+                                                limit,
+                                                source_id,
+                                                table,
+                                                stack,
+                                                call_frame,
+                                                callee,
+                                                p_end,
+                                                position,
+                                                parent_depth
+                                            ),
                                         _ -> {
                                             stack.fast_pos = position;
                                             |st|::FAST_LEAF_FALLBACK_ARGS
@@ -496,6 +555,8 @@ machine fast_arguments_frame_leaf(
 machine fast_close_call_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    starts: @[u32],
     limit: u64,
     source_id: u32,
     table: @mutable |values|::ExpressionTable,
@@ -506,7 +567,7 @@ machine fast_close_call_leaf(
     position: u64,
     parent_depth: u64
 ) -> u8
-    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length {
     let val_base: u64 = call_frame.value_base;
     let used_u32: u32 = table.handle_count;
     let used: u64 = used_u32 as u64;
@@ -514,12 +575,19 @@ machine fast_close_call_leaf(
         true -> p_end - val_base,
         false -> 0u64
     };
-    transition val_base <= p_end && p_end <= |dyn|::len::<|rel|::PageHandle>(@stack.pending) && parent_depth < |dyn|::len::<u32>(@stack.starts) && used <= table.expression_handles.length && count <= table.expression_handles.length - used
-            && count <= 4294967295u64 - used {
+    transition val_base <= p_end && p_end <= |dyn|::len::<|rel|::PageHandle>(@stack.pending) && parent_depth < |dyn|::len::<u32>(@stack.starts)
+            && used <= table.expression_handles.length && count <= table.expression_handles.length - used && count <= 4294967295u64 - used {
         false -> |st|::FAST_LEAF_INCOMPLETE,
         true -> {
             let call_start: u32 = |dyn|::as_slice::<u32>(@stack.starts)[parent_depth];
-            |st|::fast_copy_handles(|values|::expr_expression_handles_mut_slice(table), used, |dyn|::as_slice::<|rel|::PageHandle>(@stack.pending), val_base, count, 0u64);
+            |st|::fast_copy_handles(
+                |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable table.expression_handles),
+                used,
+                |dyn|::as_slice::<|rel|::PageHandle>(@stack.pending),
+                val_base,
+                count,
+                0u64
+            );
             table.handle_count = (used + count) as u32;
             stack.lists.page_used = (used + count) as u32;
             stack.lists.pending_count = val_base;
@@ -532,10 +600,7 @@ machine fast_close_call_leaf(
             };
             let call_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: source_id as u32,
-                span: |rel|::SyntaxSpan {
-                    start: call_start,
-                    end: |tokens|::stream_start(stream, position + 1u64)
-                }
+                span: |rel|::SyntaxSpan { start: call_start, end: starts[position + 1u64] }
             };
             let built: |rel|::PageHandle = match call_frame.items.arguments.count == 0u32 && call_frame.items.lifetimes.count == 0u32 {
                 true -> |st|::fast_emit_plain_call(source, table, callee, handles, call_loc),
@@ -556,7 +621,7 @@ machine fast_close_call_leaf(
                         false -> {}
                     };
                     stack.fast_handle = built;
-                    stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
+                    stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -567,6 +632,8 @@ machine fast_close_call_leaf(
 public machine fast_enclosed_frame_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    starts: @[u32],
     limit: u64,
     source_id: u32,
     constant_position: bool8,
@@ -580,19 +647,24 @@ public machine fast_enclosed_frame_leaf(
     depth: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && depth > 0u64 && depth <= stack.frames.length {
+    requires position <= limit
+        && limit <= |tokens|::COMPACT_MAX_TOKENS
+        && limit <= kinds.length
+        && limit < starts.length
+        && depth > 0u64
+        && depth <= stack.frames.length {
     let parent_depth: u64 = depth - 1u64;
     let frames_view: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
     let top_frame: |st|::Frame = frames_view[parent_depth];
-    transition next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || position + 1u64 >= limit
-            || |tokens|::stream_kind(stream, position + 1u64) != |st|::FAST_GREATER) && !(top_frame in |st|::Frame::Binary) && !(top_frame in |st|::Frame::Prefix) && !(top_frame in |st|::Frame::SimplePrefix)
-            && !(stack.goal in |st|::Goal::ConstInteger) {
+    transition next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER
+            || position + 1u64 >= limit || kinds[position + 1u64] != |st|::FAST_GREATER) && !(top_frame in |st|::Frame::Binary) && !(top_frame in |st|::Frame::Prefix)
+            && !(top_frame in |st|::Frame::SimplePrefix) && !(stack.goal in |st|::Goal::ConstInteger) {
         true -> {
             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
                 next_infix.policy != |domain|::ARITH_EXACT && constant_position -> {
-                    let op_start: u32 = |tokens|::stream_start(stream, position);
-                    let op_end: u32 = |tokens|::stream_start(stream, position + 1u64);
+                    let op_start: u32 = starts[position];
+                    let op_end: u32 = starts[position + 1u64];
                     stack.fast_error = |st|::ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
                     stack.fast_pos = position;
                     |st|::FAST_LEAF_REFUSED
@@ -606,13 +678,13 @@ public machine fast_enclosed_frame_leaf(
                                 left: handle,
                                 infix: next_infix,
                                 source_id: source_id,
-                                span_start: |tokens|::stream_start(stream, position),
-                                span_end: |tokens|::stream_start(stream, position + 1u64)
+                                span_start: starts[position],
+                                span_end: starts[position + 1u64]
                             }
                         ) {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
-                            stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
+                            stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
                             |st|::FAST_LEAF_OPERAND
                         }
                     }
@@ -634,6 +706,8 @@ public machine fast_enclosed_frame_leaf(
                     fast_binary_frame_leaf(
                         source,
                         stream,
+                        kinds,
+                        starts,
                         limit,
                         source_id,
                         constant_position,
@@ -656,21 +730,50 @@ public machine fast_enclosed_frame_leaf(
                         false -> |st|::FAST_LEAF_FALLBACK,
                         true -> {
                             stack.fast_handle = handle;
-                            stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
+                            stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
                             |st|::FAST_LEAF_VALUE_POP
                         }
                     }
                 },
                 |st|::Frame::SimpleCall { callee, value_base } ->
-                    fast_simple_call_frame_leaf(source, stream, limit, source_id, table, stack, callee, value_base, handle, code, position, parent_depth),
-                |st|::Frame::Arguments -> fast_arguments_frame_leaf(source, stream, limit, source_id, table, stack, handle, code, position, parent_depth),
+                    fast_simple_call_frame_leaf(
+                        source,
+                        stream,
+                        kinds,
+                        starts,
+                        limit,
+                        source_id,
+                        table,
+                        stack,
+                        callee,
+                        value_base,
+                        handle,
+                        code,
+                        position,
+                        parent_depth
+                    ),
+                |st|::Frame::Arguments ->
+                    fast_arguments_frame_leaf(source, stream, kinds, starts, limit, source_id, table, stack, handle, code, position, parent_depth),
                 |st|::Frame::StructLiteral -> {
                     let sfs: @[|constructors|::StructLiteralFrame] = |dyn|::as_slice::<|constructors|::StructLiteralFrame>(@stack.struct_frames);
                     transition parent_depth < sfs.length {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
                             let literal_frame: |constructors|::StructLiteralFrame = sfs[parent_depth];
-                            let s_status: u8 = |fop|::fast_struct_literal_leaf(stream, limit, source_id, generation, table, stack, literal_frame, handle, code, position);
+                            let s_status: u8 = |fop|::fast_struct_literal_leaf(
+                                stream,
+                                kinds,
+                                starts,
+                                limit,
+                                source_id,
+                                generation,
+                                table,
+                                stack,
+                                literal_frame,
+                                handle,
+                                code,
+                                position
+                            );
                             transition {
                                 s_status == |st|::FAST_LEAF_OPERAND -> |st|::FAST_LEAF_OPERAND_SAME,
                                 s_status == |st|::FAST_LEAF_VALUE -> |st|::FAST_LEAF_VALUE_POP,
@@ -689,19 +792,21 @@ public machine fast_enclosed_frame_leaf(
                             transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                                 false -> |st|::FAST_LEAF_INCOMPLETE,
                                 true -> {
-                                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Indexed {
+                                    let wv_44: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                                    wv_44[expr_slot] = |values|::ExpressionNode::Indexed {
                                         expression: |values|::TableIndexedExpression { collection: site.collection, index: handle }
-                                    });
-                                    |values|::expr_spans_set(table, expr_slot, |rel|::SyntaxSourceSpan {
+                                    };
+                                    let wv_45: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                                    wv_45[expr_slot] = |rel|::SyntaxSourceSpan {
                                         source_id: site.source_id as u32,
                                         span: |rel|::SyntaxSpan { start: site.span_start as u32, end: site.span_end as u32 }
-                                    });
+                                    };
                                     table.count = expr_slot + 1u64;
                                     stack.fast_handle = |rel|::PageHandle {
                                         arena_index: (expr_slot + 1u64) as u32,
                                         generation: site.collection.generation
                                     };
-                                    stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
+                                    stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
                                     |st|::FAST_LEAF_VALUE_POP
                                 }
                             }
@@ -721,6 +826,8 @@ public machine fast_enclosed_frame_leaf(
                                     let m_status: u8 = |fop|::fast_match_close_leaf(
                                         source,
                                         stream,
+                                        kinds,
+                                        starts,
                                         limit,
                                         source_id,
                                         generation,
@@ -748,17 +855,29 @@ public machine fast_enclosed_frame_leaf(
                                             transition |st|::set_match_frame(@mutable stack.match_frames, parent_depth, m_frame) {
                                                 false -> |st|::FAST_LEAF_INCOMPLETE,
                                                 true -> {
-                                                    let arm_pos: u64 = |st|::fast_next_pos(stream, position, limit);
-                                                    |fop|::fast_match_start_arm_leaf(source, stream, limit, source_id, generation, table, stack, parent_depth, arm_pos)
+                                                    let arm_pos: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
+                                                    |fop|::fast_match_start_arm_leaf(
+                                                        source,
+                                                        stream,
+                                                        kinds,
+                                                        starts,
+                                                        limit,
+                                                        source_id,
+                                                        generation,
+                                                        table,
+                                                        stack,
+                                                        parent_depth,
+                                                        arm_pos
+                                                    )
                                                 }
                                             }
                                         }
                                     }
                                 },
                                 (m_phase in |arms|::Phase::Condition) && code == |st|::ARROW && m_dup_ok -> {
-                                    let after_arrow: u64 = |st|::fast_next_pos(stream, position, limit);
+                                    let after_arrow: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
                                     let after_code: u8 = match after_arrow < limit {
-                                        true -> |tokens|::stream_kind(stream, after_arrow),
+                                        true -> kinds[after_arrow],
                                         false -> |tokens|::TAG_INVALID
                                     };
                                     transition after_code != |input|::PUNCT_LEFT_BRACE && after_arrow < limit {

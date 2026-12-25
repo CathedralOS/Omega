@@ -724,7 +724,10 @@ public machine ensure_prefix_slot(
         true -> false,
         false -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<PrefixFrame>(@mutable stack.prefix_frames, needed)
+            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<PrefixFrame>(
+                @mutable stack.prefix_frames,
+                needed
+            )
         }
     }
 }
@@ -738,9 +741,10 @@ public machine ensure_match_slot(
         true -> false,
         false -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(@mutable stack.match_frames, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions, needed)
+            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(
+                @mutable stack.match_frames,
+                needed
+            ) && |dyn|::ensure_len_zeroed_in_place::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions, needed)
         }
     }
 }
@@ -754,9 +758,10 @@ public machine ensure_field_value_slot(
         true -> false,
         false -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(@mutable stack.match_frames, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<|named_fields|::TestField>(@mutable stack.field_value_frames, needed)
+            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(
+                @mutable stack.match_frames,
+                needed
+            ) && |dyn|::ensure_len_zeroed_in_place::<|named_fields|::TestField>(@mutable stack.field_value_frames, needed)
         }
     }
 }
@@ -770,7 +775,10 @@ public machine ensure_call_slot(
         true -> false,
         false -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<CallFrame>(@mutable stack.call_frames, needed)
+            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<CallFrame>(
+                @mutable stack.call_frames,
+                needed
+            )
         }
     }
 }
@@ -784,8 +792,10 @@ public machine ensure_struct_slot(
         true -> false,
         false -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<|constructors|::StructLiteralFrame>(@mutable stack.struct_frames, needed)
+            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<|constructors|::StructLiteralFrame>(
+                @mutable stack.struct_frames,
+                needed
+            )
         }
     }
 }
@@ -885,6 +895,57 @@ public machine prefixes_complete(
 ) -> bool8 {
     let frames: @[Frame] = |dyn|::as_slice::<Frame>(@stack.frames);
     depth == stack.base || (depth > stack.base && depth <= frames.length && !(frames[depth - 1] in Frame::Prefix) && !(frames[depth - 1] in Frame::SimplePrefix))
+}
+
+public machine fast_next_pos_slice(
+    kinds: @[u8],
+    position: u64,
+    limit: u64
+) -> u64
+    requires position <= limit && limit <= kinds.length
+    ensures result <= limit {
+    transition position < limit {
+        false -> limit,
+        true -> {
+            let step_one: u64 = position + 1u64;
+            match step_one < limit {
+                false -> limit,
+                true -> {
+                    let kind_one: u8 = kinds[step_one];
+                    match (kind_one -% 2u8) >= 3u8 {
+                        true -> step_one,
+                        false -> {
+                            let step_two: u64 = step_one + 1u64;
+                            match step_two < limit {
+                                false -> limit,
+                                true -> {
+                                    let kind_two: u8 = kinds[step_two];
+                                    match (kind_two -% 2u8) >= 3u8 {
+                                        true -> step_two,
+                                        false -> skip_trivia_slice(kinds, step_two + 1u64, limit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine skip_trivia_slice(
+        kinds: @[u8],
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= kinds.length
+        ensures result <= limit
+        terminates by limit - index {
+        transition index < limit && (kinds[index] -% 2u8) < 3u8 {
+            true -> skip_trivia_slice(kinds, index + 1u64, limit),
+            false -> index
+        }
+    }
 }
 
 public machine fast_next_pos(
@@ -1032,7 +1093,7 @@ public machine fast_emit_plain_call(
     transition callee_index > 0u64 && callee_index <= table.count && callee_index <= table.nodes.length && expr_slot < table.nodes.length && expr_slot < table.spans.length {
         false -> |rel|::PageHandle { .. },
         true -> {
-            transition |values|::expr_nodes_get(table, callee_index - 1u64) {
+            transition |dyn|::as_slice::<|values|::ExpressionNode>(@table.nodes)[callee_index - 1u64] {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
                     transition members.count == 1u32 && extra == 0u32 && name.kind != |identifiers|::IDENT_KIND_MISSING {
@@ -1062,26 +1123,33 @@ public machine fast_emit_plain_call(
                                 },
                                 false -> {}
                             };
-                            let call_slot: u32 = |values|::store_call(
-                                table,
-                                |values|::TableCallExpression {
-                                    callee: callee,
-                                    target: name,
-                                    target_is_static: true,
-                                    arguments: arguments,
-                                    operational_acknowledgement: |semantics|::ack_default(),
-                                    ..
-                                }
-                            );
-                            transition call_slot == 4294967295u32 {
-                                true -> |rel|::PageHandle { .. },
-                                false -> {
-                                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Call { slot: call_slot });
-                                    |values|::expr_spans_set(table, expr_slot, location);
-                                    table.count = expr_slot + 1u64;
-                                    |rel|::PageHandle {
-                                        arena_index: (expr_slot + 1u64) as u32,
-                                        generation: callee.generation
+                            let call_slot: u32 = table.call_count;
+                            transition (call_slot as u64) < table.call_expressions.length && call_slot < 4294967295u32 {
+                                false -> |rel|::PageHandle { .. },
+                                true -> {
+                                    let wv_46: @mutable [|values|::TableCallExpression] = |dyn|::as_mut_slice::<|values|::TableCallExpression>(@mutable table.call_expressions);
+                                    wv_46[call_slot as u64] = |values|::TableCallExpression {
+                                        callee: callee,
+                                        target: name,
+                                        target_is_static: true,
+                                        arguments: arguments,
+                                        operational_acknowledgement: |semantics|::ack_default(),
+                                        ..
+                                    };
+                                    table.call_count = call_slot + 1u32;
+                                    let wv_47: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                                    let wv_48: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                                    transition expr_slot < wv_47.length && expr_slot < wv_48.length {
+                                        false -> |rel|::PageHandle { .. },
+                                        true -> {
+                                            wv_47[expr_slot] = |values|::ExpressionNode::Call { slot: call_slot };
+                                            wv_48[expr_slot] = location;
+                                            table.count = expr_slot + 1u64;
+                                            |rel|::PageHandle {
+                                                arena_index: (expr_slot + 1u64) as u32,
+                                                generation: callee.generation
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1095,23 +1163,25 @@ public machine fast_emit_plain_call(
                             && value.receiver.generation == callee.generation {
                         false -> |rel|::PageHandle { .. },
                         true -> {
-                            let call_slot: u32 = |values|::store_call(
-                                table,
-                                |values|::TableCallExpression {
-                                    callee: callee,
-                                    receiver: value.receiver,
-                                    target: value.member,
-                                    target_is_static: false,
-                                    arguments: arguments,
-                                    operational_acknowledgement: |semantics|::ack_default(),
-                                    ..
-                                }
-                            );
-                            transition call_slot == 4294967295u32 {
-                                true -> |rel|::PageHandle { .. },
-                                false -> {
-                                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Call { slot: call_slot });
-                                    |values|::expr_spans_set(table, expr_slot, location);
+                            let call_slot: u32 = table.call_count;
+                            transition (call_slot as u64) < table.call_expressions.length && call_slot < 4294967295u32 {
+                                false -> |rel|::PageHandle { .. },
+                                true -> {
+                                    let wv_49: @mutable [|values|::TableCallExpression] = |dyn|::as_mut_slice::<|values|::TableCallExpression>(@mutable table.call_expressions);
+                                    wv_49[call_slot as u64] = |values|::TableCallExpression {
+                                        callee: callee,
+                                        receiver: value.receiver,
+                                        target: value.member,
+                                        target_is_static: false,
+                                        arguments: arguments,
+                                        operational_acknowledgement: |semantics|::ack_default(),
+                                        ..
+                                    };
+                                    table.call_count = call_slot + 1u32;
+                                    let wv_50: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                                    wv_50[expr_slot] = |values|::ExpressionNode::Call { slot: call_slot };
+                                    let wv_51: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                                    wv_51[expr_slot] = location;
                                     table.count = expr_slot + 1u64;
                                     |rel|::PageHandle {
                                         arena_index: (expr_slot + 1u64) as u32,
@@ -1228,8 +1298,11 @@ public machine descend_prefix(
     transition depth < 18446744073709551615u64 && ensure_prefix_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_prefix_frame(@mutable stack.prefix_frames, depth, PrefixFrame { prefix: prefix, location: location })
-                    && set_frame(@mutable stack.frames, depth, Frame::Prefix) {
+            transition set_prefix_frame(@mutable stack.prefix_frames, depth, PrefixFrame { prefix: prefix, location: location }) && set_frame(
+                    @mutable stack.frames,
+                    depth,
+                    Frame::Prefix
+                ) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }
@@ -1247,8 +1320,7 @@ public machine descend_match(
     transition depth < 18446744073709551615u64 && ensure_match_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_match_frame(@mutable stack.match_frames, depth, state)
-                    && set_frame(@mutable stack.frames, depth, Frame::Match) {
+            transition set_match_frame(@mutable stack.match_frames, depth, state) && set_frame(@mutable stack.frames, depth, Frame::Match) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }
@@ -1267,8 +1339,7 @@ public machine descend_field_value(
     transition depth < 18446744073709551615u64 && ensure_field_value_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_match_frame(@mutable stack.match_frames, depth, state)
-                    && set_field_value_frame(@mutable stack.field_value_frames, depth, field)
+            transition set_match_frame(@mutable stack.match_frames, depth, state) && set_field_value_frame(@mutable stack.field_value_frames, depth, field)
                     && set_frame(@mutable stack.frames, depth, Frame::FieldValue) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
@@ -1308,8 +1379,7 @@ public machine descend_struct_literal(
     transition depth < 18446744073709551615u64 && ensure_struct_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_struct_frame(@mutable stack.struct_frames, depth, literal_frame)
-                    && set_frame(@mutable stack.frames, depth, Frame::StructLiteral) {
+            transition set_struct_frame(@mutable stack.struct_frames, depth, literal_frame) && set_frame(@mutable stack.frames, depth, Frame::StructLiteral) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }

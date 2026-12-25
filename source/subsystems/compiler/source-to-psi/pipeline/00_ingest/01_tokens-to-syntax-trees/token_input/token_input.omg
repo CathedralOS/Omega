@@ -150,18 +150,18 @@ public machine cursor_advance(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> ParserCursor {
-    let stream_len: u64 = stream.token_len;
+    let kinds: @[u8] = |cm|::stream_kinds(stream);
     let cur_end: u64 = cursor.end as u64;
     let cur_pos: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cur_end);
-    let next_position: u64 = match cur_pos < limit {
+    let next_position: u64 = match cur_pos < limit && limit <= kinds.length {
         false -> limit,
         true -> {
             let step_one: u64 = cur_pos + 1u64;
             match step_one < limit {
                 false -> limit,
                 true -> {
-                    let kind_one: u8 = |cm|::stream_kind(stream, step_one);
+                    let kind_one: u8 = kinds[step_one];
                     match (kind_one -% 2u8) >= 3u8 {
                         true -> step_one,
                         false -> {
@@ -169,10 +169,10 @@ public machine cursor_advance(
                             match step_two < limit {
                                 false -> limit,
                                 true -> {
-                                    let kind_two: u8 = |cm|::stream_kind(stream, step_two);
+                                    let kind_two: u8 = kinds[step_two];
                                     match (kind_two -% 2u8) >= 3u8 {
                                         true -> step_two,
-                                        false -> skip_trivia_within(stream, step_two + 1u64, limit)
+                                        false -> skip_trivia_slice(kinds, step_two + 1u64, limit)
                                     }
                                 }
                             }
@@ -188,6 +188,20 @@ public machine cursor_advance(
         end: limit as u32,
         depth: cursor.depth,
         constant_position: cursor.constant_position
+    }
+
+    machine skip_trivia_slice(
+        kinds: @[u8],
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= kinds.length
+        ensures result <= limit
+        terminates by limit - index {
+        transition index < limit && (kinds[index] -% 2u8) < 3u8 {
+            true -> skip_trivia_slice(kinds, index + 1u64, limit),
+            false -> index
+        }
     }
 }
 
@@ -231,20 +245,58 @@ public machine cursor_source_span_until(
             crash Trap;
         },
         true -> {
-            let first_token: u64 = skip_trivia_within(stream, (start_cursor.pos as u64), (rest_cursor.pos as u64));
-            transition first_token < rest_cursor.pos {
+            let kinds: @[u8] = |cm|::stream_kinds(stream);
+            let starts: @[u32] = |cm|::stream_starts(stream);
+            transition start_cursor.end <= kinds.length && start_cursor.end < starts.length {
                 false -> {
                     crash Trap;
                 },
                 true -> {
-                    let semantic_end: u64 = trim_trailing_trivia(stream, first_token, (rest_cursor.pos as u64));
-                    SourceSpan {
-                        source_id: start_cursor.source_id,
-                        start: |cm|::stream_start(stream, first_token),
-                        end: |cm|::stream_start(stream, semantic_end)
+                    let first_token: u64 = skip_trivia_slice_tok(kinds, (start_cursor.pos as u64), (rest_cursor.pos as u64));
+                    transition first_token < rest_cursor.pos {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let semantic_end: u64 = trim_trailing_trivia_slice(kinds, first_token, (rest_cursor.pos as u64));
+                            SourceSpan {
+                                source_id: start_cursor.source_id,
+                                start: starts[first_token],
+                                end: starts[semantic_end]
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    machine skip_trivia_slice_tok(
+        kinds: @[u8],
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= kinds.length
+        ensures result >= index && result <= limit
+        terminates by limit - index {
+        transition index < limit && (kinds[index] -% 2u8) < 3u8 {
+            true -> skip_trivia_slice_tok(kinds, index + 1u64, limit),
+            false -> index
+        }
+    }
+
+    machine trim_trailing_trivia_slice(
+        kinds: @[u8],
+        first_token: u64,
+        token_end: u64
+    ) -> u64
+        requires first_token < token_end && token_end <= kinds.length
+        ensures result > first_token && result <= token_end
+        terminates by token_end - first_token {
+        let last_token: u64 = token_end - 1u64;
+        transition last_token > first_token && (kinds[last_token] -% 2u8) < 3u8 {
+            true -> trim_trailing_trivia_slice(kinds, first_token, last_token),
+            false -> token_end
         }
     }
 }
@@ -282,7 +334,7 @@ public machine compact_kinds(
 // Contiguous delimiter range: LEFT_BRACE (54), LEFT_BRACKET (55), LEFT_PAREN (56),
 // RIGHT_BRACE (57), RIGHT_BRACKET (58), RIGHT_PAREN (59).
 machine scan_top_level_direct(
-    stream: @|cm|::CompactTokenStream,
+    kinds: @[u8],
     index: u64,
     limit: u64,
     delimiter: u8,
@@ -291,39 +343,39 @@ machine scan_top_level_direct(
     bracket_depth: u64,
     brace_depth: u64
 ) -> u64
-    requires index <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    requires index <= limit && limit <= kinds.length
     ensures result >= index && result <= limit
     terminates by limit - index {
     transition index < limit {
         false -> limit,
         true -> {
-            let code: u8 = |cm|::stream_kind(stream, index);
+            let code: u8 = kinds[index];
             let delim_offset: u8 = code -% |delimiters|::LEFT_BRACE;
             transition {
                 delim_offset >= 6u8 && code != delimiter ->
-                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
+                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
                 code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
-                delim_offset >= 6u8 -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
+                delim_offset >= 6u8 -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
                 delim_offset == 0u8 ->
-                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth +| 1u64),
+                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth +| 1u64),
                 delim_offset == 1u8 ->
-                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth +| 1u64, brace_depth),
+                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth +| 1u64, brace_depth),
                 delim_offset == 2u8 ->
-                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth +| 1u64, bracket_depth, brace_depth),
+                    scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth +| 1u64, bracket_depth, brace_depth),
                 delim_offset == 3u8 ->
                     match stop_unmatched && brace_depth == 0u64 {
                         true -> limit,
-                        false -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth -| 1u64)
+                        false -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth -| 1u64)
                     },
                 delim_offset == 4u8 ->
                     match stop_unmatched && bracket_depth == 0u64 {
                         true -> limit,
-                        false -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth -| 1u64, brace_depth)
+                        false -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth -| 1u64, brace_depth)
                     },
                 _ ->
                     match stop_unmatched && paren_depth == 0u64 {
                         true -> limit,
-                        false -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth -| 1u64, bracket_depth, brace_depth)
+                        false -> scan_top_level_direct(kinds, index + 1u64, limit, delimiter, stop_unmatched, paren_depth -| 1u64, bracket_depth, brace_depth)
                     }
             }
         }
@@ -338,9 +390,10 @@ public machine find_top_level_punctuation(
 ) -> OptionalTokenOffset {
     let start: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cursor.end as u64);
-    match start < limit && |cm|::compact_is_punctuation(delimiter_code) {
+    let kinds: @[u8] = |cm|::stream_kinds(stream);
+    match start < limit && limit <= kinds.length && |cm|::compact_is_punctuation(delimiter_code) {
         true -> {
-            let found: u64 = scan_top_level_direct(stream, start, limit, delimiter_code, false, 0u64, 0u64, 0u64);
+            let found: u64 = scan_top_level_direct(kinds, start, limit, delimiter_code, false, 0u64, 0u64, 0u64);
             match found < limit {
                 true -> OptionalTokenOffset { found: true, offset: found - start },
                 false -> OptionalTokenOffset { found: false, offset: 0u64 }
@@ -398,8 +451,9 @@ public machine leading_paren_group_has_top_level_comma(
 ) -> bool8 {
     let start: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cursor.end as u64);
-    match start < limit && |cm|::stream_kind(stream, start) == PUNCT_LEFT_PAREN {
-        true -> scan_top_level_direct(stream, start + 1u64, limit, PUNCT_COMMA, true, 0u64, 0u64, 0u64) < limit,
+    let kinds: @[u8] = |cm|::stream_kinds(stream);
+    match start < limit && limit <= kinds.length && kinds[start] == PUNCT_LEFT_PAREN {
+        true -> scan_top_level_direct(kinds, start + 1u64, limit, PUNCT_COMMA, true, 0u64, 0u64, 0u64) < limit,
         false -> false
     }
 }
@@ -581,7 +635,8 @@ public machine take_optional_file_qualifier(
                     let alias_pos: u64 = cur_pos + 1u64;
                     let close_pipe_pos: u64 = cur_pos + 2u64;
                     let sep_pos: u64 = cur_pos + 3u64;
-                    transition |cm|::compact_is_identifier_for_parser(|cm|::stream_kind(stream, alias_pos)) && |cm|::stream_kind(stream, close_pipe_pos) == PUNCT_PIPE && |cm|::stream_kind(stream, sep_pos) == PUNCT_COLON_COLON {
+                    transition |cm|::compact_is_identifier_for_parser(|cm|::stream_kind(stream, alias_pos)) && |cm|::stream_kind(stream, close_pipe_pos) == PUNCT_PIPE
+                            && |cm|::stream_kind(stream, sep_pos) == PUNCT_COLON_COLON {
                         true -> {
                             let alias_span: |cm|::TokenSpan = |cm|::stream_span(stream, alias_pos);
                             let alias_location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
