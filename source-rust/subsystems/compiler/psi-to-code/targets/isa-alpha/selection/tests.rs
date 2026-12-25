@@ -10110,3 +10110,136 @@ fn wide_128_bit_saturating_arithmetic_executes_signed_and_unsigned() {
     assert_eq!(run_sat_i128(div_op, -100, 7), -14);
     assert_eq!(run_sat_i128(rem_op, -100, 7), -2);
 }
+
+#[test]
+fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() {
+    use semantic_vocabulary::{
+        PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
+    };
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let emit_write_words = |sel: &mut Selector<'_>, place: PlaceId, words: &[u64]| {
+        sel.local_address(place).unwrap();
+        for (index, &word) in words.iter().enumerate() {
+            sel.code.push(Instruction::Imm(TEMP1, word));
+            sel.code.push(Instruction::Store(SCRATCH, TEMP1));
+            if index + 1 < words.len() {
+                sel.code.push(Instruction::Add(SCRATCH, STRIDE));
+            }
+        }
+    };
+    let read_words = |code: &[Instruction], dst_slot: usize, count: usize, total_words: usize| {
+        (0..count)
+            .map(|index| {
+                let mut probe = code.to_vec();
+                probe.push(Instruction::LocalAddress(dst_slot));
+                for _ in 0..index {
+                    probe.push(Instruction::Add(SCRATCH, STRIDE));
+                }
+                probe.push(Instruction::Load(Value(v(90)), SCRATCH));
+                eval_selected_with_locals(&probe, &[], v(90), total_words).unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // 1. 128-bit -> 256-bit ConcatPair, 256-bit Bitcast, LowHalf, HighHalf.
+    {
+        let mut sel = selector();
+        sel.locals = vec![
+            (p(1), 0),
+            (p(2), 2),
+            (p(3), 4),
+            (p(4), 8),
+            (p(5), 12),
+            (p(6), 14),
+        ];
+        let left = [0x1122_3344_5566_7788u64, 0x99aa_bbcc_ddee_ff00u64];
+        let right = [0x0102_0304_0506_0708u64, 0xf0e0_d0c0_b0a0_9080u64];
+        emit_write_words(&mut sel, p(1), &left);
+        emit_write_words(&mut sel, p(2), &right);
+        sel.packed_integer_binary(p(3), BinOp::ConcatPairU8x16ToU8x32, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        sel.packed_integer_unary(p(4), UnOp::BitcastU8x32ToI16x16, &arg(p(3)))
+            .unwrap();
+        sel.packed_integer_unary(p(5), UnOp::LowHalfI16x16, &arg(p(4)))
+            .unwrap();
+        sel.packed_integer_unary(p(6), UnOp::HighHalfI16x16, &arg(p(4)))
+            .unwrap();
+        assert_eq!(
+            read_words(&sel.code, 4, 4, 16),
+            vec![left[0], left[1], right[0], right[1]]
+        );
+        assert_eq!(read_words(&sel.code, 12, 2, 16), left.to_vec());
+        assert_eq!(read_words(&sel.code, 14, 2, 16), right.to_vec());
+    }
+
+    // 2. 256-bit & 512-bit bitwise ops (BitXorU8x32, BitAndNotI16x16, BitOrI64x8).
+    {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16)];
+        let a = [
+            0xf0f0_f0f0_f0f0_f0f0u64,
+            0x0f0f_0f0f_0f0f_0f0fu64,
+            0xaaaa_aaaa_aaaa_aaaau64,
+            0x5555_5555_5555_5555u64,
+            0x1234_5678_9abc_def0u64,
+            0xfedc_ba98_7654_3210u64,
+            0x00ff_00ff_00ff_00ffu64,
+            0xff00_ff00_ff00_ff00u64,
+        ];
+        let b = [
+            0x00ff_00ff_00ff_00ffu64,
+            0xff00_ff00_ff00_ff00u64,
+            0x0f0f_0f0f_0f0f_0f0fu64,
+            0xf0f0_f0f0_f0f0_f0f0u64,
+            0x1111_2222_3333_4444u64,
+            0x5555_6666_7777_8888u64,
+            0xaaaa_bbbb_cccc_ddddu64,
+            0xeeee_ffff_0000_1111u64,
+        ];
+        emit_write_words(&mut sel, p(1), &a);
+        emit_write_words(&mut sel, p(2), &b);
+        sel.packed_integer_binary(p(3), BinOp::BitXorU8x32, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let expected_xor: Vec<u64> = (0..4).map(|i| a[i] ^ b[i]).collect();
+        assert_eq!(read_words(&sel.code, 16, 4, 24), expected_xor);
+
+        let mut sel2 = selector();
+        sel2.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16)];
+        emit_write_words(&mut sel2, p(1), &a);
+        emit_write_words(&mut sel2, p(2), &b);
+        sel2.packed_integer_binary(p(3), BinOp::BitAndNotI16x16, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let expected_andnot: Vec<u64> = (0..4).map(|i| (!a[i]) & b[i]).collect();
+        assert_eq!(read_words(&sel2.code, 16, 4, 24), expected_andnot);
+
+        let mut sel3 = selector();
+        sel3.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16)];
+        emit_write_words(&mut sel3, p(1), &a);
+        emit_write_words(&mut sel3, p(2), &b);
+        sel3.packed_integer_binary(p(3), BinOp::BitOrI64x8, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let expected_or: Vec<u64> = (0..8).map(|i| a[i] | b[i]).collect();
+        assert_eq!(read_words(&sel3.code, 16, 8, 24), expected_or);
+    }
+
+    // 3. UnpackLowQuadwordsU32x4 / UnpackHighQuadwordsI32x4 + CastU64x2ToU8x16.
+    {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)];
+        emit_write_words(&mut sel, p(1), &[0x1111u64, 0x2222u64]);
+        emit_write_words(&mut sel, p(2), &[0x3333u64, 0x4444u64]);
+        sel.packed_integer_binary(p(3), BinOp::UnpackLowQuadwordsU32x4, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        sel.packed_integer_unary(p(4), UnOp::CastU64x2ToU8x16, &arg(p(3)))
+            .unwrap();
+        assert_eq!(read_words(&sel.code, 6, 2, 8), vec![0x1111u64, 0x3333u64]);
+    }
+}
