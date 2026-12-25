@@ -1,6 +1,6 @@
 // Module indexing, structural type layout tables, and zero-value establishment.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use record_requests.omg as requests;
 use callable_dispatch.omg as dispatch;
 use {interpreter_element_views}/representation_views.omg as representation;
@@ -1313,49 +1313,124 @@ machine write_block_meta(
     zero_params: bool8,
     fast_params: BlockFastParams
 ) -> bool8 {
-    let blocks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable vm.blocks);
-    transition slot < blocks_mut.length {
-        false -> false,
-        true -> {
-            blocks_mut[slot].meta = |st|::BlockMeta {
-                op_start: op_start,
-                op_count: op_count,
-                body_offset: body_offset,
-                term_offset: term_offset,
-                term_tag: term.tag,
-                zero_params: zero_params,
-                scalar_params_only: zero_params || fast_params.scalar_params_only,
-                param_sc_count: match zero_params {
-                    true -> 0u8,
-                    false -> fast_params.param_sc_count
-                },
-                param_st_count: match zero_params {
-                    true -> 0u8,
-                    false -> fast_params.param_st_count
-                },
-                param_st_acc: fast_params.param_st_acc,
-                param_sc0_id: fast_params.sc0_id,
-                param_sc0_ty: fast_params.sc0_ty,
-                param_sc1_id: fast_params.sc1_id,
-                param_sc1_ty: fast_params.sc1_ty,
-                param_st_id: fast_params.st_id,
-                param_st_type: fast_params.st_type,
-                term_fast_kind: term.fast_kind,
-                term_arg_count: term.arg_count,
-                term_st_count: term.st_arg_count,
-                term_st_arg_acc: term.st_arg_acc,
-                term_slot_a: 0u32,
-                term_slot_b: 0u32,
-                term_val_id: term.val_id,
-                term_edge_a: term.edge_a,
-                term_edge_b: term.edge_b,
-                term_target_a: term.target_a,
-                term_target_b: term.target_b,
-                term_arg0_id: term.arg0_id,
-                term_arg1_id: term.arg1_id,
-                term_st_arg_id: term.st_arg_id
-            };
-            true
+    let meta_val: |st|::BlockMeta = |st|::BlockMeta {
+        op_start: op_start,
+        op_count: op_count,
+        body_offset: body_offset,
+        term_offset: term_offset,
+        term_tag: term.tag,
+        zero_params: zero_params,
+        scalar_params_only: zero_params || fast_params.scalar_params_only,
+        param_sc_count: match zero_params {
+            true -> 0u8,
+            false -> fast_params.param_sc_count
+        },
+        param_st_count: match zero_params {
+            true -> 0u8,
+            false -> fast_params.param_st_count
+        },
+        param_st_acc: fast_params.param_st_acc,
+        param_sc0_id: fast_params.sc0_id,
+        param_sc0_ty: fast_params.sc0_ty,
+        param_sc1_id: fast_params.sc1_id,
+        param_sc1_ty: fast_params.sc1_ty,
+        param_st_id: fast_params.st_id,
+        param_st_type: fast_params.st_type,
+        term_fast_kind: term.fast_kind,
+        term_arg_count: term.arg_count,
+        term_st_count: term.st_arg_count,
+        term_st_arg_acc: term.st_arg_acc,
+        term_slot_a: 0u32,
+        term_slot_b: 0u32,
+        term_val_id: term.val_id,
+        term_edge_a: term.edge_a,
+        term_edge_b: term.edge_b,
+        term_target_a: term.target_a,
+        term_target_b: term.target_b,
+        term_arg0_id: term.arg0_id,
+        term_arg1_id: term.arg1_id,
+        term_st_arg_id: term.st_arg_id
+    };
+    transition @mutable vm.blocks.inner {
+        |st|::OptionalBufferInner::Empty -> false,
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let blocks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable buffer);
+            transition slot < blocks_mut.length {
+                false -> false,
+                true -> {
+                    blocks_mut[slot].meta = meta_val;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine set_block_header_slot(
+    vm: @mutable |st|::InterpreterState,
+    slot: u64,
+    blk_id: u64,
+    blk_off: u64
+) -> bool8 {
+    transition @mutable vm.blocks.inner {
+        |st|::OptionalBufferInner::Empty -> false,
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let blocks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable buffer);
+            match slot < blocks_mut.length {
+                false -> false,
+                true -> {
+                    blocks_mut[slot].id = blk_id;
+                    blocks_mut[slot].offset = blk_off;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine run_skip_ops_for_index(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    machine_id: u64,
+    calls: @[|requests|::Site],
+    seen: @mutable u64,
+    calls_ordered: bool8,
+    vm: @mutable |st|::InterpreterState,
+    op_start: u64,
+    op_cnt: u64
+) -> u8 {
+    transition op_cnt == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            transition @mutable vm.indexed_ops.inner {
+                |st|::OptionalBufferInner::Empty -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                |st|::OptionalBufferInner::Live { buffer as ob } -> {
+                    let ops_mut: @mutable [|st|::IndexedOp] = |dyn|::as_mut_slice::<|st|::IndexedOp>(@mutable ob);
+                    transition @mutable vm.fast_ops.inner {
+                        |st|::OptionalBufferInner::Empty -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        |st|::OptionalBufferInner::Live { buffer as fb } -> {
+                            mutable op_cursor: u64 = op_start;
+                            let fast_ops_mut: @mutable [|st|::FastOp] = |dyn|::as_mut_slice::<|st|::FastOp>(@mutable fb);
+                            let st_ops: u8 = skip_ops_for_index(
+                                reader,
+                                semantic,
+                                machines,
+                                machine_id,
+                                calls,
+                                seen,
+                                calls_ordered,
+                                ops_mut,
+                                fast_ops_mut,
+                                @mutable op_cursor,
+                                op_cnt
+                            );
+                            vm.indexed_op_total = op_cursor;
+                            st_ops
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1384,12 +1459,9 @@ machine index_machine_blocks_loop(
                 blk_id.status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
                 slot == 18446744073709551615u64 -> |eng|::INIT_ERR_CAPACITY,
                 _ -> {
-                    let blocks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable vm.blocks);
-                    transition slot < blocks_mut.length {
+                    transition set_block_header_slot(vm, slot, blk_id.value, blk_off) {
                         false -> |eng|::INIT_ERR_CAPACITY,
                         true -> {
-                            blocks_mut[slot].id = blk_id.value;
-                            blocks_mut[slot].offset = blk_off;
                             vm.block_total = slot + 1u64;
                             let count: |wire|::ReadU32Result = read_block_count(reader, semantic, blk_id.value == entry_block);
                             let body_off: u64 = reader.offset;
@@ -1397,29 +1469,10 @@ machine index_machine_blocks_loop(
                             let op_start: u64 = vm.indexed_op_total;
                             let op_cnt: u64 = count.value as u64;
                             let ops_ready: bool8 = count.status == |codec|::CODEC_OK && op_start <= 4294967294u64 && op_cnt <= 4294967294u64 - op_start
-                                && (op_cnt == 0u64 || (|dyn|::ensure_len_zeroed_in_place::<|st|::IndexedOp>(@mutable vm.indexed_ops, op_start + op_cnt)
-                                && |dyn|::ensure_len_zeroed_in_place::<|st|::FastOp>(@mutable vm.fast_ops, op_start + op_cnt)));
+                                && (op_cnt == 0u64 || (|st|::opt_ensure_len_zeroed_in_place::<|st|::IndexedOp>(@mutable vm.indexed_ops, op_start + op_cnt)
+                                && |st|::opt_ensure_len_zeroed_in_place::<|st|::FastOp>(@mutable vm.fast_ops, op_start + op_cnt)));
                             let ops_status: u8 = match ops_ready {
-                                true -> {
-                                    mutable op_cursor: u64 = op_start;
-                                    let ops_mut: @mutable [|st|::IndexedOp] = |dyn|::as_mut_slice::<|st|::IndexedOp>(@mutable vm.indexed_ops);
-                                    let fast_ops_mut: @mutable [|st|::FastOp] = |dyn|::as_mut_slice::<|st|::FastOp>(@mutable vm.fast_ops);
-                                    let st_ops: u8 = skip_ops_for_index(
-                                        reader,
-                                        semantic,
-                                        machines,
-                                        machine_id,
-                                        calls,
-                                        seen,
-                                        calls_ordered,
-                                        ops_mut,
-                                        fast_ops_mut,
-                                        @mutable op_cursor,
-                                        op_cnt
-                                    );
-                                    vm.indexed_op_total = op_cursor;
-                                    st_ops
-                                },
+                                true -> run_skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, calls_ordered, vm, op_start, op_cnt),
                                 false ->
                                     match count.status == |codec|::CODEC_OK {
                                         true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -1542,24 +1595,58 @@ machine finish_indexed_machine_blocks(
     start_slot: u64,
     block_count: u64
 ) {
-    let blks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable vm.blocks);
-    match start_slot <= blks_mut.length && block_count <= blks_mut.length - start_slot {
-        true -> resolve_machine_term_slots(blks_mut, start_slot, block_count, 0u64),
-        false -> {}
-    };
+    transition @mutable vm.blocks.inner {
+        |st|::OptionalBufferInner::Empty -> {},
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let blks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable buffer);
+            match start_slot <= blks_mut.length && block_count <= blks_mut.length - start_slot {
+                true -> resolve_machine_term_slots(blks_mut, start_slot, block_count, 0u64),
+                false -> {}
+            }
+        }
+    }
 }
 
 machine mark_machine_indexed(
     vm: @mutable |st|::InterpreterState,
     machine_idx: u64
 ) -> u8 {
-    let spans_fin: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks);
-    match machine_idx < spans_fin.length {
-        true -> {
-            spans_fin[machine_idx].indexed = true;
-            |eng|::INIT_OK
-        },
-        false -> |eng|::INIT_ERR_CAPACITY
+    transition @mutable vm.machine_blocks.inner {
+        |st|::OptionalBufferInner::Empty -> |eng|::INIT_ERR_CAPACITY,
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let spans_fin: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable buffer);
+            match machine_idx < spans_fin.length {
+                true -> {
+                    spans_fin[machine_idx].indexed = true;
+                    |eng|::INIT_OK
+                },
+                false -> |eng|::INIT_ERR_CAPACITY
+            }
+        }
+    }
+}
+
+machine init_machine_span_slot(
+    vm: @mutable |st|::InterpreterState,
+    machine_idx: u64,
+    start_slot: u64,
+    block_count: u64,
+    indexed_flag: bool8
+) -> bool8 {
+    transition @mutable vm.machine_blocks.inner {
+        |st|::OptionalBufferInner::Empty -> false,
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let spans_mut: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable buffer);
+            match machine_idx < spans_mut.length {
+                false -> false,
+                true -> {
+                    spans_mut[machine_idx].start = start_slot;
+                    spans_mut[machine_idx].count = block_count;
+                    spans_mut[machine_idx].indexed = indexed_flag;
+                    true
+                }
+            }
+        }
     }
 }
 
@@ -1582,16 +1669,12 @@ machine index_single_machine_body(
                 true -> |eng|::INIT_ERR_CAPACITY,
                 false -> {
                     let needed_blocks: u64 = start_slot + block_count;
-                    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::IndexedBlock>(@mutable vm.blocks, needed_blocks) {
+                    transition !|st|::opt_ensure_len_zeroed_in_place::<|st|::IndexedBlock>(@mutable vm.blocks, needed_blocks) {
                         true -> |eng|::INIT_ERR_CAPACITY,
                         false -> {
-                            let spans_mut: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks);
-                            transition machine_idx < spans_mut.length {
+                            transition init_machine_span_slot(vm, machine_idx, start_slot, block_count, false) {
                                 false -> |eng|::INIT_ERR_CAPACITY,
                                 true -> {
-                                    spans_mut[machine_idx].start = start_slot;
-                                    spans_mut[machine_idx].count = block_count;
-                                    spans_mut[machine_idx].indexed = false;
                                     let empty_calls: [|requests|::Site; 0] = [];
                                     mutable dummy_seen: u64 = 0u64;
                                     let st_code: u8 = index_machine_blocks_loop(
@@ -1630,14 +1713,14 @@ public machine ensure_machine_indexed(
     machine_idx: u64,
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
-    let spans_ro: @[|st|::MachineBlockSpan] = |dyn|::as_slice::<|st|::MachineBlockSpan>(@vm.machine_blocks);
+    let spans_ro: @[|st|::MachineBlockSpan] = |st|::opt_as_slice::<|st|::MachineBlockSpan>(@vm.machine_blocks);
     transition machine_idx < spans_ro.length && spans_ro[machine_idx].indexed {
         true -> |eng|::INIT_OK,
         false -> {
             transition machine_idx < machines.length {
                 false -> |eng|::INIT_ERR_MALFORMED,
                 true -> {
-                    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
+                    transition !|st|::opt_ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
                         true -> |eng|::INIT_ERR_CAPACITY,
                         false -> index_single_machine_body(semantic, machines, machine_idx, vm)
                     }
@@ -1653,7 +1736,7 @@ public machine init_lazy_machine_index(
     entry_machine_idx: u64,
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
-    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
+    transition !|st|::opt_ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
         true -> |eng|::INIT_ERR_CAPACITY,
         false -> ensure_machine_indexed(semantic, machines, entry_machine_idx, vm)
     }
@@ -1668,7 +1751,7 @@ machine index_all_machines(
     index: u64
 ) -> u8
     requires index <= machines.length {
-    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
+    transition !|st|::opt_ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
         true -> |eng|::INIT_ERR_CAPACITY,
         false -> index_all_machines_step(semantic, machines, calls, seen, vm.calls_strictly_ordered, vm, index)
     }
@@ -1696,14 +1779,12 @@ machine index_one_machine_with_calls(
                 true -> |eng|::INIT_ERR_CAPACITY,
                 false -> {
                     let needed_blocks: u64 = start_slot + block_count;
-                    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::IndexedBlock>(@mutable vm.blocks, needed_blocks) {
+                    transition !|st|::opt_ensure_len_zeroed_in_place::<|st|::IndexedBlock>(@mutable vm.blocks, needed_blocks) {
                         true -> |eng|::INIT_ERR_CAPACITY,
                         false -> {
-                            let spans_mut: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks);
-                            transition index < spans_mut.length {
+                            transition init_machine_span_slot(vm, index, start_slot, block_count, true) {
                                 false -> |eng|::INIT_ERR_CAPACITY,
                                 true -> {
-                                    spans_mut[index] = |st|::MachineBlockSpan { start: start_slot, count: block_count, indexed: true, .. };
                                     let st_code: u8 = index_machine_blocks_loop(
                                         @mutable reader,
                                         semantic,
@@ -1947,7 +2028,6 @@ machine index_case_list_loop(
     first: bool8,
     remaining: u64
 ) -> u8
-    requires slot < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes)
     terminates by remaining {
     transition remaining == 0u64 {
         true -> |eng|::INIT_OK,
@@ -1967,20 +2047,10 @@ machine index_case_list_loop(
                     let payload_start: u64 = vm.field_map_count;
                     let fl: u8 = index_field_list(reader, semantic, owner_type_id, selected.value, vm);
                     match first {
-                        true -> {
-                            let shapes_mut: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
-                            match slot < shapes_mut.length {
-                                true -> {
-                                    shapes_mut[slot].case_id = selected.value;
-                                    shapes_mut[slot].payload_start = payload_start;
-                                    shapes_mut[slot].fields_end = vm.field_map_count;
-                                },
-                                false -> {}
-                            }
-                        },
+                        true -> set_zero_shape_first_case(vm, slot, selected.value, payload_start, vm.field_map_count),
                         false -> {}
                     };
-                    transition fl != |eng|::INIT_OK || slot >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) {
+                    transition fl != |eng|::INIT_OK || slot >= |st|::opt_len::<|st|::ZeroShape>(@vm.zero_shapes) {
                         true ->
                             match fl != |eng|::INIT_OK {
                                 true -> fl,
@@ -2000,8 +2070,7 @@ machine index_case_list(
     owner_type_id: u64,
     vm: @mutable |st|::InterpreterState,
     slot: u64
-) -> u8
-    requires slot < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) {
+) -> u8 {
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     match count.status != |codec|::CODEC_OK {
         true -> |eng|::INIT_ERR_MALFORMED,
@@ -2014,8 +2083,7 @@ machine index_one_structural_type(
     row: |structural|::StructuralRow,
     vm: @mutable |st|::InterpreterState,
     slot: u64
-) -> u8
-    requires slot < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) {
+) -> u8 {
     let tag: u8 = row.header.shape.shape_tag;
     let tid: u64 = row.header.type_id;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -2025,25 +2093,30 @@ machine index_one_structural_type(
             transition view.code == |sfield|::OK {
                 false -> |eng|::INIT_ERR_MALFORMED,
                 true -> {
-                    let shapes_mut: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
-                    transition slot < shapes_mut.length {
-                        false -> |eng|::INIT_ERR_CAPACITY,
-                        true -> {
-                            shapes_mut[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
-                                && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
-                            shapes_mut[slot].readable_byte_home = view.offset == row.payload_end && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW
-                                && (view.value.access == |sfield|::TAG_ACCESS_NONE || view.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW);
-                            shapes_mut[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
-                            shapes_mut[slot].is_byte_view = view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW;
-                            shapes_mut[slot].byte_carrier_access = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED {
-                                true -> |tags|::ACCESS_OWNED,
-                                false -> view.value.access
-                            };
-                            shapes_mut[slot].bounded_byte_cap = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW {
-                                true -> view.value.capacity,
-                                false -> 0u64
-                            };
-                            |eng|::INIT_OK
+                    transition @mutable vm.zero_shapes.inner {
+                        |st|::OptionalBufferInner::Empty -> |eng|::INIT_ERR_CAPACITY,
+                        |st|::OptionalBufferInner::Live { buffer } -> {
+                            let shapes_mut: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable buffer);
+                            transition slot < shapes_mut.length {
+                                false -> |eng|::INIT_ERR_CAPACITY,
+                                true -> {
+                                    shapes_mut[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
+                                        && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
+                                    shapes_mut[slot].readable_byte_home = view.offset == row.payload_end && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW
+                                        && (view.value.access == |sfield|::TAG_ACCESS_NONE || view.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW);
+                                    shapes_mut[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
+                                    shapes_mut[slot].is_byte_view = view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW;
+                                    shapes_mut[slot].byte_carrier_access = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED {
+                                        true -> |tags|::ACCESS_OWNED,
+                                        false -> view.value.access
+                                    };
+                                    shapes_mut[slot].bounded_byte_cap = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW {
+                                        true -> view.value.capacity,
+                                        false -> 0u64
+                                    };
+                                    |eng|::INIT_OK
+                                }
+                            }
                         }
                     }
                 }
@@ -2094,7 +2167,7 @@ machine index_one_structural_type(
                     transition {
                         fl != |eng|::INIT_OK -> fl,
                         tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> |eng|::INIT_OK,
-                        slot >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) -> |eng|::INIT_ERR_CAPACITY,
+                        slot >= |st|::opt_len::<|st|::ZeroShape>(@vm.zero_shapes) -> |eng|::INIT_ERR_CAPACITY,
                         _ -> index_case_list(@mutable reader, semantic, tid, vm, slot)
                     }
                 }
@@ -2113,7 +2186,7 @@ machine index_structural_types_loop(
     index: u64
 ) -> u8
     requires index <= stypes.length {
-    transition |dyn|::ensure_len_zeroed_in_place::<|st|::ZeroShape>(@mutable vm.zero_shapes, stypes.length) {
+    transition |st|::opt_ensure_len_zeroed_in_place::<|st|::ZeroShape>(@mutable vm.zero_shapes, stypes.length) {
         false -> |eng|::INIT_ERR_CAPACITY,
         true -> index_structural_types_step(semantic, stypes, vm, index)
     }
@@ -2130,35 +2203,74 @@ machine index_structural_types_step(
     transition index >= stypes.length {
         true -> |eng|::INIT_OK,
         false -> {
-            let shapes_init: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
-            transition index < shapes_init.length {
-                false -> |eng|::INIT_ERR_CAPACITY,
-                true -> {
-                    shapes_init[index] = |st|::ZeroShape {
+            transition |st|::opt_set_at::<|st|::ZeroShape>(
+                    @mutable vm.zero_shapes,
+                    index,
+                    |st|::ZeroShape {
                         type_id: stypes[index].header.type_id,
                         fields_start: vm.field_map_count,
                         ..
-                    };
+                    }
+                ) {
+                false -> |eng|::INIT_ERR_CAPACITY,
+                true -> {
                     let status: u8 = index_one_structural_type(semantic, stypes[index], vm, index);
-                    let shapes_fin: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
-                    let fin_status: u8 = match index < shapes_fin.length {
-                        false -> |eng|::INIT_ERR_CAPACITY,
-                        true -> {
-                            match shapes_fin[index].case_id == 0u64 {
-                                true -> {
-                                    shapes_fin[index].fields_end = vm.field_map_count;
-                                    shapes_fin[index].payload_start = vm.field_map_count;
-                                },
-                                false -> {}
-                            };
-                            shapes_fin[index].all_fields_end = vm.field_map_count;
-                            status
-                        }
-                    };
+                    let fin_status: u8 = finalize_zero_shape_slot(vm, index, status);
                     match fin_status != |eng|::INIT_OK {
                         true -> fin_status,
                         false -> index_structural_types_step(semantic, stypes, vm, index + 1u64)
                     }
+                }
+            }
+        }
+    }
+}
+
+machine set_zero_shape_first_case(
+    vm: @mutable |st|::InterpreterState,
+    slot: u64,
+    case_id: u64,
+    payload_start: u64,
+    fields_end: u64
+) {
+    transition @mutable vm.zero_shapes.inner {
+        |st|::OptionalBufferInner::Empty -> {},
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let shapes_mut: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable buffer);
+            match slot < shapes_mut.length {
+                true -> {
+                    shapes_mut[slot].case_id = case_id;
+                    shapes_mut[slot].payload_start = payload_start;
+                    shapes_mut[slot].fields_end = fields_end;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine finalize_zero_shape_slot(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    status: u8
+) -> u8 {
+    let field_count: u64 = vm.field_map_count;
+    transition @mutable vm.zero_shapes.inner {
+        |st|::OptionalBufferInner::Empty -> |eng|::INIT_ERR_CAPACITY,
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let shapes_fin: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable buffer);
+            match index < shapes_fin.length {
+                false -> |eng|::INIT_ERR_CAPACITY,
+                true -> {
+                    match shapes_fin[index].case_id == 0u64 {
+                        true -> {
+                            shapes_fin[index].fields_end = field_count;
+                            shapes_fin[index].payload_start = field_count;
+                        },
+                        false -> {}
+                    };
+                    shapes_fin[index].all_fields_end = field_count;
+                    status
                 }
             }
         }
@@ -2230,9 +2342,9 @@ machine establish_empty_view(
     type_id: u64
 ) -> ZeroStep {
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0);
+    let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition {
-        !row.found || row.index >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) || !|dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes)[row.index].shared_bytes ->
-            ZeroStep::Invalid,
+        !row.found || row.index >= shapes_ro.length || !shapes_ro[row.index].shared_bytes -> ZeroStep::Invalid,
         parent.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
         _ -> {
             let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, identity as u64);
@@ -2260,7 +2372,7 @@ machine next_zero_step(
     frame: ZeroFrame
 ) -> ZeroStep {
     let found: |st|::IndexLookupResult = find_structural_row_loop(stypes, frame.type_id, 0);
-    let shapes_ro: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition !found.found || found.index >= stypes.length || found.index >= shapes_ro.length {
         true -> ZeroStep::Invalid,
         false -> {
@@ -2304,7 +2416,7 @@ machine next_zero_step(
                 _ -> {
                     let index: u64 = shape.fields_start + frame.cursor;
                     let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-                    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+                    let idents_ro: @[u32] = |st|::opt_as_slice::<u32>(@vm.field_identities);
                     transition index < meta_ro.length && index < idents_ro.length {
                         false -> ZeroStep::Invalid,
                         true -> {

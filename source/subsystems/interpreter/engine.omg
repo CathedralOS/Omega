@@ -263,9 +263,9 @@ machine parameter_type_matches(
                 // descriptor has an implicit u8 element and shared access.
                 stypes[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE -> {
                     let element: |st|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, stypes, vm, binding.type_id);
-                    row.index < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) && |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes)[row.index].shared_bytes
-                        && binding.access == |tags|::ACCESS_SHARED_BORROW && element.tag == |places|::SCALAR_INTEGER && element.sub_tag == |places|::INT_WIRE_UNSIGNED
-                        && element.element_bytes == 1u8
+                    let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+                    row.index < shapes_ro.length && shapes_ro[row.index].shared_bytes && binding.access == |tags|::ACCESS_SHARED_BORROW && element.tag == |places|::SCALAR_INTEGER
+                        && element.sub_tag == |places|::INT_WIRE_UNSIGNED && element.element_bytes == 1u8
                 },
                 _ ->
                     stypes[row.index].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[row.index].target_type == binding.type_id
@@ -436,7 +436,7 @@ machine enter_block_with_params(
                                             match !header_ok {
                                                 true -> false,
                                                 false -> {
-                                                    let blocks_after: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+                                                    let blocks_after: @[|st|::IndexedBlock] = |st|::opt_as_slice::<|st|::IndexedBlock>(@vm.blocks);
                                                     let op_start: u64 = match vm.all_machines_indexed && off_res.slot < blocks_after.length {
                                                         true -> blocks_after[off_res.slot].meta.op_start as u64,
                                                         false -> 0u64
@@ -494,7 +494,7 @@ machine enter_block(
             transition off_res.found {
                 false -> false,
                 true -> {
-                    let blocks_ro: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+                    let blocks_ro: @[|st|::IndexedBlock] = |st|::opt_as_slice::<|st|::IndexedBlock>(@vm.blocks);
                     let fast_zero_params: bool8 = vm.all_machines_indexed && in_scalars == 0u64 && in_structs == 0u64 && off_res.slot < blocks_ro.length
                         && blocks_ro[off_res.slot].meta.zero_params;
                     transition fast_zero_params {
@@ -907,7 +907,7 @@ machine stage_context(
     vm: @mutable |st|::InterpreterState
 ) -> bool8 {
     let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, type_id, 0);
-    let shapes_ro: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition {
         !row.found || row.index >= stypes.length || row.index >= shapes_ro.length -> false,
         stypes[row.index].header.shape.declares_requires || stypes[row.index].header.owns_linear_claim -> false,
@@ -1464,7 +1464,7 @@ machine exec_with_requests_mode(
             let frame_ops_remaining: u64 = frames_ro[fidx].ops_remaining;
             let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines_prefix(catalog_bufs, count);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame_op_offset };
-            let ops_ro: @[|st|::IndexedOp] = |dyn|::as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
+            let ops_ro: @[|st|::IndexedOp] = |st|::opt_as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
             let use_indexed: bool8 = immutable_module && vm.all_machines_indexed && frame_op_index < ops_ro.length && ops_ro[frame_op_index].op_offset == frame_op_offset;
             let site: |operations|::Operation = match use_indexed {
                 true -> {

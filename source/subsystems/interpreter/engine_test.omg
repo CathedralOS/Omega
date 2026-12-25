@@ -106,7 +106,7 @@ public machine vm_scalar(
     index: u64
 ) -> |vals|::ScalarVal
     crashes? Trap {
-    let slice: @[|st|::ScalarSlot] = |dyn|::as_slice::<|st|::ScalarSlot>(@vm.scalars);
+    let slice: @[|st|::ScalarSlot] = |st|::opt_as_slice::<|st|::ScalarSlot>(@vm.scalars);
     transition index < slice.length {
         true -> slice[index].val,
         false -> {
@@ -120,7 +120,7 @@ public machine vm_place(
     index: u64
 ) -> |st|::PlaceBinding
     crashes? Trap {
-    let slice: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+    let slice: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
     transition index < slice.length {
         true -> slice[index].binding,
         false -> {
@@ -218,7 +218,7 @@ public machine vm_zero_shape(
     index: u64
 ) -> |st|::ZeroShape
     crashes? Trap {
-    let slice: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    let slice: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition index < slice.length {
         true -> slice[index],
         false -> {
@@ -385,16 +385,8 @@ public machine set_vm_zero_shape(
             crash Trap;
         },
         false -> {
-            require_ok(|dyn|::ensure_len_zeroed_in_place::<|st|::ZeroShape>(@mutable vm.zero_shapes, index + 1u64));
-            let slice: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
-            transition index < slice.length {
-                true -> {
-                    slice[index] = value;
-                },
-                false -> {
-                    crash Trap;
-                }
-            }
+            require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::ZeroShape>(@mutable vm.zero_shapes, index + 1u64));
+            require_ok(|st|::opt_set_at::<|st|::ZeroShape>(@mutable vm.zero_shapes, index, value));
         }
     }
 }

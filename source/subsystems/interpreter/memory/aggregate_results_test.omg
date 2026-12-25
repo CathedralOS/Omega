@@ -6,7 +6,6 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_declaration_encoding}/wire.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg;
 use engine/indexing.omg as idx;
 use engine_test.omg as fixtures;
@@ -350,19 +349,28 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(m1.found && m1.index == 0u64 && m2.found && m2.index == 1u64 && m15.found && m15.index == 2u64 && !m_miss.found);
 
     // Block offsets: sequential 1-based fast path, non-sequential fallback, and miss.
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<|storage|::MachineBlockSpan>(@mutable bufs.vm.machine_blocks, 1u64));
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<|storage|::IndexedBlock>(@mutable bufs.vm.blocks, 7u64));
-    let mbs: @mutable [|storage|::MachineBlockSpan] = |dyn|::as_mut_slice::<|storage|::MachineBlockSpan>(@mutable bufs.vm.machine_blocks);
-    |fixtures|::require_ok(mbs.length >= 1u64);
-    mbs[0] = |storage|::MachineBlockSpan { start: 4u64, count: 3u64, indexed: true, .. };
-    let blks: @mutable [|storage|::IndexedBlock] = |dyn|::as_mut_slice::<|storage|::IndexedBlock>(@mutable bufs.vm.blocks);
-    |fixtures|::require_ok(blks.length >= 7u64);
-    blks[4].id = 1u64;
-    blks[5].id = 2u64;
-    blks[6].id = 9u64;
-    blks[4].offset = 100u64;
-    blks[5].offset = 200u64;
-    blks[6].offset = 900u64;
+    |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::MachineBlockSpan>(@mutable bufs.vm.machine_blocks, 1u64));
+    |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::IndexedBlock>(@mutable bufs.vm.blocks, 7u64));
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::MachineBlockSpan>(
+        @mutable bufs.vm.machine_blocks,
+        0u64,
+        |storage|::MachineBlockSpan { start: 4u64, count: 3u64, indexed: true, .. }
+    ));
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::IndexedBlock>(
+        @mutable bufs.vm.blocks,
+        4u64,
+        |storage|::IndexedBlock { id: 1u64, offset: 100u64, .. }
+    ));
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::IndexedBlock>(
+        @mutable bufs.vm.blocks,
+        5u64,
+        |storage|::IndexedBlock { id: 2u64, offset: 200u64, .. }
+    ));
+    |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::IndexedBlock>(
+        @mutable bufs.vm.blocks,
+        6u64,
+        |storage|::IndexedBlock { id: 9u64, offset: 900u64, .. }
+    ));
     let b2: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 2u64);
     let b9: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 9u64);
     let b_miss: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 5u64);
@@ -385,7 +393,7 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     bufs.vm.field_map_count = 4u64;
     |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::FieldMeta>(@mutable bufs.vm.field_meta, 4u64));
     |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_case_ids, 4u64));
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.vm.field_identities, 4u64));
+    |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<u32>(@mutable bufs.vm.field_identities, 4u64));
     |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
         @mutable bufs.vm.field_meta,
         0u64,
@@ -410,12 +418,10 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(|storage|::opt_set_at::<u64>(@mutable bufs.vm.field_case_ids, 1u64, 0u64));
     |fixtures|::require_ok(|storage|::opt_set_at::<u64>(@mutable bufs.vm.field_case_ids, 2u64, 0u64));
     |fixtures|::require_ok(|storage|::opt_set_at::<u64>(@mutable bufs.vm.field_case_ids, 3u64, 0u64));
-    let idents: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.vm.field_identities);
-    |fixtures|::require_ok(idents.length >= 4u64);
-    idents[0] = 10u32;
-    idents[1] = 20u32;
-    idents[2] = 21u32;
-    idents[3] = 30u32;
+    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 0u64, 10u32));
+    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 1u64, 20u32));
+    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 2u64, 21u32));
+    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 3u64, 30u32));
 
     bufs.vm.structural_type_count = 2u64;
     |fixtures|::set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 1u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });

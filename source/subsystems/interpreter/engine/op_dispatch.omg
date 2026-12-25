@@ -549,7 +549,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_case: bool8 = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let owner: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0);
-                    let shapes_ro: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+                    let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
                     let ok_fields: bool8 = match owner.found && owner.index < shapes_ro.length {
                         false -> false,
                         true -> {

@@ -1,5 +1,4 @@
 // Scalar arithmetic, literals, IEEE floats, packed float unary, atomics, and numeric boundaries.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
@@ -232,11 +231,12 @@ machine establish_literal(
                 path: |st|::empty_path(),
                 ..
             };
+            let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
             transition {
-                ty == 0 || !row.found || row.index >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) || !|dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes)[row.index].shared_bytes ->
+                ty == 0 || !row.found || row.index >= shapes_ro.length || !shapes_ro[row.index].shared_bytes ->
                     |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
                 existing_slot.found -> {
-                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
                     match existing_slot.index < places.length && places[existing_slot.index].binding.kind == |st|::PLACE_BYTES_SEMANTIC && places[existing_slot.index].binding.access == |tags|::ACCESS_OWNED
                             && places[existing_slot.index].binding.type_id == ty && places[existing_slot.index].binding.path.len == 0 && |st|::place_bytes_equal(
                             semantic,
