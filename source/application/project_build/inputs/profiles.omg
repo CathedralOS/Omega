@@ -109,7 +109,7 @@ public machine inspect(
     names: @mutable [|discovery|::Name]
 ) -> Catalog
     reaches |process|::StandardError {
-    let count: u64 = page.count;
+    let count: u64 = page.roots.count;
     transition {
         count <= PROFILES_SMALL -> inspect_small(command, path, source, page, names),
         count <= PROFILES_MEDIUM -> inspect_medium(command, path, source, page, names),
@@ -218,7 +218,7 @@ public machine select_initial(
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool8
     reaches |process|::StandardError {
-    let count: u64 = page.count;
+    let count: u64 = page.roots.count;
     transition {
         count <= PROFILES_SMALL -> select_initial_small(command, path, source, page, requested, entries),
         count <= PROFILES_MEDIUM -> select_initial_medium(command, path, source, page, requested, entries),
