@@ -16,14 +16,14 @@ public data BridgeLookupTestBufs {
     parameters: [|scalar_body|::ScalarValue; 16];
     operations: [|scalar_body|::ScalarOperation; 16];
     arguments: [u64; 16];
-    ad_types: [u8; 64];
-    ad_bindings: [|abstract_ir|::ScalarBinding; 16];
-    ad_args: [u32; 16];
-    ad_ev_idx: [u16; 16];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; 16];
-    ad_fns: [|abstract_ir|::AdmittedFunctionInput; 16];
-    ad_blks: [|abstract_ir|::AdmittedBlockInput; 16];
-    ad_ops: [|abstract_ir|::AdmittedOpInput; 16];
+    ad_types: [u8; 65536];
+    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
 }
 
 public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) crashes? Trap;

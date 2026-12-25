@@ -673,9 +673,13 @@ let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dyn|::as_mut_slice(
 let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_fns);
 let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_blks);
 let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ops);
-                    let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::lower_input(
-                        selected_profile, program, declarations, parameters, operations, arguments, @mutable workspace.input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops
-                    );
+                    let ad_ok: bool8 = ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE;
+                    let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok {
+                        false -> |admitted_bridge|::BlockTranslationStatus { ok: false, .. },
+                        true -> |admitted_bridge|::lower_input(
+                            selected_profile, program, declarations, parameters, operations, arguments, @mutable workspace.input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops
+                        )
+                    };
                     let res: |driver|::CanonicalNativeResult = match lowered.ok {
                         false -> failed_bridge(lowered.error_code, lowered.error_site, selected_profile),
                         true -> |driver|::run_wasm_pipeline(@workspace.input_program, @ad_types[..], @ad_bindings[..], @ad_args[..], @ad_ev_idx[..], @ad_ev_rows[..], @ad_fns[..], @ad_blks[..], @ad_ops[..], selected_profile, wasm_workspace, image_output)
@@ -782,16 +786,20 @@ machine compile_saved_psi_incremental_with_bufs(
                         }
                     },
                 false -> {
-                    let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::lower_input(
-                        profile,
-                        @mutable scratch.summary,
-                        declarations,
-                        parameters,
-                        operations,
-                        arguments,
-                        @mutable workspace.input_program,
-                        ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops
-                    );
+                    let ad_ok_inc: bool8 = ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE;
+                    let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok_inc {
+                        false -> |admitted_bridge|::BlockTranslationStatus { ok: false, .. },
+                        true -> |admitted_bridge|::lower_input(
+                            profile,
+                            @mutable scratch.summary,
+                            declarations,
+                            parameters,
+                            operations,
+                            arguments,
+                            @mutable workspace.input_program,
+                            ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops
+                        )
+                    };
                     transition !lowered.ok {
                         true ->
                             |t6b|::Tier6bRunResult {
@@ -993,36 +1001,21 @@ public machine compile_saved_psi_incremental(
                                                     mutable params_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue> = move p_ready;
                                                     mutable ops_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation> = move o_ready;
                                                     mutable args_buf: |dyn|::DynamicBuffer<u64> = move a_ready;
-                                                    let inc_result: |t6b|::Tier6bRunResult = match ad_alloc() {
-                                                        AdmittedInputBuffersOutcome::Failed -> failed_inc_decode(profile),
-                                                        AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
-                                                            mutable ad_b: AdmittedInputBuffers = move ad_raw;
-                                                            let ir: |t6b|::Tier6bRunResult = compile_saved_psi_incremental_with_bufs(
-                                                                artifact_bytes,
-                                                                request,
-                                                                prior_bytes,
-                                                                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
-                                                                |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
-                                                                |dyn|::as_mut_slice::<u64>(@mutable args_buf),
-                                                                workspace,
-                                                                incremental_workspace,
-                                                                image_output,
-                                                                snapshot_output,
-                                                                ids,
-                                                                |dyn|::as_mut_slice::<u8>(@mutable ad_b.ad_types),
-                                                                |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_b.ad_bindings),
-                                                                |dyn|::as_mut_slice::<u32>(@mutable ad_b.ad_args),
-                                                                |dyn|::as_mut_slice::<u16>(@mutable ad_b.ad_ev_idx),
-                                                                |dyn|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_b.ad_ev_rows),
-                                                                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_b.ad_fns),
-                                                                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_b.ad_blks),
-                                                                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_b.ad_ops),
-                                                                scratch
-                                                            );
-                                                            ad_release(move ad_b);
-                                                            ir
-                                                        }
-                                                    };
+                                                    let inc_result: |t6b|::Tier6bRunResult = run_inc_with_ad_alloc(
+                                                        artifact_bytes,
+                                                        request,
+                                                        prior_bytes,
+                                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
+                                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
+                                                        |dyn|::as_mut_slice::<u64>(@mutable args_buf),
+                                                        workspace,
+                                                        incremental_workspace,
+                                                        image_output,
+                                                        snapshot_output,
+                                                        ids,
+                                                        scratch,
+                                                        profile
+                                                    );
                                                     |dyn|::release::<|scalar_body|::ScalarValue>(move params_buf);
                                                     |dyn|::release::<|scalar_body|::ScalarOperation>(move ops_buf);
                                                     |dyn|::release::<u64>(move args_buf);
@@ -1033,5 +1026,53 @@ public machine compile_saved_psi_incremental(
                             }
                     }
             }
+    }
+}
+
+machine run_inc_with_ad_alloc(
+    artifact_bytes: @[u8],
+    request: IncrementalRequest,
+    prior_bytes: @[u8],
+    params: @mutable [|scalar_body|::ScalarValue],
+    ops: @mutable [|scalar_body|::ScalarOperation],
+    arg_vals: @mutable [u64],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    incremental_workspace: @mutable IncrementalBridgeWorkspace,
+    image_output: @mutable [u8],
+    snapshot_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    profile: u8
+) -> |t6b|::Tier6bRunResult
+    reaches |vm|::OsPageMemory {
+    match ad_alloc() {
+        AdmittedInputBuffersOutcome::Failed -> failed_inc_decode(profile),
+        AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
+            mutable ad_b: AdmittedInputBuffers = move ad_raw;
+            let ir: |t6b|::Tier6bRunResult = compile_saved_psi_incremental_with_bufs(
+                artifact_bytes,
+                request,
+                prior_bytes,
+                params,
+                ops,
+                arg_vals,
+                workspace,
+                incremental_workspace,
+                image_output,
+                snapshot_output,
+                ids,
+                |dyn|::as_mut_slice::<u8>(@mutable ad_b.ad_types),
+                |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_b.ad_bindings),
+                |dyn|::as_mut_slice::<u32>(@mutable ad_b.ad_args),
+                |dyn|::as_mut_slice::<u16>(@mutable ad_b.ad_ev_idx),
+                |dyn|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_b.ad_ev_rows),
+                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_b.ad_fns),
+                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_b.ad_blks),
+                |dyn|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_b.ad_ops),
+                scratch
+            );
+            ad_release(move ad_b);
+            ir
+        }
     }
 }

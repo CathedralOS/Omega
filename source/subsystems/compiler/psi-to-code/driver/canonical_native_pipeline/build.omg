@@ -16,13 +16,10 @@ machine build(
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" })
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/wasm" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../targets/wasm" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/operation-operands" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
@@ -46,22 +43,16 @@ machine build(
             location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/local_slot_forwarding"
         })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psiart_to_admitted_input" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../front_half_pipeline" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../psiart_to_admitted_input" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../front_half_pipeline" }), @vm_services[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
             location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol"
         })
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" })
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/codecs/machines/block_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image" }));
     _ = builder.tests.group::<|saved_psi_wasm_tests|::SavedPsiToWasmTests::run, |saved_psi_wasm_tests|::with_saved_psi_wasm_bufs>();

@@ -16,14 +16,16 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/bound-framed-machine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/isa-alpha" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psiart_to_admitted_input" }));
-    _ = Build::dependency(
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../psiart_to_admitted_input" }), @system_allowed[..]);
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" })
+        |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" }),
+        @system_allowed[..]
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline" })
+        |dependency|::from_source(Source::Path { location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline" }),
+        @system_allowed[..]
     );
     _ = Build::dependency(
         builder,
@@ -31,8 +33,9 @@ machine build(
             location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol"
         })
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline" })
+        |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline" }),
+        @system_allowed[..]
     );
 }

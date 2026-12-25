@@ -541,10 +541,10 @@ machine batch_end(
                             start,
                             cursor + 1u64,
                             limit,
-                            used_blocks + fn_blocks,
-                            used_ops + usage.ops,
-                            used_bindings + usage.bindings,
-                            used_args + usage.args,
+                            used_blocks +| fn_blocks,
+                            used_ops +| usage.ops,
+                            used_bindings +| usage.bindings,
+                            used_args +| usage.args,
                             fn_count + 1u64
                         ),
                     false ->
@@ -1162,6 +1162,9 @@ machine lower_psiart_with_bufs(
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8], ad_bindings: @mutable [|abstract_ir|::ScalarBinding], ad_args: @mutable [u32], ad_ev_idx: @mutable [u16], ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence], ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput], ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput], ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |admitted_bridge|::BlockTranslationStatus {
+    transition !(ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
+        true -> |admitted_bridge|::BlockTranslationStatus { ok: false, .. },
+        false -> {
     mutable scratch: |scalar_inspection|::InspectionWorkspace;
     |admitted_bridge|::inspect_and_lower_to_admitted(
         artifact_bytes,
@@ -1175,6 +1178,8 @@ machine lower_psiart_with_bufs(
         ids,
         @mutable scratch
     )
+        }
+    }
 }
 
 machine lower_psiart_dynamic(

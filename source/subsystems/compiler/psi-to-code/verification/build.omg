@@ -19,7 +19,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/static_interrupts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "behavior-exclusions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "component-description" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-admission" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "installation-admission" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "isa-conformance" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native-bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "numeric-intrinsics" }));

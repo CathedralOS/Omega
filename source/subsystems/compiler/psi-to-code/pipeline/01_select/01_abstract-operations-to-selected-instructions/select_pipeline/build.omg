@@ -28,6 +28,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/edge_transfers/construction" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/edge_transfers/construction" }), @vm_services[..]);
     _ = builder.tests.group::<|test|::SelectPipelineTests::run, |test|::with_select_bufs>();
 }

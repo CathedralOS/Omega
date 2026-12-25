@@ -2227,6 +2227,13 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
 
     // Positive end-to-end lowering: u32 and u64 clz + ctz + popcnt + swap_bytes.
     mutable program: |ir|::AbstractOperationProgram;
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; |ir|::MAX_ABSTRACT_FUNCTIONS];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_bindings: [|ir|::ScalarBinding; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_arguments: [u32; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_types: [u8; 65536];
     program.admitted = true;
     program.target_arch = |ir|::TARGET_ARCH_WASM;
     program.entry_machine_id = 1u64;
@@ -2234,88 +2241,88 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     program.block_count = 2u64;
     program.operation_count = 8u64;
 
-    program.functions[0].row.machine_id = 1u64;
-    program.functions[0].row.entry_block_id = 1u32;
-    program.functions[0].row.blocks_start = 0u32;
-    program.functions[0].row.blocks_len = 1u32;
+    ab_functions[0].row.machine_id = 1u64;
+    ab_functions[0].row.entry_block_id = 1u32;
+    ab_functions[0].row.blocks_start = 0u32;
+    ab_functions[0].row.blocks_len = 1u32;
     program.scalar_types.count = 2u64;
-    program.functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
-    program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U32;
-    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
-    program.blocks[0].operations_start = 0u32;
-    program.blocks[0].operations_len = 4u32;
-    program.operations[0] = |ir|::AbstractOperationEntry {
+    ab_functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
+    ab_types[0] = |ir|::SCALAR_TYPE_U32;
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    ab_blocks[0].operations_start = 0u32;
+    ab_blocks[0].operations_len = 4u32;
+    ab_operations[0] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
         result_value_id: 2u64,
         left_value_id: 1u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U32,
         ..
     };
-    program.operations[1] = |ir|::AbstractOperationEntry {
+    ab_operations[1] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_TRAILING_ZEROS,
         result_value_id: 3u64,
         left_value_id: 2u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U32,
         ..
     };
-    program.operations[2] = |ir|::AbstractOperationEntry {
+    ab_operations[2] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_SWAP_BYTES,
         result_value_id: 4u64,
         left_value_id: 3u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U32,
         ..
     };
-    program.operations[3] = |ir|::AbstractOperationEntry {
+    ab_operations[3] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_COUNT_ONES,
         result_value_id: 5u64,
         left_value_id: 4u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U32,
         ..
     };
-    program.terminators[0] = |ir|::AbstractTerminatorEntry {
+    ab_terminators[0] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
         value_id: 5u32,
         ..
     };
 
-    program.functions[1].row.machine_id = 2u64;
-    program.functions[1].row.entry_block_id = 2u32;
-    program.functions[1].row.blocks_start = 1u32;
-    program.functions[1].row.blocks_len = 1u32;
-    program.functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
-    program.scalar_types.types[1] = |ir|::SCALAR_TYPE_U64;
-    program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
-    program.blocks[1].operations_start = 4u32;
-    program.blocks[1].operations_len = 4u32;
-    program.operations[4] = |ir|::AbstractOperationEntry {
+    ab_functions[1].row.machine_id = 2u64;
+    ab_functions[1].row.entry_block_id = 2u32;
+    ab_functions[1].row.blocks_start = 1u32;
+    ab_functions[1].row.blocks_len = 1u32;
+    ab_functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
+    ab_types[1] = |ir|::SCALAR_TYPE_U64;
+    ab_functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ab_blocks[1].operations_start = 4u32;
+    ab_blocks[1].operations_len = 4u32;
+    ab_operations[4] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
         result_value_id: 2u64,
         left_value_id: 1u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U64,
         ..
     };
-    program.operations[5] = |ir|::AbstractOperationEntry {
+    ab_operations[5] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_TRAILING_ZEROS,
         result_value_id: 3u64,
         left_value_id: 2u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U64,
         ..
     };
-    program.operations[6] = |ir|::AbstractOperationEntry {
+    ab_operations[6] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_SWAP_BYTES,
         result_value_id: 4u64,
         left_value_id: 3u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U64,
         ..
     };
-    program.operations[7] = |ir|::AbstractOperationEntry {
+    ab_operations[7] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_COUNT_ONES,
         result_value_id: 5u64,
         left_value_id: 4u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U64,
         ..
     };
-    program.terminators[1] = |ir|::AbstractTerminatorEntry {
+    ab_terminators[1] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
         value_id: 5u32,
         ..
@@ -2326,6 +2333,13 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
         |emit|::CoreEntry::Function,
         "bits",
         @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
         @mutable workspace,
         @mutable bufs.module_bytes[..]
     );
@@ -2348,29 +2362,43 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
 
     // Negative twin 1: signed i32 leading_zeros must fail closed.
     program.function_count = 1u64;
-    program.scalar_types.types[0] = |ir|::SCALAR_TYPE_I32;
-    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_I32;
-    program.operations[0].result_scalar_type = |ir|::SCALAR_TYPE_I32;
-    program.blocks[0].operations_len = 1u32;
-    program.terminators[0].value_id = 2u32;
+    ab_types[0] = |ir|::SCALAR_TYPE_I32;
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_I32;
+    ab_operations[0].result_scalar_type = |ir|::SCALAR_TYPE_I32;
+    ab_blocks[0].operations_len = 1u32;
+    ab_terminators[0].value_id = 2u32;
     let signed_refused: |emit|::CompiledWasmModule = |emit|::emit_program(
         |emit|::CoreEntry::Function,
         "bits",
         @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
         @mutable workspace,
         @mutable bufs.module_bytes[..]
     );
     require_ok(signed_refused.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
 
     // Negative twin 2: narrow u16 swap_bytes must fail closed (matching Rust lower/ops.rs).
-    program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U16;
-    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U16;
-    program.operations[0].operation_kind = |ir|::ADMIT_OP_SWAP_BYTES;
-    program.operations[0].result_scalar_type = |ir|::SCALAR_TYPE_U16;
+    ab_types[0] = |ir|::SCALAR_TYPE_U16;
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U16;
+    ab_operations[0].operation_kind = |ir|::ADMIT_OP_SWAP_BYTES;
+    ab_operations[0].result_scalar_type = |ir|::SCALAR_TYPE_U16;
     let narrow_refused: |emit|::CompiledWasmModule = |emit|::emit_program(
         |emit|::CoreEntry::Function,
         "bits",
         @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
         @mutable workspace,
         @mutable bufs.module_bytes[..]
     );
@@ -2385,6 +2413,13 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     crashes? Trap {
     // Positive end-to-end lowering: zext (u32 -> u64, width 16) and sext (i32 -> i64, width 16).
     mutable program: |ir|::AbstractOperationProgram;
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; |ir|::MAX_ABSTRACT_FUNCTIONS];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_bindings: [|ir|::ScalarBinding; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_arguments: [u32; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_types: [u8; 65536];
     program.admitted = true;
     program.target_arch = |ir|::TARGET_ARCH_WASM;
     program.entry_machine_id = 1u64;
@@ -2392,17 +2427,17 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     program.block_count = 2u64;
     program.operation_count = 2u64;
 
-    program.functions[0].row.machine_id = 1u64;
-    program.functions[0].row.entry_block_id = 1u32;
-    program.functions[0].row.blocks_start = 0u32;
-    program.functions[0].row.blocks_len = 1u32;
+    ab_functions[0].row.machine_id = 1u64;
+    ab_functions[0].row.entry_block_id = 1u32;
+    ab_functions[0].row.blocks_start = 0u32;
+    ab_functions[0].row.blocks_len = 1u32;
     program.scalar_types.count = 2u64;
-    program.functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
-    program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U32;
-    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
-    program.blocks[0].operations_start = 0u32;
-    program.blocks[0].operations_len = 1u32;
-    program.operations[0] = |ir|::AbstractOperationEntry {
+    ab_functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
+    ab_types[0] = |ir|::SCALAR_TYPE_U32;
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ab_blocks[0].operations_start = 0u32;
+    ab_blocks[0].operations_len = 1u32;
+    ab_operations[0] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_ZEXT,
         result_value_id: 2u64,
         left_value_id: 1u64,
@@ -2410,22 +2445,22 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
         immediate_magnitude: 16u64,
         ..
     };
-    program.terminators[0] = |ir|::AbstractTerminatorEntry {
+    ab_terminators[0] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
         value_id: 2u32,
         ..
     };
 
-    program.functions[1].row.machine_id = 2u64;
-    program.functions[1].row.entry_block_id = 2u32;
-    program.functions[1].row.blocks_start = 1u32;
-    program.functions[1].row.blocks_len = 1u32;
-    program.functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
-    program.scalar_types.types[1] = |ir|::SCALAR_TYPE_I32;
-    program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_I64;
-    program.blocks[1].operations_start = 1u32;
-    program.blocks[1].operations_len = 1u32;
-    program.operations[1] = |ir|::AbstractOperationEntry {
+    ab_functions[1].row.machine_id = 2u64;
+    ab_functions[1].row.entry_block_id = 2u32;
+    ab_functions[1].row.blocks_start = 1u32;
+    ab_functions[1].row.blocks_len = 1u32;
+    ab_functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
+    ab_types[1] = |ir|::SCALAR_TYPE_I32;
+    ab_functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_I64;
+    ab_blocks[1].operations_start = 1u32;
+    ab_blocks[1].operations_len = 1u32;
+    ab_operations[1] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_SEXT,
         result_value_id: 2u64,
         left_value_id: 1u64,
@@ -2433,7 +2468,7 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
         immediate_magnitude: 16u64,
         ..
     };
-    program.terminators[1] = |ir|::AbstractTerminatorEntry {
+    ab_terminators[1] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
         value_id: 2u32,
         ..
@@ -2444,6 +2479,13 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
         |emit|::CoreEntry::Function,
         "ext",
         @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
         @mutable workspace,
         @mutable bufs.module_bytes[..]
     );
@@ -2459,13 +2501,20 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
 
     // Negative twin: narrowing u64 -> u32 via zext must fail closed.
     program.function_count = 1u64;
-    program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U64;
-    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
-    program.operations[0].result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    ab_types[0] = |ir|::SCALAR_TYPE_U64;
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    ab_operations[0].result_scalar_type = |ir|::SCALAR_TYPE_U32;
     let narrow_zext: |emit|::CompiledWasmModule = |emit|::emit_program(
         |emit|::CoreEntry::Function,
         "ext",
         @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
         @mutable workspace,
         @mutable bufs.module_bytes[..]
     );

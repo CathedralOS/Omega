@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use admit_lowering_test.omg as test;
 
@@ -5,11 +6,12 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admitted_native_inputs_to_abstract_operations" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/abstract-operations/optimization-unit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "admit_pipeline" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "admit_pipeline" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/callback-storage-and-signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/calling-policy-selection" }));

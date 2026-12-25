@@ -52,7 +52,7 @@ public machine emit_alpha_batched_image(
         encoded: workspace.pending_encoded,
         patches: workspace.call_patch_count
     };
-    let outcome: |link|::Outcome = |link|::append(bound, first, total, prior, text_store, alpha_symbols, alpha_patches);
+    let outcome: |link|::Outcome = |link|::append(bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, first, total, prior, text_store, alpha_symbols, alpha_patches);
     transition outcome {
         |link|::Outcome::Pending { next, progress } -> {
             workspace.pending_functions = next;

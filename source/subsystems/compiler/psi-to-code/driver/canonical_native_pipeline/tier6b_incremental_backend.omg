@@ -2430,7 +2430,26 @@ public machine tier6b_run_incremental(
                 },
             |driver|::BoundDynAlloc::Ok { bufs as bf_raw } -> {
                 mutable bf_b: |driver|::BoundDynBufs = move bf_raw;
-                let res: Tier6bRunOutcome = process_all_machines(
+                let si_functions: @mutable [|selected_ir|::SelectedFunctionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions);
+                let si_blocks: @mutable [|selected_ir|::SelectedBlockEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks);
+                let si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions);
+                let si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators);
+                let si_trapping: @mutable [|selected_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping);
+                let si_arg_vregs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs);
+                let si_arg_param_bits: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits);
+                let bf_functions: @mutable [|bound_ir|::BoundFunctionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions);
+                let bf_parameter_moves: @mutable [|bound_ir|::ParameterMove] = |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves);
+                let bf_blocks: @mutable [|bound_ir|::BoundBlockEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks);
+                let bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions);
+                let bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators);
+                let bf_trapping: @mutable [|bound_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping);
+                let bf_arg_rows: @mutable [|bound_ir|::CallArgument] = |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows);
+                let res: Tier6bRunOutcome = match fn_count <= sums.length && fn_count <= digs.length && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+                    false -> Tier6bRunOutcome {
+                        result: failed_tier6b(summary, profile, input.entry_machine_id, fn_count, |driver|::STAGE_ALLOCATE, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
+                        buffers: move buffers_in
+                    },
+                    true -> process_all_machines(
                     input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
                     |dyn|::as_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bt_b.bt_functions),
                     |dyn|::as_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bt_b.bt_blocks),
@@ -2440,20 +2459,20 @@ public machine tier6b_run_incremental(
                     |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bt_b.bt_bindings),
                     |dyn|::as_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bt_b.bt_facts),
                     |dyn|::as_mut_slice::<u8>(@mutable bt_b.bt_types),
-                    |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions),
-                    |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks),
-                    |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions),
-                    |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators),
-                    |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping),
-                    |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs),
-                    |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits),
-                    |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions),
-                    |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves),
-                    |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks),
-                    |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions),
-                    |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators),
-                    |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping),
-                    |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows),
+                    si_functions,
+                    si_blocks,
+                    si_instructions,
+                    si_terminators,
+                    si_trapping,
+                    si_arg_vregs,
+                    si_arg_param_bits,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
                     profile, opts, comp_id, sel_dig, sums, digs, summary, t6b, move buffers_in, nws,
                     |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_bufs.fns),
                     |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable emit_bufs.sc),
@@ -2475,7 +2494,8 @@ public machine tier6b_run_incremental(
                     |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.signature_scratch),
                     |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.container_scratch),
                     img_out, snap_out, 0u64, fn_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-                );
+                )
+                };
                 |driver|::release_bounddynbufs(move bf_b);
                 res
             }
@@ -2555,7 +2575,7 @@ public machine tier6b_run_incremental(
         frame_bytes: u64,
         selected_count: u64
     ) -> Tier6bRunOutcome
-        requires fn_idx <= total_fns && total_fns <= sums.length && total_fns <= digs.length
+        requires fn_idx <= total_fns && total_fns <= sums.length && total_fns <= digs.length && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |vm|::OsPageMemory
         terminates by total_fns - fn_idx {
         mutable buffers: Tier6bBuffers = move buffers_in;
@@ -3260,7 +3280,8 @@ public machine tier6b_summarize_admitted_input(
                             },
                             false -> {}
                         };
-                        |de|::dde_u16(d, ad_ev_idx[op_idx]);
+                        let ev_val: u16 = match op_idx < ad_ev_idx.length { true -> ad_ev_idx[op_idx], false -> 0u16 };
+                        |de|::dde_u16(d, ev_val);
                         hash_ops(d, inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, op_start, op_len, idx + 1u64)
                     }
                 }
