@@ -195,6 +195,8 @@ machine read_owned_small(
     native_admission: bool8,
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable ids: [|prefix|::IdentitySlot; 2048];
     mutable block_rows: [|scalar|::ScalarBlock; 256];
     mutable block_params: [|scalar|::ScalarValue; 256];
@@ -836,6 +838,8 @@ machine inspect_program_small(
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectProgramTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
     mutable structural_types: [|record_types|::StructuralRow; 128];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 128];
@@ -2042,6 +2046,8 @@ machine close_scalar_sites_small(
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
     requires keys.length <= scratch.goals.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable graph_sites: [|scalar|::CallSite; 512];
     mutable graph_progress: [bool8; 512];
     close_scalar_with_sites(

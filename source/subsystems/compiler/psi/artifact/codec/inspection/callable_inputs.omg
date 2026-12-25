@@ -441,6 +441,8 @@ machine resolve_sites_small(
     formals: @mutable [Formal],
     root: u64
 ) -> bool8 {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = machines.length;
     mutable site_rows: [|reach|::CallSiteDesc; SMALL_CALL_SITE_SCRATCH];
     mutable selected: [u64; SMALL_CALL_SITE_SCRATCH];
     mutable unresolved: [bool8; SMALL_CALL_SITE_SCRATCH];
@@ -469,6 +471,8 @@ machine resolve_sites_large(
     formals: @mutable [Formal],
     root: u64
 ) -> bool8 {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = machines.length;
     mutable site_rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
     mutable selected: [u64; |scalar|::MAX_CALL_SITES];
     mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
