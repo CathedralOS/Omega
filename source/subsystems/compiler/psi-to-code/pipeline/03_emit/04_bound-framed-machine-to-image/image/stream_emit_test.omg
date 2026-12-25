@@ -1,0 +1,448 @@
+// Unit tests for single-pass streaming `OutputBuffer` and 12-byte POD `Fixup`
+// emission (`stream_emit.omg`), mirroring `stream_emit.rs` tests plus
+// fail-closed negative twins.
+
+use {backend_target}/target_profile.omg as tp;
+use relocations.omg as rel;
+use imports_and_thunks.omg as it;
+use final_image/symbol_digest_and_builder.omg as sdb;
+use final_image/exports_and_layout.omg as fel;
+use stream_emit.omg as se;
+
+public data StreamEmitTestBufs {
+    bytes: [u8; 128];
+    ref_text: [u8; 16];
+    ref_data: [u8; 16];
+    fixups: [|se|::Fixup; 8];
+    targets: [u64; 8];
+    symbols: [|sdb|::DigestSymbolRow; 4];
+    relocs: [|sdb|::ObjectRelocInput; 4];
+}
+
+public trait StreamEmitTests {
+    machine run(
+        bufs: @mutable StreamEmitTestBufs
+    )
+        crashes? Trap;
+}
+
+public data StreamEmitTestFn = machine(bufs: @mutable StreamEmitTestBufs) crashes? Trap;
+
+public machine with_stream_emit_bufs<const Test: StreamEmitTestFn>()
+    crashes? Trap {
+    mutable bufs: StreamEmitTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero_bytes(
+    buffer: @mutable [u8],
+    index: u64
+)
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
+        true -> {
+            buffer[index] = 0u8;
+            zero_bytes(buffer, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    transition index < left.length {
+        false -> true,
+        true ->
+            match left[index] == right[index] {
+                true -> bytes_eq(left, right, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine make_sym(
+    slot: u32,
+    section: u8,
+    offset: u64,
+    size: u64,
+    kind: u8
+) -> |sdb|::DigestSymbolRow {
+    |sdb|::DigestSymbolRow {
+        handle: |it|::ImportSymbolHandle { valid: true, slot: slot, generation: 1u32 },
+        name_start: 0u64,
+        name_len: 0u64,
+        section: section,
+        offset: offset,
+        size: size,
+        kind: kind
+    }
+}
+
+public machine test_stream_emit_x86_64_and_aarch64_parity(
+    bufs: @mutable StreamEmitTestBufs
+)
+    satisfies StreamEmitTests::run
+    crashes? Trap {
+    zero_bytes(@mutable bufs.bytes[..], 0u64);
+    zero_bytes(@mutable bufs.ref_text[..], 0u64);
+    zero_bytes(@mutable bufs.ref_data[..], 0u64);
+
+    // 1. x86-64: Relative32 + Absolute64 + PatchU32Le + PatchU64Le parity.
+    bufs.ref_text[0] = 0xE8u8;
+    bufs.ref_text[5] = 0xC3u8;
+    bufs.ref_text[6] = 0x90u8;
+    bufs.ref_text[7] = 0x90u8;
+    let layout: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord {
+        text_address: 4198400u64, // 0x40_1000
+        data_address: 4202496u64, // 0x40_2000
+        bss_address: 4206592u64
+    };
+    bufs.symbols[0] = make_sym(0u32, |sdb|::BUILD_SEC_TEXT, 6u64, 2u64, |sdb|::BUILD_SYM_FUNCTION);
+    bufs.symbols[1] = make_sym(1u32, |sdb|::BUILD_SEC_DATA, 8u64, 8u64, |sdb|::BUILD_SYM_OBJECT);
+    bufs.relocs[0] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_TEXT,
+        offset: 1u64,
+        byte_width: 4u64,
+        symbol_handle: bufs.symbols[0].handle,
+        addend: 0i64,
+        kind: |rel|::REL_KIND_X86_64_RELATIVE32
+    };
+    bufs.relocs[1] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_DATA,
+        offset: 0u64,
+        byte_width: 8u64,
+        symbol_handle: bufs.symbols[1].handle,
+        addend: 4i64,
+        kind: |rel|::REL_KIND_ABSOLUTE64
+    };
+
+    mutable state: |se|::OutputBufferState = |se|::output_buffer_init();
+    require_true(|se|::output_write_zeros(@mutable state, @mutable bufs.bytes[..], 64u64) == |se|::STREAM_OK);
+    require_true(|se|::output_record_u32_patch(@mutable state, @mutable bufs.fixups[..], 8u64, 0x1234_5678u32) == |se|::STREAM_OK);
+    require_true(|se|::output_record_u64_patch(@mutable state, @mutable bufs.fixups[..], @mutable bufs.targets[..], 16u64, 0x1122_3344_5566_7788u64) == |se|::STREAM_OK);
+    require_true(|se|::output_write_bytes(@mutable state, @mutable bufs.bytes[..], @bufs.ref_text[0u64..8u64]) == |se|::STREAM_OK);
+    require_true(|se|::output_write_bytes(@mutable state, @mutable bufs.bytes[..], @bufs.ref_data[0u64..16u64]) == |se|::STREAM_OK);
+    require_true(state.byte_len == 88u64);
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..2u64],
+        layout,
+        64u64,
+        8u64,
+        72u64,
+        16u64
+    ) == |se|::STREAM_OK);
+    require_true(state.fixup_count == 4u64 && state.target_count == 3u64);
+
+    let offsets: [u64; 3] = [0u64, 64u64, 72u64];
+    let vaddrs: [u64; 3] = [0u64, layout.text_address, layout.data_address];
+    let applied: |se|::StreamApplyOutcome = |se|::output_apply_fixups(
+        @state,
+        @mutable bufs.bytes[..],
+        @bufs.fixups[..],
+        @bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @offsets,
+        @vaddrs
+    );
+    require_true(applied.status == |se|::STREAM_OK);
+
+    // Reference direct patch matches stream buffer byte-for-byte.
+    require_true(|rel|::patch_x86_64_relative32(@mutable bufs.ref_text[0u64..8u64], 1u64, layout.text_address, layout.text_address + 6u64) == |rel|::REL_OK);
+    require_true(|rel|::patch_absolute64(@mutable bufs.ref_data[0u64..16u64], 0u64, layout.data_address + 12u64) == |rel|::REL_OK);
+    require_true(bytes_eq(@bufs.bytes[64u64..72u64], @bufs.ref_text[0u64..8u64], 0u64));
+    require_true(bytes_eq(@bufs.bytes[72u64..88u64], @bufs.ref_data[0u64..16u64], 0u64));
+    // Verify inline PatchU32Le (0x1234_5678) and table PatchU64Le (0x1122_3344_5566_7788).
+    require_true(bufs.bytes[8] == 0x78u8 && bufs.bytes[9] == 0x56u8 && bufs.bytes[10] == 0x34u8 && bufs.bytes[11] == 0x12u8);
+    require_true(bufs.bytes[16] == 0x88u8 && bufs.bytes[23] == 0x11u8);
+
+    // 2. AArch64: ADRP + ADD pageoff12 + BL branch26 parity.
+    zero_bytes(@mutable bufs.bytes[..], 0u64);
+    zero_bytes(@mutable bufs.ref_text[..], 0u64);
+    // ADRP 0x90000000, ADD 0x91000000, BL 0x94000000, RET 0xD65F03C0.
+    bufs.ref_text[3] = 0x90u8;
+    bufs.ref_text[7] = 0x91u8;
+    bufs.ref_text[11] = 0x94u8;
+    bufs.ref_text[12] = 0xC0u8;
+    bufs.ref_text[13] = 0x03u8;
+    bufs.ref_text[14] = 0x5Fu8;
+    bufs.ref_text[15] = 0xD6u8;
+    let arm_layout: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord {
+        text_address: 4294983680u64, // 0x1_0000_4000
+        data_address: 4295000064u64, // 0x1_0000_8000
+        bss_address: 4295016448u64
+    };
+    bufs.symbols[0] = make_sym(0u32, |sdb|::BUILD_SEC_TEXT, 12u64, 4u64, |sdb|::BUILD_SYM_FUNCTION);
+    bufs.symbols[1] = make_sym(1u32, |sdb|::BUILD_SEC_DATA, 0u64, 16u64, |sdb|::BUILD_SYM_OBJECT);
+    bufs.relocs[0] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_TEXT,
+        offset: 0u64,
+        byte_width: 4u64,
+        symbol_handle: bufs.symbols[1].handle,
+        addend: 0x345i64,
+        kind: |rel|::REL_KIND_AARCH64_PAGE21
+    };
+    bufs.relocs[1] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_TEXT,
+        offset: 4u64,
+        byte_width: 4u64,
+        symbol_handle: bufs.symbols[1].handle,
+        addend: 0x345i64,
+        kind: |rel|::REL_KIND_AARCH64_PAGE_OFFSET12
+    };
+    bufs.relocs[2] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_TEXT,
+        offset: 8u64,
+        byte_width: 4u64,
+        symbol_handle: bufs.symbols[0].handle,
+        addend: 0i64,
+        kind: |rel|::REL_KIND_AARCH64_BRANCH26
+    };
+
+    mutable arm_state: |se|::OutputBufferState = |se|::output_buffer_init();
+    require_true(|se|::output_write_zeros(@mutable arm_state, @mutable bufs.bytes[..], 64u64) == |se|::STREAM_OK);
+    require_true(|se|::output_write_bytes(@mutable arm_state, @mutable bufs.bytes[..], @bufs.ref_text[..]) == |se|::STREAM_OK);
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable arm_state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_AARCH64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..3u64],
+        arm_layout,
+        64u64,
+        16u64,
+        0u64,
+        0u64
+    ) == |se|::STREAM_OK);
+    let arm_offsets: [u64; 3] = [0u64, 64u64, 0u64];
+    let arm_vaddrs: [u64; 3] = [0u64, arm_layout.text_address, arm_layout.data_address];
+    require_true(|se|::output_apply_fixups(
+        @arm_state,
+        @mutable bufs.bytes[..],
+        @bufs.fixups[..],
+        @bufs.targets[..],
+        |tp|::ARCH_AARCH64,
+        @arm_offsets,
+        @arm_vaddrs
+    ).status == |se|::STREAM_OK);
+
+    let data_target: u64 = arm_layout.data_address + 0x345u64;
+    require_true(|rel|::patch_aarch64_adrp_at(@mutable bufs.ref_text[..], 0u64, 0u64, arm_layout.text_address, data_target) == |rel|::REL_OK);
+    require_true(|rel|::patch_aarch64_add_page_offset_at(@mutable bufs.ref_text[..], 4u64, 4u64, data_target) == |rel|::REL_OK);
+    require_true(|rel|::patch_aarch64_branch26_at(@mutable bufs.ref_text[..], 8u64, 8u64, arm_layout.text_address + 8u64, arm_layout.text_address + 12u64) == |rel|::REL_OK);
+    require_true(bytes_eq(@bufs.bytes[64u64..80u64], @bufs.ref_text[..], 0u64));
+}
+
+public machine test_stream_emit_writers_and_fail_closed_refusals(
+    bufs: @mutable StreamEmitTestBufs
+)
+    satisfies StreamEmitTests::run
+    crashes? Trap {
+    zero_bytes(@mutable bufs.bytes[..], 0u64);
+    mutable state: |se|::OutputBufferState = |se|::output_buffer_init();
+    require_true(|se|::output_write_u8(@mutable state, @mutable bufs.bytes[..], 0xABu8) == |se|::STREAM_OK);
+    require_true(|se|::output_write_u16_le(@mutable state, @mutable bufs.bytes[..], 0x1234u16) == |se|::STREAM_OK);
+    require_true(|se|::output_write_u32_le(@mutable state, @mutable bufs.bytes[..], 0x89AB_CDEFu32) == |se|::STREAM_OK);
+    require_true(|se|::output_write_u64_le(@mutable state, @mutable bufs.bytes[..], 0x0102_0304_0506_0708u64) == |se|::STREAM_OK);
+    require_true(state.byte_len == 15u64);
+    require_true(|se|::output_pad_to(@mutable state, @mutable bufs.bytes[..], 16u64) == |se|::STREAM_OK);
+    // Backward pad_to must fail closed.
+    require_true(|se|::output_pad_to(@mutable state, @mutable bufs.bytes[..], 12u64) == |se|::STREAM_ERR_OOB);
+
+    let short_name: [u8; 5] = [46u8, 116u8, 101u8, 120u8, 116u8]; // ".text"
+    require_true(|se|::output_write_fixed_string_8(@mutable state, @mutable bufs.bytes[..], @short_name[..]) == |se|::STREAM_OK);
+    require_true(bufs.bytes[16] == 46u8 && bufs.bytes[20] == 116u8 && bufs.bytes[21] == 0u8 && bufs.bytes[23] == 0u8);
+    let long_name: [u8; 17] = [
+        65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8
+    ];
+    require_true(|se|::output_write_fixed_string_16(@mutable state, @mutable bufs.bytes[..], @long_name[..]) == |se|::STREAM_ERR_INVALID_STRING);
+    require_true(|se|::output_write_fixed_string_16(@mutable state, @mutable bufs.bytes[..], @short_name[..]) == |se|::STREAM_OK);
+    require_true(state.byte_len == 40u64);
+
+    // write_at positive and OOB refusal.
+    let wr_ok: |se|::WriteRangeResult = |se|::output_write_at(@mutable bufs.bytes[0u64..16u64], 12u64, @short_name[0u64..4u64]);
+    require_true(wr_ok.ok && wr_ok.start == 12u64 && wr_ok.end == 16u64);
+    let wr_bad: |se|::WriteRangeResult = |se|::output_write_at(@mutable bufs.bytes[0u64..16u64], 13u64, @short_name[0u64..4u64]);
+    require_true(!wr_bad.ok);
+
+    // Unknown relocation kind fails closed.
+    require_true(!|se|::fixup_kind_from_relocation_kind(99u8).valid);
+
+    // Cross-section .text straddle, spillover, empty .data, import symbol, unknown symbol, arch mismatch.
+    let layout: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord {
+        text_address: 4198400u64,
+        data_address: 4202496u64,
+        bss_address: 4206592u64
+    };
+    bufs.symbols[0] = make_sym(0u32, |sdb|::BUILD_SEC_TEXT, 0u64, 4u64, |sdb|::BUILD_SYM_FUNCTION);
+    bufs.symbols[1] = make_sym(1u32, |sdb|::BUILD_SEC_NONE, 0u64, 0u64, |sdb|::BUILD_SYM_IMPORT);
+    mutable rec_state: |se|::OutputBufferState = |se|::output_buffer_init();
+
+    // Straddling .text (offset 6 + width 4 > text_len 8).
+    bufs.relocs[0] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_TEXT,
+        offset: 6u64,
+        byte_width: 4u64,
+        symbol_handle: bufs.symbols[0].handle,
+        addend: 0i64,
+        kind: |rel|::REL_KIND_X86_64_RELATIVE32
+    };
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable rec_state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..1u64],
+        layout,
+        0u64,
+        8u64,
+        8u64,
+        8u64
+    ) == |se|::STREAM_ERR_OOB);
+    require_true(rec_state.fixup_count == 0u64 && rec_state.target_count == 0u64);
+
+    // Spillover .text (offset 8 + width 4 > text_len 8).
+    bufs.relocs[0].offset = 8u64;
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable rec_state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..1u64],
+        layout,
+        0u64,
+        8u64,
+        8u64,
+        8u64
+    ) == |se|::STREAM_ERR_OOB);
+
+    // Empty .data.
+    bufs.relocs[0] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_DATA,
+        offset: 0u64,
+        byte_width: 8u64,
+        symbol_handle: bufs.symbols[0].handle,
+        addend: 0i64,
+        kind: |rel|::REL_KIND_ABSOLUTE64
+    };
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable rec_state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..1u64],
+        layout,
+        0u64,
+        8u64,
+        8u64,
+        0u64
+    ) == |se|::STREAM_ERR_OOB);
+
+    // Import symbol rejected.
+    bufs.relocs[0].symbol_handle = bufs.symbols[1].handle;
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable rec_state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..1u64],
+        layout,
+        0u64,
+        8u64,
+        8u64,
+        8u64
+    ) == |se|::STREAM_ERR_IMPORT_SYMBOL);
+
+    // Unknown symbol rejected.
+    bufs.relocs[0].symbol_handle = |it|::ImportSymbolHandle { valid: true, slot: 3u32, generation: 1u32 };
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable rec_state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..1u64],
+        layout,
+        0u64,
+        8u64,
+        8u64,
+        8u64
+    ) == |se|::STREAM_ERR_UNKNOWN_SYMBOL);
+
+    // Signed addend underflow rejected.
+    bufs.symbols[0].offset = 0u64;
+    let zero_layout: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord { text_address: 0u64, data_address: 0u64, bss_address: 0u64 };
+    bufs.relocs[0] = |sdb|::ObjectRelocInput {
+        section: |rel|::SEC_TEXT,
+        offset: 0u64,
+        byte_width: 4u64,
+        symbol_handle: bufs.symbols[0].handle,
+        addend: -1i64,
+        kind: |rel|::REL_KIND_X86_64_RELATIVE32
+    };
+    require_true(|se|::output_record_final_image_relocations(
+        @mutable rec_state,
+        @mutable bufs.fixups[..],
+        @mutable bufs.targets[..],
+        |tp|::ARCH_X86_64,
+        @bufs.symbols[0u64..2u64],
+        @bufs.relocs[0u64..1u64],
+        zero_layout,
+        0u64,
+        8u64,
+        8u64,
+        8u64
+    ) == |se|::STREAM_ERR_ADDEND_OVERFLOW);
+
+    // Apply rejects arch mismatch, bad kind, bad section, and OOB target.
+    mutable bad_state: |se|::OutputBufferState = |se|::output_buffer_init();
+    require_true(|se|::output_write_zeros(@mutable bad_state, @mutable bufs.bytes[..], 16u64) == |se|::STREAM_OK);
+    let offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    let vaddrs: [u64; 3] = [0u64, 4096u64, 0u64];
+    bufs.fixups[0] = |se|::Fixup {
+        patch_offset: 0u32,
+        target_id: 0u32,
+        kind: |se|::FIXUP_KIND_X86_64_RELATIVE32,
+        section: |se|::FIXUP_SEC_TEXT,
+        flags: 0u16
+    };
+    require_true(|se|::output_apply_fixups(@bad_state, @mutable bufs.bytes[..], @bufs.fixups[..], @bufs.targets[..], |tp|::ARCH_AARCH64, @offsets, @vaddrs).status == |se|::STREAM_OK); // fixup_count == 0
+    bad_state.fixup_count = 1u64;
+    require_true(|se|::output_apply_fixups(@bad_state, @mutable bufs.bytes[..], @bufs.fixups[..], @bufs.targets[..], |tp|::ARCH_AARCH64, @offsets, @vaddrs).status == |se|::STREAM_ERR_ARCH_MISMATCH);
+    bufs.fixups[0].kind = 77u8;
+    require_true(|se|::output_apply_fixups(@bad_state, @mutable bufs.bytes[..], @bufs.fixups[..], @bufs.targets[..], |tp|::ARCH_X86_64, @offsets, @vaddrs).status == |se|::STREAM_ERR_BAD_KIND);
+    bufs.fixups[0].kind = |se|::FIXUP_KIND_PATCH_U32_LE;
+    bufs.fixups[0].section = 9u8;
+    require_true(|se|::output_apply_fixups(@bad_state, @mutable bufs.bytes[..], @bufs.fixups[..], @bufs.targets[..], |tp|::ARCH_X86_64, @offsets, @vaddrs).status == |se|::STREAM_ERR_BAD_SECTION);
+    bufs.fixups[0].section = |se|::FIXUP_SEC_CONTAINER;
+    bufs.fixups[0].patch_offset = 14u32;
+    require_true(|se|::output_apply_fixups(@bad_state, @mutable bufs.bytes[..], @bufs.fixups[..], @bufs.targets[..], |tp|::ARCH_X86_64, @offsets, @vaddrs).status == |se|::STREAM_ERR_REL_FAILED);
+}

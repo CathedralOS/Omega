@@ -1,0 +1,340 @@
+// Unit tests for generic ordered region placement, explicit gap partitioning,
+// and replay verification (`region_extent.omg`).
+
+use {wire}/hashes/digest_encoder.omg as de;
+use final_image/placed_region_inventories.omg as pri;
+use region_extent.omg as re;
+
+public data RegionExtentTestBufs {
+    enc: |de|::DomainDigestEncoder;
+    bytes: [u8; 32];
+    domains: [u8; 16];
+    symbols: [u8; 16];
+    extras: [u8; 8];
+    inputs: [|re|::ExtentRegionInput; 4];
+    placed: [|re|::ExtentPlacedRegion; 4];
+    gaps: [|pri|::PlacedRegionGapRow; 4];
+}
+
+public trait RegionExtentTests {
+    machine run(
+        bufs: @mutable RegionExtentTestBufs
+    )
+        crashes? Trap;
+}
+
+public data RegionExtentTestFn = machine(bufs: @mutable RegionExtentTestBufs) crashes? Trap;
+
+public machine with_region_extent_bufs<const Test: RegionExtentTestFn>()
+    crashes? Trap {
+    mutable bufs: RegionExtentTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_kind(
+    domains: @mutable [u8]
+) -> |re|::ExtentKind
+    requires domains.length >= 16u64 {
+    domains[0] = 69u8; // 'E'
+    domains[4] = 82u8; // 'R'
+    domains[8] = 71u8; // 'G'
+    domains[12] = 73u8; // 'I'
+    |re|::ExtentKind {
+        kind_id: |re|::EXTENT_KIND_EXECUTABLE,
+        extent_domain: |re|::DomainSpan { start: 0u64, len: 4u64 },
+        region_domain: |re|::DomainSpan { start: 4u64, len: 4u64 },
+        gap_domain: |re|::DomainSpan { start: 8u64, len: 4u64 },
+        inventory_domain: |re|::DomainSpan { start: 12u64, len: 4u64 }
+    }
+}
+
+public machine test_region_extent_place_and_replay_with_gaps(
+    bufs: @mutable RegionExtentTestBufs
+)
+    satisfies RegionExtentTests::run
+    crashes? Trap {
+    let kind: |re|::ExtentKind = seed_kind(@mutable bufs.domains[..]);
+    // 20-byte extent with leading gap [0..2), region0 [2..8), middle gap [8..12), region1 [12..16), trailing gap [16..20).
+    bufs.bytes[0] = 0xCCu8;
+    bufs.bytes[1] = 0xCCu8;
+    bufs.bytes[2] = 0x55u8;
+    bufs.bytes[7] = 0xC3u8;
+    bufs.bytes[12] = 0x90u8;
+    bufs.bytes[15] = 0xC3u8;
+    bufs.bytes[19] = 0xAAu8;
+    bufs.symbols[0] = 102u8; // 'f'
+    bufs.symbols[1] = 48u8; // '0'
+    bufs.symbols[2] = 102u8; // 'f'
+    bufs.symbols[3] = 49u8; // '1'
+    bufs.extras[0] = 0x11u8;
+    bufs.extras[1] = 0x22u8;
+
+    bufs.inputs[0] = |re|::ExtentRegionInput {
+        origin_tag: 1u8,
+        section_offset: 2u64,
+        byte_count: 6u64,
+        symbol_start: 0u64,
+        symbol_len: 2u64,
+        extra_start: 0u64,
+        extra_len: 2u64
+    };
+    bufs.inputs[1] = |re|::ExtentRegionInput {
+        origin_tag: 2u8,
+        section_offset: 12u64,
+        byte_count: 4u64,
+        symbol_start: 2u64,
+        symbol_len: 2u64,
+        extra_start: 0u64,
+        extra_len: 0u64
+    };
+
+    let base_addr: u64 = 4198400u64;
+    let res: |re|::ExtentPlaceResult = |re|::extent_place(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        @bufs.bytes[0u64..20u64],
+        base_addr,
+        @bufs.inputs[0u64..2u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @mutable bufs.placed[..],
+        @mutable bufs.gaps[..]
+    );
+    require_true(res.status == |pri|::INV_OK);
+    require_true(res.region_count == 2u64 && res.gap_count == 3u64);
+    require_true(bufs.placed[0].address == base_addr + 2u64);
+    require_true(bufs.placed[1].address == base_addr + 12u64);
+    require_true(bufs.gaps[0].section_offset == 0u64 && bufs.gaps[0].byte_count == 2u64);
+    require_true(bufs.gaps[1].section_offset == 8u64 && bufs.gaps[1].byte_count == 4u64);
+    require_true(bufs.gaps[2].section_offset == 16u64 && bufs.gaps[2].byte_count == 4u64);
+
+    // Positive replay passes cleanly.
+    require_true(|re|::extent_replay(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        base_addr,
+        20u64,
+        res.extent_digest,
+        res.extent_fingerprint,
+        @bufs.placed[0u64..2u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @bufs.gaps[0u64..3u64],
+        res.inventory_digest,
+        res.inventory_fingerprint,
+        @bufs.bytes[0u64..20u64]
+    ) == |pri|::INV_OK);
+
+    // Changing extra bytes invalidates inventory fingerprint.
+    bufs.extras[0] = 0x99u8;
+    require_true(|re|::extent_replay(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        base_addr,
+        20u64,
+        res.extent_digest,
+        res.extent_fingerprint,
+        @bufs.placed[0u64..2u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @bufs.gaps[0u64..3u64],
+        res.inventory_digest,
+        res.inventory_fingerprint,
+        @bufs.bytes[0u64..20u64]
+    ) == |pri|::INV_ERR_INVENTORY_FP_MISMATCH);
+    bufs.extras[0] = 0x11u8;
+
+    // Region corruption takes precedence over gap-partition mismatch (matching region_extent.rs).
+    bufs.gaps[0].byte_count = 1u64;
+    bufs.placed[0].byte_digest[0] = bufs.placed[0].byte_digest[0] ^ 0xFFu8;
+    require_true(|re|::extent_replay(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        base_addr,
+        20u64,
+        res.extent_digest,
+        res.extent_fingerprint,
+        @bufs.placed[0u64..2u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @bufs.gaps[0u64..3u64],
+        res.inventory_digest,
+        res.inventory_fingerprint,
+        @bufs.bytes[0u64..20u64]
+    ) == |pri|::INV_ERR_REGION_DIGEST_MISMATCH);
+
+    // Restoring region digest surfaces the deferred gap-partition mismatch.
+    bufs.placed[0].byte_digest[0] = bufs.placed[0].byte_digest[0] ^ 0xFFu8;
+    require_true(|re|::extent_replay(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        base_addr,
+        20u64,
+        res.extent_digest,
+        res.extent_fingerprint,
+        @bufs.placed[0u64..2u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @bufs.gaps[0u64..3u64],
+        res.inventory_digest,
+        res.inventory_fingerprint,
+        @bufs.bytes[0u64..20u64]
+    ) == |pri|::INV_ERR_GAP_PARTITION_MISMATCH);
+}
+
+public machine test_region_extent_fail_closed_refusals(
+    bufs: @mutable RegionExtentTestBufs
+)
+    satisfies RegionExtentTests::run
+    crashes? Trap {
+    let kind: |re|::ExtentKind = seed_kind(@mutable bufs.domains[..]);
+    let bad_kind: |re|::ExtentKind = |re|::ExtentKind {
+        kind_id: 99u8,
+        extent_domain: kind.extent_domain,
+        region_domain: kind.region_domain,
+        gap_domain: kind.gap_domain,
+        inventory_domain: kind.inventory_domain
+    };
+    require_true(|re|::extent_place(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        bad_kind,
+        @bufs.bytes[0u64..16u64],
+        4096u64,
+        @bufs.inputs[0u64..0u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @mutable bufs.placed[..],
+        @mutable bufs.gaps[..]
+    ).status == |pri|::INV_ERR_INVALID_ORIGIN);
+
+    // Zero-width region.
+    bufs.inputs[0] = |re|::ExtentRegionInput {
+        origin_tag: 1u8,
+        section_offset: 0u64,
+        byte_count: 0u64,
+        symbol_start: 0u64,
+        symbol_len: 0u64,
+        extra_start: 0u64,
+        extra_len: 0u64
+    };
+    require_true(|re|::extent_place(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        @bufs.bytes[0u64..16u64],
+        4096u64,
+        @bufs.inputs[0u64..1u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @mutable bufs.placed[..],
+        @mutable bufs.gaps[..]
+    ).status == |pri|::INV_ERR_ZERO_WIDTH);
+
+    // Exceeds extent.
+    bufs.inputs[0].byte_count = 20u64;
+    require_true(|re|::extent_place(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        @bufs.bytes[0u64..16u64],
+        4096u64,
+        @bufs.inputs[0u64..1u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @mutable bufs.placed[..],
+        @mutable bufs.gaps[..]
+    ).status == |pri|::INV_ERR_EXCEEDS_BYTES);
+
+    // Overlapping / out-of-order regions.
+    bufs.inputs[0].section_offset = 4u64;
+    bufs.inputs[0].byte_count = 6u64;
+    bufs.inputs[1] = |re|::ExtentRegionInput {
+        origin_tag: 1u8,
+        section_offset: 8u64,
+        byte_count: 4u64,
+        symbol_start: 0u64,
+        symbol_len: 0u64,
+        extra_start: 0u64,
+        extra_len: 0u64
+    };
+    require_true(|re|::extent_place(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        @bufs.bytes[0u64..16u64],
+        4096u64,
+        @bufs.inputs[0u64..2u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @mutable bufs.placed[..],
+        @mutable bufs.gaps[..]
+    ).status == |pri|::INV_ERR_OVERLAP_OR_ORDER);
+
+    // Invalid symbol span.
+    bufs.inputs[0].symbol_start = 14u64;
+    bufs.inputs[0].symbol_len = 8u64;
+    require_true(|re|::extent_place(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        @bufs.bytes[0u64..16u64],
+        4096u64,
+        @bufs.inputs[0u64..1u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @mutable bufs.placed[..],
+        @mutable bufs.gaps[..]
+    ).status == |pri|::INV_ERR_INVALID_SYMBOL_SPAN);
+
+    // Byte count mismatch on replay.
+    bufs.inputs[0].symbol_start = 0u64;
+    bufs.inputs[0].symbol_len = 0u64;
+    let ok_res: |re|::ExtentPlaceResult = |re|::extent_place(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        @bufs.bytes[0u64..16u64],
+        4096u64,
+        @bufs.inputs[0u64..1u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @mutable bufs.placed[..],
+        @mutable bufs.gaps[..]
+    );
+    require_true(ok_res.status == |pri|::INV_OK);
+    require_true(|re|::extent_replay(
+        @mutable bufs.enc,
+        @bufs.domains[..],
+        kind,
+        4096u64,
+        15u64,
+        ok_res.extent_digest,
+        ok_res.extent_fingerprint,
+        @bufs.placed[0u64..1u64],
+        @bufs.symbols[..],
+        @bufs.extras[..],
+        @bufs.gaps[0u64..ok_res.gap_count],
+        ok_res.inventory_digest,
+        ok_res.inventory_fingerprint,
+        @bufs.bytes[0u64..16u64]
+    ) == |pri|::INV_ERR_BYTE_COUNT_MISMATCH);
+}

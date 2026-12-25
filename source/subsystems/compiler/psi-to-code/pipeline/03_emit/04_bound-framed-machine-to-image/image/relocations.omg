@@ -146,7 +146,7 @@ public machine patch_x86_64_relative32(
     }
 }
 
-machine patch_aarch64_adrp_at(
+public machine patch_aarch64_adrp_at(
     text: @mutable [u8],
     offset: u64,
     section_offset: u64,
@@ -195,7 +195,7 @@ public machine patch_aarch64_adrp(
     patch_aarch64_adrp_at(text, offset, offset, instruction_addr, symbol_addr)
 }
 
-machine patch_aarch64_add_page_offset_at(
+public machine patch_aarch64_add_page_offset_at(
     text: @mutable [u8],
     offset: u64,
     section_offset: u64,
@@ -226,7 +226,7 @@ public machine patch_aarch64_add_page_offset(
     patch_aarch64_add_page_offset_at(text, offset, offset, symbol_addr)
 }
 
-machine patch_aarch64_branch26_at(
+public machine patch_aarch64_branch26_at(
     text: @mutable [u8],
     offset: u64,
     section_offset: u64,
