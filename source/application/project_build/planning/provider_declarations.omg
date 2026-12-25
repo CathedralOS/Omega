@@ -28,22 +28,25 @@ public machine collect_missing_root_providers(
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|providers|::ExecutedBuffers,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
+    let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
+    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
     let length: u64 = build.source_length;
     let import_count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
     transition {
         count == 0 -> true,
-        count > policy.requests.rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length ->
-            false,
+        count > policy_rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length -> false,
         build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
-        pages.packages.count > pages.packages.packages.length -> false,
+        pages.packages.count > pkg_slice.length -> false,
         _ ->
             collect_missing_rows(
                 @build_pool[..length],
@@ -52,7 +55,9 @@ public machine collect_missing_root_providers(
                 @roots.members[..used],
                 policy,
                 policy_names,
+                policy_rows,
                 pages,
+                packages_bufs,
                 pages_pool,
                 extras,
                 0
@@ -66,7 +71,9 @@ public machine collect_missing_root_providers(
         members: @[|ids|::Identifier],
         policy: @|providers|::Targeted,
         policy_names: @|retained_inputs|::CompanionNames,
+        policy_rows: @[|providers|::Selection],
         pages: @|sources|::Workspace,
+        packages_bufs: @|packages|::ClosureBuffers,
         pages_pool: @[u8],
         extras: @mutable |sources|::ExtraMembers,
         index: u64
@@ -76,11 +83,25 @@ public machine collect_missing_root_providers(
         terminates by policy.requests.count - index {
         transition {
             index == policy.requests.count -> true,
-            index >= policy.requests.rows.length -> false,
+            index >= policy_rows.length -> false,
             _ -> {
-                let row: |providers|::Selection = policy.requests.rows[index];
+                let row: |providers|::Selection = policy_rows[index];
                 transition !|providers|::applies(row, policy.target) {
-                    true -> collect_missing_rows(source, build_id, items, members, policy, policy_names, pages, pages_pool, extras, index + 1),
+                    true ->
+                        collect_missing_rows(
+                            source,
+                            build_id,
+                            items,
+                            members,
+                            policy,
+                            policy_names,
+                            policy_rows,
+                            pages,
+                            packages_bufs,
+                            pages_pool,
+                            extras,
+                            index + 1
+                        ),
                     false -> {
                         let path: @[u8] = |imports|::text(source, |imports|::spelling(source, row.request.provider, policy_names));
                         mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
@@ -105,11 +126,26 @@ public machine collect_missing_root_providers(
                             @mutable selected_packages[..]
                         );
                         transition !ok {
-                            true -> collect_missing_rows(source, build_id, items, members, policy, policy_names, pages, pages_pool, extras, index + 1),
+                            true ->
+                                collect_missing_rows(
+                                    source,
+                                    build_id,
+                                    items,
+                                    members,
+                                    policy,
+                                    policy_names,
+                                    policy_rows,
+                                    pages,
+                                    packages_bufs,
+                                    pages_pool,
+                                    extras,
+                                    index + 1
+                                ),
                             false -> {
                                 let limit: u64 = total_pages(pages);
                                 let page_index: u64 = find_operand_page(
                                     pages,
+                                    packages_bufs,
                                     pages_pool,
                                     limit,
                                     selected_header,
@@ -123,6 +159,7 @@ public machine collect_missing_root_providers(
                                     false ->
                                         enqueue_missing_operand(
                                             pages,
+                                            packages_bufs,
                                             selected_header,
                                             @selected_edges[..],
                                             @selected_paths[..],
@@ -133,7 +170,21 @@ public machine collect_missing_root_providers(
                                 };
                                 transition ready {
                                     false -> false,
-                                    true -> collect_missing_rows(source, build_id, items, members, policy, policy_names, pages, pages_pool, extras, index + 1)
+                                    true ->
+                                        collect_missing_rows(
+                                            source,
+                                            build_id,
+                                            items,
+                                            members,
+                                            policy,
+                                            policy_names,
+                                            policy_rows,
+                                            pages,
+                                            packages_bufs,
+                                            pages_pool,
+                                            extras,
+                                            index + 1
+                                        )
                                 }
                             }
                         }
@@ -146,6 +197,7 @@ public machine collect_missing_root_providers(
 
 machine enqueue_missing_operand(
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     selected_header: |authored|::EntryImportsHeader,
     selected_edges: @[|authored|::Occurrence],
     selected_paths: @[u8],
@@ -163,6 +215,9 @@ machine enqueue_missing_operand(
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
                     let closure: @|packages|::Closure = @pages.packages;
+                    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
+                    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
+                    let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
                     let root_end: u64 = root.start +| root.len;
                     transition {
                         root.len == 0 || path.len <= 4 || selected_header.used > selected_paths.length -> true,
@@ -170,19 +225,19 @@ machine enqueue_missing_operand(
                             false,
                         root.start > root_end || root_end > selected_paths.length -> false,
                         !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> false,
-                        closure.length > closure.edges.length || closure.used > closure.aliases.length || closure.count > closure.packages.length -> false,
+                        closure.length > edges_slice.length || closure.used > aliases_slice.length || closure.count > pkg_slice.length -> false,
                         _ -> {
                             let at: u64 = |graph|::product_edge(
-                                @closure.edges[..closure.length],
-                                @closure.aliases[..closure.used],
+                                @edges_slice[..closure.length],
+                                @aliases_slice[..closure.used],
                                 @closure.root,
                                 @selected_paths[root.start..root_end]
                             );
-                            transition at >= closure.length || at >= closure.edges.length {
+                            transition at >= closure.length || at >= edges_slice.length {
                                 true -> false,
                                 false -> {
-                                    let target: |graph|::PackageKeyDigest = closure.edges[at].target;
-                                    let owner: u64 = 1 +| |graph|::binary_search_package(@closure.packages[..closure.count], @target);
+                                    let target: |graph|::PackageKeyDigest = edges_slice[at].target;
+                                    let owner: u64 = 1 +| |graph|::binary_search_package(@pkg_slice[..closure.count], @target);
                                     let stem_len: u64 = path.len -| 4;
                                     let stem_end: u64 = path.start +| stem_len;
                                     transition owner > closure.count || stem_end < path.start || stem_end > selected_paths.length {
@@ -224,21 +279,23 @@ public machine request_root_providers(
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|providers|::ExecutedBuffers,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     page_additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> bool8 {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
+    let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
     let length: u64 = build.source_length;
     let import_count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
     transition {
         count == 0 -> true,
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection -> false,
-        count > policy.requests.rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length ->
-            false,
+        count > policy_rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length -> false,
         build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
         _ ->
             request_rows(
@@ -248,7 +305,9 @@ public machine request_root_providers(
                 @roots.members[..used],
                 policy,
                 policy_names,
+                policy_rows,
                 pages,
+                packages_bufs,
                 @product_pool[..],
                 @page_additional_bindings[..],
                 resolved,
@@ -263,7 +322,9 @@ public machine request_root_providers(
         members: @[|ids|::Identifier],
         policy: @|providers|::Targeted,
         policy_names: @|retained_inputs|::CompanionNames,
+        policy_rows: @[|providers|::Selection],
         pages: @|sources|::Workspace,
+        packages_bufs: @|packages|::ClosureBuffers,
         pages_pool: @[u8],
         additional_bindings: @[|resolution|::ResolvedPage],
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -273,9 +334,9 @@ public machine request_root_providers(
         terminates by policy.requests.count - index {
         transition {
             index == policy.requests.count -> true,
-            index >= policy.requests.rows.length -> false,
+            index >= policy_rows.length -> false,
             _ -> {
-                let row: |providers|::Selection = policy.requests.rows[index];
+                let row: |providers|::Selection = policy_rows[index];
                 match |providers|::applies(row, policy.target) {
                     false -> {},
                     true -> {
@@ -287,6 +348,7 @@ public machine request_root_providers(
                             row.request.provider,
                             policy_names,
                             pages,
+                            packages_bufs,
                             pages_pool,
                             total_pages(pages),
                             additional_bindings,
@@ -300,7 +362,21 @@ public machine request_root_providers(
                         };
                     }
                 };
-                request_rows(source, build_id, items, members, policy, policy_names, pages, pages_pool, additional_bindings, resolved, index + 1)
+                request_rows(
+                    source,
+                    build_id,
+                    items,
+                    members,
+                    policy,
+                    policy_names,
+                    policy_rows,
+                    pages,
+                    packages_bufs,
+                    pages_pool,
+                    additional_bindings,
+                    resolved,
+                    index + 1
+                )
             }
         }
     }
@@ -340,35 +416,62 @@ public machine bind(
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|providers|::ExecutedBuffers,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
+    let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
     transition {
         count == 0 -> true,
         pages.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
         pages.entry_binding.headers_only || pages.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
             false,
-        program.boundary_provider_selection_count != 0 || count > policy.requests.rows.length || policy.requests.owner.invocation == 0 -> false,
-        _ -> {
-            mutable choices: |declarations|::Choices;
-            transition {
-                !collect(build, build_pool, roots, policy, policy_names, pages, additional_bindings, product_pool, resolved, @mutable choices, 0) || choices.count > choices.rows.length ->
-                    false,
-                !bind_choices(@choices.rows[..choices.count], resolved, typed, program, 0) -> {
-                    // A failed later provider must leave no earlier edges.
-                    program.boundary_provider_selection_count = 0;
-                    false
-                },
-                _ -> true
+        program.boundary_provider_selection_count != 0 || count > policy_rows.length || policy.requests.owner.invocation == 0 -> false,
+        _ ->
+            match |declarations|::choices_create() {
+                |declarations|::ChoicesOutcome::Failed -> false,
+                |declarations|::ChoicesOutcome::Ok { choices as owned_choices } -> {
+                    mutable choices: |declarations|::Choices = move owned_choices;
+                    let collected: bool8 = collect(
+                        build,
+                        build_pool,
+                        roots,
+                        policy,
+                        policy_names,
+                        policy_rows,
+                        pages,
+                        packages_bufs,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        @mutable choices,
+                        0
+                    );
+                    let bound: bool8 = match collected {
+                        false -> false,
+                        true ->
+                            match bind_choices(|declarations|::choices_slice(@choices), resolved, typed, program, 0) {
+                                true -> true,
+                                false -> {
+                                    // A failed later provider must leave no earlier edges.
+                                    program.boundary_provider_selection_count = 0;
+                                    false
+                                }
+                            }
+                    };
+                    |declarations|::choices_release(move choices);
+                    bound
+                }
             }
-        }
     }
 }
 
@@ -378,20 +481,23 @@ machine collect(
     roots: @|parser|::ParsedRootItems,
     policy: @|providers|::Targeted,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_rows: @[|providers|::Selection],
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     choices: @mutable |declarations|::Choices,
     index: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires index <= policy.requests.count
     terminates by policy.requests.count - index {
     transition {
         index == policy.requests.count -> true,
-        index >= policy.requests.rows.length -> false,
+        index >= policy_rows.length -> false,
         _ -> {
-            let row: |providers|::Selection = policy.requests.rows[index];
+            let row: |providers|::Selection = policy_rows[index];
             let selected: |declarations|::Resolution = lookup(
                 build,
                 build_pool,
@@ -400,12 +506,28 @@ machine collect(
                 policy_names,
                 row,
                 pages,
+                packages_bufs,
                 additional_bindings,
                 product_pool,
                 resolved
             );
             transition |declarations|::include(choices, policy.target, row, selected) {
-                true -> collect(build, build_pool, roots, policy, policy_names, pages, additional_bindings, product_pool, resolved, choices, index + 1),
+                true ->
+                    collect(
+                        build,
+                        build_pool,
+                        roots,
+                        policy,
+                        policy_names,
+                        policy_rows,
+                        pages,
+                        packages_bufs,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        choices,
+                        index + 1
+                    ),
                 false -> false
             }
         }
@@ -436,12 +558,13 @@ machine lookup(
     policy_names: @|retained_inputs|::CompanionNames,
     row: |providers|::Selection,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     page_additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
     let additional_bindings: @[|resolution|::ResolvedPage] = @page_additional_bindings[..];
-    lookup_in_bindings(build, build_pool, roots, policy, policy_names, row, pages, @product_pool[..], additional_bindings, resolved)
+    lookup_in_bindings(build, build_pool, roots, policy, policy_names, row, pages, packages_bufs, @product_pool[..], additional_bindings, resolved)
 }
 
 machine lookup_in_bindings(
@@ -452,6 +575,7 @@ machine lookup_in_bindings(
     policy_names: @|retained_inputs|::CompanionNames,
     row: |providers|::Selection,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable
@@ -483,6 +607,7 @@ machine lookup_in_bindings(
                 request.subject,
                 policy_names,
                 pages,
+                packages_bufs,
                 pages_pool,
                 total_count,
                 additional_bindings,
@@ -502,6 +627,7 @@ machine lookup_in_bindings(
                         request.provider,
                         policy_names,
                         pages,
+                        packages_bufs,
                         pages_pool,
                         total_count,
                         additional_bindings,
@@ -555,13 +681,14 @@ machine resolve_operand(
     operand: |types|::ProductOperand,
     names: @|retained_inputs|::CompanionNames,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     kind: u8
 ) -> OperandSymbol {
-    resolve_operand_mode(source, build_id, items, members, operand, names, pages, pages_pool, limit, additional_bindings, resolved, kind, false)
+    resolve_operand_mode(source, build_id, items, members, operand, names, pages, packages_bufs, pages_pool, limit, additional_bindings, resolved, kind, false)
 }
 
 machine resolve_operand_mode(
@@ -572,6 +699,7 @@ machine resolve_operand_mode(
     operand: |types|::ProductOperand,
     names: @|retained_inputs|::CompanionNames,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     additional_bindings: @[|resolution|::ResolvedPage],
@@ -619,6 +747,7 @@ machine resolve_operand_mode(
                         false -> {
                             let page_index: u64 = find_operand_page(
                                 pages,
+                                packages_bufs,
                                 pages_pool,
                                 limit,
                                 selected_header,
@@ -647,6 +776,7 @@ machine resolve_operand_mode(
 
 machine find_operand_page(
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     selected_header: |authored|::EntryImportsHeader,
@@ -664,6 +794,8 @@ machine find_operand_page(
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
                     let closure: @|packages|::Closure = @pages.packages;
+                    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
+                    let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
                     let root_end: u64 = root.start +| root.len;
                     let path_end: u64 = path.start +| path.len;
                     transition {
@@ -672,20 +804,18 @@ machine find_operand_page(
                             limit,
                         root.start > root_end || root_end > selected_paths.length || path.start > path_end || path_end > selected_paths.length -> limit,
                         !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> limit,
-                        closure.length > closure.edges.length || closure.used > closure.aliases.length -> limit,
+                        closure.length > edges_slice.length || closure.used > aliases_slice.length -> limit,
                         _ -> {
                             let at: u64 = |graph|::product_edge(
-                                @closure.edges[..closure.length],
-                                @closure.aliases[..closure.used],
+                                @edges_slice[..closure.length],
+                                @aliases_slice[..closure.used],
                                 @closure.root,
                                 @selected_paths[root.start..root_end]
                             );
-                            transition at >= closure.length || at >= closure.edges.length {
+                            transition at >= closure.length || at >= edges_slice.length {
                                 true -> limit,
                                 false -> {
-                                    let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
-                                        digest: closure.edges[at].target.bytes
-                                    };
+                                    let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: edges_slice[at].target.bytes };
                                     find_unique_page(pages, pages_pool, limit, target_key, false, @selected_paths[path.start..path_end], 0, limit)
                                 }
                             }

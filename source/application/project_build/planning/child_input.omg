@@ -70,18 +70,21 @@ public data Cursor {
 
 machine live(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     slot: u64
 ) -> bool8 {
     let count: u64 = host.registrations.count;
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     transition {
         host.registrations.awaiting.found || count != host.registrations.product_count || slot >= count -> false,
-        count > host.issued.length || count > host.dependencies.length || slot >= host.issued.length -> false,
+        count > host_issued.length || count > host_deps.length || slot >= host_issued.length -> false,
         _ -> {
-            let marker: |handles|::MintedMarker = host.issued[slot].marker;
+            let marker: |handles|::MintedMarker = host_issued[slot].marker;
             transition marker.status == |handles|::HANDLE_OK {
                 false -> false,
                 true ->
-                    match |registrations|::lookup(@host.registrations, @host.issued[..], marker.opaque_identity, marker.structural_type) {
+                    match |registrations|::lookup(@host.registrations, host_issued, marker.opaque_identity, marker.structural_type) {
                         |registrations|::Lookup::Registered { slot as found, dependency, prepared } ->
                             found == slot && !prepared && dependency.purpose in |registrations|::Purpose::Product && dependency.request_ordinal == slot,
                         _ -> false
@@ -109,6 +112,7 @@ machine invalidate(
 // spelling of the locator or a failure of the workspace reader.
 machine capture_path(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     requester: Requester,
     root: @[u8],
     base_dir: @[u8],
@@ -136,6 +140,7 @@ machine capture_path(
                 true ->
                     blocks? |local|::retain_external(
                         host,
+                        host_bufs,
                         marker.opaque_identity,
                         marker.structural_type,
                         root,
@@ -148,6 +153,7 @@ machine capture_path(
                 false ->
                     blocks? |local|::retain(
                         host,
+                        host_bufs,
                         marker.opaque_identity,
                         marker.structural_type,
                         root,
@@ -189,6 +195,7 @@ machine capture_path(
 
 machine capture_scoped_path(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     requester: Requester,
     root: @[u8],
     base_dir: @[u8],
@@ -209,7 +216,7 @@ machine capture_scoped_path(
     let frames_slice: @[|scope|::Frame] = |db|::as_slice::<|scope|::Frame>(@scope_buffers.frames);
     let scope_text: @[u8] = |db|::as_slice::<u8>(@scope_buffers.text);
     match {
-        depth == 0 -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
+        depth == 0 -> blocks? capture_path(host, host_bufs, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
         depth > frames_slice.length -> Result::InvalidRequest,
         _ -> {
             let top_frame: |scope|::Frame = frames_slice[depth - 1];
@@ -224,8 +231,8 @@ machine capture_scoped_path(
                         _ -> {
                             let parent: @[u8] = @scope_text[start..start + size];
                             match requester in Requester::ExternalLocal {
-                                true -> blocks? capture_path(host, requester, parent, base_dir, inventory, cursor, parsed, inputs, slabs),
-                                false -> blocks? capture_path(host, requester, root, parent, inventory, cursor, parsed, inputs, slabs)
+                                true -> blocks? capture_path(host, host_bufs, requester, parent, base_dir, inventory, cursor, parsed, inputs, slabs),
+                                false -> blocks? capture_path(host, host_bufs, requester, root, parent, inventory, cursor, parsed, inputs, slabs)
                             }
                         }
                     }
@@ -241,6 +248,7 @@ machine capture_scoped_path(
 // belongs to the canonical child directory.
 public machine capture(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     slot: u64,
     requester: Requester,
     root: @[u8],
@@ -268,20 +276,23 @@ public machine capture(
     crashes? Abort {
     invalidate(inputs, library);
     cursor.key = |checked|::Key::Unavailable;
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     let acquired: Result = match {
-        !(cursor.selected in |requests|::Source::Unknown) || slot != rows.pending || !live(host, slot) || slot >= host.dependencies.length || slot >= host.issued.length ->
+        !(cursor.selected in |requests|::Source::Unknown) || slot != rows.pending || !live(host, host_bufs, slot) || slot >= host_deps.length || slot >= host_issued.length ->
             Result::InvalidRequest,
         _ -> {
-            let row: |requests|::Dependency = host.dependencies[slot];
-            let marker: |handles|::MintedMarker = host.issued[slot].marker;
+            let row: |requests|::Dependency = host_deps[slot];
+            let marker: |handles|::MintedMarker = host_issued[slot].marker;
             let first: u64 = row.alias.offset;
             let end: u64 = row.locator.offset +| row.locator.length;
             match {
                 !(row.source in |requests|::Source::Path) && !(row.source in |requests|::Source::Bundled) -> Result::UnsupportedSource,
-                first > row.locator.offset || row.locator.offset >= end || end > host.used || host.used > host.text.length || first >= end || end > host.text.length ->
+                first > row.locator.offset || row.locator.offset >= end || end > host.used || host.used > host_text.length || first >= end || end > host_text.length ->
                     Result::InvalidRequest,
                 row.locator.offset - first != row.alias.length || end - row.locator.offset != row.locator.length -> Result::InvalidRequest,
-                !|db|::extend_from_slice_in_place::<u8>(spellings, @host.text[first..end]) -> Result::Capacity,
+                !|db|::extend_from_slice_in_place::<u8>(spellings, @host_text[first..end]) -> Result::Capacity,
                 _ -> {
                     cursor.spelling_offset = |db|::len::<u8>(@($spellings)) -| (end - first);
                     cursor.spelling_length = end - first;
@@ -293,10 +304,24 @@ public machine capture(
                     cursor.count = host.registrations.count;
                     match row.source {
                         |requests|::Source::Path ->
-                            blocks? capture_scoped_path(host, requester, root, base_dir, scopes, scope_buffers, inventory, cursor, parsed, inputs, slabs),
+                            blocks? capture_scoped_path(
+                                host,
+                                host_bufs,
+                                requester,
+                                root,
+                                base_dir,
+                                scopes,
+                                scope_buffers,
+                                inventory,
+                                cursor,
+                                parsed,
+                                inputs,
+                                slabs
+                            ),
                         |requests|::Source::Bundled -> {
                             let package: |bundled|::Result = blocks? |bundled|::collect_one(
                                 host,
+                                host_bufs,
                                 slot,
                                 profile,
                                 expected,
@@ -327,7 +352,8 @@ public machine capture(
         }
     };
     let selected: Result = match acquired {
-        Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, scope_buffers, inputs, |hosted_pages|::slice_bytes(@slabs.product_pool), product),
+        Result::Path { .. } ->
+            check_capture(host_deps, cursor, acquired, scopes, scope_buffers, inputs, |hosted_pages|::slice_bytes(@slabs.product_pool), product),
         // Collect and verify the current bundle on every edge. Nested registrations
         // share a target and empty Build inputs. Their service ceilings stay on the
         // issuing edge. Top-level slots still need fresh successor evidence.
@@ -404,7 +430,7 @@ public machine package_identity(
 // filesystem backing. Do not share declarations with additional service
 // ceilings or successor inputs. The invocation fixes target and inventory.
 machine check_capture(
-    host: @|requests|::Host,
+    host_deps: @[|requests|::Dependency],
     cursor: @mutable Cursor,
     acquired: Result,
     scopes: @|scope|::Stack,
@@ -418,10 +444,9 @@ machine check_capture(
     let slot: u64 = cursor.slot;
     let used: u64 = inputs.captured.used;
     transition {
-        slot >= host.dependencies.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
+        slot >= host_deps.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
         |scope|::contains (scopes, scope_buffers, @cursor.path[start..end]) -> Result::Cycle,
-        host.dependencies[slot].service_count != 0 || host.dependencies[slot].deferred_count != 0 || inputs.successors.reservations.requests.local_count != 0 ->
-            acquired,
+        host_deps[slot].service_count != 0 || host_deps[slot].deferred_count != 0 || inputs.successors.reservations.requests.local_count != 0 -> acquired,
         _ -> {
             let key: |checked|::Key = |checked|::identify(
                 @cursor.path[start..end],
@@ -460,12 +485,14 @@ machine check_declaration(
 public machine descend(
     cursor: @Cursor,
     issuer: @|requests|::Host,
+    issuer_bufs: @|requests|::HostBuffers,
     result: |receiver|::Invocation,
     product: @[u8],
     siblings: @mutable |children|::Workspace,
     scopes: @mutable |scope|::Stack,
     scope_buffers: @mutable |scope|::Buffers,
-    packages: @mutable |closure|::Closure
+    packages: @mutable |closure|::Closure,
+    packages_bufs: @mutable |closure|::ClosureBuffers
 ) -> |scope|::Step
     reaches |vm|::OsPageMemory {
     transition cursor.selected {
@@ -474,7 +501,7 @@ public machine descend(
             let end: u64 = cursor.member_end;
             transition {
                 start >= end || end > cursor.path.length -> |scope|::Step::Invalid,
-                _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes, scope_buffers, packages)
+                _ -> |scope|::enter(issuer, issuer_bufs, @cursor.path[start..end], result, product, siblings, scopes, scope_buffers, packages, packages_bufs)
             }
         },
         |requests|::Source::Bundled ->
@@ -491,7 +518,20 @@ public machine descend(
                     sentinel[6] = prefix[6];
                     sentinel[7] = prefix[7];
                     encode_hex(@package_key, @mutable sentinel[8..], 0);
-                    |scope|::enter_bundled(issuer, @sentinel[..], directory, package_key, result, product, siblings, scopes, scope_buffers, packages)
+                    |scope|::enter_bundled(
+                        issuer,
+                        issuer_bufs,
+                        @sentinel[..],
+                        directory,
+                        package_key,
+                        result,
+                        product,
+                        siblings,
+                        scopes,
+                        scope_buffers,
+                        packages,
+                        packages_bufs
+                    )
                 },
                 _ -> |scope|::Step::Invalid
             },
@@ -529,28 +569,32 @@ public machine descend(
 
 machine unchanged(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     cursor: @Cursor,
     spellings: @[u8],
     slot: u64
 ) -> bool8 {
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     transition {
         cursor.owner != host.registrations.owner.activation_id || cursor.count != host.registrations.count -> false,
-        !live(host, slot) || slot >= host.issued.length || slot >= host.dependencies.length -> false,
+        !live(host, host_bufs, slot) || slot >= host_issued.length || slot >= host_deps.length -> false,
         _ -> {
-            let marker: |handles|::MintedMarker = host.issued[slot].marker;
-            let row: |requests|::Dependency = host.dependencies[slot];
+            let marker: |handles|::MintedMarker = host_issued[slot].marker;
+            let row: |requests|::Dependency = host_deps[slot];
             let first: u64 = row.alias.offset;
             let end: u64 = row.locator.offset +| row.locator.length;
             marker.opaque_identity == cursor.marker.opaque_identity && marker.structural_type == cursor.marker.structural_type && first == cursor.alias.offset
                 && row.alias.length == cursor.alias.length && row.locator.offset == cursor.locator.offset && row.locator.length == cursor.locator.length
-                && first < end && end <= host.used && host.used <= host.text.length && end <= host.text.length && cursor.spelling_length == end - first
+                && first < end && end <= host.used && host.used <= host_text.length && end <= host_text.length && cursor.spelling_length == end - first
                 && |views|::view_bytes_equal(
                 spellings,
                 |views|::FieldSpan {
                     offset: cursor.spelling_offset,
                     length: cursor.spelling_length
                 },
-                @host.text[first..end]
+                @host_text[first..end]
             )
         }
     }
@@ -560,26 +604,30 @@ machine unchanged(
 // its nested registration count come from the separate child interpreter.
 public machine retain(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     child: |receiver|::Invocation,
     dependencies: u64,
     text: @[u8],
     cursor: @mutable Cursor,
     spellings: @[u8],
     rows: @mutable |children|::Workspace
-) -> |children|::Result {
+) -> |children|::Result
+    reaches |vm|::OsPageMemory {
     let slot: u64 = cursor.slot;
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let result: |children|::Result = match cursor.selected {
         |requests|::Source::Path -> {
             let member_start: u64 = cursor.member_start;
             let member_end: u64 = cursor.member_end;
             let base: u64 = cursor.base_length;
             match {
-                !unchanged(host, cursor, spellings, slot) || slot >= host.dependencies.length -> |children|::Result::InvalidRegistration,
-                !(host.dependencies[slot].source in |requests|::Source::Path) || base > cursor.base.length || member_start >= member_end || member_end > cursor.path.length ->
+                !unchanged(host, host_bufs, cursor, spellings, slot) || slot >= host_deps.length -> |children|::Result::InvalidRegistration,
+                !(host_deps[slot].source in |requests|::Source::Path) || base > cursor.base.length || member_start >= member_end || member_end > cursor.path.length ->
                     |children|::Result::InvalidRegistration,
                 cursor.requester in Requester::ExternalLocal && member_start > 0 && member_start == |paths|::root_prefix_length(@cursor.path[..member_end]) ->
                     |children|::retain_external(
                         host,
+                        host_bufs,
                         slot,
                         cursor.marker,
                         cursor.alias,
@@ -593,6 +641,7 @@ public machine retain(
                 cursor.requester in Requester::Workspace ->
                     |children|::retain_path(
                         host,
+                        host_bufs,
                         slot,
                         cursor.marker,
                         cursor.alias,
@@ -608,7 +657,7 @@ public machine retain(
             }
         },
         |requests|::Source::Bundled -> {
-            match unchanged(host, cursor, spellings, slot) && slot < host.dependencies.length && host.dependencies[slot].source in |requests|::Source::Bundled {
+            match unchanged(host, host_bufs, cursor, spellings, slot) && slot < host_deps.length && host_deps[slot].source in |requests|::Source::Bundled {
                 false -> |children|::Result::InvalidRegistration,
                 true -> |children|::retain_bundled(slot, cursor.marker, cursor.member, child, dependencies, text, rows)
             }

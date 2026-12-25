@@ -5,6 +5,7 @@ use host/dependencies/staged_children.omg as children;
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use host/dependencies/dependency_requests.omg as requests;
 use host/bundled/bundled_query_identity.omg as identity;
+use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {build_evaluation_activation}/project_and_providers.omg as project;
@@ -24,6 +25,7 @@ public machine matches_closed_bundles(
     plan: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     work: @|children|::Workspace,
     library: [u8; 32],
     bytes: @[u8],
@@ -33,13 +35,18 @@ public machine matches_closed_bundles(
     let used: u64 = plan.normalized_pool_len;
     let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
+    let markers_view: @[|handles|::MintedMarker] = |children|::markers_slice(work);
+    let prepared_view: @[|staged|::PreparedEntry] = |children|::prepared_slice(work);
+    let names_view: @[u8] = |children|::names_slice(work);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     transition {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
         count == 0 || count != plan.bundled_dependency_count || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
-        !work.checked || work.pending != count || count > work.markers.length || count > work.prepared.length || work.used > work.names.length -> false,
+        !work.checked || work.pending != count || count > markers_view.length || count > prepared_view.length || work.used > names_view.length -> false,
         host.registrations.awaiting.found || host.registrations.product_count != count || host.registrations.count != count -> false,
-        count > host.dependencies.length || host.used > host.text.length || count > plan_deps.length || used > plan_text.length -> false,
-        _ -> compare(@plan_deps[..count], @plan_text[..used], host, work, library, bytes, inventory, 0)
+        count > host_deps.length || host.used > host_text.length || count > plan_deps.length || used > plan_text.length -> false,
+        _ -> compare(@plan_deps[..count], @plan_text[..used], host, host_bufs, work, library, bytes, inventory, 0)
     }
 }
 
@@ -47,6 +54,7 @@ machine compare(
     rows: @[|planner|::ResolvedDependencyPlan],
     pool: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     work: @|children|::Workspace,
     library: [u8; 32],
     bytes: @[u8],
@@ -57,8 +65,8 @@ machine compare(
     terminates by rows.length - index {
     transition {
         index == rows.length -> true,
-        !matches_registration(rows[index], pool, host, work, library, bytes, inventory, index) -> false,
-        _ -> compare(rows, pool, host, work, library, bytes, inventory, index + 1)
+        !matches_registration(rows[index], pool, host, host_bufs, work, library, bytes, inventory, index) -> false,
+        _ -> compare(rows, pool, host, host_bufs, work, library, bytes, inventory, index + 1)
     }
 }
 
@@ -66,25 +74,33 @@ machine matches_registration(
     row: |planner|::ResolvedDependencyPlan,
     pool: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     work: @|children|::Workspace,
     library: [u8; 32],
     bytes: @[u8],
     inventory: @[|member|::Entry],
     index: u64
 ) -> bool8 {
+    let markers_view: @[|handles|::MintedMarker] = |children|::markers_slice(work);
+    let prepared_view: @[|staged|::PreparedEntry] = |children|::prepared_slice(work);
+    let bindings_view: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
+    let names_view: @[u8] = |children|::names_slice(work);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     transition {
-        index >= work.markers.length || index >= work.prepared.length || index >= work.bindings.length || index >= host.dependencies.length -> false,
-        work.used > work.names.length || host.used > host.text.length -> false,
+        index >= markers_view.length || index >= prepared_view.length || index >= bindings_view.length || index >= host_deps.length -> false,
+        work.used > names_view.length || host.used > host_text.length -> false,
         _ -> {
-            let issued: |requests|::Dependency = host.dependencies[index];
-            let joined: |staged|::SuccessorBinding = work.bindings[index];
+            let issued: |requests|::Dependency = host_deps[index];
+            let joined: |staged|::SuccessorBinding = bindings_view[index];
             let name: |planner|::ManifestTextSpan = row.normalized_locator;
             let alias: |planner|::ManifestTextSpan = row.alias;
             let registered: |registrations|::Lookup = |registrations|::lookup(
                 @host.registrations,
-                @host.issued[..],
-                work.markers[index].opaque_identity,
-                work.markers[index].structural_type
+                host_issued,
+                markers_view[index].opaque_identity,
+                markers_view[index].structural_type
             );
             let exact: bool8 = match registered {
                 |registrations|::Lookup::Registered { slot, dependency, prepared } ->
@@ -92,8 +108,8 @@ machine matches_registration(
                 _ -> false
             };
             transition {
-                !exact || work.prepared[index].ordinal != index || !(issued.source in |requests|::Source::Bundled) -> false,
-                !joined.supply_library || !joined.retain_input || joined.prepared_index != index || work.prepared[index].purpose != |staged|::PURPOSE_PRODUCT ->
+                !exact || prepared_view[index].ordinal != index || !(issued.source in |requests|::Source::Bundled) -> false,
+                !joined.supply_library || !joined.retain_input || joined.prepared_index != index || prepared_view[index].purpose != |staged|::PURPOSE_PRODUCT ->
                     false,
                 joined.explicit != (issued.alias.length != 0) -> false,
                 row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |declarations|::PURPOSE_PRODUCT -> false,
@@ -103,9 +119,9 @@ machine matches_registration(
                 _ -> {
                     let locator: @[u8] = @pool[name.offset..name.offset + name.length];
                     let binding: @[u8] = @pool[alias.offset..alias.offset + alias.length];
-                    let text: @[u8] = @host.text[..host.used];
-                    let declared: |views|::FieldSpan = work.prepared[index].package_name;
-                    let names: @[u8] = @work.names[..work.used];
+                    let text: @[u8] = @host_text[..host.used];
+                    let declared: |views|::FieldSpan = prepared_view[index].package_name;
+                    let names: @[u8] = @names_view[..work.used];
                     let same_alias: bool8 = match issued.alias.length == 0 {
                         true -> |views|::field_span_eq(joined.name, declared) && |views|::view_bytes_equal(names, declared, binding),
                         false -> |views|::field_span_eq(joined.name, issued.alias) && |views|::view_bytes_equal(text, issued.alias, binding)

@@ -6,16 +6,18 @@ use publication_inputs.omg as retained_inputs;
 // pools and the publication are still live. This authenticates operands for
 // Product lookup. It does not select a Product declaration or a supplier.
 use activation/receiver_inputs.omg as receiver;
+use activation/returned_native.omg;
 use host/bindings/installed_requests.omg as installed;
 use host/native/native_sites.omg as sites;
 use host/queries/query_sites.omg as roster;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs}/package_construction.omg as bytes;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -35,8 +37,9 @@ machine validate_with_pending(
     pending: @mutable [bool8]
 ) -> bool8
     requires calls <= companion.calls.length && calls <= pending.length
-    requires pairs <= pairs_view.length && session.call_count <= session.calls.length {
-    |roster|::ordinary(companion, @session.calls[..session.call_count], site) == 1 && walk(
+    requires pairs <= pairs_view.length {
+    let calls_view: @[|requests|::Site] = |installed|::calls_slice(buffers);
+    session.call_count <= calls_view.length && |roster|::ordinary(companion, @calls_view[..session.call_count], site) == 1 && walk(
         @companion.calls[..calls],
         @buffers.published_names.natives,
         @pairs_view[..pairs],
@@ -64,7 +67,7 @@ machine validate_pending_small(
     site: |requests|::Site
 ) -> bool8
     requires calls <= companion.calls.length && calls <= PENDING_SMALL
-    requires pairs <= pairs_view.length && session.call_count <= session.calls.length {
+    requires pairs <= pairs_view.length {
     mutable pending: [bool8; PENDING_SMALL];
     validate_with_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site, @mutable pending[..])
 }
@@ -81,7 +84,7 @@ machine validate_pending_medium(
     site: |requests|::Site
 ) -> bool8
     requires calls <= companion.calls.length && calls <= PENDING_MEDIUM
-    requires pairs <= pairs_view.length && session.call_count <= session.calls.length {
+    requires pairs <= pairs_view.length {
     mutable pending: [bool8; PENDING_MEDIUM];
     validate_with_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site, @mutable pending[..])
 }
@@ -97,10 +100,29 @@ machine validate_pending_large(
     typed: @|lowered|::LoweredTypes,
     site: |requests|::Site
 ) -> bool8
-    requires calls <= companion.calls.length && calls <= |publish|::BUILD_MAX_CALL_SITES
-    requires pairs <= pairs_view.length && session.call_count <= session.calls.length {
-    mutable pending: [bool8; |publish|::BUILD_MAX_CALL_SITES];
-    validate_with_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site, @mutable pending[..])
+    reaches |vm|::OsPageMemory
+    requires calls <= companion.calls.length
+    requires pairs <= pairs_view.length {
+    transition |db|::allocate_zeroed::<bool8>(calls) {
+        |db|::CreateOutcome::<bool8>::Failed -> false,
+        |db|::CreateOutcome::<bool8>::Ok { buffer as owned_pending } -> {
+            mutable pending: |db|::DynamicBuffer<bool8> = move owned_pending;
+            let ok: bool8 = validate_with_pending(
+                companion,
+                calls,
+                pairs_view,
+                pairs,
+                session,
+                buffers,
+                resolved,
+                typed,
+                site,
+                |db|::as_mut_slice::<bool8>(@mutable pending)
+            );
+            |db|::release::<bool8>(move pending);
+            ok
+        }
+    }
 }
 
 public machine validate(
@@ -111,7 +133,8 @@ public machine validate(
     result: |receiver|::Invocation,
     resolved: @|facts|::Publication,
     typed: @|lowered|::LoweredTypes
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: session.last_activation,
         fingerprint: companion.fingerprint
@@ -124,6 +147,9 @@ public machine validate(
     let count: u64 = session.native.formation_count;
     let calls: u64 = companion.count;
     let pairs: u64 = session.host.roots.count;
+    let selections_view: @[|sites|::Selection] = |sites|::selections_slice(@buffers.native_sites);
+    let formations_view: @[|sites|::Selection] = |returned_native|::formations_slice(@buffers.returned_native);
+    let rows_view: @[|returned_native|::Binding] = |returned_native|::rows_slice(@buffers.returned_native);
     transition {
         !returned || companion.refused || entry == 0 || entry != companion.entry_id || session.query_serial != 0 -> false,
         owner.invocation == 0 || owner.invocation != session.host.registrations.owner.activation_id || !|tickets|::returned_to(@session.host.roots, owner) ->
@@ -131,10 +157,9 @@ public machine validate(
         !same_owner(owner, session.native.owner) || !same_owner(owner, session.host.native_bindings.owner) -> false,
         typed.symbol_count != (resolved.symbol_count as u64) || typed.selection_count > typed.selections.length -> false,
         count == 0 || count != session.host.roots.native_sites || count != session.host.native_bindings.count -> false,
-        count > session.native.formations.length || count > session.host.native_bindings.selections.length || pairs > |tickets|::pairs_slice(@buffers.activation).length ->
-            false,
-        calls == 0 || calls > companion.calls.length || calls > |publish|::BUILD_MAX_CALL_SITES || session.call_count > session.calls.length -> false,
-        session.native.count != session.host.roots.native_count || session.native.count > session.native.rows.length || session.native.count > |tickets|::native_slice(@buffers.activation).length ->
+        count > formations_view.length || count > selections_view.length || pairs > |tickets|::pairs_slice(@buffers.activation).length -> false,
+        calls == 0 || calls > companion.calls.length || session.call_count > |installed|::calls_slice(buffers).length -> false,
+        session.native.count != session.host.roots.native_count || session.native.count > rows_view.length || session.native.count > |tickets|::native_slice(@buffers.activation).length ->
             false,
         _ -> {
             // ordinary checks the entire mixed roster, removing only the
@@ -239,11 +264,13 @@ machine checked(
     let occurrence: u32 = declaration.occurrence;
     let id: u64 = occurrence as u64;
     let name: @[u8] = |companion_names|::path(names, declaration.operand.subject.name);
+    let selections_view: @[|sites|::Selection] = |sites|::selections_slice(@buffers.native_sites);
+    let formations_view: @[|sites|::Selection] = |returned_native|::formations_slice(@buffers.returned_native);
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || name.length == 0 -> false,
-        slot >= session.native.formations.length || slot >= session.host.native_bindings.selections.length -> false,
-        !selected(expected, session.host.native_bindings.selections[slot], @buffers.native_site_names, name) -> false,
-        !selected(expected, session.native.formations[slot], @buffers.native_names, name) -> false,
+        slot >= formations_view.length || slot >= selections_view.length -> false,
+        !selected(expected, selections_view[slot], @buffers.native_site_names, name) -> false,
+        !selected(expected, formations_view[slot], @buffers.native_names, name) -> false,
         _ -> {
             let row: |lowered|::BuildSelection = |lowered|::selection_at(typed, id - 1);
             transition {
@@ -398,20 +425,22 @@ machine executions(
     requires cursor <= session.native.count
     terminates by session.native.count - cursor {
     let native_rows: @[|tickets|::Native] = |tickets|::native_slice(@buffers.activation);
+    let executed_rows: @[|returned_native|::Binding] = |returned_native|::rows_slice(@buffers.returned_native);
+    let formations_view: @[|sites|::Selection] = |returned_native|::formations_slice(@buffers.returned_native);
     transition {
         cursor == session.native.count -> true,
-        cursor >= session.native.rows.length || cursor >= native_rows.length -> false,
+        cursor >= executed_rows.length || cursor >= native_rows.length -> false,
         _ -> {
             let event: |tickets|::Native = native_rows[cursor];
-            let slot: u64 = session.native.rows[cursor].formation;
+            let slot: u64 = executed_rows[cursor].formation;
             transition {
-                slot != event.index || slot >= session.native.formation_count || slot >= session.native.formations.length -> false,
-                event.locator_id != cursor + 1 || event.target != session.native.rows[cursor].target -> false,
+                slot != event.index || slot >= session.native.formation_count || slot >= formations_view.length -> false,
+                event.locator_id != cursor + 1 || event.target != executed_rows[cursor].target -> false,
                 _ -> {
-                    let declaration: |sites|::Declaration = session.native.formations[slot].declaration;
+                    let declaration: |sites|::Declaration = formations_view[slot].declaration;
                     transition {
-                        !same_declaration(declaration, session.native.rows[cursor].declaration) -> false,
-                        declaration.operand.subject.name != session.native.rows[cursor].declaration.operand.subject.name -> false,
+                        !same_declaration(declaration, executed_rows[cursor].declaration) -> false,
+                        declaration.operand.subject.name != executed_rows[cursor].declaration.operand.subject.name -> false,
                         _ -> executions(session, buffers, cursor + 1)
                     }
                 }

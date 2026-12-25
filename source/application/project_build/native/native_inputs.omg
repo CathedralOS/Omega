@@ -20,6 +20,7 @@ use {build_entry}/host/bundled/bundled_query_identity.omg as bundled_identity;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {wire}/record_views.omg as views;
 use project_build/queries/bundled_input.omg as bundle;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
 use project_build/queries/bundled_query.omg as query;
 use project_build/queries/standalone_query.omg;
 use {build_entry}/product/native/native_requirements.omg as contracts;
@@ -27,6 +28,7 @@ use project_build/queries/bundled_query_pages.omg as pages;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/activation/returned_product.omg as returned;
 use {build_entry}/host/native/native_frontier.omg as frontier;
+use {build_entry}/activation/returned_native.omg;
 use {build_entry}/host/native/native_sites.omg as sites;
 use {build_entry}/product/product_imports.omg as imports;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -78,6 +80,7 @@ data QueueSlices<'q> {
     pages: @'q mutable [Page];
     formations: @'q mutable [FormationSlot];
     anchors: @'q mutable [|declarations|::Anchor];
+    native_formations: @'q [|sites|::Selection];
 }
 
 data QueueBuffers [linear] {
@@ -237,7 +240,8 @@ public machine capture_in_workspace(
                     mutable qslices: QueueSlices = QueueSlices {
                         pages: |db|::as_mut_slice::<Page>(@mutable qbufs.pages),
                         formations: |db|::as_mut_slice::<FormationSlot>(@mutable qbufs.formations),
-                        anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors)
+                        anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors),
+                        native_formations: |returned_native|::formations_slice(@session_buffers.returned_native)
                     };
                     let ok: bool8 = capture_in_workspace_with_slices(
                         slot,
@@ -423,7 +427,8 @@ public machine capture(
                     mutable qslices: QueueSlices = QueueSlices {
                         pages: |db|::as_mut_slice::<Page>(@mutable qbufs.pages),
                         formations: |db|::as_mut_slice::<FormationSlot>(@mutable qbufs.formations),
-                        anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors)
+                        anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors),
+                        native_formations: |returned_native|::formations_slice(@session_buffers.returned_native)
                     };
                     let ok: bool8 = capture_with_slices(
                         slot,
@@ -614,9 +619,9 @@ machine visit_loop<'q, 'a>(
     terminates by count - cursor {
     transition {
         cursor == count -> true,
-        cursor >= execution.dependencies.native.formations.length || cursor >= qslices.formations.length -> false,
+        cursor >= qslices.native_formations.length || cursor >= qslices.formations.length -> false,
         _ -> {
-            let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
+            let row: |sites|::Selection = qslices.native_formations[cursor];
             let id: u64 = row.declaration.selecting_machine.source_id as u64;
             let live: u64 = inputs.prepared.file_count;
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
@@ -1110,59 +1115,69 @@ machine run_batched_native_verification<'q>(
                     transition !collected || unique_count == 0u64 || unique_count > unique_targets.length {
                         true -> false,
                         false ->
-                            match |query|::check_batch(
-                                    library,
-                                    library_buffers,
-                                    library_bytes,
-                                    0u64,
-                                    @unique_targets[..unique_count],
-                                    unique_count,
-                                    execution,
-                                    scratch,
-                                    scratch_slabs,
-                                    product
-                                ) {
-                                |query|::CheckedPages::Refused -> false,
-                                |query|::CheckedPages::Capacity -> false,
-                                |query|::CheckedPages::Ready ->
-                                    verify_all_batched(
-                                        sources_view[0].package_key,
-                                        execution,
-                                        session_buffers,
-                                        build,
-                                        inputs,
-                                        input_slabs,
-                                        scratch,
-                                        scratch_slabs,
-                                        product,
-                                        queue,
-                                        qslices,
-                                        @page_source_ids[..limit],
-                                        contract_bytes,
-                                        0u64,
-                                        limit
-                                    ) && absorb(scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool)),
-                                |query|::CheckedPages::Expanded { storage as owned } -> {
-                                    mutable storage: |page_slabs|::PageStorage = move owned;
-                                    let verified: bool8 = verify_all_batched(
-                                        sources_view[0].package_key,
-                                        execution,
-                                        session_buffers,
-                                        build,
-                                        inputs,
-                                        input_slabs,
-                                        scratch,
-                                        @mutable storage,
-                                        product,
-                                        queue,
-                                        qslices,
-                                        @page_source_ids[..limit],
-                                        contract_bytes,
-                                        0u64,
-                                        limit
-                                    ) && absorb(scratch, |page_slabs|::slice_bytes(@storage.product_pool));
-                                    |page_slabs|::release(move storage);
-                                    verified
+                            match |packages|::allocate_closure_buffers() {
+                                |packages|::ClosureBuffersOutcome::Failed -> false,
+                                |packages|::ClosureBuffersOutcome::Ok { buffers as owned_dep_pkgs } -> {
+                                    mutable dep_packages_bufs: |packages|::ClosureBuffers = move owned_dep_pkgs;
+                                    let checked_ok: bool8 = match |query|::check_batch(
+                                            library,
+                                            library_buffers,
+                                            library_bytes,
+                                            0u64,
+                                            @unique_targets[..unique_count],
+                                            unique_count,
+                                            execution,
+                                            session_buffers,
+                                            scratch,
+                                            @mutable dep_packages_bufs,
+                                            scratch_slabs,
+                                            product
+                                        ) {
+                                        |query|::CheckedPages::Refused -> false,
+                                        |query|::CheckedPages::Capacity -> false,
+                                        |query|::CheckedPages::Ready ->
+                                            verify_all_batched(
+                                                sources_view[0].package_key,
+                                                execution,
+                                                session_buffers,
+                                                build,
+                                                inputs,
+                                                input_slabs,
+                                                scratch,
+                                                scratch_slabs,
+                                                product,
+                                                queue,
+                                                qslices,
+                                                @page_source_ids[..limit],
+                                                contract_bytes,
+                                                0u64,
+                                                limit
+                                            ) && absorb(scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool)),
+                                        |query|::CheckedPages::Expanded { storage as owned } -> {
+                                            mutable storage: |page_slabs|::PageStorage = move owned;
+                                            let verified: bool8 = verify_all_batched(
+                                                sources_view[0].package_key,
+                                                execution,
+                                                session_buffers,
+                                                build,
+                                                inputs,
+                                                input_slabs,
+                                                scratch,
+                                                @mutable storage,
+                                                product,
+                                                queue,
+                                                qslices,
+                                                @page_source_ids[..limit],
+                                                contract_bytes,
+                                                0u64,
+                                                limit
+                                            ) && absorb(scratch, |page_slabs|::slice_bytes(@storage.product_pool));
+                                            |page_slabs|::release(move storage);
+                                            verified
+                                        }
+                                    };
+                                    |packages|::release_closure_buffers(move dep_packages_bufs);
+                                    checked_ok
                                 }
                             }
                     }
@@ -1274,10 +1289,10 @@ machine collect_batch_targets<'q>(
             let cursor: u64 = page.first;
             let used: u64 = inputs.prepared.byte_count;
             transition {
-                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= execution.dependencies.native.formations.length -> false,
+                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= qslices.native_formations.length -> false,
                 cursor >= qslices.formations.length || qslices.formations[cursor].page != index -> false,
                 _ -> {
-                    let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
+                    let row: |sites|::Selection = qslices.native_formations[cursor];
                     match select_page(
                             build,
                             session_buffers,
@@ -1374,10 +1389,10 @@ machine verify_all_batched<'q>(
             let used: u64 = inputs.prepared.byte_count;
             let target_source_id: u64 = page_source_ids[index];
             transition {
-                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= execution.dependencies.native.formations.length -> false,
+                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= qslices.native_formations.length -> false,
                 cursor >= qslices.formations.length || qslices.formations[cursor].page != index -> false,
                 _ -> {
-                    let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
+                    let row: |sites|::Selection = qslices.native_formations[cursor];
                     mutable unused_loaded_id: u64 = 0u64;
                     match select_page(
                             build,
@@ -1581,7 +1596,7 @@ machine verify_group_batched_entry0<'q>(
     crashes? Trap {
     transition {
         cursor == count -> true,
-        cursor >= qslices.formations.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
+        cursor >= qslices.formations.length || cursor >= qslices.anchors.length || cursor >= qslices.native_formations.length -> false,
         queue.checked >= count -> false,
         _ -> {
             let slot_row: FormationSlot = qslices.formations[cursor];
@@ -1590,7 +1605,7 @@ machine verify_group_batched_entry0<'q>(
                 true -> false,
                 false -> {
                     let anchor: |declarations|::Anchor = |declarations|::resolve_prepared_batch_entry0(
-                        execution.dependencies.native.formations[cursor],
+                        qslices.native_formations[cursor],
                         @session_buffers.native_site_names,
                         build_file,
                         build_pool,
@@ -1657,7 +1672,7 @@ machine verify_group_batched_additional<'q>(
     crashes? Trap {
     transition {
         cursor == count -> true,
-        cursor >= qslices.formations.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
+        cursor >= qslices.formations.length || cursor >= qslices.anchors.length || cursor >= qslices.native_formations.length -> false,
         queue.checked >= count -> false,
         _ -> {
             let slot_row: FormationSlot = qslices.formations[cursor];
@@ -1666,7 +1681,7 @@ machine verify_group_batched_additional<'q>(
                 true -> false,
                 false -> {
                     let anchor: |declarations|::Anchor = |declarations|::resolve_prepared_batch(
-                        execution.dependencies.native.formations[cursor],
+                        qslices.native_formations[cursor],
                         @session_buffers.native_site_names,
                         target_source_id,
                         build_file,

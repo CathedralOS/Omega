@@ -5,10 +5,9 @@ use host/dependencies/dependency_requests.omg as requests;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
-use {pm_build_source_acquisition}/build_source_acquisition.omg as acquisition;
-use {omega_interpreter}/memory/storage.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {wire}/record_views.omg as views;
-use {wire}/codec_bytes.omg as bytes;
 
 // A reflected name is already canonical. A Product service instead
 // names a declaration through an import in the issuing Build.
@@ -34,9 +33,85 @@ public data Service [copy] {
 public data Table {
     count: u64;
     bound: u64;
-    services: [Service; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
     used: u64;
-    names: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public data TableBuffers [linear] {
+    services: |db|::DynamicBuffer<Service>;
+    names: |db|::DynamicBuffer<u8>;
+}
+
+public data TableBuffersOutcome {
+    case Ok(buffers: TableBuffers);
+    case Failed;
+}
+
+public machine allocate_table_buffers(
+) -> TableBuffersOutcome
+    reaches |os_vm|::OsPageMemory {
+    transition |db|::allocate::<Service>(0u64) {
+        |db|::CreateOutcome::<Service>::Failed -> TableBuffersOutcome::Failed,
+        |db|::CreateOutcome::<Service>::Ok { buffer as services } ->
+            match |db|::allocate::<u8>(0u64) {
+                |db|::CreateOutcome::<u8>::Failed -> {
+                    |db|::release::<Service>(move services);
+                    TableBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u8>::Ok { buffer as names } ->
+                    TableBuffersOutcome::Ok {
+                        buffers: TableBuffers { services: move services, names: move names }
+                    }
+            }
+    }
+}
+
+public machine release_table_buffers(
+    buffers: TableBuffers
+)
+    reaches |os_vm|::OsPageMemory {
+    let { services, names } = move buffers;
+    |db|::release::<u8>(move names);
+    |db|::release::<Service>(move services);
+}
+
+public machine clear_table_buffers(
+    buffers: @mutable TableBuffers
+) {
+    |db|::clear::<Service>(@mutable buffers.services);
+    |db|::clear::<u8>(@mutable buffers.names);
+}
+
+public machine services_slice<'view>(
+    buffers: @'view TableBuffers
+) -> @'view [Service] {
+    |db|::as_slice::<Service>(@buffers.services)
+}
+
+public machine services_mut_slice<'view>(
+    buffers: @'view mutable TableBuffers
+) -> @'view mutable [Service] {
+    |db|::as_mut_slice::<Service>(@mutable buffers.services)
+}
+
+public machine names_slice<'view>(
+    buffers: @'view TableBuffers
+) -> @'view [u8] {
+    |db|::as_slice::<u8>(@buffers.names)
+}
+
+public machine append_name_bytes(
+    buffers: @mutable TableBuffers,
+    text: @[u8]
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
+    |db|::extend_bytes_in_place(@mutable buffers.names, text)
+}
+
+public machine truncate_names(
+    buffers: @mutable TableBuffers,
+    len: u64
+) {
+    |db|::truncate::<u8>(@mutable buffers.names, len);
 }
 
 public data Batch [copy] {
@@ -72,43 +147,55 @@ public machine declared_name(
 // supplied their package identities and any default aliases.
 public machine capture(
     table: @mutable Table,
-    host: @|requests|::Host
-) -> Capture {
+    table_bufs: @mutable TableBuffers,
+    host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers
+) -> Capture
+    reaches |os_vm|::OsPageMemory {
     let count: u64 = host.registrations.count;
     let first: u64 = table.count;
     let used: u64 = table.used;
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_service_ids: @[u32] = |requests|::service_ids_slice(host_bufs);
+    let host_deferred: @[|paths|::PathSpan] = |requests|::deferred_slice(host_bufs);
     transition {
-        count == 0 || count > host.dependencies.length || first > table.services.length || used > table.names.length -> Capture::Invalid,
+        count == 0 || count > host_deps.length || first > table_bufs.services.length || used > table_bufs.names.length -> Capture::Invalid,
         _ -> {
-            let last: |requests|::Dependency = host.dependencies[count - 1];
+            let last: |requests|::Dependency = host_deps[count - 1];
             let declared: u64 = last.service_start +| last.service_count;
             let deferred: u64 = last.deferred_start +| last.deferred_count;
             let length: u64 = declared +| deferred;
             let owner: |tickets|::Owner = host.roots.owner;
+            let needed_services: u64 = first +| length;
             transition {
-                declared > host.service_ids.length || deferred > host.deferred.length || host.roots.service_bytes > host.roots.service_paths.length ->
+                declared > host_service_ids.length || deferred > host_deferred.length || host.roots.service_bytes > host.roots.service_paths.length ->
                     Capture::Invalid,
                 length != 0 && (owner.invocation == 0 || owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner)) ->
                     Capture::Invalid,
-                length > table.services.length - first -> Capture::Capacity,
-                _ ->
+                needed_services < first || needed_services - first != length -> Capture::Capacity,
+                !|db|::ensure_len_zeroed_in_place::<Service>(@mutable table_bufs.services, needed_services) -> Capture::Capacity,
+                _ -> {
+                    |db|::truncate::<u8>(@mutable table_bufs.names, used);
                     copy_names(
                         table,
+                        table_bufs,
                         host,
-                        @host.service_ids[..declared],
-                        @host.deferred[..deferred],
+                        @host_service_ids[..declared],
+                        @host_deferred[..deferred],
                         @host.roots.service_paths[..host.roots.service_bytes],
                         first,
                         used,
                         length,
                         0
                     )
+                }
             }
         }
     }
 
     machine copy_names(
         table: @mutable Table,
+        table_bufs: @mutable TableBuffers,
         host: @|requests|::Host,
         identities: @[u32],
         deferred: @[|paths|::PathSpan],
@@ -119,6 +206,7 @@ public machine capture(
         index: u64
     ) -> Capture
         requires index <= count
+        reaches |os_vm|::OsPageMemory
         terminates by count - index {
         let slot: u64 = first +| index;
         transition {
@@ -129,7 +217,7 @@ public machine capture(
                     batch: Batch { first: first, declared: identities.length, count: index }
                 }
             },
-            slot >= table.services.length -> Capture::Capacity,
+            slot >= table_bufs.services.length -> Capture::Capacity,
             _ -> {
                 let name: |paths|::PathSpan = match {
                     index < identities.length -> declared_name(host, identities[index]),
@@ -138,12 +226,14 @@ public machine capture(
                 };
                 transition {
                     name.len == 0 || name.offset > names.length || name.len > names.length - name.offset -> Capture::Invalid,
+                    !|db|::extend_bytes_in_place(@mutable table_bufs.names, @names[name.offset..name.offset + name.len]) -> Capture::Capacity,
                     _ -> {
-                        let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], position, @names[name.offset..name.offset + name.len]);
-                        transition !copied.ok {
+                        let next_pos: u64 = table_bufs.names.length;
+                        let services_mut: @mutable [Service] = |db|::as_mut_slice::<Service>(@mutable table_bufs.services);
+                        transition slot >= services_mut.length {
                             true -> Capture::Capacity,
                             false -> {
-                                table.services[slot] = Service {
+                                services_mut[slot] = Service {
                                     identity: match index < identities.length {
                                         true -> Identity::Reflected,
                                         false -> Identity::Deferred
@@ -151,7 +241,7 @@ public machine capture(
                                     name: |views|::FieldSpan { offset: position, length: name.len },
                                     ..
                                 };
-                                copy_names(table, host, identities, deferred, names, first, copied.next_pos, count, index + 1)
+                                copy_names(table, table_bufs, host, identities, deferred, names, first, next_pos, count, index + 1)
                             }
                         }
                     }
@@ -163,16 +253,19 @@ public machine capture(
 
 public machine bind(
     table: @mutable Table,
+    table_bufs: @mutable TableBuffers,
     batch: Batch,
     request: |requests|::Dependency,
     alias_offset: u64
 ) -> bool8 {
+    let services_mut: @mutable [Service] = |db|::as_mut_slice::<Service>(@mutable table_bufs.services);
     transition {
-        batch.first > table.count || batch.count > table.count - batch.first || batch.declared > batch.count || table.count > table.services.length -> false,
+        batch.first > table.count || batch.count > table.count - batch.first || batch.declared > batch.count || table.count > services_mut.length -> false,
         _ -> {
             let pending: u64 = batch.first +| batch.declared;
-            bind_range(table, batch.first, batch.declared, request.service_start, request.service_count, alias_offset) && bind_range(
+            bind_range(table, services_mut, batch.first, batch.declared, request.service_start, request.service_count, alias_offset) && bind_range(
                 table,
+                services_mut,
                 pending,
                 batch.count - batch.declared,
                 request.deferred_start,
@@ -184,6 +277,7 @@ public machine bind(
 
     machine bind_range(
         table: @mutable Table,
+        services: @mutable [Service],
         base: u64,
         length: u64,
         start: u64,
@@ -193,8 +287,8 @@ public machine bind(
         let first: u64 = base +| start;
         let end: u64 = first +| count;
         transition {
-            start > length || count > length - start || first > end || end > table.services.length -> false,
-            !assign(@mutable table.services[first..end], alias_offset, 0) -> false,
+            start > length || count > length - start || first > end || end > services.length -> false,
+            !assign(@mutable services[first..end], alias_offset, 0) -> false,
             _ -> {
                 table.bound = table.bound +| count;
                 true

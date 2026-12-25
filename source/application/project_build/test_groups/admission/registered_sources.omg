@@ -11,6 +11,8 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine discover<'a>(
     input: |product_pages|::Input<'a>,
@@ -19,7 +21,8 @@ public machine discover<'a>(
     product: @|frontend|::Stage06Workspace,
     parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
-) -> |tests|::Discovery {
+) -> |tests|::Discovery
+    reaches |vm|::OsPageMemory {
     let entry: |tests|::Discovery = |tests|::discover(source, binding, product, output);
     transition input {
         |product_pages|::Input::Single -> entry,
@@ -41,6 +44,7 @@ machine append<'a>(
     written: u64
 ) -> |tests|::Discovery
     requires page <= pages.count
+    reaches |vm|::OsPageMemory
     terminates by pages.count - page {
     transition {
         written > output.length -> |tests|::Discovery::Refused,
@@ -105,9 +109,26 @@ machine discover_page_large(
     facts: @|prep|::PreparedPage,
     product: @|frontend|::Stage06Workspace,
     output: @mutable [|tests|::Entry]
-) -> |tests|::Discovery {
-    mutable entries: [|driver|::Entry; |driver|::ENTRY_CAPACITY];
-    discover_page_in(source, parsed_scratch, binding, types, facts, product, @mutable entries[..], output)
+) -> |tests|::Discovery
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|driver|::Entry>(parsed_scratch.roots.count) {
+        |db|::CreateOutcome::<|driver|::Entry>::Failed -> |tests|::Discovery::Refused,
+        |db|::CreateOutcome::<|driver|::Entry>::Ok { buffer as owned_entries } -> {
+            mutable entries: |db|::DynamicBuffer<|driver|::Entry> = move owned_entries;
+            let result: |tests|::Discovery = discover_page_in(
+                source,
+                parsed_scratch,
+                binding,
+                types,
+                facts,
+                product,
+                |db|::as_mut_slice::<|driver|::Entry>(@mutable entries),
+                output
+            );
+            |db|::release::<|driver|::Entry>(move entries);
+            result
+        }
+    }
 }
 
 machine discover_page<'a>(
@@ -116,7 +137,8 @@ machine discover_page<'a>(
     product: @|frontend|::Stage06Workspace,
     parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
-) -> |tests|::Discovery {
+) -> |tests|::Discovery
+    reaches |vm|::OsPageMemory {
     mutable types: |typing|::TypedPage;
     mutable facts: |prep|::PreparedPage;
     transition {

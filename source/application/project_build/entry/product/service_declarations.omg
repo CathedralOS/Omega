@@ -11,7 +11,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {wire}/record_views.omg as views;
 
 use {build_inputs}/dependency_graph.omg as graph;
-use {wire}/codec_bytes.omg as bytes;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Capture only the import chosen by this Build. Nothing in an operand's
 // spelling is interpreted relative to another Build's alias table.
@@ -20,10 +20,14 @@ public machine capture(
     items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     table: @mutable |ceilings|::Table,
+    table_bufs: @mutable |ceilings|::TableBuffers,
     first: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = table.count;
-    first <= count && count <= table.services.length && table.used <= table.names.length && collect(source, items, members, table, first, count)
+    let services_len: u64 = |ceilings|::services_slice(@($table_bufs)).length;
+    let names_len: u64 = |ceilings|::names_slice(@($table_bufs)).length;
+    first <= count && count <= services_len && table.used <= names_len && collect(source, items, members, table, table_bufs, first, count)
 }
 
 machine collect(
@@ -31,27 +35,31 @@ machine collect(
     items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     table: @mutable |ceilings|::Table,
+    table_bufs: @mutable |ceilings|::TableBuffers,
     index: u64,
     count: u64
 ) -> bool8
     requires index <= count
+    reaches |vm|::OsPageMemory
     terminates by count - index {
+    let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@($table_bufs));
+    let names_view: @[u8] = |ceilings|::names_slice(@($table_bufs));
     transition {
         index == count -> true,
-        index >= table.services.length -> false,
-        table.services[index].identity in |ceilings|::Identity::Reflected -> collect(source, items, members, table, index + 1, count),
-        !(table.services[index].identity in |ceilings|::Identity::Deferred) -> false,
+        index >= services_view.length -> false,
+        services_view[index].identity in |ceilings|::Identity::Reflected -> collect(source, items, members, table, table_bufs, index + 1, count),
+        !(services_view[index].identity in |ceilings|::Identity::Deferred) -> false,
         _ -> {
-            let name: |views|::FieldSpan = table.services[index].name;
+            let name: |views|::FieldSpan = services_view[index].name;
             let end: u64 = name.offset +| name.length;
             transition {
-                name.offset >= end || end > table.used || end > table.names.length -> false,
+                name.offset >= end || end > table.used || end > names_view.length -> false,
                 _ -> {
-                    let ordinal: u64 = |operands|::operand_import(source, 0, 1, items, members, @table.names[name.offset..end]);
+                    let ordinal: u64 = |operands|::operand_import(source, 0, 1, items, members, @names_view[name.offset..end]);
                     transition {
                         ordinal >= items.length -> false,
-                        !capture_file(source, items[ordinal], members, table, index, name.offset, end) -> false,
-                        _ -> collect(source, items, members, table, index + 1, count)
+                        !capture_file(source, items[ordinal], members, table, table_bufs, index, name.offset, end) -> false,
+                        _ -> collect(source, items, members, table, table_bufs, index + 1, count)
                     }
                 }
             }
@@ -64,10 +72,12 @@ machine capture_file(
     item: |imports|::Row,
     members: @[|ids|::Identifier],
     table: @mutable |ceilings|::Table,
+    table_bufs: @mutable |ceilings|::TableBuffers,
     index: u64,
     begin: u64,
     end: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let route: |imports|::Route = |imports|::route(item);
     let first: u64 = route.first;
     let last: u64 = route.limit;
@@ -76,11 +86,13 @@ machine capture_file(
     let local: bool8 = route.local;
     let root: u64 = route.root_start;
     let stop: u64 = route.root_end;
+    let services_len: u64 = |ceilings|::services_slice(@($table_bufs)).length;
+    let names_view: @[u8] = |ceilings|::names_slice(@($table_bufs));
     transition {
-        index >= table.services.length || begin >= end || end > table.names.length || alias >= limit || limit > source.length -> false,
+        index >= services_len || begin >= end || end > names_view.length || alias >= limit || limit > source.length -> false,
         first >= last || last > members.length || root > stop || stop > source.length || (!local && root == stop) -> false,
         _ -> {
-            let length: u64 = |operands|::member(@table.names[begin..end], @source[alias..limit]).len;
+            let length: u64 = |operands|::member(@names_view[begin..end], @source[alias..limit]).len;
             mutable arena: |ids|::IdentifierTextArena;
             let path: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable arena, @members[first..last], "/");
             transition {
@@ -88,17 +100,21 @@ machine capture_file(
                     false,
                 _ -> {
                     let start: u64 = table.used;
-                    let left: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], start, @source[root..stop]);
-                    let buffer: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], left.next_pos, @arena.owned_bytes[..arena.owned_len]);
-                    transition !left.ok || !buffer.ok {
+                    |ceilings|::truncate_names(table_bufs, start);
+                    let left_ok: bool8 = |ceilings|::append_name_bytes(table_bufs, @source[root..stop]);
+                    let mid_pos: u64 = table_bufs.names.length;
+                    let right_ok: bool8 = left_ok && |ceilings|::append_name_bytes(table_bufs, @arena.owned_bytes[..arena.owned_len]);
+                    let end_pos: u64 = table_bufs.names.length;
+                    let services_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(table_bufs);
+                    transition !right_ok || index >= services_mut.length {
                         true -> false,
                         false -> {
-                            table.services[index].identity = |ceilings|::Identity::Imported {
+                            services_mut[index].identity = |ceilings|::Identity::Imported {
                                 root: |views|::FieldSpan { offset: start, length: stop - root },
-                                stem: |views|::FieldSpan { offset: left.next_pos, length: arena.owned_len },
+                                stem: |views|::FieldSpan { offset: mid_pos, length: arena.owned_len },
                                 member: |views|::FieldSpan { offset: end - length, length: length }
                             };
-                            table.used = buffer.next_pos;
+                            table.used = end_pos;
                             true
                         }
                     }
@@ -110,11 +126,15 @@ machine capture_file(
 
 public machine reserve(
     closure: @mutable |packages|::Closure,
+    closure_bufs: @mutable |packages|::ClosureBuffers,
     files: @mutable |authored|::EntryImports
 ) -> bool8 {
     let count: u64 = closure.ceilings.count;
-    |packages|::readable(closure) && count <= closure.ceilings.services.length && closure.ceilings.used <= closure.ceilings.names.length && select(
+    let services_len: u64 = |ceilings|::services_slice(@closure_bufs.ceilings).length;
+    let names_len: u64 = |ceilings|::names_slice(@closure_bufs.ceilings).length;
+    |packages|::readable(closure, @($closure_bufs)) && count <= services_len && closure.ceilings.used <= names_len && select(
         closure,
+        closure_bufs,
         files,
         count,
         0
@@ -123,44 +143,50 @@ public machine reserve(
 
 machine select(
     closure: @mutable |packages|::Closure,
+    closure_bufs: @mutable |packages|::ClosureBuffers,
     files: @mutable |authored|::EntryImports,
     count: u64,
     index: u64
 ) -> bool8
     requires index <= count
     terminates by count - index {
+    let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
     transition {
         index == count -> true,
-        index >= closure.ceilings.services.length || !closure.ceilings.services[index].bound -> false,
-        _ ->
-            match closure.ceilings.services[index].identity {
-                |ceilings|::Identity::Reflected -> select(closure, files, count, index + 1),
+        index >= services_view.length || !services_view[index].bound -> false,
+        _ -> {
+            let service_row: |ceilings|::Service = services_view[index];
+            match service_row.identity {
+                |ceilings|::Identity::Reflected -> select(closure, closure_bufs, files, count, index + 1),
                 |ceilings|::Identity::Imported { root, stem, member } -> {
-                    let slot: u64 = reserve_file(closure, closure.ceilings.services[index].alias_offset, root, stem, files);
-                    transition slot < files.local_count && slot < files.local_paths.length {
-                        false -> false,
-                        true -> {
-                            closure.ceilings.services[index].imported_root = root;
-                            closure.ceilings.services[index].imported_stem = stem;
-                            closure.ceilings.services[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
-                            select(closure, files, count, index + 1)
+                    let slot: u64 = reserve_file(closure, @($closure_bufs), service_row.alias_offset, root, stem, files);
+                    let services_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+                    transition slot >= files.local_count || slot >= files.local_paths.length || index >= services_mut.length {
+                        true -> false,
+                        false -> {
+                            services_mut[index].imported_root = root;
+                            services_mut[index].imported_stem = stem;
+                            services_mut[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
+                            select(closure, closure_bufs, files, count, index + 1)
                         }
                     }
                 },
                 |ceilings|::Identity::Selected { member,.. } -> {
-                    let root: |views|::FieldSpan = closure.ceilings.services[index].imported_root;
-                    let stem: |views|::FieldSpan = closure.ceilings.services[index].imported_stem;
-                    let slot: u64 = reserve_file(closure, closure.ceilings.services[index].alias_offset, root, stem, files);
-                    transition slot < files.local_count && slot < files.local_paths.length {
-                        false -> false,
-                        true -> {
-                            closure.ceilings.services[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
-                            select(closure, files, count, index + 1)
+                    let root: |views|::FieldSpan = service_row.imported_root;
+                    let stem: |views|::FieldSpan = service_row.imported_stem;
+                    let slot: u64 = reserve_file(closure, @($closure_bufs), service_row.alias_offset, root, stem, files);
+                    let services_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+                    transition slot >= files.local_count || slot >= files.local_paths.length || index >= services_mut.length {
+                        true -> false,
+                        false -> {
+                            services_mut[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
+                            select(closure, closure_bufs, files, count, index + 1)
                         }
                     }
                 },
                 _ -> false
             }
+        }
     }
 }
 
@@ -168,6 +194,7 @@ machine select(
 // from the edge's requester, even when several packages reuse an alias.
 machine reserve_file(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     offset: u64,
     root: |views|::FieldSpan,
     stem: |views|::FieldSpan,
@@ -175,26 +202,29 @@ machine reserve_file(
 ) -> u64 {
     let end: u64 = root.offset +| root.length;
     let limit: u64 = stem.offset +| stem.length;
-    let text: @[u8] = @closure.ceilings.names[..];
+    let text: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
+    let pkgs_view: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(closure_bufs);
+    let edges_view: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(closure_bufs);
+    let aliases_view: @[u8] = |packages|::aliases_slice(closure_bufs);
     transition {
         root.offset > end || end > closure.ceilings.used || end > text.length || stem.offset >= limit || limit > closure.ceilings.used || limit > text.length ->
             |authored|::INVALID_SLOT,
-        closure.count > closure.packages.length || closure.length > closure.edges.length || closure.used > closure.aliases.length -> |authored|::INVALID_SLOT,
+        closure.count > pkgs_view.length || closure.length > edges_view.length || closure.used > aliases_view.length -> |authored|::INVALID_SLOT,
         _ -> {
-            let edges: @[|graph|::PackageDependencyEdge] = @closure.edges[..closure.length];
+            let edges: @[|graph|::PackageDependencyEdge] = @edges_view[..closure.length];
             let at: u64 = issuer(edges, offset, 0);
             transition at < edges.length {
                 false -> |authored|::INVALID_SLOT,
                 true -> {
                     let requester: |graph|::PackageKeyDigest = edges[at].requester;
-                    let packages: @[|graph|::PackageKeyDigest] = @closure.packages[..closure.count];
+                    let packages: @[|graph|::PackageKeyDigest] = @pkgs_view[..closure.count];
                     let current: u64 = match |graph|::digest_eq(@requester, @closure.root) {
                         true -> 0,
                         false -> |graph|::binary_search_package(packages, @requester) +| 1
                     };
                     let owner: u64 = match root.length == 0 {
                         true -> current,
-                        false -> |authored|::dependency(closure.root, packages, edges, @closure.aliases[..closure.used], current, @text[root.offset..end]) +| 1
+                        false -> |authored|::dependency(closure.root, packages, edges, @aliases_view[..closure.used], current, @text[root.offset..end]) +| 1
                     };
                     transition owner <= packages.length {
                         false -> |authored|::INVALID_SLOT,
@@ -234,7 +264,8 @@ public machine resolve(
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 name == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-                !|symbols|::symbol_is_public_get(resolved, slot) || !|symbols|::symbol_is_boundary_trait_get(resolved, slot) || |symbols|::symbol_parent_get(resolved, slot) != scope -> 0,
+                !|symbols|::symbol_is_public_get(resolved, slot) || !|symbols|::symbol_is_boundary_trait_get(resolved, slot) || |symbols|::symbol_parent_get(resolved, slot) != scope ->
+                    0,
                 |symbols|::type_parameters_get(resolved, slot).count != 0 || |symbols|::generic_binders_get(resolved, slot).lifetimes != 0 -> 0,
                 _ -> symbol
             }

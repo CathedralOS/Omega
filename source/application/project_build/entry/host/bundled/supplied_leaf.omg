@@ -1,4 +1,5 @@
 use {build_host_requests}/activation_handles.omg as handles;
+use {build_host_requests}/registrations.omg;
 // A successor borrows a checked dependency as a Build library. Resolve
 // every handle through its original registration and retained leaf. The
 // source key, entry, member identity and consumption digest stay full width.
@@ -82,6 +83,7 @@ public machine select(
     record: |leaf|::Record,
     slot: u64,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     batch: @|children|::Workspace,
     plan: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
@@ -95,11 +97,13 @@ public machine select(
     let used: u64 = plan.normalized_pool_len;
     let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     transition {
-        slot >= batch.pending || slot >= host.issued.length || slot >= host.dependencies.length || slot >= plan_deps.length -> Selection::Refused,
+        slot >= batch.pending || slot >= host_issued.length || slot >= host_deps.length || slot >= plan_deps.length -> Selection::Refused,
         used > plan_text.length || !|leaf|::current(record, slot, batch, profile, entry, seed) -> Selection::Refused,
         _ -> {
-            let request: |requests|::Dependency = host.dependencies[slot];
+            let request: |requests|::Dependency = host_deps[slot];
             let row: |planner|::ResolvedDependencyPlan = plan_deps[slot];
             let alias: |planner|::ManifestTextSpan = row.alias;
             let pool: @[u8] = @plan_text[..used];
@@ -108,9 +112,9 @@ public machine select(
             let alias_end: u64 = alias_start +| alias_len;
             transition {
                 request.service_count != 0 || request.deferred_count != 0 || row.service_count != 0 -> Selection::Pending,
-                !|registered|::matches_closed_bundles(plan, plan_buffers, host, batch, digest, bytes, inventory) -> Selection::Refused,
+                !|registered|::matches_closed_bundles(plan, plan_buffers, host, host_bufs, batch, digest, bytes, inventory) -> Selection::Refused,
                 alias_start > pool.length || alias_len > pool.length - alias_start || alias_start > alias_end || alias_end > pool.length -> Selection::Refused,
-                _ -> supply(record, host.issued[slot].marker.opaque_identity, alias, @pool[alias_start..alias_end], profile)
+                _ -> supply(record, host_issued[slot].marker.opaque_identity, alias, @pool[alias_start..alias_end], profile)
             }
         }
     }

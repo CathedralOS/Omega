@@ -34,6 +34,7 @@ public data Acquisition [copy] {
 
 public machine acquire_verified(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     library: @[u8; 32],
@@ -46,6 +47,7 @@ public machine acquire_verified(
 ) -> Acquisition {
     acquire_verified_with_member(
         host,
+        host_bufs,
         identity,
         structural_type,
         library,
@@ -61,6 +63,7 @@ public machine acquire_verified(
 
 public machine acquire_retained_verified(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     library: @[u8; 32],
@@ -72,11 +75,12 @@ public machine acquire_retained_verified(
     catalog_index: @[|catalog|::Entry],
     output: @mutable [|member|::Entry]
 ) -> Acquisition {
-    acquire_verified_with_member(host, identity, structural_type, library, verified, retained, payload, entries, limits, catalog_index, output)
+    acquire_verified_with_member(host, host_bufs, identity, structural_type, library, verified, retained, payload, entries, limits, catalog_index, output)
 }
 
 machine acquire_verified_with_member(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     library: @[u8; 32],
@@ -88,14 +92,17 @@ machine acquire_verified_with_member(
     catalog_index: @[|catalog|::Entry],
     output: @mutable [|member|::Entry]
 ) -> Acquisition {
-    let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, @host.issued[..], identity, structural_type);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, host_issued, identity, structural_type);
     transition found {
         |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
             transition {
                 prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != slot -> Acquisition::InvalidRequest,
-                host.registrations.product_count != host.registrations.count || slot >= host.dependencies.length -> Acquisition::InvalidRequest,
+                host.registrations.product_count != host.registrations.count || slot >= host_deps.length -> Acquisition::InvalidRequest,
                 _ -> {
-                    let row: |requests|::Dependency = host.dependencies[slot];
+                    let row: |requests|::Dependency = host_deps[slot];
                     let name: |views|::FieldSpan = row.locator;
                     let alias: |views|::FieldSpan = row.alias;
                     let first: u64 = alias.offset;
@@ -105,12 +112,12 @@ machine acquire_verified_with_member(
                         row.source in |requests|::Source::Unknown -> Acquisition::InvalidRequest,
                         !(row.source in |requests|::Source::Bundled) -> Acquisition::OtherSource,
                         row.revision.length != 0 || row.package_name.length != 0 -> Acquisition::InvalidRequest,
-                        first > start || start >= end || end > host.text.length || end > host.used || host.used > host.text.length ->
+                        first > start || start >= end || start > host_text.length || end > host_text.length || end > host.used || host.used > host_text.length ->
                             Acquisition::InvalidRequest,
                         start - first != alias.length || end - start != name.length -> Acquisition::InvalidRequest,
-                        first != start && !|declarations|::project_name_is_valid(@host.text[first..start]) -> Acquisition::InvalidRequest,
+                        first != start && !|declarations|::project_name_is_valid(@host_text[first..start]) -> Acquisition::InvalidRequest,
                         _ -> {
-                            let requested: @[u8] = @host.text[start..end];
+                            let requested: @[u8] = @host_text[start..end];
                             transition |declarations|::project_name_is_valid(requested) {
                                 false -> Acquisition::InvalidRequest,
                                 true -> {
@@ -153,6 +160,7 @@ machine acquire_verified_with_member(
 
 public machine acquire(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     library: @[u8; 32],
@@ -163,5 +171,5 @@ public machine acquire(
     output: @mutable [|member|::Entry]
 ) -> Acquisition {
     let verified: |member|::VerifiedLibrary = |member|::verify_library(library, payload, entries, scratch);
-    acquire_verified(host, identity, structural_type, library, @verified, payload, entries, limits, @scratch[..], output)
+    acquire_verified(host, host_bufs, identity, structural_type, library, @verified, payload, entries, limits, @scratch[..], output)
 }

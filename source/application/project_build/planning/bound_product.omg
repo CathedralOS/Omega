@@ -24,6 +24,8 @@ use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {backend_target}/target_profile.omg as targets;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Workspace {
     selected: |product|::SelectedRoots;
@@ -365,10 +367,12 @@ public machine same_members(
 
 machine capture_modes(
     roots: @|parser|::ParsedRootItems,
+    parameter_pool: @mutable |product|::ParameterPool,
     output: @mutable |product|::Parameters
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = roots.parameters.used as u64;
-    count <= roots.parameters.items.length && |product|::capture_modes(@|machine_decls|::param_items_slice(@roots.parameters)[..count], output)
+    count <= roots.parameters.items.length && |product|::capture_modes(@|machine_decls|::param_items_slice(@roots.parameters)[..count], parameter_pool, output)
 }
 
 // Rejoin each binding to its own module, including when two entry
@@ -382,13 +386,28 @@ machine binding_pages(
     additional_bindings: @[|resolver|::ResolvedPage],
     scratch: @mutable |page_slabs|::Scratch,
     parameters: @mutable [|product|::Parameters],
+    parameter_pool: @mutable |product|::ParameterPool,
     output: @mutable [|imported|::Page],
     index: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires index <= imports.count {
     transition {
         index == imports.count -> true,
-        _ -> binding_pages_loop(@mutable scratch.parsed, imports, roots, primary, pages, additional, @additional_bindings[..], parameters, output, index)
+        _ ->
+            binding_pages_loop(
+                @mutable scratch.parsed,
+                imports,
+                roots,
+                primary,
+                pages,
+                additional,
+                @additional_bindings[..],
+                parameters,
+                parameter_pool,
+                output,
+                index
+            )
     }
 }
 
@@ -401,9 +420,11 @@ machine binding_pages_loop(
     additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     parameters: @mutable [|product|::Parameters],
+    parameter_pool: @mutable |product|::ParameterPool,
     output: @mutable [|imported|::Page],
     entry_index: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires entry_index <= imports.count
     terminates by imports.count - entry_index {
     transition {
@@ -435,9 +456,22 @@ machine binding_pages_loop(
                         }
                     };
                     transition {
-                        page != 0 && (!|packed|::read(|packed|::view(additional), page - 1, restored) || !capture_modes(@restored.roots, @mutable parameters[page])) ->
+                        page != 0 && (!|packed|::read(|packed|::view(additional), page - 1, restored) || !capture_modes(@restored.roots, parameter_pool, @mutable parameters[page])) ->
                             false,
-                        _ -> binding_pages_loop(restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, entry_index + 1)
+                        _ ->
+                            binding_pages_loop(
+                                restored,
+                                imports,
+                                roots,
+                                primary,
+                                pages,
+                                additional,
+                                additional_bindings,
+                                parameters,
+                                parameter_pool,
+                                output,
+                                entry_index + 1
+                            )
                     }
                 }
             }
@@ -461,6 +495,7 @@ public machine select_entry(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @|frontend|::Stage06Workspace
 ) -> Preparation
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition workspace.imports.count <= 2u64 {
         true ->
@@ -510,6 +545,7 @@ machine select_entry_small(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @|frontend|::Stage06Workspace
 ) -> Preparation
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable parameters: [|product|::Parameters; 2];
     mutable rows: [|imported|::Page; 2];
@@ -545,25 +581,51 @@ machine select_entry_large(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @|frontend|::Stage06Workspace
 ) -> Preparation
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
-    mutable rows: [|imported|::Page; |product|::ENTRY_CAPACITY];
-    select_entry_in(
-        inputs,
-        inputs_pool,
-        roots,
-        pages,
-        additional,
-        additional_bindings,
-        scratch,
-        target,
-        workspace,
-        bound_pool,
-        plan_buffers,
-        checked,
-        @mutable parameters[..],
-        @mutable rows[..]
-    )
+    let needed: u64 = match workspace.imports.count == 0u64 {
+        true -> 1u64,
+        false -> workspace.imports.count
+    };
+    transition |db|::allocate_zeroed::<|product|::Parameters>(needed) {
+        |db|::CreateOutcome::<|product|::Parameters>::Failed -> Preparation::Refused,
+        |db|::CreateOutcome::<|product|::Parameters>::Ok { buffer as owned_parameters } ->
+            match |db|::allocate_zeroed::<|imported|::Page>(needed) {
+                |db|::CreateOutcome::<|imported|::Page>::Failed -> {
+                    |db|::release::<|product|::Parameters>(move owned_parameters);
+                    Preparation::Refused
+                },
+                |db|::CreateOutcome::<|imported|::Page>::Ok { buffer as owned_rows } -> {
+                    mutable parameters: |db|::DynamicBuffer<|product|::Parameters> = move owned_parameters;
+                    mutable rows: |db|::DynamicBuffer<|imported|::Page> = move owned_rows;
+                    let param_slice: @mutable [|product|::Parameters] = |db|::as_mut_slice::<|product|::Parameters>(@mutable parameters);
+                    let row_slice: @mutable [|imported|::Page] = |db|::as_mut_slice::<|imported|::Page>(@mutable rows);
+                    let result: Preparation = match param_slice.length >= 1u64 {
+                        false -> Preparation::Refused,
+                        true ->
+                            select_entry_in(
+                                inputs,
+                                inputs_pool,
+                                roots,
+                                pages,
+                                additional,
+                                additional_bindings,
+                                scratch,
+                                target,
+                                workspace,
+                                bound_pool,
+                                plan_buffers,
+                                checked,
+                                param_slice,
+                                row_slice
+                            )
+                    };
+                    |db|::release::<|imported|::Page>(move rows);
+                    |db|::release::<|product|::Parameters>(move parameters);
+                    result
+                }
+            }
+    }
 }
 
 machine select_entry_in(
@@ -583,6 +645,7 @@ machine select_entry_in(
     rows: @mutable [|imported|::Page]
 ) -> Preparation
     requires parameters.length >= 1u64
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let member: |custody|::SourceFile = captured_file(workspace, workspace.primary);
     mutable author: |custody|::SourceFile = inputs.files[0];
@@ -596,13 +659,72 @@ machine select_entry_in(
         inputs.source_length > inputs_pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(|packed|::view(additional)) ->
             Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
-        !binding_pages(@workspace.imports, roots, workspace.primary, pages, additional, additional_bindings, scratch, parameters, rows, 0) ->
-            Preparation::InvalidImport,
-        _ -> {
+        _ ->
+            match |product|::allocate_parameter_pool() {
+                |product|::ParameterPoolOutcome::Failed -> Preparation::InvalidParameters,
+                |product|::ParameterPoolOutcome::Ok { pool as owned_param_pool } -> {
+                    mutable param_pool: |product|::ParameterPool = move owned_param_pool;
+                    let result: Preparation = select_entry_with_pool(
+                        inputs,
+                        inputs_pool,
+                        roots,
+                        pages,
+                        additional,
+                        additional_bindings,
+                        scratch,
+                        target,
+                        workspace,
+                        bound_pool,
+                        plan_buffers,
+                        checked,
+                        parameters,
+                        @mutable param_pool,
+                        rows,
+                        author,
+                        start,
+                        length
+                    );
+                    |product|::release_parameter_pool(move param_pool);
+                    result
+                }
+            }
+    }
+}
+
+machine select_entry_with_pool(
+    inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    pages: @|build|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch: @mutable |page_slabs|::Scratch,
+    target: u8,
+    workspace: @mutable Workspace,
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    checked: @|frontend|::Stage06Workspace,
+    parameters: @mutable [|product|::Parameters],
+    param_pool: @mutable |product|::ParameterPool,
+    rows: @mutable [|imported|::Page],
+    author: |custody|::SourceFile,
+    start: u64,
+    length: u64
+) -> Preparation
+    requires parameters.length >= 1u64
+        && workspace.imports.count <= rows.length
+        && inputs.source_length <= inputs_pool.length
+        && start <= bound_pool.length
+        && length <= bound_pool.length - start
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition !binding_pages(@workspace.imports, roots, workspace.primary, pages, additional, additional_bindings, scratch, parameters, param_pool, rows, 0) {
+        true -> Preparation::InvalidImport,
+        false -> {
             let source: @[u8] = @bound_pool[start..start + length];
             transition {
                 !checked.verdict.admitted -> Preparation::InvalidSource,
-                !capture_modes(@checked.parsed.roots, @mutable parameters[0]) -> Preparation::InvalidParameters,
+                !capture_modes(@checked.parsed.roots, param_pool, @mutable parameters[0]) -> Preparation::InvalidParameters,
                 _ -> {
                     let indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
                     let planned_index: u64 = match workspace.planning.validated.binding_count == 1 && indices.length >= 1 {
@@ -616,6 +738,7 @@ machine select_entry_in(
                         @rows[..workspace.imports.count],
                         @checked.resolved,
                         @parameters[..],
+                        @($param_pool),
                         @checked.typed,
                         target,
                         planned_index

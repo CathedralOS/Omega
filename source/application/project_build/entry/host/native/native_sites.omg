@@ -6,6 +6,7 @@ use host/native/native_requests.omg as adapter;
 use host/native/native_imports.omg as text;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -34,23 +35,110 @@ public data Selection [copy] {
 public data Bindings {
     count: u64;
     owner: |tickets|::Owner;
-    // Native.index selects the declaration. The Build publication may
-    // already be reused when Product scope resolves the retained name.
-    selections: [Selection; |tickets|::MAX_BINDING_PAIRS];
-    // Indexed by the one-based Native.locator_id in execution order.
-    locators: [|adapter|::Locator; |tickets|::MAX_BINDING_PAIRS];
     pool: |text|::Pool;
+}
+
+public data BindingsBuffers [linear] {
+    selections: |db|::DynamicBuffer<Selection>;
+    locators: |db|::DynamicBuffer<|adapter|::Locator>;
+    pool_bytes: |db|::DynamicBuffer<u8>;
+}
+
+public data BindingsBuffersOutcome {
+    case Ok(buffers: BindingsBuffers);
+    case Failed;
+}
+
+public machine allocate_buffers(
+) -> BindingsBuffersOutcome
+    reaches |os_vm|::OsPageMemory {
+    transition |db|::allocate::<Selection>(0u64) {
+        |db|::CreateOutcome::<Selection>::Failed -> BindingsBuffersOutcome::Failed,
+        |db|::CreateOutcome::<Selection>::Ok { buffer as selections } ->
+            match |db|::allocate::<|adapter|::Locator>(0u64) {
+                |db|::CreateOutcome::<|adapter|::Locator>::Failed -> {
+                    |db|::release::<Selection>(move selections);
+                    BindingsBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<|adapter|::Locator>::Ok { buffer as locators } ->
+                    match |db|::allocate::<u8>(0u64) {
+                        |db|::CreateOutcome::<u8>::Failed -> {
+                            |db|::release::<|adapter|::Locator>(move locators);
+                            |db|::release::<Selection>(move selections);
+                            BindingsBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u8>::Ok { buffer as pool_bytes } ->
+                            BindingsBuffersOutcome::Ok {
+                                buffers: BindingsBuffers {
+                                    selections: move selections,
+                                    locators: move locators,
+                                    pool_bytes: move pool_bytes
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine release_buffers(
+    buffers: BindingsBuffers
+)
+    reaches |os_vm|::OsPageMemory {
+    let { selections, locators, pool_bytes } = move buffers;
+    |db|::release::<u8>(move pool_bytes);
+    |db|::release::<|adapter|::Locator>(move locators);
+    |db|::release::<Selection>(move selections);
+}
+
+public machine selections_slice<'view>(
+    buffers: @'view BindingsBuffers
+) -> @'view [Selection] {
+    |db|::as_slice::<Selection>(@buffers.selections)
+}
+
+public machine selections_mut_slice<'view>(
+    buffers: @'view mutable BindingsBuffers
+) -> @'view mutable [Selection] {
+    |db|::as_mut_slice::<Selection>(@mutable buffers.selections)
+}
+
+public machine locators_slice<'view>(
+    buffers: @'view BindingsBuffers
+) -> @'view [|adapter|::Locator] {
+    |db|::as_slice::<|adapter|::Locator>(@buffers.locators)
+}
+
+public machine locators_mut_slice<'view>(
+    buffers: @'view mutable BindingsBuffers
+) -> @'view mutable [|adapter|::Locator] {
+    |db|::as_mut_slice::<|adapter|::Locator>(@mutable buffers.locators)
+}
+
+public machine pool_bytes_slice<'view>(
+    buffers: @'view BindingsBuffers
+) -> @'view [u8] {
+    |db|::as_slice::<u8>(@buffers.pool_bytes)
+}
+
+public machine pool_bytes_mut_slice<'view>(
+    buffers: @'view mutable BindingsBuffers
+) -> @'view mutable [u8] {
+    |db|::as_mut_slice::<u8>(@mutable buffers.pool_bytes)
 }
 
 public machine clear(
     bindings: @mutable Bindings,
-    names: @mutable |companion_names|::CompanionNames
+    names: @mutable |companion_names|::CompanionNames,
+    site_bufs: @mutable BindingsBuffers
 )
     reaches none {
     bindings.count = 0;
     bindings.owner = |tickets|::Owner { .. };
     |companion_names|::companion_names_clear(names);
     bindings.pool.used = 0;
+    |db|::clear::<Selection>(@mutable site_bufs.selections);
+    |db|::clear::<|adapter|::Locator>(@mutable site_bufs.locators);
+    |db|::clear::<u8>(@mutable site_bufs.pool_bytes);
 }
 
 machine retain(
@@ -89,6 +177,7 @@ machine site(
 public machine dormant(
     bindings: @mutable Bindings,
     bindings_names: @mutable |companion_names|::CompanionNames,
+    site_bufs: @mutable BindingsBuffers,
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     companion: @|source|::Companions,
@@ -110,7 +199,7 @@ public machine dormant(
                 |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint },
                 |tickets|::Receiver { root: root, record_type: receiver }
             );
-            install(bindings, bindings_names, host, buffers, companion, companion_native_names)
+            install(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names)
         }
     }
 
@@ -131,6 +220,7 @@ public machine dormant(
 public machine install(
     bindings: @mutable Bindings,
     bindings_names: @mutable |companion_names|::CompanionNames,
+    site_bufs: @mutable BindingsBuffers,
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     companion: @|source|::Companions,
@@ -142,13 +232,13 @@ public machine install(
         !host.active || host.native_sites != 0 || host.issued != 0 || companion.refused || companion.count > companion.calls.length -> false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @companion.fingerprint) -> false,
         _ -> {
-            clear(bindings, bindings_names);
-            transition collect(bindings, bindings_names, host, buffers, companion, companion_native_names, 0, 0) {
+            clear(bindings, bindings_names, site_bufs);
+            transition collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, 0, 0) {
                 false -> {
                     // Discard this suffix without losing earlier service or root pairs.
                     |tickets|::discard_unissued_pairs(host, buffers, prior);
                     host.native_sites = 0;
-                    clear(bindings, bindings_names);
+                    clear(bindings, bindings_names, site_bufs);
                     false
                 },
                 true -> {
@@ -163,6 +253,7 @@ public machine install(
     machine collect(
         bindings: @mutable Bindings,
         bindings_names: @mutable |companion_names|::CompanionNames,
+        site_bufs: @mutable BindingsBuffers,
         host: @mutable |tickets|::Activation,
         buffers: @mutable |tickets|::ActivationBuffers,
         companion: @|source|::Companions,
@@ -170,7 +261,7 @@ public machine install(
         index: u64,
         prepared: u64
     ) -> bool8
-        requires index <= companion.count
+        requires index <= companion.count && prepared <= index
         reaches |os_vm|::OsPageMemory
         terminates by companion.count - index {
         transition {
@@ -181,21 +272,21 @@ public machine install(
                 transition row.request {
                     |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
                         transition {
-                            occurrence == 0 || prepared >= bindings.selections.length || operand.provider.name != 0 -> false,
+                            occurrence == 0 || operand.provider.name != 0 -> false,
                             selecting_machine.source_id != operand.source_span.source_id || selecting_machine.span.start >= selecting_machine.span.end -> false,
                             selecting_machine.span.end > operand.source_span.span.start || operand.source_span.span.start >= operand.source_span.span.end ->
                                 false,
                             operand.source_span.span.end >= operand.subject.written.start || operand.subject.written.start >= operand.subject.written.end ->
                                 false,
                             |companion_names|::path(companion_native_names, operand.subject.name).length == 0 -> false,
-                            _ -> collect(bindings, bindings_names, host, buffers, companion, companion_native_names, index + 1, prepared + 1)
+                            _ -> collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, index + 1, prepared + 1)
                         }
                     },
                     |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
                         let slot: u64 = host.native_sites;
                         transition {
                             preparation == 0 || preparation > index || preparation > companion.calls.length || storage == 0 -> false,
-                            slot >= bindings.selections.length || locator in |native|::Locator::Invalid -> false,
+                            locator in |native|::Locator::Invalid -> false,
                             _ -> {
                                 let earlier: |source|::Call = companion.calls[preparation - 1];
                                 let declaration: Declaration = retain(earlier.request, companion_native_names, bindings_names);
@@ -204,24 +295,24 @@ public machine install(
                                     |native|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
                                     _ -> |vocabulary|::EXT_BIND_FOREIGN
                                 };
+                                let selection_row: Selection = Selection {
+                                    preparation: preparation,
+                                    declaration: declaration,
+                                    site: site(row),
+                                    storage: storage,
+                                    locator: locator
+                                };
                                 transition {
                                     declaration.occurrence == 0 || declaration.occurrence != occurrence || declaration.operand.subject.name == 0 -> false,
+                                    slot != site_bufs.selections.length -> false,
                                     !|tickets|::install_native(host, buffers, site(earlier), site(row), slot, kind) -> false,
-                                    _ -> {
-                                        bindings.selections[slot] = Selection {
-                                            preparation: preparation,
-                                            declaration: declaration,
-                                            site: site(row),
-                                            storage: storage,
-                                            locator: locator
-                                        };
-                                        collect(bindings, bindings_names, host, buffers, companion, companion_native_names, index + 1, prepared)
-                                    }
+                                    !|db|::push_in_place::<Selection>(@mutable site_bufs.selections, selection_row) -> false,
+                                    _ -> collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, index + 1, prepared)
                                 }
                             }
                         }
                     },
-                    _ -> collect(bindings, bindings_names, host, buffers, companion, companion_native_names, index + 1, prepared)
+                    _ -> collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, index + 1, prepared)
                 }
             }
         }
@@ -238,6 +329,7 @@ public data Outcome [copy] {
 // fallback. Unsupported locator forms can stay dormant in the program.
 public machine commit(
     bindings: @mutable Bindings,
+    site_bufs: @mutable BindingsBuffers,
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     invocation: u64,
@@ -248,18 +340,19 @@ public machine commit(
 ) -> Outcome
     reaches |os_vm|::OsPageMemory {
     let count: u64 = bindings.count;
+    let selections_view: @[Selection] = |db|::as_slice::<Selection>(@site_bufs.selections);
     transition {
-        count > bindings.selections.length || count != host.native_sites -> Outcome::Refused,
+        count > selections_view.length || count != host.native_sites -> Outcome::Refused,
         count != 0 && (invocation != bindings.owner.invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @host.owner.fingerprint)) ->
             Outcome::Refused,
         _ -> {
             let call: |requests|::Pending = vm.waiting.call;
-            let index: u64 = find_sorted(@bindings.selections[..count], call.site, 0, count);
+            let index: u64 = find_sorted(@selections_view[..count], call.site, 0, count);
             transition {
                 index == count -> Outcome::Other,
-                index >= bindings.selections.length -> Outcome::Refused,
+                index >= selections_view.length -> Outcome::Refused,
                 _ -> {
-                    let selected: Selection = bindings.selections[index];
+                    let selected: Selection = selections_view[index];
                     let published: |adapter|::Published = |adapter|::Published {
                         site: selected.site,
                         storage: selected.storage,
@@ -273,8 +366,9 @@ public machine commit(
                             host,
                             buffers,
                             owner,
-                            @mutable bindings.locators[..],
+                            @mutable site_bufs.locators,
                             @mutable bindings.pool,
+                            @mutable site_bufs.pool_bytes,
                             published,
                             semantic,
                             identities,

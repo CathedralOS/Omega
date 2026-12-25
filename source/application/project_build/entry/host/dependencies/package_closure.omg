@@ -4,17 +4,17 @@
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use host/dependencies/staged_children.omg as children;
+use {build_host_requests}/workspace_catalogs.omg as catalogs;
 use host/dependencies/path_requests.omg as paths;
 use host/dependencies/dependency_requests.omg as requests;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_inputs}/dependency_graph.omg as graph;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {pm_build_source_acquisition}/build_source_acquisition.omg as acquisition;
 use {pm_dependency_declarations_edit}/identity.omg;
-use {omega_interpreter}/memory/storage.omg;
 use {wire}/record_views.omg as views;
-use {wire}/codec_bytes.omg as bytes;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Status [copy] {
     case Pending;
@@ -82,20 +82,196 @@ public data Closure {
     service_exclusions: u64;
     root: |graph|::PackageKeyDigest;
     count: u64;
-    packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
-    // Host paths follow the sorted package keys and never enter the
-    // portable dependency alias pool. Bundled keys carry no path grant.
-    locations: [Location; |acquisition|::MAX_CLOSURE_PACKAGES];
     extent: u64;
-    paths: [u8; |storage|::MAX_BYTE_ARENA];
     length: u64;
-    edges: [|graph|::PackageDependencyEdge; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
     used: u64;
-    aliases: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public data ClosureBuffers [linear] {
+    ceilings: |ceilings|::TableBuffers;
+    packages: |db|::DynamicBuffer<|graph|::PackageKeyDigest>;
+    locations: |db|::DynamicBuffer<Location>;
+    paths: |db|::DynamicBuffer<u8>;
+    edges: |db|::DynamicBuffer<|graph|::PackageDependencyEdge>;
+    aliases: |db|::DynamicBuffer<u8>;
+}
+
+public data ClosureBuffersOutcome {
+    case Ok(buffers: ClosureBuffers);
+    case Failed;
+}
+
+public machine allocate_closure_buffers(
+) -> ClosureBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |ceilings|::allocate_table_buffers() {
+        |ceilings|::TableBuffersOutcome::Failed -> ClosureBuffersOutcome::Failed,
+        |ceilings|::TableBuffersOutcome::Ok { buffers as ceilings_buf } ->
+            match |db|::allocate::<|graph|::PackageKeyDigest>(0u64) {
+                |db|::CreateOutcome::<|graph|::PackageKeyDigest>::Failed -> {
+                    |ceilings|::release_table_buffers(move ceilings_buf);
+                    ClosureBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<|graph|::PackageKeyDigest>::Ok { buffer as packages } ->
+                    match |db|::allocate::<Location>(0u64) {
+                        |db|::CreateOutcome::<Location>::Failed -> {
+                            |db|::release::<|graph|::PackageKeyDigest>(move packages);
+                            |ceilings|::release_table_buffers(move ceilings_buf);
+                            ClosureBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<Location>::Ok { buffer as locations } ->
+                            allocate_closure_buffers_tail(move ceilings_buf, move packages, move locations)
+                    }
+            }
+    }
+}
+
+machine allocate_closure_buffers_tail(
+    ceilings_buf: |ceilings|::TableBuffers,
+    packages: |db|::DynamicBuffer<|graph|::PackageKeyDigest>,
+    locations: |db|::DynamicBuffer<Location>
+) -> ClosureBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<u8>(0u64) {
+        |db|::CreateOutcome::<u8>::Failed -> {
+            |db|::release::<Location>(move locations);
+            |db|::release::<|graph|::PackageKeyDigest>(move packages);
+            |ceilings|::release_table_buffers(move ceilings_buf);
+            ClosureBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::<u8>::Ok { buffer as paths } ->
+            match |db|::allocate::<|graph|::PackageDependencyEdge>(0u64) {
+                |db|::CreateOutcome::<|graph|::PackageDependencyEdge>::Failed -> {
+                    |db|::release::<u8>(move paths);
+                    |db|::release::<Location>(move locations);
+                    |db|::release::<|graph|::PackageKeyDigest>(move packages);
+                    |ceilings|::release_table_buffers(move ceilings_buf);
+                    ClosureBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<|graph|::PackageDependencyEdge>::Ok { buffer as edges } ->
+                    match |db|::allocate::<u8>(0u64) {
+                        |db|::CreateOutcome::<u8>::Failed -> {
+                            |db|::release::<|graph|::PackageDependencyEdge>(move edges);
+                            |db|::release::<u8>(move paths);
+                            |db|::release::<Location>(move locations);
+                            |db|::release::<|graph|::PackageKeyDigest>(move packages);
+                            |ceilings|::release_table_buffers(move ceilings_buf);
+                            ClosureBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u8>::Ok { buffer as aliases } ->
+                            ClosureBuffersOutcome::Ok {
+                                buffers: ClosureBuffers {
+                                    ceilings: move ceilings_buf,
+                                    packages: move packages,
+                                    locations: move locations,
+                                    paths: move paths,
+                                    edges: move edges,
+                                    aliases: move aliases
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine release_closure_buffers(
+    buffers: ClosureBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        ceilings as ceilings_buf,
+        packages,
+        locations,
+        paths,
+        edges,
+        aliases
+    } = move buffers;
+    |db|::release::<u8>(move aliases);
+    |db|::release::<|graph|::PackageDependencyEdge>(move edges);
+    |db|::release::<u8>(move paths);
+    |db|::release::<Location>(move locations);
+    |db|::release::<|graph|::PackageKeyDigest>(move packages);
+    |ceilings|::release_table_buffers(move ceilings_buf);
+}
+
+public machine packages_slice<'view>(
+    buffers: @'view ClosureBuffers
+) -> @'view [|graph|::PackageKeyDigest] {
+    |db|::as_slice::<|graph|::PackageKeyDigest>(@buffers.packages)
+}
+
+public machine packages_mut_slice<'view>(
+    buffers: @'view mutable ClosureBuffers
+) -> @'view mutable [|graph|::PackageKeyDigest] {
+    |db|::as_mut_slice::<|graph|::PackageKeyDigest>(@mutable buffers.packages)
+}
+
+public machine locations_slice<'view>(
+    buffers: @'view ClosureBuffers
+) -> @'view [Location] {
+    |db|::as_slice::<Location>(@buffers.locations)
+}
+
+public machine locations_mut_slice<'view>(
+    buffers: @'view mutable ClosureBuffers
+) -> @'view mutable [Location] {
+    |db|::as_mut_slice::<Location>(@mutable buffers.locations)
+}
+
+public machine paths_slice<'view>(
+    buffers: @'view ClosureBuffers
+) -> @'view [u8] {
+    |db|::as_slice::<u8>(@buffers.paths)
+}
+
+public machine edges_slice<'view>(
+    buffers: @'view ClosureBuffers
+) -> @'view [|graph|::PackageDependencyEdge] {
+    |db|::as_slice::<|graph|::PackageDependencyEdge>(@buffers.edges)
+}
+
+public machine edges_mut_slice<'view>(
+    buffers: @'view mutable ClosureBuffers
+) -> @'view mutable [|graph|::PackageDependencyEdge] {
+    |db|::as_mut_slice::<|graph|::PackageDependencyEdge>(@mutable buffers.edges)
+}
+
+public machine aliases_slice<'view>(
+    buffers: @'view ClosureBuffers
+) -> @'view [u8] {
+    |db|::as_slice::<u8>(@buffers.aliases)
+}
+
+public machine ensure_package_capacity(
+    buffers: @mutable ClosureBuffers,
+    needed: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |db|::ensure_len_zeroed_in_place::<|graph|::PackageKeyDigest>(@mutable buffers.packages, needed) && |db|::ensure_len_zeroed_in_place::<Location>(
+        @mutable buffers.locations,
+        needed
+    )
+}
+
+public machine ensure_edge_capacity(
+    buffers: @mutable ClosureBuffers,
+    needed: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |db|::ensure_len_zeroed_in_place::<|graph|::PackageDependencyEdge>(@mutable buffers.edges, needed)
+}
+
+public machine append_alias_bytes(
+    buffers: @mutable ClosureBuffers,
+    text: @[u8]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |db|::extend_bytes_in_place(@mutable buffers.aliases, text)
 }
 
 public machine reset(
-    result: @mutable Closure
+    result: @mutable Closure,
+    buffers: @mutable ClosureBuffers
 ) {
     result.status = Status::Pending;
     result.requires_admission = false;
@@ -114,6 +290,12 @@ public machine reset(
     result.extent = 0;
     result.length = 0;
     result.used = 0;
+    |ceilings|::clear_table_buffers(@mutable buffers.ceilings);
+    |db|::clear::<|graph|::PackageKeyDigest>(@mutable buffers.packages);
+    |db|::clear::<Location>(@mutable buffers.locations);
+    |db|::clear::<u8>(@mutable buffers.paths);
+    |db|::clear::<|graph|::PackageDependencyEdge>(@mutable buffers.edges);
+    |db|::clear::<u8>(@mutable buffers.aliases);
 }
 
 // The child VM is reused after each return. Keep outstanding requests
@@ -122,30 +304,36 @@ public machine reset(
 public machine retain_requests(
     result: @mutable Closure,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     application: bool8
 ) {
-    retain_requests_scoped(result, host, activation_buffers, application, false)
+    retain_requests_scoped(result, host, host_bufs, activation_buffers, application, false)
 }
 
 public machine retain_child_requests(
     result: @mutable Closure,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     bundled: bool8
 ) {
-    retain_requests_scoped(result, host, activation_buffers, false, bundled)
+    retain_requests_scoped(result, host, host_bufs, activation_buffers, false, bundled)
 }
 
 machine retain_requests_scoped(
     result: @mutable Closure,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     application: bool8,
     bundled_child: bool8
 ) {
     let committed: u64 = host.roots.committed;
     let count: u64 = host.registrations.count;
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_service_ids: @[u32] = |requests|::service_ids_slice(host_bufs);
+    let host_deferred: @[|catalogs|::PathSpan] = |requests|::deferred_slice(host_bufs);
     // Only the final Application retains its provider declarations on the root
     // host; child package provider and native selections must be returned and
     // fully ticket-accounted so the caller can retain them before VM reuse.
@@ -203,8 +391,8 @@ machine retain_requests_scoped(
         !audit_paths_ok || !exclusion_paths_ok -> ADMISSION_TICKET_MISMATCH,
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
-        count > host.dependencies.length -> ADMISSION_DEPENDENCY_COUNT,
-        !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, |requests|::MAX_DELEGATED_PROGRAMS, |requests|::MAX_DELEGATED_REMAPS, 0) ->
+        count > host_deps.length -> ADMISSION_DEPENDENCY_COUNT,
+        !ordinary(@host_deps[..count], reflected, host_service_ids.length, pending_services != 0, host_deferred.length, |requests|::MAX_DELEGATED_PROGRAMS, |requests|::MAX_DELEGATED_REMAPS, 0) ->
             ADMISSION_NON_ORDINARY_DEPENDENCY,
         _ -> ADMISSION_NONE
     };
@@ -313,22 +501,25 @@ public machine admission_reason_message(
 }
 
 public machine readable(
-    result: @Closure
+    result: @Closure,
+    buffers: @ClosureBuffers
 ) -> bool8 {
-    result.status in Status::Closed && !result.requires_admission && result.count != 0 && result.count <= result.packages.length && result.length <= result.edges.length
-        && result.used <= result.aliases.length && result.extent <= result.paths.length
+    result.status in Status::Closed && !result.requires_admission && result.count != 0 && result.count <= buffers.packages.length && result.count <= buffers.locations.length
+        && result.length <= buffers.edges.length && result.used <= buffers.aliases.length && result.extent <= buffers.paths.length
 }
 
 // Owner zero belongs to the caller's Build. It never receives a new
 // filesystem grant from this table.
 public machine location(
     result: @Closure,
+    buffers: @ClosureBuffers,
     owner: u64
 ) -> Location {
+    let locs: @[Location] = |db|::as_slice::<Location>(@buffers.locations);
     transition {
-        !readable(result) || owner == 0 || owner > result.count || owner > result.locations.length -> Location { .. },
+        !readable(result, buffers) || owner == 0 || owner > result.count || owner > locs.length -> Location { .. },
         _ -> {
-            let row: Location = result.locations[owner - 1];
+            let row: Location = locs[owner - 1];
             let span: |views|::FieldSpan = row.text;
             transition span.offset > result.extent || span.length > result.extent - span.offset {
                 true -> Location { .. },
@@ -359,48 +550,62 @@ machine same_root(
 
 public machine identity(
     result: @Closure,
+    buffers: @ClosureBuffers,
     owner: u64
-) -> |provenance|::PackageKeyIdentity
-    requires owner <= result.packages.length {
-    transition owner == 0 {
-        true -> |provenance|::PackageKeyIdentity { digest: result.root.bytes },
-        false -> |provenance|::PackageKeyIdentity { digest: result.packages[owner - 1].bytes }
+) -> |provenance|::PackageKeyIdentity {
+    let pkgs: @[|graph|::PackageKeyDigest] = |db|::as_slice::<|graph|::PackageKeyDigest>(@buffers.packages);
+    transition {
+        owner == 0 || owner > pkgs.length -> |provenance|::PackageKeyIdentity { digest: result.root.bytes },
+        _ -> |provenance|::PackageKeyIdentity { digest: pkgs[owner - 1].bytes }
     }
 }
 
 machine insert(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     key: |graph|::PackageKeyDigest,
     root: Root,
     path: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = result.count;
     let start: u64 = result.extent;
     transition {
-        count > result.packages.length || count > result.locations.length || start > result.paths.length -> false,
+        count > buffers.packages.length || count > buffers.locations.length || start > buffers.paths.length -> false,
+        !ensure_package_capacity(buffers, count +| 1u64) -> false,
         _ -> {
-            let limit: u64 = match count < result.packages.length {
-                true -> |planner|::insert_sorted_digest(@mutable result.packages[..], count, key),
-                false -> count
-            };
-            let index: u64 = |graph|::binary_search_package(@result.packages[..limit], @key);
-            transition {
-                index >= limit -> false,
-                limit == count ->
-                    same_root(result.locations[index].root, root) && |views|::view_bytes_equal(@result.paths[..start], result.locations[index].text, path),
-                _ -> {
-                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.paths[..], start, path);
-                    transition !copied.ok || copied.next_pos > result.paths.length || count >= result.locations.length || index > count {
-                        true -> false,
-                        false -> {
-                            shift(@mutable result.locations[..], index, count);
-                            result.locations[index] = Location {
-                                root: root,
-                                text: |views|::FieldSpan { offset: start, length: path.length }
-                            };
-                            result.extent = copied.next_pos;
-                            result.count = limit;
-                            true
+            let pkgs_mut: @mutable [|graph|::PackageKeyDigest] = |db|::as_mut_slice::<|graph|::PackageKeyDigest>(@mutable buffers.packages);
+            let locs_mut: @mutable [Location] = |db|::as_mut_slice::<Location>(@mutable buffers.locations);
+            transition count >= pkgs_mut.length || count >= locs_mut.length {
+                true -> false,
+                false -> {
+                    let limit: u64 = |planner|::insert_sorted_digest(pkgs_mut, count, key);
+                    let index: u64 = |graph|::binary_search_package(@pkgs_mut[..limit], @key);
+                    transition {
+                        index >= limit -> false,
+                        limit == count -> {
+                            let paths_view: @[u8] = |db|::as_slice::<u8>(@buffers.paths);
+                            start <= paths_view.length && same_root(locs_mut[index].root, root) && |views|::view_bytes_equal(
+                                @paths_view[..start],
+                                locs_mut[index].text,
+                                path
+                            )
+                        },
+                        _ -> {
+                            |db|::truncate::<u8>(@mutable buffers.paths, start);
+                            transition !|db|::extend_bytes_in_place(@mutable buffers.paths, path) || index > count {
+                                true -> false,
+                                false -> {
+                                    shift(locs_mut, index, count);
+                                    locs_mut[index] = Location {
+                                        root: root,
+                                        text: |views|::FieldSpan { offset: start, length: path.length }
+                                    };
+                                    result.extent = buffers.paths.length;
+                                    result.count = limit;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -450,15 +655,73 @@ machine find_edge(
     }
 }
 
+data ExistingEdge [copy] {
+    case Missing;
+    case Conflict;
+    case Matched(alias_offset: u64);
+}
+
+machine lookup_existing_edge(
+    buffers: @ClosureBuffers,
+    count: u64,
+    start: u64,
+    issuer: |graph|::PackageKeyDigest,
+    target: |graph|::PackageKeyDigest,
+    pool: @[u8],
+    alias: |views|::FieldSpan
+) -> ExistingEdge
+    requires alias.offset <= pool.length && alias.length <= pool.length - alias.offset {
+    let edges_view: @[|graph|::PackageDependencyEdge] = |db|::as_slice::<|graph|::PackageDependencyEdge>(@buffers.edges);
+    let aliases_view: @[u8] = |db|::as_slice::<u8>(@buffers.aliases);
+    let found: u64 = match count <= edges_view.length && start <= aliases_view.length {
+        true -> find_edge(@edges_view[..count], @aliases_view[..start], @issuer, pool, alias, 0),
+        false -> 0u64
+    };
+    transition found > 0 && found <= count && found <= edges_view.length {
+        true -> {
+            let existing: |graph|::PackageDependencyEdge = edges_view[found - 1];
+            match |graph|::digest_cmp(@existing.target, @target) == 0i8 && existing.purpose == |graph|::PURPOSE_PRODUCT {
+                true -> ExistingEdge::Matched { alias_offset: existing.alias_offset },
+                false -> ExistingEdge::Conflict
+            }
+        },
+        false -> ExistingEdge::Missing
+    }
+}
+
+machine connect_installed_bundled(
+    result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
+    owner: |graph|::PackageKeyDigest,
+    target: |graph|::PackageKeyDigest,
+    directory: u64,
+    package_key: [u8; 32],
+    declared: |views|::FieldSpan,
+    names: @[u8],
+    pool: @[u8],
+    alias: |views|::FieldSpan
+) -> Connect
+    reaches |vm|::OsPageMemory {
+    let start: u64 = declared.offset;
+    let size: u64 = declared.length;
+    transition {
+        size == 0 || start >= names.length || size > names.length - start -> Connect::Invalid,
+        !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) -> Connect::Invalid,
+        _ -> connect(result, buffers, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
+    }
+}
+
 machine connect(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     issuer: |graph|::PackageKeyDigest,
     target: |graph|::PackageKeyDigest,
     root: Root,
     path: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
-) -> Connect {
+) -> Connect
+    reaches |vm|::OsPageMemory {
     let start: u64 = result.used;
     let count: u64 = result.length;
     let offset: u64 = alias.offset;
@@ -466,27 +729,27 @@ machine connect(
     transition {
         size == 0 || offset > pool.length || size > pool.length - offset -> Connect::Invalid,
         !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: target.bytes }) -> Connect::Invalid,
-        count > result.edges.length || start > result.aliases.length -> Connect::Capacity,
-        !insert(result, target, root, path) -> Connect::Capacity,
+        count > buffers.edges.length || start > buffers.aliases.length -> Connect::Capacity,
+        !insert(result, buffers, target, root, path) -> Connect::Capacity,
         _ -> {
             // Diamond dependencies revisit the same `(requester, alias)` edge.
             // Reuse the recorded edge and alias span when the target matches;
             // fail closed if one alias maps to two different package keys.
-            let found: u64 = find_edge(@result.edges[..count], @result.aliases[..start], @issuer, pool, alias, 0);
-            transition found > 0 && found <= count {
-                true -> {
-                    let existing: |graph|::PackageDependencyEdge = result.edges[found - 1];
-                    match |graph|::digest_cmp(@existing.target, @target) == 0i8 && existing.purpose == |graph|::PURPOSE_PRODUCT {
-                        true -> Connect::Connected { alias_offset: existing.alias_offset },
-                        false -> Connect::Invalid
-                    }
-                },
-                false -> {
-                    transition count >= result.edges.length {
+            transition lookup_existing_edge(buffers, count, start, issuer, target, pool, alias) {
+                ExistingEdge::Matched { alias_offset } -> Connect::Connected { alias_offset: alias_offset },
+                ExistingEdge::Conflict -> Connect::Invalid,
+                ExistingEdge::Missing -> {
+                    |db|::truncate::<u8>(@mutable buffers.aliases, start);
+                    transition !ensure_edge_capacity(buffers, count +| 1u64) || !|db|::extend_bytes_in_place(
+                            @mutable buffers.aliases,
+                            @pool[offset..offset + size]
+                        ) {
                         true -> Connect::Capacity,
                         false -> {
-                            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.aliases[..], start, @pool[offset..offset + size]);
-                            transition !copied.ok || copied.next_pos > result.aliases.length {
+                            let next_pos: u64 = buffers.aliases.length;
+                            let edges_mut: @mutable [|graph|::PackageDependencyEdge] = |db|::as_mut_slice::<|graph|::PackageDependencyEdge>(@mutable buffers.edges);
+                            let aliases_after: @[u8] = |db|::as_slice::<u8>(@buffers.aliases);
+                            transition count >= edges_mut.length || next_pos > aliases_after.length {
                                 true -> Connect::Capacity,
                                 false -> {
                                     let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
@@ -496,8 +759,8 @@ machine connect(
                                         alias_offset: start,
                                         alias_len: size
                                     };
-                                    result.used = copied.next_pos;
-                                    result.length = |planner|::insert_sorted_edge(@mutable result.edges[..], @result.aliases[..copied.next_pos], count, edge);
+                                    result.used = next_pos;
+                                    result.length = |planner|::insert_sorted_edge(edges_mut, @aliases_after[..next_pos], count, edge);
                                     Connect::Connected { alias_offset: start }
                                 }
                             }
@@ -542,10 +805,12 @@ public machine snapshot(
 // selected issuer still supplies the backing bytes.
 machine requester(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     issuer: Issuer,
     issuer_bytes: @[u8],
     name: @[u8]
-) -> Status {
+) -> Status
+    reaches |vm|::OsPageMemory {
     transition issuer {
         Issuer::Request { count, member } ->
             match snapshot(issuer_bytes.length, count, member) {
@@ -553,14 +818,14 @@ machine requester(
                 Snapshot::Unavailable -> Status::Unavailable,
                 Snapshot::Found { key, root, start, limit } ->
                     match start < limit && limit <= issuer_bytes.length {
-                        true -> remember(result, key, root, @issuer_bytes[start..limit]),
+                        true -> remember(result, buffers, key, root, @issuer_bytes[start..limit]),
                         false -> Status::Invalid
                     }
             },
         Issuer::Installed { directory, package_key } ->
             match |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) && issuer_bytes.length != 0 {
                 false -> Status::Invalid,
-                true -> remember(result, |graph|::PackageKeyDigest { bytes: package_key }, Root::Bundled { directory: directory }, issuer_bytes)
+                true -> remember(result, buffers, |graph|::PackageKeyDigest { bytes: package_key }, Root::Bundled { directory: directory }, issuer_bytes)
             },
         Issuer::Local ->
             match issuer_bytes.length == 0 || |paths|::root_prefix_length(issuer_bytes) == 0 {
@@ -568,6 +833,7 @@ machine requester(
                 false ->
                     remember(
                         result,
+                        buffers,
                         |graph|::PackageKeyDigest {
                             bytes: |identity|::package_key_identity_local_project(name, issuer_bytes)
                         },
@@ -579,11 +845,13 @@ machine requester(
 
     machine remember(
         result: @mutable Closure,
+        buffers: @mutable ClosureBuffers,
         key: |graph|::PackageKeyDigest,
         root: Root,
         text: @[u8]
-    ) -> Status {
-        transition insert(result, key, root, text) {
+    ) -> Status
+        reaches |vm|::OsPageMemory {
+        transition insert(result, buffers, key, root, text) {
             false -> Status::Capacity,
             true -> {
                 // Children return first, so the last issuer is the root.
@@ -596,6 +864,7 @@ machine requester(
 
 machine bind(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     issuer: Issuer,
     issuer_bytes: @[u8],
     owner: |graph|::PackageKeyDigest,
@@ -605,7 +874,8 @@ machine bind(
     names: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
-) -> Connect {
+) -> Connect
+    reaches |vm|::OsPageMemory {
     transition selected {
         |planner|::DependencyIdentity::Provisional -> Connect::Unavailable,
         |planner|::DependencyIdentity::Acquired { digest } -> {
@@ -623,7 +893,7 @@ machine bind(
                                     |views|::FieldSpan { offset: 0, length: 32 },
                                     @digest[..]
                                 ) {
-                                true -> connect(result, owner, target, root, @issuer_bytes[start..limit], pool, alias),
+                                true -> connect(result, buffers, owner, target, root, @issuer_bytes[start..limit], pool, alias),
                                 false -> Connect::Invalid
                             },
                         Snapshot::Unavailable -> Connect::Unavailable,
@@ -634,16 +904,8 @@ machine bind(
                     match source {
                         |children|::Captured::Bundled { member } ->
                             match member {
-                                |children|::Member::Installed { directory, package_key,.. } -> {
-                                    let start: u64 = declared.offset;
-                                    let size: u64 = declared.length;
-                                    transition {
-                                        size == 0 || start >= names.length || size > names.length - start -> Connect::Invalid,
-                                        !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) ->
-                                            Connect::Invalid,
-                                        _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
-                                    }
-                                },
+                                |children|::Member::Installed { directory, package_key,.. } ->
+                                    connect_installed_bundled(result, buffers, owner, target, directory, package_key, declared, names, pool, alias),
                                 _ -> Connect::Unavailable
                             },
                         |children|::Captured::Path { .. } -> Connect::Invalid
@@ -652,16 +914,8 @@ machine bind(
                     match source {
                         |children|::Captured::Bundled { member } ->
                             match member {
-                                |children|::Member::Installed { directory, package_key,.. } -> {
-                                    let start: u64 = declared.offset;
-                                    let size: u64 = declared.length;
-                                    transition {
-                                        size == 0 || start >= names.length || size > names.length - start -> Connect::Invalid,
-                                        !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) ->
-                                            Connect::Invalid,
-                                        _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
-                                    }
-                                },
+                                |children|::Member::Installed { directory, package_key,.. } ->
+                                    connect_installed_bundled(result, buffers, owner, target, directory, package_key, declared, names, pool, alias),
                                 _ -> Connect::Unavailable
                             },
                         |children|::Captured::Path { member, directory,.. } -> {
@@ -670,7 +924,7 @@ machine bind(
                             transition {
                                 !(member in |children|::Member::Unavailable) || start >= names.length || size == 0 || size > names.length - start || |paths|::root_prefix_length(@names[start..start + size]) == 0 ->
                                     Connect::Invalid,
-                                _ -> connect(result, owner, target, Root::Path, @names[start..start + size], pool, alias)
+                                _ -> connect(result, buffers, owner, target, Root::Path, @names[start..start + size], pool, alias)
                             }
                         }
                     }
@@ -681,27 +935,35 @@ machine bind(
 
 public machine retain(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     name: @[u8],
     issuer: Issuer,
     issuer_bytes: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     work: @|children|::Workspace,
     batch: |ceilings|::Batch
-) {
+)
+    reaches |vm|::OsPageMemory {
     let count: u64 = work.pending;
     let prior: Status = result.status;
+    let work_keys: @[|planner|::DependencyIdentity] = |children|::keys_slice(work);
+    let work_bindings: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
+    let work_names: @[u8] = |children|::names_slice(work);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     let state: Status = match {
         prior in Status::Closed -> Status::Invalid,
         !(prior in Status::Pending) -> prior,
-        !work.checked || count == 0 || count != host.registrations.count || count > host.dependencies.length || count > work.keys.length || count > work.bindings.length ->
+        !work.checked || count == 0 || count != host.registrations.count || count > host_deps.length || count > work_keys.length || count > work_bindings.length ->
             Status::Invalid,
-        name.length == 0 || host.used > host.text.length || work.used > work.names.length -> Status::Invalid,
+        name.length == 0 || host.used > host_text.length || work.used > work_names.length -> Status::Invalid,
         _ -> {
-            let status: Status = requester(result, issuer, issuer_bytes, name);
+            let status: Status = requester(result, buffers, issuer, issuer_bytes, name);
             let owner: |graph|::PackageKeyDigest = result.root;
             match status {
                 Status::Pending ->
-                    edges(result, issuer, issuer_bytes, owner, @host.text[..host.used], @work.names[..work.used], work, @host.dependencies[..count], batch, 0),
+                    edges(result, buffers, issuer, issuer_bytes, owner, @host_text[..host.used], @work_names[..work.used], work, @host_deps[..count], batch, 0),
                 _ -> status
             }
         }
@@ -710,6 +972,7 @@ public machine retain(
 
     machine edges(
         result: @mutable Closure,
+        buffers: @mutable ClosureBuffers,
         issuer: Issuer,
         issuer_bytes: @[u8],
         owner: |graph|::PackageKeyDigest,
@@ -721,22 +984,28 @@ public machine retain(
         index: u64
     ) -> Status
         requires index <= rows.length
+        reaches |vm|::OsPageMemory
         terminates by rows.length - index {
+        let keys_view: @[|planner|::DependencyIdentity] = |children|::keys_slice(work);
+        let sources_view: @[|children|::Captured] = |children|::sources_slice(work);
+        let prepared_view: @[|staged|::PreparedEntry] = |children|::prepared_slice(work);
+        let bindings_view: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
         transition {
             index == rows.length -> Status::Pending,
-            index >= work.keys.length || index >= work.sources.length || index >= work.prepared.length || index >= work.bindings.length -> Status::Invalid,
+            index >= keys_view.length || index >= sources_view.length || index >= prepared_view.length || index >= bindings_view.length -> Status::Invalid,
             _ -> {
-                let binding: |staged|::SuccessorBinding = work.bindings[index];
+                let binding: |staged|::SuccessorBinding = bindings_view[index];
                 let written: Connect = match binding.explicit {
                     true ->
                         bind(
                             result,
+                            buffers,
                             issuer,
                             issuer_bytes,
                             owner,
-                            work.keys[index],
-                            work.sources[index],
-                            work.prepared[index].package_name,
+                            keys_view[index],
+                            sources_view[index],
+                            prepared_view[index].package_name,
                             names,
                             issued,
                             binding.name
@@ -744,12 +1013,13 @@ public machine retain(
                     false ->
                         bind(
                             result,
+                            buffers,
                             issuer,
                             issuer_bytes,
                             owner,
-                            work.keys[index],
-                            work.sources[index],
-                            work.prepared[index].package_name,
+                            keys_view[index],
+                            sources_view[index],
+                            prepared_view[index].package_name,
                             names,
                             names,
                             binding.name
@@ -760,9 +1030,9 @@ public machine retain(
                     Connect::Invalid -> Status::Invalid,
                     Connect::Capacity -> Status::Capacity,
                     Connect::Connected { alias_offset } -> {
-                        transition !|ceilings|::bind(@mutable result.ceilings, batch, rows[index], alias_offset) {
+                        transition !|ceilings|::bind(@mutable result.ceilings, @mutable buffers.ceilings, batch, rows[index], alias_offset) {
                             true -> Status::Invalid,
-                            false -> edges(result, issuer, issuer_bytes, owner, issued, names, work, rows, batch, index + 1)
+                            false -> edges(result, buffers, issuer, issuer_bytes, owner, issued, names, work, rows, batch, index + 1)
                         }
                     }
                 }
@@ -778,85 +1048,198 @@ const VALIDATE_EDGES_MEDIUM: u64 = 2048u64;
 
 machine validate_closure_in(
     result: @Closure,
+    buffers: @ClosureBuffers,
     role: u8,
     offsets: @mutable [u64],
     targets: @mutable [u64],
     inbound: @mutable [u64],
     visited: @mutable [bool8],
     stack: @mutable [u64]
-) -> Status
-    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
-    let code: u8 = |graph|::validate_canonical_closure(
-        @result.root,
-        role,
-        @result.packages[..result.count],
-        @result.edges[..result.length],
-        @result.aliases[..result.used],
-        offsets,
-        targets,
-        inbound,
-        visited,
-        stack
-    );
-    match {
-        code == |graph|::CLOSURE_OK -> Status::Closed,
-        code == |graph|::CLOSURE_ERR_CYCLE -> Status::Cycle,
-        _ -> Status::Invalid
+) -> Status {
+    let pkgs_view: @[|graph|::PackageKeyDigest] = |db|::as_slice::<|graph|::PackageKeyDigest>(@buffers.packages);
+    let edges_view: @[|graph|::PackageDependencyEdge] = |db|::as_slice::<|graph|::PackageDependencyEdge>(@buffers.edges);
+    let aliases_view: @[u8] = |db|::as_slice::<u8>(@buffers.aliases);
+    transition result.count > pkgs_view.length || result.length > edges_view.length || result.used > aliases_view.length {
+        true -> Status::Invalid,
+        false -> {
+            let code: u8 = |graph|::validate_canonical_closure(
+                @result.root,
+                role,
+                @pkgs_view[..result.count],
+                @edges_view[..result.length],
+                @aliases_view[..result.used],
+                offsets,
+                targets,
+                inbound,
+                visited,
+                stack
+            );
+            match {
+                code == |graph|::CLOSURE_OK -> Status::Closed,
+                code == |graph|::CLOSURE_ERR_CYCLE -> Status::Cycle,
+                _ -> Status::Invalid
+            }
+        }
     }
 }
 
 machine validate_closure_small(
     result: @Closure,
+    buffers: @ClosureBuffers,
     role: u8
-) -> Status
-    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
+) -> Status {
     mutable offsets: [u64; VALIDATE_PACKAGES_SMALL + 1u64];
     mutable targets: [u64; VALIDATE_EDGES_SMALL];
     mutable inbound: [u64; VALIDATE_PACKAGES_SMALL];
     mutable visited: [bool8; VALIDATE_PACKAGES_SMALL];
     mutable stack: [u64; VALIDATE_PACKAGES_SMALL];
-    validate_closure_in(result, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
+    validate_closure_in(result, buffers, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
 }
 
 machine validate_closure_medium(
     result: @Closure,
+    buffers: @ClosureBuffers,
     role: u8
-) -> Status
-    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
+) -> Status {
     mutable offsets: [u64; VALIDATE_PACKAGES_MEDIUM + 1u64];
     mutable targets: [u64; VALIDATE_EDGES_MEDIUM];
     mutable inbound: [u64; VALIDATE_PACKAGES_MEDIUM];
     mutable visited: [bool8; VALIDATE_PACKAGES_MEDIUM];
     mutable stack: [u64; VALIDATE_PACKAGES_MEDIUM];
-    validate_closure_in(result, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
+    validate_closure_in(result, buffers, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
+}
+
+data ClosureValidateBuffers [linear] {
+    offsets: |db|::DynamicBuffer<u64>;
+    targets: |db|::DynamicBuffer<u64>;
+    inbound: |db|::DynamicBuffer<u64>;
+    visited: |db|::DynamicBuffer<bool8>;
+    stack: |db|::DynamicBuffer<u64>;
+}
+
+data ClosureValidateBuffersOutcome {
+    case Ok(buffers: ClosureValidateBuffers);
+    case Failed;
+}
+
+machine allocate_closure_validate_buffers(
+    package_count: u64,
+    edge_count: u64
+) -> ClosureValidateBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<u64>(package_count +| 1u64) {
+        |db|::CreateOutcome::<u64>::Failed -> ClosureValidateBuffersOutcome::Failed,
+        |db|::CreateOutcome::<u64>::Ok { buffer as offsets } ->
+            match |db|::allocate_zeroed::<u64>(edge_count) {
+                |db|::CreateOutcome::<u64>::Failed -> {
+                    |db|::release::<u64>(move offsets);
+                    ClosureValidateBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u64>::Ok { buffer as targets } -> allocate_closure_validate_tail(package_count, move offsets, move targets)
+            }
+    }
+}
+
+machine allocate_closure_validate_tail(
+    package_count: u64,
+    offsets: |db|::DynamicBuffer<u64>,
+    targets: |db|::DynamicBuffer<u64>
+) -> ClosureValidateBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<u64>(package_count) {
+        |db|::CreateOutcome::<u64>::Failed -> {
+            |db|::release::<u64>(move targets);
+            |db|::release::<u64>(move offsets);
+            ClosureValidateBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::<u64>::Ok { buffer as inbound } ->
+            match |db|::allocate_zeroed::<bool8>(package_count) {
+                |db|::CreateOutcome::<bool8>::Failed -> {
+                    |db|::release::<u64>(move inbound);
+                    |db|::release::<u64>(move targets);
+                    |db|::release::<u64>(move offsets);
+                    ClosureValidateBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<bool8>::Ok { buffer as visited } ->
+                    match |db|::allocate_zeroed::<u64>(package_count) {
+                        |db|::CreateOutcome::<u64>::Failed -> {
+                            |db|::release::<bool8>(move visited);
+                            |db|::release::<u64>(move inbound);
+                            |db|::release::<u64>(move targets);
+                            |db|::release::<u64>(move offsets);
+                            ClosureValidateBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u64>::Ok { buffer as stack } ->
+                            ClosureValidateBuffersOutcome::Ok {
+                                buffers: ClosureValidateBuffers {
+                                    offsets: move offsets,
+                                    targets: move targets,
+                                    inbound: move inbound,
+                                    visited: move visited,
+                                    stack: move stack
+                                }
+                            }
+                    }
+            }
+    }
 }
 
 machine validate_closure_large(
     result: @Closure,
+    buffers: @ClosureBuffers,
     role: u8
 ) -> Status
-    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
-    mutable offsets: [u64; |acquisition|::MAX_CLOSURE_PACKAGES + 1];
-    mutable targets: [u64; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
-    mutable inbound: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
-    mutable visited: [bool8; |acquisition|::MAX_CLOSURE_PACKAGES];
-    mutable stack: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
-    validate_closure_in(result, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
+    reaches |vm|::OsPageMemory {
+    transition allocate_closure_validate_buffers(result.count, result.length) {
+        ClosureValidateBuffersOutcome::Failed -> Status::Capacity,
+        ClosureValidateBuffersOutcome::Ok { buffers as val_bufs } -> {
+            let {
+                offsets as owned_offsets,
+                targets as owned_targets,
+                inbound as owned_inbound,
+                visited as owned_visited,
+                stack as owned_stack
+            } = move val_bufs;
+            mutable offsets: |db|::DynamicBuffer<u64> = move owned_offsets;
+            mutable targets: |db|::DynamicBuffer<u64> = move owned_targets;
+            mutable inbound: |db|::DynamicBuffer<u64> = move owned_inbound;
+            mutable visited: |db|::DynamicBuffer<bool8> = move owned_visited;
+            mutable stack: |db|::DynamicBuffer<u64> = move owned_stack;
+            let status: Status = validate_closure_in(
+                result,
+                buffers,
+                role,
+                |db|::as_mut_slice::<u64>(@mutable offsets),
+                |db|::as_mut_slice::<u64>(@mutable targets),
+                |db|::as_mut_slice::<u64>(@mutable inbound),
+                |db|::as_mut_slice::<bool8>(@mutable visited),
+                |db|::as_mut_slice::<u64>(@mutable stack)
+            );
+            |db|::release::<u64>(move stack);
+            |db|::release::<bool8>(move visited);
+            |db|::release::<u64>(move inbound);
+            |db|::release::<u64>(move targets);
+            |db|::release::<u64>(move offsets);
+            status
+        }
+    }
 }
 
 public machine validate(
     result: @mutable Closure,
+    buffers: @ClosureBuffers,
     role: u8
-) -> Status {
+) -> Status
+    reaches |vm|::OsPageMemory {
     let prior: Status = result.status;
     let state: Status = match {
         !(prior in Status::Pending) -> prior,
         result.ceilings.bound != result.ceilings.count -> Status::Invalid,
-        result.count == 0 || result.count > result.packages.length || result.length > result.edges.length || result.used > result.aliases.length ->
+        result.count == 0 || result.count > buffers.packages.length || result.length > buffers.edges.length || result.used > buffers.aliases.length ->
             Status::Invalid,
-        result.count <= VALIDATE_PACKAGES_SMALL && result.length <= VALIDATE_EDGES_SMALL -> validate_closure_small(@$result, role),
-        result.count <= VALIDATE_PACKAGES_MEDIUM && result.length <= VALIDATE_EDGES_MEDIUM -> validate_closure_medium(@$result, role),
-        _ -> validate_closure_large(@$result, role)
+        result.count <= VALIDATE_PACKAGES_SMALL && result.length <= VALIDATE_EDGES_SMALL -> validate_closure_small(@$result, buffers, role),
+        result.count <= VALIDATE_PACKAGES_MEDIUM && result.length <= VALIDATE_EDGES_MEDIUM -> validate_closure_medium(@$result, buffers, role),
+        _ -> validate_closure_large(@$result, buffers, role)
     };
     result.status = state;
     state
@@ -866,30 +1249,36 @@ public machine validate(
 // The normalized plan owns the name. The command owns the canonical root.
 public machine finish_application(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     issuer: Issuer,
     issuer_bytes: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
-) -> Status {
-    finish(result, issuer, issuer_bytes, host, activation_buffers, work, plan, plan_buffers, true, false)
+) -> Status
+    reaches |vm|::OsPageMemory {
+    finish(result, buffers, issuer, issuer_bytes, host, host_bufs, activation_buffers, work, plan, plan_buffers, true, false)
 }
 
 // Registered tests can use ordinary package imports. Unlike an Application,
 // this path has no subsequent step to bind services, providers or natives.
 public machine finish_test_package(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     directory: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
-) -> Status {
+) -> Status
+    reaches |vm|::OsPageMemory {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, Issuer::Local, directory, host, activation_buffers, work, plan, plan_buffers, false, false),
+        true -> finish(result, buffers, Issuer::Local, directory, host, host_bufs, activation_buffers, work, plan, plan_buffers, false, false),
         false -> Status::Invalid
     };
     result.status = status;
@@ -900,15 +1289,18 @@ public machine finish_test_package(
 // including service reach ceilings, providers, and native requests.
 public machine finish_checked_package(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     directory: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
-) -> Status {
+) -> Status
+    reaches |vm|::OsPageMemory {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, Issuer::Local, directory, host, activation_buffers, work, plan, plan_buffers, false, true),
+        true -> finish(result, buffers, Issuer::Local, directory, host, host_bufs, activation_buffers, work, plan, plan_buffers, false, true),
         false -> Status::Invalid
     };
     result.status = status;
@@ -917,16 +1309,19 @@ public machine finish_checked_package(
 
 machine finish(
     result: @mutable Closure,
+    buffers: @mutable ClosureBuffers,
     issuer: Issuer,
     issuer_bytes: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     application: bool8,
     allow_package_requests: bool8
-) -> Status {
+) -> Status
+    reaches |vm|::OsPageMemory {
     let kind: u8 = match application {
         true -> |planner|::PRODUCT_KIND_APPLICATION,
         false -> |planner|::PRODUCT_KIND_PACKAGE
@@ -943,9 +1338,10 @@ machine finish(
         plan.status != |planner|::PLAN_OK || plan.product_kind != kind || plan.dependency_count != work.pending -> Status::Invalid,
         used > plan_text.length || start > used || size > used - start -> Status::Invalid,
         _ -> {
-            retain_requests(result, host, activation_buffers, application);
-            match |ceilings|::capture(@mutable result.ceilings, host) {
-                |ceilings|::Capture::Saved { batch } -> retain(result, @plan_text[start..start + size], issuer, issuer_bytes, host, work, batch),
+            retain_requests(result, host, host_bufs, activation_buffers, application);
+            match |ceilings|::capture(@mutable result.ceilings, @mutable buffers.ceilings, host, host_bufs) {
+                |ceilings|::Capture::Saved { batch } ->
+                    retain(result, buffers, @plan_text[start..start + size], issuer, issuer_bytes, host, host_bufs, work, batch),
                 |ceilings|::Capture::Invalid -> {
                     result.status = Status::Invalid;
                 },
@@ -957,7 +1353,7 @@ machine finish(
                 !application && !allow_package_requests && (result.requires_admission || result.has_service_or_unsafe_requests || result.ceilings.count != 0 || result.child_providers != 0 || result.child_natives != 0) ->
                     Status::Invalid,
                 !application && allow_package_requests && result.requires_admission -> Status::Invalid,
-                _ -> validate(result, role)
+                _ -> validate(result, @($buffers), role)
             };
             match status {
                 Status::Closed -> {

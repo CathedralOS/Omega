@@ -1,4 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use host/native/native_requests_test.omg as native_test;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use activation/receiver_inputs_test.omg as fixtures;
@@ -31,6 +32,7 @@ public trait NativeImportTests {
 machine check(
     ok: bool8
 )
+    ensures ok
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     match ok {
@@ -47,7 +49,6 @@ data Fixture {
     records: [|catalog|::StructuralRow; 3];
     writer: |wire|::WireWriter;
     pool: |imports|::Pool;
-    rows: [|adapter|::Locator; 3];
     host: |tickets|::Activation;
     published: |adapter|::Published;
     owner: |tickets|::Owner;
@@ -55,6 +56,60 @@ data Fixture {
     prepare: |tickets|::Site;
     owner_path: |storage|::PathKey;
     path: |storage|::PathKey;
+}
+
+data FixtureBuffers [linear] {
+    rows: |db|::DynamicBuffer<|adapter|::Locator>;
+    pool_bytes: |db|::DynamicBuffer<u8>;
+}
+
+machine fixture_buffers_create(
+) -> FixtureBuffers
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable rows: |db|::DynamicBuffer<|adapter|::Locator> = match |db|::allocate::<|adapter|::Locator>(3u64) {
+        |db|::CreateOutcome::<|adapter|::Locator>::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::<|adapter|::Locator>::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable pool_bytes: |db|::DynamicBuffer<u8> = match |db|::allocate::<u8>(0u64) {
+        |db|::CreateOutcome::<u8>::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::<u8>::Failed -> {
+            |db|::release::<|adapter|::Locator>(move rows);
+            crash Trap;
+        }
+    };
+    FixtureBuffers { rows: move rows, pool_bytes: move pool_bytes }
+}
+
+machine fixture_buffers_release(
+    fixture_bufs: FixtureBuffers
+)
+    reaches |os_vm|::OsPageMemory {
+    let { rows, pool_bytes } = move fixture_bufs;
+    |db|::release::<u8>(move pool_bytes);
+    |db|::release::<|adapter|::Locator>(move rows);
+}
+
+machine row_at(
+    fixture_bufs: @FixtureBuffers,
+    index: u64
+) -> |adapter|::Locator
+    crashes? Trap {
+    let slice: @[|adapter|::Locator] = |db|::as_slice::<|adapter|::Locator>(@fixture_bufs.rows);
+    check(index < slice.length);
+    slice[index]
+}
+
+machine pool_byte_at(
+    fixture_bufs: @FixtureBuffers,
+    index: u64
+) -> u8
+    crashes? Trap {
+    let slice: @[u8] = |db|::as_slice::<u8>(@fixture_bufs.pool_bytes);
+    check(index < slice.length);
+    slice[index]
 }
 
 machine name(
@@ -254,6 +309,7 @@ machine write(
 
 machine commit(
     field_value: @mutable Fixture,
+    fixture_bufs: @mutable FixtureBuffers,
     act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8
@@ -262,8 +318,9 @@ machine commit(
         @mutable field_value.host,
         act_bufs,
         field_value.owner,
-        @mutable field_value.rows[..],
+        @mutable fixture_bufs.rows,
         @mutable field_value.pool,
+        @mutable fixture_bufs.pool_bytes,
         field_value.published,
         @field_value.bytes[..],
         @field_value.names[..],
@@ -281,40 +338,44 @@ public machine test_elf_binding_retains_the_realpath_coordinates_until_the_next_
     terminates?
     crashes? Trap {
     mutable field_value: Fixture;
+    mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     declaration(@mutable field_value, "DllImport::ElfVersioned", "object", "symbol", true, false);
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 9, w1: 8, w2: 9 });
     write(@mutable buffers.vm, field_value.path, 4, "libc.so.6", 0);
     write(@mutable buffers.vm, field_value.path, 5, "realpath", 0);
     write(@mutable buffers.vm, field_value.path, 6, "GLIBC_2.", 0);
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     write(@mutable buffers.vm, field_value.path, 6, "GLIBC_2.3", 8);
     field_value.published.locator = |native|::Locator::Import { object_length: 8, symbol_length: 8, version_length: 9 };
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     field_value.published.locator = |native|::Locator::Import {
         object_length: 18446744073709551615,
         symbol_length: 8,
         version_length: 9
     };
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     field_value.published.locator = |native|::Locator::Import { object_length: 9, symbol_length: 8, version_length: 9 };
     |fixtures|::set_array_element(@mutable buffers.vm, 0, 9);
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     |fixtures|::set_array_element(@mutable buffers.vm, 0, 10);
     check(field_value.pool.used == 0 && field_value.host.native_count == 0);
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_ELF_VERSIONED && field_value.pool.used == 26);
-    check(|native_test|::imported(field_value.rows[0]).part0.offset == 0 && |native_test|::imported(field_value.rows[0]).part1.offset == 9 && |native_test|::imported(field_value.rows[0]).part2.offset == 17);
-    check(field_value.pool.bytes[0] == 108 && field_value.pool.bytes[9] == 114 && field_value.pool.bytes[25] == 51);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(row_at(@fixture_bufs, 0)).import_kind == |decoder|::IMPORT_ELF_VERSIONED && field_value.pool.used == 26);
+    check(|native_test|::imported(row_at(@fixture_bufs, 0)).part0.offset == 0 && |native_test|::imported(row_at(@fixture_bufs, 0)).part1.offset == 9
+        && |native_test|::imported(row_at(@fixture_bufs, 0)).part2.offset == 17);
+    check(pool_byte_at(@fixture_bufs, 0) == 108 && pool_byte_at(@fixture_bufs, 9) == 114 && pool_byte_at(@fixture_bufs, 25) == 51);
     issue(@mutable field_value, @mutable buffers.session_buffers.activation);
     write(@mutable buffers.vm, field_value.path, 6, "GLIBC_2.4", 8);
     // Reusing the first ticket must not publish the changed version.
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(field_value.pool.used == 26 && field_value.pool.bytes[25] == 51 && field_value.host.native_count == 1);
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(field_value.pool.used == 26 && pool_byte_at(@fixture_bufs, 25) == 51 && field_value.host.native_count == 1);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(field_value.rows[1]).part0.offset == 26 && |native_test|::imported(field_value.rows[1]).part2.offset == 43 && field_value.pool.used == 52);
-    check(field_value.pool.bytes[25] == 51 && field_value.pool.bytes[51] == 52);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(row_at(@fixture_bufs, 1)).part0.offset == 26 && |native_test|::imported(row_at(@fixture_bufs, 1)).part2.offset == 43
+        && field_value.pool.used == 52);
+    check(pool_byte_at(@fixture_bufs, 25) == 51 && pool_byte_at(@fixture_bufs, 51) == 52);
     check(|tickets|::finish(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, true) in |tickets|::Completion::Returned);
+    fixture_buffers_release(move fixture_bufs);
 }
 
 public machine test_named_imports_read_each_platforms_declared_fields(
@@ -325,27 +386,31 @@ public machine test_named_imports_read_each_platforms_declared_fields(
     terminates?
     crashes? Trap {
     mutable field_value: Fixture;
+    mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: 3, w1: 2, w2: 0 };
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
     declaration(@mutable field_value, "MachODylibSymbol", "install_name", "symbol", false, false);
     write(@mutable buffers.vm, field_value.path, 4, "lib", 0);
     write(@mutable buffers.vm, field_value.path, 5, "_f", 0);
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_MACHO_DYLIB);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(row_at(@fixture_bufs, 0)).import_kind == |decoder|::IMPORT_MACHO_DYLIB);
+    field_value.pool.used = 0;
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
     declaration(@mutable field_value, "PeByName", "library", "symbol", false, false);
     write(@mutable buffers.vm, field_value.path, 4, "dll", 0);
     write(@mutable buffers.vm, field_value.path, 5, "go", 0);
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     declaration(@mutable field_value, "PeByName", "library", "export", false, false);
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_PE_BY_NAME && field_value.pool.used == 5);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(row_at(@fixture_bufs, 0)).import_kind == |decoder|::IMPORT_PE_BY_NAME && field_value.pool.used == 5);
+    field_value.pool.used = 0;
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
     declaration(@mutable field_value, "WasmImport", "module", "name", false, false);
     write(@mutable buffers.vm, field_value.path, 4, "env", 0);
     write(@mutable buffers.vm, field_value.path, 5, "go", 0);
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_WASM_IMPORT && field_value.pool.bytes[0] == 101);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(row_at(@fixture_bufs, 0)).import_kind == |decoder|::IMPORT_WASM_IMPORT && pool_byte_at(@fixture_bufs, 0) == 101);
+    fixture_buffers_release(move fixture_bufs);
 }
 
 public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
@@ -356,6 +421,7 @@ public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
     terminates?
     crashes? Trap {
     mutable field_value: Fixture;
+    mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 3,.. });
     declaration(@mutable field_value, "PeByOrdinal", "library", "ordinal", false, true);
     write(@mutable buffers.vm, field_value.path, 4, "dll", 0);
@@ -363,20 +429,21 @@ public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
     mutable decoy: |values|::ScalarVal = |values|::u64_val(17);
     decoy.width_bits = 16;
     check(|storage|::cell_set(@mutable buffers.vm, 5, wrong, decoy));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     let common: |storage|::PathKey = |storage|::path_append(field_value.owner_path, |storage|::SEG_KIND_FIELD, 5);
     check(|storage|::cell_set(@mutable buffers.vm, 5, common, decoy));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     let path: |storage|::PathKey = |storage|::path_append(field_value.owner_path, |storage|::SEG_KIND_CASE_FIELD, 5);
     mutable ordinal: |values|::ScalarVal = |values|::u64_val(1);
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     ordinal.width_bits = 16;
     ordinal.lo = 0;
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     ordinal.lo = 65535;
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_PE_BY_ORDINAL && |native_test|::imported(field_value.rows[0]).ordinal == 65535);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(row_at(@fixture_bufs, 0)).import_kind == |decoder|::IMPORT_PE_BY_ORDINAL && |native_test|::imported(row_at(@fixture_bufs, 0)).ordinal == 65535);
+    fixture_buffers_release(move fixture_bufs);
 }

@@ -6,6 +6,7 @@ use project_build/planning/activation.omg;
 use project_build/queries/bundled_input.omg as bundle;
 use project_build/native/native_observation.omg as observation;
 use project_build/native/native_inputs.omg as inputs;
+use {build_entry}/activation/returned_native.omg;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
 use {pm_bundled_build_store}/member.omg;
@@ -27,12 +28,13 @@ public data Workspace {
 // Only native prepare and commit operations occur on this branch. The
 // checked frontier binds both sites of every pair to this invocation.
 machine isolated(
-    session: @|installed|::Session
+    session: @|installed|::Session,
+    session_bufs: @|installed|::SessionBuffers
 ) -> bool8 {
     let count: u64 = session.native.formation_count;
-    count != 0 && count <= session.native.formations.length && session.call_count == count +| count && session.host.site_count == 0 && |installed|::pending(session) == 0
-        && session.query_length == 0 && session.query_serial == 0 && session.groups.count == 0 && session.providers.count == 0 && session.host.roots.service_count == 0
-        && session.host.roots.provider_count == 0 && session.host.roots.group_count == 0
+    count != 0 && count <= |returned_native|::formations_slice(@session_bufs.returned_native).length && session.call_count == count +| count && session.host.site_count == 0
+        && |installed|::pending(session) == 0 && session.query_length == 0 && session.query_serial == 0 && session.groups.count == 0 && session.providers.count == 0
+        && session.host.roots.service_count == 0 && session.host.roots.provider_count == 0 && session.host.roots.group_count == 0
 }
 
 public machine capture(
@@ -43,6 +45,7 @@ public machine capture(
     seed: |consumed|::Seed,
     queue: @|inputs|::Queue,
     execution: @|activation|::InterpreterWorkspace,
+    session_bufs: @|installed|::SessionBuffers,
     vm: @|storage|::InterpreterState,
     work: @mutable Workspace
 ) -> Record
@@ -59,7 +62,7 @@ public machine capture(
         !vm.work.has_budget || budget == 0 || used > budget || vm.work.work_remaining != budget - used -> Record::Invalid,
         !vm.work.usage.schedule.valid || !vm.work.schedule.identity.valid -> Record::Invalid,
         vm.work.usage.schedule.marker != vm.work.schedule.identity.marker -> Record::Invalid,
-        vm.work.usage.schedule.marker != 1 || !isolated(@execution.dependencies) -> Record::Pending,
+        vm.work.usage.schedule.marker != 1 || !isolated(@execution.dependencies, session_bufs) -> Record::Pending,
         vm.stdout_bytes_written != 0 || vm.stderr_bytes_written != 0 || vm.out_len != 0 -> Record::Pending,
         _ -> {
             transition seed {

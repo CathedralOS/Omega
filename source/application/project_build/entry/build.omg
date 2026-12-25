@@ -171,10 +171,10 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" }),
         @memory_services[..]
     );
-    _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product_vm>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
-    _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product>();
-    _ = builder.tests.group::<|provider_names|::ProviderDeclarationTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product_vm>();
+    _ = builder.tests.group::<|provider_names|::ProviderDeclarationTests::run, |provider_names|::with_product_vm>();
     _ = builder.tests.group::<|reach|::DependencyReachTests::run>();
     _ = builder.tests.group::<|build_policy|::BuildPolicyTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|local|::LocalPlanTests::run>();
@@ -191,7 +191,7 @@ machine build(
     _ = builder.tests.group::<|function_fields|::NativeFunctionFieldTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
-    _ = builder.tests.group::<|query|::QueryRequestTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|query|::QueryRequestTests::run, |imported|::with_product_vm>();
     _ = builder.tests.group::<|pages|::LocalQueryPageTests::run>();
     _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|queries|::QueryResultTests::run>();

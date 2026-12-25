@@ -13,6 +13,8 @@ use {compiler_source_to_psi}/driver/source_batch/source_declarations.omg as decl
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as scope;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/slab_views.omg as page_slabs;
 
@@ -28,16 +30,18 @@ public machine bind(
     bytes: @[u8],
     entries: @[|member|::Entry],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     entry: @|syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8]
 ) -> |pages|::Result
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let admitted: bool8 = match catalog {
         |libraries|::Catalog::Request -> true,
-        |libraries|::Catalog::Installed { digest } -> |supply|::matches_closed_bundles(plan, plan_buffers, host, children, digest, bytes, entries)
+        |libraries|::Catalog::Installed { digest } -> |supply|::matches_closed_bundles(plan, plan_buffers, host, host_bufs, children, digest, bytes, entries)
     };
     match admitted {
         true -> project(plan, plan_buffers, children, catalog, bytes, entries, entry, inputs, additional, scratch, product_pool),
@@ -341,28 +345,90 @@ machine project_large(
     inputs: @mutable |sources|::Workspace,
     page_additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
-    product_pool: @mutable [u8]
+    product_pool: @mutable [u8],
+    slots: u64,
+    files: u64,
+    package_count: u64
 ) -> |pages|::Result
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable roots: [|custody|::TextSpan; |planner|::MAX_MANIFEST_DEPS];
-    mutable generations: [u32; |scope|::SRC_MAX_FILES];
-    mutable deferred: [bool8; |authored|::PACKAGE_IMPORT_CAPACITY];
-    project_in(
-        plan,
-        plan_buffers,
-        children,
-        catalog,
-        bytes,
-        inventory,
-        entry,
-        inputs,
-        page_additional,
-        scratch,
-        product_pool,
-        @mutable roots[..],
-        @mutable generations[..],
-        @mutable deferred[..]
-    )
+    transition |db|::allocate_zeroed::<|custody|::TextSpan>(slots) {
+        |db|::CreateOutcome::<|custody|::TextSpan>::Failed -> |pages|::Result::Capacity,
+        |db|::CreateOutcome::<|custody|::TextSpan>::Ok { buffer as owned_roots } -> {
+            mutable roots: |db|::DynamicBuffer<|custody|::TextSpan> = move owned_roots;
+            let res: |pages|::Result = project_large_with_roots(
+                plan,
+                plan_buffers,
+                children,
+                catalog,
+                bytes,
+                inventory,
+                entry,
+                inputs,
+                page_additional,
+                scratch,
+                product_pool,
+                |db|::as_mut_slice::<|custody|::TextSpan>(@mutable roots),
+                files,
+                package_count
+            );
+            |db|::release::<|custody|::TextSpan>(move roots);
+            res
+        }
+    }
+}
+
+machine project_large_with_roots(
+    plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    children: @|children|::Workspace,
+    catalog: |libraries|::Catalog,
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    entry: @|syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    page_additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    roots: @mutable [|custody|::TextSpan],
+    files: u64,
+    package_count: u64
+) -> |pages|::Result
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |db|::allocate_zeroed::<u32>(files) {
+        |db|::CreateOutcome::<u32>::Failed -> |pages|::Result::Capacity,
+        |db|::CreateOutcome::<u32>::Ok { buffer as owned_generations } ->
+            match |db|::allocate_zeroed::<bool8>(package_count) {
+                |db|::CreateOutcome::<bool8>::Failed -> {
+                    |db|::release::<u32>(move owned_generations);
+                    |pages|::Result::Capacity
+                },
+                |db|::CreateOutcome::<bool8>::Ok { buffer as owned_deferred } -> {
+                    mutable generations: |db|::DynamicBuffer<u32> = move owned_generations;
+                    mutable deferred: |db|::DynamicBuffer<bool8> = move owned_deferred;
+                    let res: |pages|::Result = project_in(
+                        plan,
+                        plan_buffers,
+                        children,
+                        catalog,
+                        bytes,
+                        inventory,
+                        entry,
+                        inputs,
+                        page_additional,
+                        scratch,
+                        product_pool,
+                        roots,
+                        |db|::as_mut_slice::<u32>(@mutable generations),
+                        |db|::as_mut_slice::<bool8>(@mutable deferred)
+                    );
+                    |db|::release::<bool8>(move deferred);
+                    |db|::release::<u32>(move generations);
+                    res
+                }
+            }
+    }
 }
 
 machine project(
@@ -378,6 +444,7 @@ machine project(
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8]
 ) -> |pages|::Result
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let files: u64 = inputs.prepared.file_count;
     let slots: u64 = plan.dependency_count;
@@ -387,6 +454,22 @@ machine project(
             project_small(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool),
         slots <= PROJECT_ROOTS_MEDIUM && files <= PROJECT_FILES_MEDIUM && package_count <= PROJECT_PACKAGES_MEDIUM ->
             project_medium(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool),
-        _ -> project_large(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool)
+        _ ->
+            project_large(
+                plan,
+                plan_buffers,
+                children,
+                catalog,
+                bytes,
+                inventory,
+                entry,
+                inputs,
+                page_additional,
+                scratch,
+                product_pool,
+                slots,
+                files,
+                package_count
+            )
     }
 }

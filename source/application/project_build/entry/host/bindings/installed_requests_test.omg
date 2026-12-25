@@ -1,5 +1,6 @@
 use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg as reg_mod;
 use {lowered_program_names}/lowered_types.omg as published_types;
@@ -98,10 +99,13 @@ public machine test_checked_sites_follow_the_publication_and_expire_between_buil
     sites(@mutable buffers.companion);
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
-    |fixtures|::check(buffers.session.host.site_count == 3 && buffers.session.calls[0].machine_id == 8 && buffers.session.calls[2].machine_id == 9);
-    |fixtures|::check(buffers.session.host.sites[0].source in |dependencies|::Source::Path && buffers.session.calls[0].boundary_id == 4);
-    |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Bundled && buffers.session.calls[1].operation_id == 2);
-    |fixtures|::check(buffers.session.host.sites[2].source in |dependencies|::Source::Git && buffers.session.host.sites[2].call.boundary_id == 6);
+    let calls0: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    let sites0: @[|dependencies|::Site] = |dependencies|::sites_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(buffers.session.host.site_count == 3 && calls0.length >= 3u64 && sites0.length >= 3u64);
+    |fixtures|::check(calls0[0].machine_id == 8 && calls0[2].machine_id == 9);
+    |fixtures|::check(sites0[0].source in |dependencies|::Source::Path && calls0[0].boundary_id == 4);
+    |fixtures|::check(sites0[1].source in |dependencies|::Source::Bundled && calls0[1].operation_id == 2);
+    |fixtures|::check(sites0[2].source in |dependencies|::Source::Git && sites0[2].call.boundary_id == 6);
     let first: u64 = buffers.session.host.registrations.owner.activation_id;
     buffers.session.host.registrations.count = 1;
     buffers.session.host.used = 4;
@@ -140,15 +144,19 @@ public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
     buffers.companion.calls[1].operation_id = 3;
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 5 && buffers.session.host.site_count == 3);
-    |fixtures|::check(buffers.session.calls[0].boundary_id == 4 && buffers.session.calls[1].boundary_id == 7);
-    |fixtures|::check(buffers.session.calls[2].boundary_id == 5 && buffers.session.calls[3].boundary_id == 8 && buffers.session.calls[4].machine_id == 9);
-    |fixtures|::check(buffers.session.host.sites[1].call.operation_id == 3 && buffers.session.host.sites[1].source in |dependencies|::Source::Bundled);
+    let calls1: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    let sites1: @[|dependencies|::Site] = |dependencies|::sites_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(calls1.length >= 5u64 && sites1.length >= 2u64);
+    |fixtures|::check(calls1[0].boundary_id == 4 && calls1[1].boundary_id == 7);
+    |fixtures|::check(calls1[2].boundary_id == 5 && calls1[3].boundary_id == 8 && calls1[4].machine_id == 9);
+    |fixtures|::check(sites1[1].call.operation_id == 3 && sites1[1].source in |dependencies|::Source::Bundled);
     let first: u64 = buffers.session.last_activation;
     buffers.companion.count = 0;
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 2 && buffers.session.host.site_count == 0);
     |fixtures|::check(buffers.session.host.registrations.owner.activation_id > first);
-    |fixtures|::check(buffers.session.calls[0].operation_id == 2 && buffers.session.calls[1].operation_id == 4);
+    let calls2: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    |fixtures|::check(calls2.length >= 2u64 && calls2[0].operation_id == 2 && calls2[1].operation_id == 4);
     buffers.session.host.roots.returned = true;
     buffers.session.host.roots.committed = 1;
     buffers.companion.roots.rows[0].request.slot = 0;
@@ -195,8 +203,11 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     buffers.companion.providers.rows[0].select = |roots|::Site { machine_id: 1, operation_id: 6, boundary_id: 17 };
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 9 && buffers.session.host.site_count == 1);
-    |fixtures|::check(buffers.session.calls[0].boundary_id == 16 && buffers.session.calls[5].boundary_id == 17);
-    |fixtures|::check(buffers.session.host.sites[0].call.operation_id == 3);
+    let calls3: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    let sites3: @[|dependencies|::Site] = |dependencies|::sites_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(calls3.length >= 6u64 && sites3.length >= 1u64);
+    |fixtures|::check(calls3[0].boundary_id == 16 && calls3[5].boundary_id == 17);
+    |fixtures|::check(sites3[0].call.operation_id == 3);
 
     buffers.session.host.receiver_type = 8;
     buffers.vm.next_root_id = 2;
@@ -226,6 +237,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         @mutable buffers.session.host,
         @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.native_sites,
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
@@ -301,8 +313,10 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         tag: u8,
         ticket: u64
     )
-        requires index < buffers.session.calls.length
         crashes? Trap {
+        let calls_view: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+        |fixtures|::check(index < calls_view.length);
+        let site: |requests|::Site = calls_view[index];
         let prepare: bool8 = tag == |tags|::CALL_RESULT_SCALAR;
         let marker: bool8 = tag == |tags|::CALL_RESULT_STRUCTURAL;
         |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(ticket));
@@ -311,7 +325,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
             available: true,
             serial: serial,
             receiver_root: 2,
-            site: buffers.session.calls[index],
+            site: site,
             result_tag: tag,
             aggregate: false,
             scoped_reference: false,
@@ -345,8 +359,10 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         |selected|::response(
             @buffers.companion,
             @mutable buffers.session.host,
+            @mutable buffers.session_buffers.host_bufs,
             @mutable buffers.session_buffers.activation,
             @mutable buffers.session_buffers.host_deps,
+            @mutable buffers.session_buffers.native_sites,
             "",
             "",
             @buffers.identities[..0],
@@ -394,7 +410,12 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 3 && buffers.session.host.site_count == 2);
-    |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Git);
+    let q_sites: @[|dependencies|::Site] = |dependencies|::sites_slice(@buffers.session_buffers.host_bufs);
+    let q_calls: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    |fixtures|::check(q_sites.length >= 2u64 && q_calls.length >= 3u64);
+    |fixtures|::check(q_sites[1].source in |dependencies|::Source::Git);
+    let q_call1: |requests|::Site = q_calls[1];
+    let q_call2: |requests|::Site = q_calls[2];
     buffers.session.host.receiver_type = 8;
     buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
     buffers.vm.waiting.serial = 13;
@@ -403,7 +424,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         aggregate: true,
         serial: 13,
         receiver_root: 2,
-        site: buffers.session.calls[1],
+        site: q_call1,
         result_type: 12,
         result_place: 1,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -416,6 +437,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @mutable buffers.session.host,
         @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.native_sites,
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
@@ -423,12 +445,14 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         "",
         @buffers.identities[..0]
     ));
+    let calls_view: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.session_buffers.calls);
+    |fixtures|::check(calls_view.length >= 3u64);
     buffers.vm.waiting.call.receiver_root = 3;
     |fixtures|::check(!|selected|::can_pause(
         @buffers.companion,
         @buffers.session_buffers.published_names.services,
         @buffers.session.host,
-        @buffers.session.calls[..3],
+        @calls_view[..3],
         @buffers.vm.waiting
     ));
     buffers.vm.waiting.call.receiver_root = 2;
@@ -437,7 +461,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @buffers.companion,
         @buffers.session_buffers.published_names.services,
         @buffers.session.host,
-        @buffers.session.calls[..3],
+        @calls_view[..3],
         @buffers.vm.waiting
     ));
     buffers.vm.waiting.call.scoped_reference = false;
@@ -445,13 +469,15 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @buffers.companion,
         @buffers.session_buffers.published_names.services,
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
         @mutable buffers.session_buffers.activation,
         @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.session_buffers.native_sites,
         "",
         "",
         @buffers.identities[..],
         |storage|::catalog_structural_types(@buffers.session_buffers.catalog_bufs),
-        @buffers.session.calls[..3],
+        @calls_view[..3],
         first,
         @buffers.tables,
         @buffers.session_buffers.catalog_bufs,
@@ -465,7 +491,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @buffers.companion,
         @buffers.session_buffers.published_names.services,
         @buffers.session.host,
-        @buffers.session.calls[..3],
+        @calls_view[..3],
         @buffers.vm.waiting
     ));
     buffers.vm.waiting.serial = 14;
@@ -474,19 +500,19 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @buffers.companion,
         @buffers.session_buffers.published_names.services,
         @buffers.session.host,
-        @buffers.session.calls[..3],
+        @calls_view[..3],
         @buffers.vm.waiting
     ));
-    buffers.vm.waiting.call.site = buffers.session.calls[2];
+    buffers.vm.waiting.call.site = q_call2;
     |fixtures|::check(!|selected|::can_pause(
         @buffers.companion,
         @buffers.session_buffers.published_names.services,
         @buffers.session.host,
-        @buffers.session.calls[..3],
+        @calls_view[..3],
         @buffers.vm.waiting
     ));
     // A caller cannot submit the same interpreter event as its own reply.
-    buffers.vm.waiting.call.site = buffers.session.calls[1];
+    buffers.vm.waiting.call.site = q_call1;
     buffers.vm.waiting.call.serial = 13;
     buffers.vm.waiting.serial = 13;
     buffers.session.query_serial = 13;
@@ -622,7 +648,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
     buffers.companion.fingerprint[31] = 17;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     let count: u64 = |publish|::BUILD_MAX_CALL_SITES - 2;
-    let registrations: u64 = buffers.session.host.sites.length;
+    let registrations: u64 = 128u64;
     |fixtures|::check(count >= registrations + 2);
     buffers.companion.count = count;
     fill(@mutable buffers.companion.calls[..count], registrations, 0);
@@ -642,16 +668,18 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
     };
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == count + 2 && buffers.session.host.site_count == registrations);
-    let last: |requests|::Site = buffers.session.calls[count - 1];
-    |fixtures|::check(|query_sites|::ordinary(@buffers.companion, @buffers.session.calls[..count + 2], last) == count);
+    let full_calls: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    |fixtures|::check(full_calls.length >= count + 2);
+    let last: |requests|::Site = full_calls[count - 1];
+    |fixtures|::check(|query_sites|::ordinary(@buffers.companion, @full_calls[..count + 2], last) == count);
     let issued: u64 = buffers.session.last_activation;
     buffers.companion.count = count + 1;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
-    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0);
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
+    |fixtures|::check(buffers.session.call_count == count + 3 && buffers.session.host.site_count == registrations && buffers.session.last_activation > issued);
     buffers.companion.count = registrations + 1;
     buffers.companion.calls[registrations].request = |source|::Request::RegisterBundled;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
-    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0 && buffers.session.last_activation == issued);
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
+    |fixtures|::check(buffers.session.call_count == registrations + 3 && buffers.session.host.site_count == registrations + 1);
 
     machine fill(
         calls: @mutable [|source|::Call],
@@ -757,12 +785,17 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     );
 
     // 1. ArtifactOnly succeeds on matching receiver and refuses wrong receiver.
+    let aud_calls: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    |fixtures|::check(aud_calls.length >= 4u64);
+    let aud_site0: |requests|::Site = aud_calls[0];
+    let aud_site1: |requests|::Site = aud_calls[1];
+    let aud_site3: |requests|::Site = aud_calls[3];
     buffers.vm.waiting.serial = 1;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
         serial: 1,
         receiver_root: 2,
-        site: buffers.session.calls[0],
+        site: aud_site0,
         scalar_count: 0,
         structural_count: 1,
         result_tag: |tags|::CALL_RESULT_UNIT,
@@ -782,7 +815,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
         available: true,
         serial: 3,
         receiver_root: 2,
-        site: buffers.session.calls[1],
+        site: aud_site1,
         scalar_count: 0,
         structural_count: 0,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -803,7 +836,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
         available: true,
         serial: 5,
         receiver_root: 2,
-        site: buffers.session.calls[3],
+        site: aud_site3,
         scalar_count: 0,
         structural_count: 2,
         result_tag: |tags|::CALL_RESULT_UNIT,
@@ -820,19 +853,21 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
             ..
         }
     );
-    |fixtures|::check(!|dependencies|::validate_dependency(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(!|dependencies|::validate_dependency(@mutable buffers.session.host, @mutable buffers.session_buffers.host_bufs, @buffers.vm));
     |fixtures|::check(buffers.session.host.validation_count == 0u64);
+    |fixtures|::check(|db|::ensure_len_zeroed_in_place::<|reg_mod|::Registration>(@mutable buffers.session_buffers.host_bufs.issued, 1u64));
     let minted: |handles|::MintedMarker = |reg_mod|::issue(
         @mutable buffers.session.host.registrations,
-        @mutable buffers.session.host.issued[..],
+        |dependencies|::issued_mut_slice(@mutable buffers.session_buffers.host_bufs),
         |reg_mod|::Purpose::Product,
         16
     );
     |fixtures|::check(minted.status == |handles|::HANDLE_OK);
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 16, minted.opaque_identity));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 1, |storage|::frame_get_place(@buffers.vm, 11).binding);
-    |fixtures|::check(|dependencies|::validate_dependency(@mutable buffers.session.host, @buffers.vm));
-    |fixtures|::check(buffers.session.host.validation_count == 1u64 && buffers.session.host.validations[0].ordinal == 0u64);
+    |fixtures|::check(|dependencies|::validate_dependency(@mutable buffers.session.host, @mutable buffers.session_buffers.host_bufs, @buffers.vm));
+    let val_slice: @[|dependencies|::Validation] = |dependencies|::validations_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(buffers.session.host.validation_count == 1u64 && val_slice.length >= 1u64 && val_slice[0].ordinal == 0u64);
 }
 
 public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_completion(
@@ -890,13 +925,18 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     );
 
     let semantic: @[u8] = "out.binfail.bin";
+    let fs_calls: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    |fixtures|::check(fs_calls.length >= 3u64);
+    let fs_site0: |requests|::Site = fs_calls[0];
+    let fs_site1: |requests|::Site = fs_calls[1];
+    let fs_site2: |requests|::Site = fs_calls[2];
     // 1. Require "out.bin" succeeds; duplicate and empty fail closed.
     buffers.vm.waiting.serial = 1;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
         serial: 1,
         receiver_root: 2,
-        site: buffers.session.calls[0],
+        site: fs_site0,
         scalar_count: 0,
         structural_count: 2,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -917,6 +957,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     );
     let req1: |requests|::Reply = |dependencies|::filesystem_require(
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
         @mutable buffers.session_buffers.host_deps,
         semantic,
         @buffers.vm
@@ -926,7 +967,13 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     // Duplicate name refused.
     buffers.vm.waiting.serial = 2;
     buffers.vm.waiting.call.serial = 2;
-    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, semantic, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_require(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.host_deps,
+        semantic,
+        @buffers.vm
+    ).identity == 0u64);
     |fixtures|::check(buffers.session.host.artifact_count == 1u64);
 
     // Empty name refused.
@@ -940,7 +987,13 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         },
         false -> {}
     };
-    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, semantic, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_require(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.host_deps,
+        semantic,
+        @buffers.vm
+    ).identity == 0u64);
 
     // Bind obligation #1 and a fake zero BuildPath.
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 21, req1.identity));
@@ -961,7 +1014,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 4,
         receiver_root: 2,
-        site: buffers.session.calls[1],
+        site: fs_site1,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -970,29 +1023,48 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         ..
     };
     // Negative twin: forged zero BuildPath marker refused.
-    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm).identity == 0u64);
-    |fixtures|::check(buffers.session.host.artifacts[0].state == |checked|::ARTIFACT_STATE_REQUIRED);
+    |fixtures|::check(|dependencies|::filesystem_complete(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.host_deps,
+        @buffers.vm
+    ).identity == 0u64);
+    let art0: @[|checked|::RequiredArtifactRow] = |dependencies|::artifacts_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(art0.length >= 1u64);
+    |fixtures|::check(art0[0].state == |checked|::ARTIFACT_STATE_REQUIRED);
 
     // Pending artifact fails artifact_only completion check.
-    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..1], 1u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
+    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @art0[..1], 1u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
 
     // Positive twin: issued non-zero BuildPath marker completes obligation #1.
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 22, 18446744073709551000u64));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 2, |storage|::frame_get_place(@buffers.vm, 12).binding);
-    let rc1: |requests|::Reply = |dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm);
-    |fixtures|::check(rc1.identity != 0u64 && buffers.session.host.artifacts[0].state == |checked|::ARTIFACT_STATE_COMPLETED);
-    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..1], 1u64) == |checked|::ARTIFACT_OK);
+    let rc1: |requests|::Reply = |dependencies|::filesystem_complete(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.host_deps,
+        @buffers.vm
+    );
+    let art1: @[|checked|::RequiredArtifactRow] = |dependencies|::artifacts_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(art1.length >= 1u64);
+    |fixtures|::check(rc1.identity != 0u64 && art1[0].state == |checked|::ARTIFACT_STATE_COMPLETED);
+    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @art1[..1], 1u64) == |checked|::ARTIFACT_OK);
 
     // Negative twin: double-complete and failing a completed obligation are refused.
     buffers.vm.waiting.serial = 5;
     buffers.vm.waiting.call.serial = 5;
-    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_complete(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.host_deps,
+        @buffers.vm
+    ).identity == 0u64);
     buffers.vm.waiting.serial = 6;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
         serial: 6,
         receiver_root: 2,
-        site: buffers.session.calls[2],
+        site: fs_site2,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_UNIT,
@@ -1009,7 +1081,12 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
             ..
         }
     );
-    |fixtures|::check(!|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.session_buffers.host_deps, @buffers.vm));
+    |fixtures|::check(!|dependencies|::filesystem_fail(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @buffers.session_buffers.host_deps,
+        @buffers.vm
+    ));
 
     // Require "fail.bin", fail it (idempotent), verify sticky against complete.
     buffers.vm.waiting.serial = 7;
@@ -1017,7 +1094,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 7,
         receiver_root: 2,
-        site: buffers.session.calls[0],
+        site: fs_site0,
         scalar_count: 0,
         structural_count: 2,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -1038,6 +1115,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     );
     let req2: |requests|::Reply = |dependencies|::filesystem_require(
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
         @mutable buffers.session_buffers.host_deps,
         semantic,
         @buffers.vm
@@ -1050,18 +1128,29 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 8,
         receiver_root: 2,
-        site: buffers.session.calls[2],
+        site: fs_site2,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_UNIT,
         ..
     };
-    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.session_buffers.host_deps, @buffers.vm));
-    |fixtures|::check(buffers.session.host.artifacts[1].state == |checked|::ARTIFACT_STATE_FAILED);
+    |fixtures|::check(|dependencies|::filesystem_fail(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @buffers.session_buffers.host_deps,
+        @buffers.vm
+    ));
+    let art2: @[|checked|::RequiredArtifactRow] = |dependencies|::artifacts_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(art2.length >= 2u64 && art2[1].state == |checked|::ARTIFACT_STATE_FAILED);
     // Idempotent fail.
     buffers.vm.waiting.serial = 9;
     buffers.vm.waiting.call.serial = 9;
-    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.session_buffers.host_deps, @buffers.vm));
+    |fixtures|::check(|dependencies|::filesystem_fail(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @buffers.session_buffers.host_deps,
+        @buffers.vm
+    ));
     // Sticky against complete.
     |fixtures|::set_tmp_place(@mutable buffers.vm, 2, |storage|::frame_get_place(@buffers.vm, 12).binding);
     buffers.vm.waiting.serial = 10;
@@ -1069,7 +1158,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 10,
         receiver_root: 2,
-        site: buffers.session.calls[1],
+        site: fs_site1,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -1077,8 +1166,15 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         result_type: 23,
         ..
     };
-    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm).identity == 0u64);
-    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..2], 2u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
+    |fixtures|::check(|dependencies|::filesystem_complete(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.host_deps,
+        @buffers.vm
+    ).identity == 0u64);
+    let art3: @[|checked|::RequiredArtifactRow] = |dependencies|::artifacts_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(art3.length >= 2u64);
+    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @art3[..2], 2u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
 }
 
 public machine test_aud5_boundary_and_representation_pairing(

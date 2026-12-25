@@ -1,4 +1,6 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {build_entry}/activation/returned_providers.omg;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/publication_inputs.omg as retained_inputs;
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as publication_api;
@@ -54,6 +56,8 @@ data StandaloneBuffers [linear] {
     session: |installed|::SessionBuffers;
     manifest: |planner|::DynamicManifestBuffers;
     plan: |planner|::DynamicPlanBuffers;
+    product_providers: |returned_providers|::ExecutedBuffers;
+    pages_packages: |packages|::ClosureBuffers;
 }
 
 data StandaloneBuffersOutcome {
@@ -79,14 +83,43 @@ machine allocate_standalone_buffers(
                             |installed|::release_session_buffers(move session);
                             StandaloneBuffersOutcome::Failed
                         },
-                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan } ->
-                            StandaloneBuffersOutcome::Ok {
-                                buffers: StandaloneBuffers {
-                                    session: move session,
-                                    manifest: move manifest,
-                                    plan: move plan
-                                }
-                            }
+                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan } -> allocate_standalone_providers(move session, move manifest, move plan)
+                    }
+            }
+    }
+}
+
+machine allocate_standalone_providers(
+    session: |installed|::SessionBuffers,
+    manifest: |planner|::DynamicManifestBuffers,
+    plan: |planner|::DynamicPlanBuffers
+) -> StandaloneBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |returned_providers|::allocate_buffers() {
+        |returned_providers|::ExecutedBuffersOutcome::Failed -> {
+            |planner|::release_dynamic_plan_buffers(move plan);
+            |planner|::release_dynamic_manifest_buffers(move manifest);
+            |installed|::release_session_buffers(move session);
+            StandaloneBuffersOutcome::Failed
+        },
+        |returned_providers|::ExecutedBuffersOutcome::Ok { buffers as product_providers } ->
+            match |packages|::allocate_closure_buffers() {
+                |packages|::ClosureBuffersOutcome::Failed -> {
+                    |returned_providers|::release_buffers(move product_providers);
+                    |planner|::release_dynamic_plan_buffers(move plan);
+                    |planner|::release_dynamic_manifest_buffers(move manifest);
+                    |installed|::release_session_buffers(move session);
+                    StandaloneBuffersOutcome::Failed
+                },
+                |packages|::ClosureBuffersOutcome::Ok { buffers as pages_packages } ->
+                    StandaloneBuffersOutcome::Ok {
+                        buffers: StandaloneBuffers {
+                            session: move session,
+                            manifest: move manifest,
+                            plan: move plan,
+                            product_providers: move product_providers,
+                            pages_packages: move pages_packages
+                        }
                     }
             }
     }
@@ -96,7 +129,9 @@ machine release_standalone_buffers(
     buffers: StandaloneBuffers
 )
     reaches |vm|::OsPageMemory {
-    let { session, manifest, plan } = move buffers;
+    let { session, manifest, plan, product_providers, pages_packages } = move buffers;
+    |packages|::release_closure_buffers(move pages_packages);
+    |returned_providers|::release_buffers(move product_providers);
     |planner|::release_dynamic_plan_buffers(move plan);
     |planner|::release_dynamic_manifest_buffers(move manifest);
     |installed|::release_session_buffers(move session);
@@ -276,6 +311,133 @@ machine with_pages_medium(
     )
 }
 
+data LargePageBuffers [linear] {
+    additional_bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage>;
+    typed_pages: |db|::DynamicBuffer<|typing|::TypedPage>;
+    prepared_pages: |db|::DynamicBuffer<|preparation|::PreparedPage>;
+    product_pool: |db|::DynamicBuffer<u8>;
+    successor_pool: |db|::DynamicBuffer<u8>;
+    original_pool: |db|::DynamicBuffer<u8>;
+    bound_pool: |db|::DynamicBuffer<u8>;
+    dec_scratch: |db|::DynamicBuffer<u8>;
+}
+
+data LargePageBuffersOutcome {
+    case Ok(buffers: LargePageBuffers);
+    case Failed;
+}
+
+machine allocate_large_page_buffers(
+) -> LargePageBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|resolver|::ResolvedPage>(FILES) {
+        |db|::CreateOutcome::<|resolver|::ResolvedPage>::Failed -> LargePageBuffersOutcome::Failed,
+        |db|::CreateOutcome::<|resolver|::ResolvedPage>::Ok { buffer as additional_bindings } ->
+            match |db|::allocate_zeroed::<|typing|::TypedPage>(SIDE_TABLE_BLOCKS) {
+                |db|::CreateOutcome::<|typing|::TypedPage>::Failed -> {
+                    |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+                    LargePageBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<|typing|::TypedPage>::Ok { buffer as typed_pages } ->
+                    match |db|::allocate_zeroed::<|preparation|::PreparedPage>(SIDE_TABLE_BLOCKS) {
+                        |db|::CreateOutcome::<|preparation|::PreparedPage>::Failed -> {
+                            |db|::release::<|typing|::TypedPage>(move typed_pages);
+                            |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+                            LargePageBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<|preparation|::PreparedPage>::Ok { buffer as prepared_pages } ->
+                            allocate_large_page_pools(move additional_bindings, move typed_pages, move prepared_pages)
+                    }
+            }
+    }
+}
+
+machine allocate_large_page_pools(
+    additional_bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |db|::DynamicBuffer<|typing|::TypedPage>,
+    prepared_pages: |db|::DynamicBuffer<|preparation|::PreparedPage>
+) -> LargePageBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<u8>(|page_slabs|::PRODUCT_POOL_BYTES) {
+        |db|::CreateOutcome::<u8>::Failed -> {
+            |db|::release::<|preparation|::PreparedPage>(move prepared_pages);
+            |db|::release::<|typing|::TypedPage>(move typed_pages);
+            |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+            LargePageBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::<u8>::Ok { buffer as product_pool } ->
+            match |db|::allocate_zeroed::<u8>(|page_slabs|::SUCCESSOR_POOL_BYTES) {
+                |db|::CreateOutcome::<u8>::Failed -> {
+                    |db|::release::<u8>(move product_pool);
+                    |db|::release::<|preparation|::PreparedPage>(move prepared_pages);
+                    |db|::release::<|typing|::TypedPage>(move typed_pages);
+                    |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+                    LargePageBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u8>::Ok { buffer as successor_pool } ->
+                    allocate_large_page_tail(move additional_bindings, move typed_pages, move prepared_pages, move product_pool, move successor_pool)
+            }
+    }
+}
+
+machine allocate_large_page_tail(
+    additional_bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |db|::DynamicBuffer<|typing|::TypedPage>,
+    prepared_pages: |db|::DynamicBuffer<|preparation|::PreparedPage>,
+    product_pool: |db|::DynamicBuffer<u8>,
+    successor_pool: |db|::DynamicBuffer<u8>
+) -> LargePageBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<u8>(|page_slabs|::ORIGINAL_POOL_BYTES) {
+        |db|::CreateOutcome::<u8>::Failed -> {
+            |db|::release::<u8>(move successor_pool);
+            |db|::release::<u8>(move product_pool);
+            |db|::release::<|preparation|::PreparedPage>(move prepared_pages);
+            |db|::release::<|typing|::TypedPage>(move typed_pages);
+            |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+            LargePageBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::<u8>::Ok { buffer as original_pool } ->
+            match |db|::allocate_zeroed::<u8>(|page_slabs|::BOUND_POOL_BYTES) {
+                |db|::CreateOutcome::<u8>::Failed -> {
+                    |db|::release::<u8>(move original_pool);
+                    |db|::release::<u8>(move successor_pool);
+                    |db|::release::<u8>(move product_pool);
+                    |db|::release::<|preparation|::PreparedPage>(move prepared_pages);
+                    |db|::release::<|typing|::TypedPage>(move typed_pages);
+                    |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+                    LargePageBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u8>::Ok { buffer as bound_pool } ->
+                    match |db|::allocate_zeroed::<u8>(|page_slabs|::DEC_SCRATCH_BYTES) {
+                        |db|::CreateOutcome::<u8>::Failed -> {
+                            |db|::release::<u8>(move bound_pool);
+                            |db|::release::<u8>(move original_pool);
+                            |db|::release::<u8>(move successor_pool);
+                            |db|::release::<u8>(move product_pool);
+                            |db|::release::<|preparation|::PreparedPage>(move prepared_pages);
+                            |db|::release::<|typing|::TypedPage>(move typed_pages);
+                            |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+                            LargePageBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u8>::Ok { buffer as dec_scratch } ->
+                            LargePageBuffersOutcome::Ok {
+                                buffers: LargePageBuffers {
+                                    additional_bindings: move additional_bindings,
+                                    typed_pages: move typed_pages,
+                                    prepared_pages: move prepared_pages,
+                                    product_pool: move product_pool,
+                                    successor_pool: move successor_pool,
+                                    original_pool: move original_pool,
+                                    bound_pool: move bound_pool,
+                                    dec_scratch: move dec_scratch
+                                }
+                            }
+                    }
+            }
+    }
+}
+
 machine with_pages_large(
     bytes: @[u8],
     subject: |request|::BuildSubject,
@@ -289,32 +451,56 @@ machine with_pages_large(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
-    mutable additional_bindings: [|resolver|::ResolvedPage; FILES];
-    mutable typed_pages: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
-    mutable prepared_pages: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
-    mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
-    mutable successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
-    mutable original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
-    mutable bound_pool: [u8; |page_slabs|::BOUND_POOL_BYTES];
-    mutable dec_scratch: [u8; |page_slabs|::DEC_SCRATCH_BYTES];
-    with_publication(
-        bytes,
-        subject,
-        sources,
-        order,
-        output,
-        application,
-        buffers,
-        additional,
-        @mutable additional_bindings[..],
-        @mutable typed_pages[..],
-        @mutable prepared_pages[..],
-        @mutable product_pool[..],
-        @mutable successor_pool[..],
-        @mutable original_pool[..],
-        @mutable bound_pool[..],
-        @mutable dec_scratch[..]
-    )
+    transition allocate_large_page_buffers() {
+        LargePageBuffersOutcome::Failed -> Result::Incomplete,
+        LargePageBuffersOutcome::Ok { buffers as owned_pages } -> {
+            let {
+                additional_bindings as owned_bindings,
+                typed_pages as owned_typed,
+                prepared_pages as owned_prepared,
+                product_pool as owned_product,
+                successor_pool as owned_successor,
+                original_pool as owned_original,
+                bound_pool as owned_bound,
+                dec_scratch as owned_dec
+            } = move owned_pages;
+            mutable additional_bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage> = move owned_bindings;
+            mutable typed_pages: |db|::DynamicBuffer<|typing|::TypedPage> = move owned_typed;
+            mutable prepared_pages: |db|::DynamicBuffer<|preparation|::PreparedPage> = move owned_prepared;
+            mutable product_pool: |db|::DynamicBuffer<u8> = move owned_product;
+            mutable successor_pool: |db|::DynamicBuffer<u8> = move owned_successor;
+            mutable original_pool: |db|::DynamicBuffer<u8> = move owned_original;
+            mutable bound_pool: |db|::DynamicBuffer<u8> = move owned_bound;
+            mutable dec_scratch: |db|::DynamicBuffer<u8> = move owned_dec;
+            let result: Result = with_publication(
+                bytes,
+                subject,
+                sources,
+                order,
+                output,
+                application,
+                buffers,
+                additional,
+                |db|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable additional_bindings),
+                |db|::as_mut_slice::<|typing|::TypedPage>(@mutable typed_pages),
+                |db|::as_mut_slice::<|preparation|::PreparedPage>(@mutable prepared_pages),
+                |db|::as_mut_slice::<u8>(@mutable product_pool),
+                |db|::as_mut_slice::<u8>(@mutable successor_pool),
+                |db|::as_mut_slice::<u8>(@mutable original_pool),
+                |db|::as_mut_slice::<u8>(@mutable bound_pool),
+                |db|::as_mut_slice::<u8>(@mutable dec_scratch)
+            );
+            |db|::release::<u8>(move dec_scratch);
+            |db|::release::<u8>(move bound_pool);
+            |db|::release::<u8>(move original_pool);
+            |db|::release::<u8>(move successor_pool);
+            |db|::release::<u8>(move product_pool);
+            |db|::release::<|preparation|::PreparedPage>(move prepared_pages);
+            |db|::release::<|typing|::TypedPage>(move typed_pages);
+            |db|::release::<|resolver|::ResolvedPage>(move additional_bindings);
+            result
+        }
+    }
 }
 
 // Keep syntax, side tables and the live checker in separate native frames.
@@ -747,61 +933,79 @@ machine evaluate_with_artifact(
     terminates? {
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
     mutable pages: |build_sources|::Workspace;
-    |packages|::reset(@mutable pages.packages);
-    mutable candidates: |children|::Workspace;
-    transition |staged|::allocate_returns(subject.package_count) {
-        |staged|::ReturnsOutcome::Failed -> Result::Incomplete,
-        |staged|::ReturnsOutcome::Ok { returns as owned_returns } -> {
-            mutable returns: |staged|::Returns = move owned_returns;
-            transition |child_selections|::retained_create() {
-                |child_selections|::RetainedOutcome::Failed -> {
-                    |staged|::release_returns(move returns);
+    |packages|::reset(@mutable pages.packages, @mutable buffers.pages_packages);
+    transition |children|::workspace_create() {
+        |children|::WorkspaceOutcome::Failed -> Result::Incomplete,
+        |children|::WorkspaceOutcome::Ok { work as owned_candidates } ->
+            match |staged|::allocate_returns(subject.package_count) {
+                |staged|::ReturnsOutcome::Failed -> {
+                    |children|::workspace_release(move owned_candidates);
                     Result::Incomplete
                 },
-                |child_selections|::RetainedOutcome::Ok { retained as owned_selections } -> {
-                    mutable selections: |child_selections|::Retained = move owned_selections;
-                    let selected: Selection = owners(
-                        bytes,
-                        subject,
-                        sources,
-                        order,
-                        @mutable returns,
-                        @mutable pages,
-                        @mutable selections,
-                        @mutable candidates,
-                        0,
-                        @arguments,
-                        inputs,
-                        additional,
-                        additional_bindings,
-                        typed_pages,
-                        prepared_pages,
-                        scratch,
-                        product_pool,
-                        successor_pool,
-                        original_pool,
-                        bound_pool,
-                        dec_scratch,
-                        checked,
-                        publication,
-                        artifact,
-                        execution,
-                        application,
-                        buffers,
-                        bound_checked
-                    );
-                    |child_selections|::retained_release(move selections);
-                    |staged|::release_returns(move returns);
-                    finish_selected(selected, @pages.packages, application, @bound_pool[..], bound_checked, publication, output)
-                }
+                |staged|::ReturnsOutcome::Ok { returns as owned_returns } ->
+                    match |child_selections|::retained_create() {
+                        |child_selections|::RetainedOutcome::Failed -> {
+                            |staged|::release_returns(move owned_returns);
+                            |children|::workspace_release(move owned_candidates);
+                            Result::Incomplete
+                        },
+                        |child_selections|::RetainedOutcome::Ok { retained as owned_selections } -> {
+                            mutable candidates: |children|::Workspace = move owned_candidates;
+                            mutable returns: |staged|::Returns = move owned_returns;
+                            mutable selections: |child_selections|::Retained = move owned_selections;
+                            let selected: Selection = owners(
+                                bytes,
+                                subject,
+                                sources,
+                                order,
+                                @mutable returns,
+                                @mutable pages,
+                                @mutable selections,
+                                @mutable candidates,
+                                0,
+                                @arguments,
+                                inputs,
+                                additional,
+                                additional_bindings,
+                                typed_pages,
+                                prepared_pages,
+                                scratch,
+                                product_pool,
+                                successor_pool,
+                                original_pool,
+                                bound_pool,
+                                dec_scratch,
+                                checked,
+                                publication,
+                                artifact,
+                                execution,
+                                application,
+                                buffers,
+                                bound_checked
+                            );
+                            |child_selections|::retained_release(move selections);
+                            |staged|::release_returns(move returns);
+                            |children|::workspace_release(move candidates);
+                            finish_selected(
+                                selected,
+                                @pages.packages,
+                                @buffers.pages_packages,
+                                application,
+                                @bound_pool[..],
+                                bound_checked,
+                                publication,
+                                output
+                            )
+                        }
+                    }
             }
-        }
     }
 }
 
 machine finish_selected(
     selected: Selection,
     packages: @|packages|::Closure,
+    packages_bufs: @|packages|::ClosureBuffers,
     application: @|bound|::Workspace,
     bound_pool: @[u8],
     bound_checked: @|frontend|::Stage06Workspace,
@@ -815,7 +1019,13 @@ machine finish_selected(
         Selection::Incomplete -> Result::Incomplete,
         Selection::MissingEntry -> Result::MissingEntry,
         Selection::Checked -> {
-            match |project|::snapshot_reach(packages, application, bound_checked, |publication_api|::target_input_mut(@mutable publication.publication)) {
+            match |project|::snapshot_reach(
+                    packages,
+                    packages_bufs,
+                    application,
+                    bound_checked,
+                    |publication_api|::target_input_mut(@mutable publication.publication)
+                ) {
                 false -> Result::Incomplete,
                 true -> {
                     let published: |frontend|::ApplicationPublication = publish_bound_application(
@@ -1076,7 +1286,7 @@ machine owners(
                     );
                     transition {
                         !(invocation in |receiver|::Invocation::Completed) -> Selection::Incomplete,
-                        !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Product, returns, @execution.dependencies.host, candidates) ->
+                        !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Product, returns, @execution.dependencies.host, @buffers.session.host_bufs, candidates) ->
                             Selection::Incomplete,
                         owner == subject.root && index + 1 == order.length ->
                             plan(
@@ -1098,7 +1308,7 @@ machine owners(
                                 buffers,
                                 bound_checked
                             ),
-                        owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, @buffers.session, inputs, additional, scratch, @product_pool[..], checked, candidates, @mutable pages.packages, selections, returns) ->
+                        owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, @buffers.session, inputs, additional, scratch, @product_pool[..], checked, candidates, @mutable pages.packages, @mutable buffers.pages_packages, selections, returns) ->
                             Selection::Incomplete,
                         _ -> {
                             owners(
@@ -1251,7 +1461,7 @@ machine evaluate_owner(
             },
         |project|::Handoff::Join { issuer, pending,.. } -> {
             transition {
-                !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Build, returns, @execution.dependencies.host, candidates) ->
+                !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Build, returns, @execution.dependencies.host, @buffers.session.host_bufs, candidates) ->
                     |project|::BuildInputResult::InvalidSelection,
                 _ -> {
                     let joined: bool8 = match |project|::plan_children(
@@ -1264,6 +1474,7 @@ machine evaluate_owner(
                             @checked.parsed,
                             @execution.product_text[..],
                             @execution.dependencies.host,
+                            @buffers.session.host_bufs,
                             candidates,
                             @mutable planning.manifest,
                             @mutable buffers.manifest,
@@ -1597,31 +1808,55 @@ machine resume_supplier_large(
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable bindings: [|resolver|::ResolvedPage; FILES];
-    mutable typed: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
-    mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
-    |queries|::answer_captured(
-        paused,
-        entry,
-        artifact,
-        publication,
-        @checked.parsed.roots,
-        inputs,
-        page_additional,
-        page_typed_pages,
-        page_product_pool,
-        directory,
-        bytes,
-        inventory,
-        execution,
-        vm,
-        session_buffers,
-        additional,
-        @mutable bindings[..],
-        @mutable typed[..],
-        scratch,
-        @mutable product_pool[..]
-    )
+    transition |db|::allocate_zeroed::<|resolver|::ResolvedPage>(FILES) {
+        |db|::CreateOutcome::<|resolver|::ResolvedPage>::Failed -> |receiver|::Invocation::Invalid,
+        |db|::CreateOutcome::<|resolver|::ResolvedPage>::Ok { buffer as owned_bindings } ->
+            match |db|::allocate_zeroed::<|typing|::TypedPage>(SIDE_TABLE_BLOCKS) {
+                |db|::CreateOutcome::<|typing|::TypedPage>::Failed -> {
+                    |db|::release::<|resolver|::ResolvedPage>(move owned_bindings);
+                    |receiver|::Invocation::Invalid
+                },
+                |db|::CreateOutcome::<|typing|::TypedPage>::Ok { buffer as owned_typed } ->
+                    match |db|::allocate_zeroed::<u8>(|page_slabs|::PRODUCT_POOL_BYTES) {
+                        |db|::CreateOutcome::<u8>::Failed -> {
+                            |db|::release::<|typing|::TypedPage>(move owned_typed);
+                            |db|::release::<|resolver|::ResolvedPage>(move owned_bindings);
+                            |receiver|::Invocation::Invalid
+                        },
+                        |db|::CreateOutcome::<u8>::Ok { buffer as owned_pool } -> {
+                            mutable bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage> = move owned_bindings;
+                            mutable typed: |db|::DynamicBuffer<|typing|::TypedPage> = move owned_typed;
+                            mutable product_pool: |db|::DynamicBuffer<u8> = move owned_pool;
+                            let res: |receiver|::Invocation = |queries|::answer_captured(
+                                paused,
+                                entry,
+                                artifact,
+                                publication,
+                                @checked.parsed.roots,
+                                inputs,
+                                page_additional,
+                                page_typed_pages,
+                                page_product_pool,
+                                directory,
+                                bytes,
+                                inventory,
+                                execution,
+                                vm,
+                                session_buffers,
+                                additional,
+                                |db|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable bindings),
+                                |db|::as_mut_slice::<|typing|::TypedPage>(@mutable typed),
+                                scratch,
+                                |db|::as_mut_slice::<u8>(@mutable product_pool)
+                            );
+                            |db|::release::<u8>(move product_pool);
+                            |db|::release::<|typing|::TypedPage>(move typed);
+                            |db|::release::<|resolver|::ResolvedPage>(move bindings);
+                            res
+                        }
+                    }
+            }
+    }
 }
 
 // Every supplier has returned before its issuer. Preserve its key,
@@ -1641,6 +1876,7 @@ machine retain_supplier(
     checked: @|frontend|::Stage06Workspace,
     candidates: @mutable |children|::Workspace,
     graph: @mutable |packages|::Closure,
+    graph_bufs: @mutable |packages|::ClosureBuffers,
     selections: @mutable |child_selections|::Retained,
     returns: @mutable |staged|::Returns
 ) -> bool8
@@ -1663,22 +1899,29 @@ machine retain_supplier(
                         package_key: key
                     };
                     let first: u64 = graph.ceilings.count;
-                    |packages|::retain_child_requests(graph, @execution.dependencies.host, @session_buffers.activation, bundled);
+                    |packages|::retain_child_requests(graph, @execution.dependencies.host, @session_buffers.host_bufs, @session_buffers.activation, bundled);
                     transition {
                         graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
-                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @product_pool[..], additional, @mutable scratch.parsed, @checked.parsed.roots, @execution.dependencies.providers, @session_buffers.provider_names, @execution.dependencies.native, @session_buffers.native_names, selections) ->
+                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @product_pool[..], additional, @mutable scratch.parsed, @checked.parsed.roots, @execution.dependencies.providers, @session_buffers.provider_names, @session_buffers.returned_providers, @execution.dependencies.native, @session_buffers.native_names, @session_buffers.returned_native, selections) ->
                             false,
                         execution.dependencies.host.registrations.count == 0 -> |staged|::record(invocation, ordinal, member, returns),
-                        !(|children|::check(@execution.dependencies.host, candidates) in |children|::Result::Checked) -> false,
+                        !(|children|::check(@execution.dependencies.host, @session_buffers.host_bufs, candidates) in |children|::Result::Checked) -> false,
                         _ ->
-                            match |ceilings|::capture(@mutable graph.ceilings, @execution.dependencies.host) {
+                            match |ceilings|::capture(
+                                    @mutable graph.ceilings,
+                                    @mutable graph_bufs.ceilings,
+                                    @execution.dependencies.host,
+                                    @session_buffers.host_bufs
+                                ) {
                                 |ceilings|::Capture::Saved { batch } -> {
                                     |packages|::retain(
                                         graph,
+                                        graph_bufs,
                                         @execution.product_text[..length],
                                         |packages|::Issuer::Request { count: count, member: member },
                                         bytes,
                                         @execution.dependencies.host,
+                                        @session_buffers.host_bufs,
                                         candidates,
                                         batch
                                     );
@@ -1687,6 +1930,7 @@ machine retain_supplier(
                                         @product_pool[..],
                                         @checked.parsed.roots,
                                         graph,
+                                        graph_bufs,
                                         first
                                     ) && |staged|::record(invocation, ordinal, member, returns)
                                 },
@@ -1732,6 +1976,7 @@ machine plan(
         |build_publication|::sites(publication),
         target,
         @mutable application.planning.providers,
+        @mutable buffers.product_providers,
         @mutable application.selected
     );
     transition {
@@ -1762,6 +2007,7 @@ machine plan(
                 @application.selected,
                 @checked.parsed.roots.tables.expressions,
                 @execution.dependencies.host,
+                @buffers.session.host_bufs,
                 candidates,
                 @mutable application.planning,
                 @mutable buffers.manifest,
@@ -1782,20 +2028,29 @@ machine plan(
                             };
                             |packages|::finish_application(
                                 @mutable pages.packages,
+                                @mutable buffers.pages_packages,
                                 |packages|::Issuer::Request { count: inventory.length, member: member },
                                 bytes,
                                 @execution.dependencies.host,
+                                @buffers.session.host_bufs,
                                 @buffers.session.activation,
                                 candidates,
                                 @mutable application.planning.validated,
                                 @buffers.plan
-                            ) in |packages|::Status::Closed && |packages|::readable(@pages.packages) && execution.dependencies.query_serial == 0
+                            ) in |packages|::Status::Closed && |packages|::readable(@pages.packages, @buffers.pages_packages) && execution.dependencies.query_serial == 0
                         },
                         _ -> false
                     }
             };
             let ready: |product|::PlanResult = match registered {
-                true -> |product|::after_packages(@pages.packages, @execution.dependencies.host, @application.planning.providers, target),
+                true ->
+                    |product|::after_packages(
+                        @pages.packages,
+                        @execution.dependencies.host,
+                        @application.planning.providers,
+                        @buffers.product_providers,
+                        target
+                    ),
                 false -> result
             };
             let no_entry: bool8 = match ready {
@@ -1806,7 +2061,7 @@ machine plan(
                 no_entry && pages.packages.count == 0 -> Selection::MissingEntry,
                 !(ready in |product|::PlanResult::Planned) && !(ready in |product|::PlanResult::NeedsProviders) -> Selection::Incomplete,
                 !registered && (application.planning.validated.service_count != 0 || pages.packages.count != 0) -> Selection::Incomplete,
-                registered && !|build_sources|::capture_services(inputs, @page_product_pool[..], @checked.parsed.roots, @mutable pages.packages, first) ->
+                registered && !|build_sources|::capture_services(inputs, @page_product_pool[..], @checked.parsed.roots, @mutable pages.packages, @mutable buffers.pages_packages, first) ->
                     Selection::Incomplete,
                 owner.first >= owner.end || owner.end > inventory.length -> Selection::Incomplete,
                 _ -> {
@@ -1846,9 +2101,11 @@ machine plan(
                                                 @mutable product_additional,
                                                 @mutable product_scratch,
                                                 pages,
+                                                @mutable buffers.pages_packages,
                                                 selections,
                                                 application,
                                                 @buffers.session.targeted_provider_names,
+                                                @buffers.product_providers,
                                                 @page_bound_pool[..],
                                                 @buffers.plan,
                                                 bound_checked
@@ -1880,9 +2137,11 @@ machine dispatch_check_snapshot(
     product_additional: @mutable |packed|::Block,
     product_scratch: @mutable |page_slabs|::Scratch,
     pages: @mutable |build_sources|::Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|returned_providers|::ExecutedBuffers,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -1903,9 +2162,11 @@ machine dispatch_check_snapshot(
                 product_additional,
                 product_scratch,
                 pages,
+                packages_bufs,
                 selections,
                 application,
                 policy_names,
+                policy_bufs,
                 page_bound_pool,
                 plan,
                 bound_checked
@@ -1922,9 +2183,11 @@ machine dispatch_check_snapshot(
                 product_additional,
                 product_scratch,
                 pages,
+                packages_bufs,
                 selections,
                 application,
                 policy_names,
+                policy_bufs,
                 page_bound_pool,
                 plan,
                 bound_checked
@@ -1941,9 +2204,11 @@ machine dispatch_check_snapshot(
                 product_additional,
                 product_scratch,
                 pages,
+                packages_bufs,
                 selections,
                 application,
                 policy_names,
+                policy_bufs,
                 page_bound_pool,
                 plan,
                 bound_checked
@@ -1962,9 +2227,11 @@ machine check_snapshot_small(
     product_additional: @mutable |packed|::Block,
     product_scratch: @mutable |page_slabs|::Scratch,
     pages: @mutable |build_sources|::Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|returned_providers|::ExecutedBuffers,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -1993,9 +2260,11 @@ machine check_snapshot_small(
             @mutable product_pool[..],
             @product_successor_pool[..],
             pages,
+            packages_bufs,
             selections,
             application,
             policy_names,
+            policy_bufs,
             page_bound_pool,
             plan,
             bound_checked
@@ -2016,9 +2285,11 @@ machine check_snapshot_medium(
     product_additional: @mutable |packed|::Block,
     product_scratch: @mutable |page_slabs|::Scratch,
     pages: @mutable |build_sources|::Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|returned_providers|::ExecutedBuffers,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -2047,15 +2318,90 @@ machine check_snapshot_medium(
             @mutable product_pool[..],
             @product_successor_pool[..],
             pages,
+            packages_bufs,
             selections,
             application,
             policy_names,
+            policy_bufs,
             page_bound_pool,
             plan,
             bound_checked
         ) {
         |bound|::Preparation::Ready -> Selection::Checked,
         _ -> Selection::Incomplete
+    }
+}
+
+data LargeSnapshotBuffers [linear] {
+    product_bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage>;
+    product_typed: |db|::DynamicBuffer<|typing|::TypedPage>;
+    product_prepared: |db|::DynamicBuffer<|preparation|::PreparedPage>;
+    product_pool: |db|::DynamicBuffer<u8>;
+    product_successor_pool: |db|::DynamicBuffer<u8>;
+}
+
+data LargeSnapshotBuffersOutcome {
+    case Ok(buffers: LargeSnapshotBuffers);
+    case Failed;
+}
+
+machine allocate_large_snapshot_buffers(
+) -> LargeSnapshotBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|resolver|::ResolvedPage>(FILES) {
+        |db|::CreateOutcome::<|resolver|::ResolvedPage>::Failed -> LargeSnapshotBuffersOutcome::Failed,
+        |db|::CreateOutcome::<|resolver|::ResolvedPage>::Ok { buffer as product_bindings } ->
+            match |db|::allocate_zeroed::<|typing|::TypedPage>(SIDE_TABLE_BLOCKS) {
+                |db|::CreateOutcome::<|typing|::TypedPage>::Failed -> {
+                    |db|::release::<|resolver|::ResolvedPage>(move product_bindings);
+                    LargeSnapshotBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<|typing|::TypedPage>::Ok { buffer as product_typed } ->
+                    allocate_large_snapshot_tail(move product_bindings, move product_typed)
+            }
+    }
+}
+
+machine allocate_large_snapshot_tail(
+    product_bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage>,
+    product_typed: |db|::DynamicBuffer<|typing|::TypedPage>
+) -> LargeSnapshotBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|preparation|::PreparedPage>(SIDE_TABLE_BLOCKS) {
+        |db|::CreateOutcome::<|preparation|::PreparedPage>::Failed -> {
+            |db|::release::<|typing|::TypedPage>(move product_typed);
+            |db|::release::<|resolver|::ResolvedPage>(move product_bindings);
+            LargeSnapshotBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::<|preparation|::PreparedPage>::Ok { buffer as product_prepared } ->
+            match |db|::allocate_zeroed::<u8>(|page_slabs|::PRODUCT_POOL_BYTES) {
+                |db|::CreateOutcome::<u8>::Failed -> {
+                    |db|::release::<|preparation|::PreparedPage>(move product_prepared);
+                    |db|::release::<|typing|::TypedPage>(move product_typed);
+                    |db|::release::<|resolver|::ResolvedPage>(move product_bindings);
+                    LargeSnapshotBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u8>::Ok { buffer as product_pool } ->
+                    match |db|::allocate_zeroed::<u8>(|page_slabs|::SUCCESSOR_POOL_BYTES) {
+                        |db|::CreateOutcome::<u8>::Failed -> {
+                            |db|::release::<u8>(move product_pool);
+                            |db|::release::<|preparation|::PreparedPage>(move product_prepared);
+                            |db|::release::<|typing|::TypedPage>(move product_typed);
+                            |db|::release::<|resolver|::ResolvedPage>(move product_bindings);
+                            LargeSnapshotBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u8>::Ok { buffer as product_successor_pool } ->
+                            LargeSnapshotBuffersOutcome::Ok {
+                                buffers: LargeSnapshotBuffers {
+                                    product_bindings: move product_bindings,
+                                    product_typed: move product_typed,
+                                    product_prepared: move product_prepared,
+                                    product_pool: move product_pool,
+                                    product_successor_pool: move product_successor_pool
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -2070,9 +2416,11 @@ machine check_snapshot_large(
     product_additional: @mutable |packed|::Block,
     product_scratch: @mutable |page_slabs|::Scratch,
     pages: @mutable |build_sources|::Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
     policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|returned_providers|::ExecutedBuffers,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -2080,35 +2428,55 @@ machine check_snapshot_large(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
-    mutable product_bindings: [|resolver|::ResolvedPage; FILES];
-    mutable product_typed: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
-    mutable product_prepared: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
-    mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
-    mutable product_successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
-    match |project|::check_snapshot(
-            inputs,
-            page_product_pool,
-            @checked.parsed.roots,
-            bytes,
-            root,
-            inventory,
-            target,
-            product_additional,
-            @mutable product_bindings[..],
-            @mutable product_typed[..],
-            @mutable product_prepared[..],
-            product_scratch,
-            @mutable product_pool[..],
-            @product_successor_pool[..],
-            pages,
-            selections,
-            application,
-            policy_names,
-            page_bound_pool,
-            plan,
-            bound_checked
-        ) {
-        |bound|::Preparation::Ready -> Selection::Checked,
-        _ -> Selection::Incomplete
+    transition allocate_large_snapshot_buffers() {
+        LargeSnapshotBuffersOutcome::Failed -> Selection::Incomplete,
+        LargeSnapshotBuffersOutcome::Ok { buffers as owned_snap } -> {
+            let {
+                product_bindings as owned_bindings,
+                product_typed as owned_typed,
+                product_prepared as owned_prepared,
+                product_pool as owned_pool,
+                product_successor_pool as owned_successor
+            } = move owned_snap;
+            mutable product_bindings: |db|::DynamicBuffer<|resolver|::ResolvedPage> = move owned_bindings;
+            mutable product_typed: |db|::DynamicBuffer<|typing|::TypedPage> = move owned_typed;
+            mutable product_prepared: |db|::DynamicBuffer<|preparation|::PreparedPage> = move owned_prepared;
+            mutable product_pool: |db|::DynamicBuffer<u8> = move owned_pool;
+            mutable product_successor_pool: |db|::DynamicBuffer<u8> = move owned_successor;
+            let sel: Selection = match |project|::check_snapshot(
+                    inputs,
+                    page_product_pool,
+                    @checked.parsed.roots,
+                    bytes,
+                    root,
+                    inventory,
+                    target,
+                    product_additional,
+                    |db|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable product_bindings),
+                    |db|::as_mut_slice::<|typing|::TypedPage>(@mutable product_typed),
+                    |db|::as_mut_slice::<|preparation|::PreparedPage>(@mutable product_prepared),
+                    product_scratch,
+                    |db|::as_mut_slice::<u8>(@mutable product_pool),
+                    |db|::as_slice::<u8>(@product_successor_pool),
+                    pages,
+                    packages_bufs,
+                    selections,
+                    application,
+                    policy_names,
+                    policy_bufs,
+                    page_bound_pool,
+                    plan,
+                    bound_checked
+                ) {
+                |bound|::Preparation::Ready -> Selection::Checked,
+                _ -> Selection::Incomplete
+            };
+            |db|::release::<u8>(move product_successor_pool);
+            |db|::release::<u8>(move product_pool);
+            |db|::release::<|preparation|::PreparedPage>(move product_prepared);
+            |db|::release::<|typing|::TypedPage>(move product_typed);
+            |db|::release::<|resolver|::ResolvedPage>(move product_bindings);
+            sel
+        }
     }
 }

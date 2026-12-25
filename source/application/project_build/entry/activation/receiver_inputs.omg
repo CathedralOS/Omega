@@ -4,11 +4,13 @@ use activation/returned_settings.omg as settings_read;
 // Application bridge for build/evaluation/activation/activation.rs::instantiate.
 // The caller selects and authorizes a compiled Build before supplying its
 // bound machine and fingerprint. The saved program path stays separate.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_activation}/arguments.omg;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_evaluation_activation}/proof_policy.omg as policy;
 use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/record_requests.omg as requests;
 use host/bindings/selected_requests.omg as selections;
 use host/bindings/binding_requests.omg as binding_response;
 use {omega_interpreter}/memory/storage.omg;
@@ -352,9 +354,10 @@ machine launch(
                         |arguments|::InitialValues::Capacity -> Invocation::Capacity,
                         |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
                             initial.fields.sequence_field_id = field_id;
+                            let calls_view: @[|requests|::Site] = |installed|::calls_slice(buffers);
                             transition {
                                 receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
-                                session.call_count > session.calls.length -> Invocation::Capacity,
+                                session.call_count > calls_view.length -> Invocation::Capacity,
                                 _ -> {
                                     let request_count: u64 = session.call_count;
                                     session.host.receiver_type = receiver;
@@ -366,7 +369,7 @@ machine launch(
                                         initial.fields,
                                         spans,
                                         bytes,
-                                        @session.calls[..request_count],
+                                        @calls_view[..request_count],
                                         work_budget,
                                         tables,
                                         @buffers.catalog_bufs,
@@ -382,6 +385,7 @@ machine launch(
                                         @mutable session.host,
                                         @mutable buffers.native_site_names,
                                         @mutable buffers.activation,
+                                        @mutable buffers.native_sites,
                                         step,
                                         @summary,
                                         tables,
@@ -397,20 +401,21 @@ machine launch(
                                         },
                                         false -> {}
                                     };
-                                    let ready: |engine|::RecordStart = match started {
-                                        true -> step,
-                                        false ->
-                                            |engine|::resume_record_response(
-                                                artifact,
-                                                @session.calls[..request_count],
-                                                |binding_response|::refuse(),
-                                                tables,
-                                                @buffers.catalog_bufs,
-                                                vm
-                                            )
-                                    };
                                     session.proof_path = initial.proof_path;
-                                    advance(artifact, companion, session, buffers, ready, summary, identities, tables, vm, product_text)
+                                    launch_advance(
+                                        artifact,
+                                        companion,
+                                        session,
+                                        buffers,
+                                        request_count,
+                                        started,
+                                        step,
+                                        summary,
+                                        identities,
+                                        tables,
+                                        vm,
+                                        product_text
+                                    )
                                 }
                             }
                         },
@@ -418,6 +423,36 @@ machine launch(
                     }
                 }
             }
+        }
+    }
+}
+
+machine launch_advance(
+    artifact: @[u8],
+    companion: @|source|::Companions,
+    session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
+    request_count: u64,
+    started: bool8,
+    step: |engine|::RecordStart,
+    summary: |inspection|::ModuleSummary,
+    identities: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    product_text: @mutable [u8]
+) -> Invocation
+    reaches |os_vm|::OsPageMemory
+    terminates? {
+    let calls_resume: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.calls);
+    transition request_count > calls_resume.length {
+        true -> Invocation::InvalidReceiver,
+        false -> {
+            let ready: |engine|::RecordStart = match started {
+                true -> step,
+                false ->
+                    |engine|::resume_record_response(artifact, @calls_resume[..request_count], |binding_response|::refuse(), tables, @buffers.catalog_bufs, vm)
+            };
+            advance(artifact, companion, session, buffers, ready, summary, identities, tables, vm, product_text)
         }
     }
 }
@@ -445,18 +480,21 @@ machine advance(
     let types: u64 = summary.counts.structural_type_count;
     let receiver: u64 = session.host.receiver_type;
     let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
+    let calls_view: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.calls);
     transition {
         start > artifact.length || length > artifact.length - start || names > identities.length || types > st_rows.length ->
             Invocation::InvalidPublication { reason: 24u8 },
-        count > session.calls.length || receiver == 0 -> Invocation::InvalidReceiver,
+        count > calls_view.length || receiver == 0 -> Invocation::InvalidReceiver,
         _ -> {
             let semantic: @[u8] = @artifact[start..start + length];
             let result: |engine|::RecordStart = |selections|::drive_session(
                 companion,
                 @buffers.published_names.services,
                 @mutable session.host,
+                @mutable buffers.host_bufs,
                 @mutable buffers.activation,
                 @mutable buffers.host_deps,
+                @mutable buffers.native_sites,
                 session.providers_sorted,
                 session.groups_sorted,
                 @mutable session.request_binding_ready,
@@ -465,7 +503,7 @@ machine advance(
                 semantic,
                 @identities[..names],
                 @st_rows[..types],
-                @session.calls[..count],
+                @calls_view[..count],
                 step,
                 tables,
                 @buffers.catalog_bufs,
@@ -488,11 +526,11 @@ machine advance(
                     );
                     transition {
                         !(completed in Invocation::Completed) -> completed,
-                        !|providers|::retain(companion, @buffers.published_names.providers, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers, @mutable buffers.provider_names) ->
+                        !|providers|::retain(companion, @buffers.published_names.providers, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers, @mutable buffers.provider_names, @mutable buffers.returned_providers) ->
                             Invocation::InvalidPublication { reason: 25u8 },
                         !|groups|::retain(companion, @buffers.published_names.groups, @session.host.roots, @buffers.activation.streams, session.last_activation, invocation.root_id, receiver, @mutable session.groups, @mutable buffers.group_names, @mutable buffers.groups_streams) ->
                             Invocation::InvalidPublication { reason: 26u8 },
-                        !|native|::retain(companion, @session.host.roots, @buffers.activation, @session.host.native_bindings, @buffers.native_site_names, session.last_activation, invocation.root_id, receiver, @mutable session.native, @mutable buffers.native_names) -> {
+                        !|native|::retain(companion, @session.host.roots, @buffers.activation, @session.host.native_bindings, @buffers.native_site_names, @buffers.native_sites, session.last_activation, invocation.root_id, receiver, @mutable session.native, @mutable buffers.native_names, @mutable buffers.returned_native) -> {
                             |installed|::clear(session, buffers);
                             Invocation::InvalidPublication { reason: 27u8 }
                         },

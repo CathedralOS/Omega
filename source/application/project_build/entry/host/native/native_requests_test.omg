@@ -1,4 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {lowered_program_names}/publication_facts.omg as published;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
@@ -38,6 +39,7 @@ public trait NativeRequestTests {
 machine check(
     ok: bool8
 )
+    ensures ok
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition ok {
@@ -68,8 +70,63 @@ data Fixture {
     host: |tickets|::Activation;
     owner: |tickets|::Owner;
     published: |adapter|::Published;
-    rows: [|adapter|::Locator; 2];
     pool: |imports|::Pool;
+}
+
+data FixtureBuffers [linear] {
+    rows: |db|::DynamicBuffer<|adapter|::Locator>;
+    pool_bytes: |db|::DynamicBuffer<u8>;
+}
+
+machine fixture_buffers_create(
+) -> FixtureBuffers
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable rows: |db|::DynamicBuffer<|adapter|::Locator> = match |db|::allocate::<|adapter|::Locator>(2u64) {
+        |db|::CreateOutcome::<|adapter|::Locator>::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::<|adapter|::Locator>::Failed -> {
+            crash Trap;
+        }
+    };
+    check(|db|::resize_zeroed_in_place::<|adapter|::Locator>(@mutable rows, 2u64));
+    mutable pool_bytes: |db|::DynamicBuffer<u8> = match |db|::allocate::<u8>(0u64) {
+        |db|::CreateOutcome::<u8>::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::<u8>::Failed -> {
+            |db|::release::<|adapter|::Locator>(move rows);
+            crash Trap;
+        }
+    };
+    FixtureBuffers { rows: move rows, pool_bytes: move pool_bytes }
+}
+
+machine fixture_buffers_release(
+    fixture_bufs: FixtureBuffers
+)
+    reaches |os_vm|::OsPageMemory {
+    let { rows, pool_bytes } = move fixture_bufs;
+    |db|::release::<u8>(move pool_bytes);
+    |db|::release::<|adapter|::Locator>(move rows);
+}
+
+machine row_at(
+    fixture_bufs: @FixtureBuffers,
+    index: u64
+) -> |adapter|::Locator
+    crashes? Trap {
+    let slice: @[|adapter|::Locator] = |db|::as_slice::<|adapter|::Locator>(@fixture_bufs.rows);
+    check(index < slice.length);
+    slice[index]
+}
+
+machine set_row_at(
+    fixture_bufs: @mutable FixtureBuffers,
+    index: u64,
+    value: |adapter|::Locator
+)
+    crashes? Trap {
+    let slice: @mutable [|adapter|::Locator] = |db|::as_mut_slice::<|adapter|::Locator>(@mutable fixture_bufs.rows);
+    check(index < slice.length);
+    slice[index] = value;
 }
 
 machine declaration(
@@ -150,15 +207,18 @@ machine stage(
 
 machine commit(
     field_value: @mutable Fixture,
+    fixture_bufs: @mutable FixtureBuffers,
     act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @|storage|::InterpreterState
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let result: |tickets|::Result = |adapter|::commit(
         @mutable field_value.host,
         act_bufs,
         field_value.owner,
-        @mutable field_value.rows[..],
+        @mutable fixture_bufs.rows,
         @mutable field_value.pool,
+        @mutable fixture_bufs.pool_bytes,
         field_value.published,
         @field_value.semantic[..],
         @field_value.identities[..],
@@ -185,36 +245,35 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
     terminates?
     crashes? Trap {
     mutable field_value: Fixture;
+    mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
-    field_value.rows[0] = |adapter|::Locator::Import {
-        value: |decoder|::DecodedImportLocator { syscall_number: 33, .. }
-    };
+    set_row_at(@mutable fixture_bufs, 0, |adapter|::Locator::Import { value: |decoder|::DecodedImportLocator { syscall_number: 33,.. } });
     // A field under the structural payload path cannot supply a number.
     let payload: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE, 47);
     check(|storage|::cell_set(@mutable buffers.vm, 5, |storage|::path_append(payload, |storage|::SEG_KIND_FIELD, 2), |values|::u64_val(73)));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     let common: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2);
     check(|storage|::cell_set(@mutable buffers.vm, 5, common, |values|::u64_val(73)));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     store(@mutable buffers.vm, |values|::bool_val(false));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     store(@mutable buffers.vm, |values|::u64_val(0));
     field_value.identities[1].end = 22;
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     field_value.identities[1].end = 23;
     field_value.identities[2].start = 25;
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     declaration(@mutable field_value, |places|::INT_WIRE_SIGNED);
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
     field_value.published.locator = |native|::Locator::Import { object_length: 0, symbol_length: 1, version_length: 0 };
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     field_value.published.locator = |native|::Locator::Import { object_length: 0, symbol_length: 0, version_length: 0 };
-    check(field_value.host.native_count == 0 && imported(field_value.rows[0]).syscall_number == 33);
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(field_value.host.native_count == 0 && imported(row_at(@fixture_bufs, 0)).syscall_number == 33);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     store(@mutable buffers.vm, |values|::u64_val(70));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     check(|tickets|::finish(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, true) in |tickets|::Completion::Returned);
     let nr1: @[|tickets|::Native] = |tickets|::native_slice(@buffers.session_buffers.activation);
     match nr1.length >= 1u64 {
@@ -223,7 +282,8 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
             crash Trap;
         }
     };
-    check(imported(field_value.rows[0]).binding_kind == |decoder|::BINDING_SYSCALL && imported(field_value.rows[0]).syscall_number == 0);
+    check(imported(row_at(@fixture_bufs, 0)).binding_kind == |decoder|::BINDING_SYSCALL && imported(row_at(@fixture_bufs, 0)).syscall_number == 0);
+    fixture_buffers_release(move fixture_bufs);
 }
 
 public machine test_native_syscall_requires_the_original_suspension_and_owned_locator(
@@ -234,17 +294,18 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
     terminates?
     crashes? Trap {
     mutable field_value: Fixture;
+    mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
     store(@mutable buffers.vm, |values|::u64_val(18446744073709551615));
     buffers.vm.waiting.serial = 4;
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     buffers.vm.waiting.serial = 3;
     buffers.vm.waiting.call.site.operation_id = 10;
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     buffers.vm.waiting.call.site.operation_id = 9;
     buffers.vm.waiting.call.receiver_root = 3;
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     buffers.vm.waiting.call.receiver_root = 2;
     match true {
         true -> {
@@ -257,7 +318,7 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
 
         false -> {}
     };
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
@@ -270,17 +331,18 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
         false -> {}
     };
     field_value.published.storage = 11;
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     field_value.published.storage = 8;
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::u64_val(256));
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::u64_val(1));
     field_value.owner.invocation = 5;
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     field_value.owner.invocation = 4;
     check(field_value.host.native_count == 0);
-    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(imported(field_value.rows[0]).syscall_number == 18446744073709551615);
+    check(commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(imported(row_at(@fixture_bufs, 0)).syscall_number == 18446744073709551615);
+    fixture_buffers_release(move fixture_bufs);
 }
 
 machine publish(
@@ -332,10 +394,13 @@ machine execute(
     field_value: @mutable Fixture,
     act_bufs: @mutable |tickets|::ActivationBuffers,
     bindings: @mutable |sites|::Bindings,
+    site_bufs: @mutable |sites|::BindingsBuffers,
     vm: @|storage|::InterpreterState
-) -> |sites|::Outcome {
+) -> |sites|::Outcome
+    reaches |os_vm|::OsPageMemory {
     |sites|::commit(
         bindings,
+        site_bufs,
         @mutable field_value.host,
         act_bufs,
         field_value.owner.invocation,
@@ -355,7 +420,12 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     crashes? Trap {
     mutable field_value: Fixture;
     mutable bindings: |sites|::Bindings;
-    check(bindings.selections.length == |tickets|::MAX_BINDING_PAIRS && bindings.locators.length == |tickets|::MAX_BINDING_PAIRS);
+    mutable site_bufs: |sites|::BindingsBuffers = match |sites|::allocate_buffers() {
+        |sites|::BindingsBuffersOutcome::Ok { buffers as allocated } -> move allocated,
+        |sites|::BindingsBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
     store(@mutable buffers.vm, |values|::u64_val(257));
@@ -367,6 +437,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(!|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -376,6 +447,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(!|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -386,6 +458,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(!|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -396,6 +469,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(!|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -406,6 +480,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(!|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -417,6 +492,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(!|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -428,17 +504,19 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
         @buffers.session_buffers.published_names.natives
     ));
-    check(bindings.count == 1 && bindings.selections[0].preparation == 1);
+    let sels0: @[|sites|::Selection] = |sites|::selections_slice(@site_bufs);
+    check(bindings.count == 1 && sels0.length >= 1u64 && sels0[0].preparation == 1);
     // Reusing the compiler scratch space cannot redirect an installed call.
     |companion_names|::companion_names_clear(@mutable buffers.session_buffers.published_names.natives);
     _ = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.natives, "|io|::Send");
     buffers.companion.calls[0] = buffers.companion.calls[1];
-    let saved: |sites|::Declaration = bindings.selections[0].declaration;
+    let saved: |sites|::Declaration = sels0[0].declaration;
     check(saved.occurrence == 5 && saved.selecting_machine.source_id == 2 && saved.selecting_machine.span.start == 4);
     check(saved.operand.source_span.span.start == 18 && saved.operand.subject.written.start == 32);
     check(saved.operand.subject.name != 0 && |companion_names|::matches_text(
@@ -449,19 +527,20 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(!|companion_names|::matches_text(@buffers.session_buffers.native_site_names, saved.operand.subject.name, "|io|::Send"));
     check(|tickets|::dispatch(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, prepare, args) in |tickets|::Result::Ticket);
     buffers.vm.waiting.call.site.operation_id = 8;
-    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Other);
+    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @mutable site_bufs, @buffers.vm) in |sites|::Outcome::Other);
     buffers.vm.waiting.call.site.operation_id = 9;
     buffers.vm.waiting.call.site.boundary_id = 3;
-    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Refused);
+    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @mutable site_bufs, @buffers.vm) in |sites|::Outcome::Refused);
     buffers.vm.waiting.call.site.boundary_id = 4;
     bindings.owner.invocation = 5;
-    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Refused);
+    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @mutable site_bufs, @buffers.vm) in |sites|::Outcome::Refused);
     bindings.owner.invocation = field_value.owner.invocation;
-    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Committed);
+    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @mutable site_bufs, @buffers.vm) in |sites|::Outcome::Committed);
     check(|tickets|::finish(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, true) in |tickets|::Completion::Returned);
     let nr2: @[|tickets|::Native] = |tickets|::native_slice(@buffers.session_buffers.activation);
-    match nr2.length >= 1u64 {
-        true -> check(field_value.host.native_count == 1 && nr2[0].index == 0 && imported(bindings.locators[0]).syscall_number == 257),
+    let locs2: @[|adapter|::Locator] = |sites|::locators_slice(@site_bufs);
+    match nr2.length >= 1u64 && locs2.length >= 1u64 {
+        true -> check(field_value.host.native_count == 1 && nr2[0].index == 0 && imported(locs2[0]).syscall_number == 257),
         false -> {
             crash Trap;
         }
@@ -474,14 +553,16 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     check(|sites|::install(
         @mutable bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable site_bufs,
         @mutable field_value.host,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
         @buffers.session_buffers.published_names.natives
     ));
     check(|tickets|::dispatch(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, prepare, args) in |tickets|::Result::Ticket);
-    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Refused);
+    check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @mutable site_bufs, @buffers.vm) in |sites|::Outcome::Refused);
     check(field_value.host.native_count == 0);
+    |sites|::release_buffers(move site_bufs);
 }
 
 public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_once(
@@ -506,7 +587,11 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     buffers.companion.count = 3;
     check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     check(buffers.session.call_count == 3 && buffers.session.host.site_count == 1);
-    check(buffers.session.host.sites[0].call.operation_id == 8);
+    let host_sites: @[|dependencies|::Site] = |dependencies|::sites_slice(@buffers.session_buffers.host_bufs);
+    check(host_sites.length >= 1u64 && host_sites[0].call.operation_id == 8);
+    let session_calls: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    check(session_calls.length >= 1u64);
+    let first_call_site: |requests|::Site = session_calls[0];
     buffers.session.host.receiver_type = 7;
     buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
     buffers.vm.waiting.summary.identity_count = field_value.identities.length;
@@ -516,7 +601,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
         available: true,
         serial: 2,
         receiver_root: 2,
-        site: buffers.session.calls[0],
+        site: first_call_site,
         structural_count: 1,
         result_tag: |tags|::CALL_RESULT_SCALAR,
         result_scalar: 1,
@@ -540,6 +625,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
         @mutable buffers.session.host,
         @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.native_sites,
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
@@ -571,8 +657,12 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     );
     check(completed.event in |engine|::RunEvent::CompleteUnit);
     check(buffers.session.host.roots.returned && buffers.session.host.roots.native_count == 1);
-    check(imported(buffers.session.host.native_bindings.locators[0]).syscall_number == 257);
-    let declaration: |sites|::Declaration = buffers.session.host.native_bindings.selections[0].declaration;
+    let locs3: @[|adapter|::Locator] = |sites|::locators_slice(@buffers.session_buffers.native_sites);
+    let sels3: @[|sites|::Selection] = |sites|::selections_slice(@buffers.session_buffers.native_sites);
+    check(locs3.length >= 1u64);
+    check(sels3.length >= 1u64);
+    check(imported(locs3[0]).syscall_number == 257);
+    let declaration: |sites|::Declaration = sels3[0].declaration;
     check(declaration.occurrence == 5 && declaration.selecting_machine.source_id == 2);
     check(|companion_names|::matches_text(@buffers.session_buffers.native_site_names, declaration.operand.subject.name, "|io|::Read"));
     check(buffers.session.host.registrations.count == 0);
@@ -589,8 +679,10 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
         |selected|::response(
             @buffers.companion,
             @mutable buffers.session.host,
+            @mutable buffers.session_buffers.host_bufs,
             @mutable buffers.session_buffers.activation,
             @mutable buffers.session_buffers.host_deps,
+            @mutable buffers.session_buffers.native_sites,
             "",
             @field_value.semantic[..],
             @field_value.identities[..],
@@ -609,6 +701,7 @@ public machine test_aud5_foreign_export_locator_decoding_and_validation(
     terminates?
     crashes? Trap {
     mutable field_value: Fixture;
+    mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     // Reuse decoder validation directly for PE/ELF/Mach-O/Wasm export target exclusivity.
     check(|decoder|::export_kind_matches_target(|decoder|::EXPORT_PE_BY_NAME, |decoder|::TARGET_FAMILY_PE));
@@ -620,6 +713,7 @@ public machine test_aud5_foreign_export_locator_decoding_and_validation(
 
     // Negative twin: empty pool/unknown case rejects ForeignExport commit cleanly.
     field_value.published.locator = |native|::Locator::Export { symbol_length: 3, version_length: 0, section_length: 0 };
-    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable fixture_bufs, @mutable buffers.session_buffers.activation, @buffers.vm));
     check(field_value.host.native_count == 0);
+    fixture_buffers_release(move fixture_bufs);
 }

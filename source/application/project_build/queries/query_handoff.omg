@@ -15,8 +15,10 @@ use {build_entry}/host/queries/query_sites.omg as roster;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/publication_inputs.omg as retained_inputs;
+use {omega_interpreter}/record_requests.omg as requests;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 
 public data Trace {
     owner: u64;
@@ -24,7 +26,38 @@ public data Trace {
     root: u64;
     count: u64;
     invalid: bool8;
-    seen: [bool8; |canonical|::BUILD_MAX_CALL_SITES];
+}
+
+public data TraceBuffers [linear] {
+    seen: |db|::DynamicBuffer<bool8>;
+}
+
+public data TraceBuffersOutcome {
+    case Ok(buffers: TraceBuffers);
+    case Failed;
+}
+
+public machine allocate_trace_buffers(
+) -> TraceBuffersOutcome
+    reaches |os_vm|::OsPageMemory {
+    transition |db|::allocate::<bool8>(0u64) {
+        |db|::CreateOutcome::<bool8>::Failed -> TraceBuffersOutcome::Failed,
+        |db|::CreateOutcome::<bool8>::Ok { buffer as seen } -> TraceBuffersOutcome::Ok { buffers: TraceBuffers { seen: move seen } }
+    }
+}
+
+public machine release_trace_buffers(
+    buffers: TraceBuffers
+)
+    reaches |os_vm|::OsPageMemory {
+    let { seen } = move buffers;
+    |db|::release::<bool8>(move seen);
+}
+
+public machine clear_trace_buffers(
+    buffers: @mutable TraceBuffers
+) {
+    |db|::clear::<bool8>(@mutable buffers.seen);
 }
 
 public machine observe(
@@ -32,22 +65,26 @@ public machine observe(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     service_names: @|retained_inputs|::CompanionNames,
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     vm: @|storage|::InterpreterState,
-    trace: @mutable Trace
-) {
+    trace: @mutable Trace,
+    trace_buffers: @mutable TraceBuffers
+)
+    reaches |os_vm|::OsPageMemory {
     let count: u64 = execution.dependencies.call_count;
     let owner: u64 = execution.dependencies.last_activation;
     let root: u64 = vm.waiting.call.receiver_root;
+    let calls_view: @[|requests|::Site] = |installed|::calls_slice(session_buffers);
     transition {
-        trace.invalid || count == 0 || count > execution.dependencies.calls.length || trace.count >= count -> {
+        trace.invalid || count == 0 || count > calls_view.length || trace.count >= count -> {
             trace.invalid = true;
         },
         trace.count != 0 && (trace.owner != owner || trace.root != root) -> {
             trace.invalid = true;
         },
         _ -> {
-            let site: u64 = |roster|::ordinary(|build_publication|::sites(publication), @execution.dependencies.calls[..count], vm.waiting.call.site);
-            transition |queries|::select(|build_publication|::sites(publication), service_names, entry, @execution.dependencies.calls[..count], @vm.waiting) {
+            let site: u64 = |roster|::ordinary(|build_publication|::sites(publication), @calls_view[..count], vm.waiting.call.site);
+            transition |queries|::select(|build_publication|::sites(publication), service_names, entry, @calls_view[..count], @vm.waiting) {
                 |queries|::Selection::Selected { serial, query } -> {
                     transition {
                         site == 0 || site > count -> {
@@ -56,14 +93,18 @@ public machine observe(
                         serial != execution.dependencies.query_serial || serial <= trace.serial || !|build_publication|::is_entry_field_description(query) -> {
                             trace.invalid = true;
                         },
+                        !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable trace_buffers.seen, site) -> {
+                            trace.invalid = true;
+                        },
                         _ -> {
+                            let seen_mut: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable trace_buffers.seen);
                             let index: u64 = site - 1;
                             transition {
-                                index >= trace.seen.length || trace.seen[index] -> {
+                                index >= seen_mut.length || seen_mut[index] -> {
                                     trace.invalid = true;
                                 },
                                 _ -> {
-                                    trace.seen[index] = true;
+                                    seen_mut[index] = true;
                                     trace.owner = owner;
                                     trace.serial = serial;
                                     trace.root = root;
@@ -149,7 +190,7 @@ public machine admitted(
     };
     transition {
         !returned || trace.invalid || trace.owner == 0 || trace.owner != session.last_activation || trace.serial == 0 -> false,
-        trace.count == 0 || trace.count != session.call_count || trace.count > trace.seen.length -> false,
+        trace.count == 0 || trace.count != session.call_count -> false,
         _ -> |pages|::single_machine(authored)
     }
 }

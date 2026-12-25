@@ -47,6 +47,7 @@ machine checked_canonical(
 
 public machine read_member<'library>(
     graph: @|packages|::Closure,
+    packages_bufs: @|packages|::ClosureBuffers,
     library: |bundled|::View<'library>,
     owner: u64,
     name: @[u8],
@@ -60,14 +61,16 @@ public machine read_member<'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let location: |packages|::Location = |packages|::location(graph, owner);
+    let location: |packages|::Location = |packages|::location(graph, packages_bufs, owner);
     let start: u64 = location.text.offset;
     let length: u64 = location.text.length;
+    let pkg_count: u64 = |packages|::packages_slice(packages_bufs).length;
+    let paths_slice: @[u8] = |packages|::paths_slice(packages_bufs);
     transition {
-        owner == 0 || owner > graph.packages.length || length == 0 || start > graph.paths.length || length > graph.paths.length - start -> false,
+        owner == 0 || owner > pkg_count || length == 0 || start > paths_slice.length || length > paths_slice.length - start -> false,
         _ -> {
-            let root: @[u8] = @graph.paths[start..start + length];
-            let key: |provenance|::PackageKeyIdentity = |packages|::identity(graph, owner);
+            let root: @[u8] = @paths_slice[start..start + length];
+            let key: |provenance|::PackageKeyIdentity = |packages|::identity(graph, packages_bufs, owner);
             let stored: bool8 = match location.root {
                 |packages|::Root::Snapshot { .. } -> false,
                 |packages|::Root::Path -> blocks? read_local(root, name, pool, captured, slot),

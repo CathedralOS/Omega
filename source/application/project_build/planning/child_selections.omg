@@ -920,20 +920,24 @@ public machine capture(
     root_parsed: @|parser|::ParsedRootItems,
     executed_providers: @|providers|::Executed,
     executed_provider_names: @|retained_inputs|::CompanionNames,
+    executed_provider_bufs: @|providers|::ExecutedBuffers,
     executed_natives: @|native|::Executed,
     executed_native_names: @|retained_inputs|::CompanionNames,
+    executed_native_bufs: @|native|::ExecutedBuffers,
     retained: @mutable Retained
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
+    let provider_rows: @[|providers|::Selection] = |providers|::rows_slice(executed_provider_bufs);
+    let native_rows: @[|native|::Binding] = |native|::rows_slice(executed_native_bufs);
     transition {
         catalog_target >= |catalog|::TARGET_COUNT -> false,
         !|provenance|::package_key_is_valid(package_key) -> false,
-        executed_providers.count > executed_providers.rows.length || executed_natives.count > executed_natives.rows.length -> false,
+        executed_providers.count > provider_rows.length || executed_natives.count > native_rows.length -> false,
         has_captured_package(|db|::as_slice::<|provenance|::PackageKeyIdentity>(@retained.packages), package_key, 0u64) -> true,
-        !capture_providers(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_providers, executed_provider_names, retained, 0u64) ->
+        !capture_providers(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_providers, executed_provider_names, provider_rows, retained, 0u64) ->
             false,
-        !capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_natives, executed_native_names, retained, 0u64) ->
+        !capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_natives, executed_native_names, native_rows, |native|::pool_bytes_slice(executed_native_bufs), retained, 0u64) ->
             false,
         _ -> |db|::push_in_place::<|provenance|::PackageKeyIdentity>(@mutable retained.packages, package_key)
     }
@@ -963,6 +967,7 @@ machine capture_providers(
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|providers|::Executed,
     executed_names: @|retained_inputs|::CompanionNames,
+    executed_rows: @[|providers|::Selection],
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
@@ -971,9 +976,9 @@ machine capture_providers(
     terminates by executed.count - row_index {
     transition {
         row_index == executed.count -> true,
-        row_index >= executed.rows.length -> false,
+        row_index >= executed_rows.length -> false,
         _ -> {
-            let row: |providers|::Selection = executed.rows[row_index];
+            let row: |providers|::Selection = executed_rows[row_index];
             transition !|providers|::applies(row, catalog_target) {
                 true ->
                     capture_providers(
@@ -986,6 +991,7 @@ machine capture_providers(
                         root_parsed,
                         executed,
                         executed_names,
+                        executed_rows,
                         retained,
                         row_index + 1u64
                     ),
@@ -1043,6 +1049,7 @@ machine capture_providers(
                                                 root_parsed,
                                                 executed,
                                                 executed_names,
+                                                executed_rows,
                                                 retained,
                                                 row_index + 1u64
                                             )
@@ -1067,14 +1074,31 @@ public machine capture_root_natives(
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
     executed_names: @|retained_inputs|::CompanionNames,
+    executed_bufs: @|native|::ExecutedBuffers,
     retained: @mutable Retained
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
+    let native_rows: @[|native|::Binding] = |native|::rows_slice(executed_bufs);
     transition {
         executed.count == 0u64 -> true,
-        catalog_target >= |catalog|::TARGET_COUNT || executed.count > executed.rows.length -> false,
-        _ -> capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed, executed_names, retained, 0u64)
+        catalog_target >= |catalog|::TARGET_COUNT || executed.count > native_rows.length -> false,
+        _ ->
+            capture_natives(
+                package_key,
+                catalog_target,
+                inputs,
+                inputs_pool,
+                additional,
+                restored,
+                root_parsed,
+                executed,
+                executed_names,
+                native_rows,
+                |native|::pool_bytes_slice(executed_bufs),
+                retained,
+                0u64
+            )
     }
 }
 
@@ -1088,6 +1112,8 @@ machine capture_natives(
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
     executed_names: @|retained_inputs|::CompanionNames,
+    executed_rows: @[|native|::Binding],
+    executed_pool: @[u8],
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
@@ -1096,9 +1122,9 @@ machine capture_natives(
     terminates by executed.count - row_index {
     transition {
         row_index == executed.count -> true,
-        row_index >= executed.rows.length -> false,
+        row_index >= executed_rows.length -> false,
         _ -> {
-            let row: |native|::Binding = executed.rows[row_index];
+            let row: |native|::Binding = executed_rows[row_index];
             transition row.target != catalog_target {
                 true ->
                     capture_natives(
@@ -1111,13 +1137,15 @@ machine capture_natives(
                         root_parsed,
                         executed,
                         executed_names,
+                        executed_rows,
+                        executed_pool,
                         retained,
                         row_index + 1u64
                     ),
                 false -> {
                     transition row.locator {
                         |native_requests|::Locator::Import { value } -> {
-                            transition executed.pool.used > executed.pool.bytes.length {
+                            transition executed.pool.used > executed_pool.length {
                                 true -> false,
                                 false -> {
                                     mutable declaration: Operand;
@@ -1154,7 +1182,7 @@ machine capture_natives(
                                                         |native_requests|::LOCATOR_BINDING_DLL_IMPORT -> |ir|::NATIVE_BINDING_DLL_IMPORT,
                                                         _ -> |ir|::NATIVE_BINDING_NONE
                                                     };
-                                                    let pool_bytes: @[u8] = @executed.pool.bytes[..executed.pool.used];
+                                                    let pool_bytes: @[u8] = @executed_pool[..executed.pool.used];
                                                     let object_span: |views|::FieldSpan = copy_locator_part(
                                                         pool_bytes,
                                                         value.part0.offset,
@@ -1207,6 +1235,8 @@ machine capture_natives(
                                                                         root_parsed,
                                                                         executed,
                                                                         executed_names,
+                                                                        executed_rows,
+                                                                        executed_pool,
                                                                         retained,
                                                                         row_index + 1u64
                                                                     )
@@ -1231,6 +1261,8 @@ machine capture_natives(
                                 root_parsed,
                                 executed,
                                 executed_names,
+                                executed_rows,
+                                executed_pool,
                                 retained,
                                 row_index + 1u64
                             ),
@@ -1274,6 +1306,7 @@ machine total_pages(
 // packages can import distinct declarations under the same alias and path.
 machine operand_package(
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     retained: @Retained,
     issuer: |provenance|::PackageKeyIdentity,
     file: File
@@ -1281,20 +1314,17 @@ machine operand_package(
     transition file.owner {
         Owner::Dependency { alias } -> {
             let closure: @|packages|::Closure = @pages.packages;
+            let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
+            let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
             let requester: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: issuer.digest };
             transition {
                 !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> |provenance|::PackageKeyIdentity { .. },
-                closure.length > closure.edges.length || closure.used > closure.aliases.length -> |provenance|::PackageKeyIdentity { .. },
+                closure.length > edges_slice.length || closure.used > aliases_slice.length -> |provenance|::PackageKeyIdentity { .. },
                 _ -> {
-                    let at: u64 = |graph|::product_edge(
-                        @closure.edges[..closure.length],
-                        @closure.aliases[..closure.used],
-                        @requester,
-                        span_bytes(retained, alias)
-                    );
-                    transition at >= closure.length || at >= closure.edges.length {
+                    let at: u64 = |graph|::product_edge(@edges_slice[..closure.length], @aliases_slice[..closure.used], @requester, span_bytes(retained, alias));
+                    transition at >= closure.length || at >= edges_slice.length {
                         true -> |provenance|::PackageKeyIdentity { .. },
-                        false -> |provenance|::PackageKeyIdentity { digest: closure.edges[at].target.bytes }
+                        false -> |provenance|::PackageKeyIdentity { digest: edges_slice[at].target.bytes }
                     }
                 }
             }
@@ -1306,13 +1336,14 @@ machine operand_package(
 
 machine operand_page(
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     retained: @Retained,
     issuer: |provenance|::PackageKeyIdentity,
     file: File
 ) -> u64 {
-    let owner: |provenance|::PackageKeyIdentity = operand_package(pages, retained, issuer, file);
+    let owner: |provenance|::PackageKeyIdentity = operand_package(pages, packages_bufs, retained, issuer, file);
     let installed: bool8 = file.owner in Owner::Toolchain;
     transition !installed && !|provenance|::package_key_is_valid(owner) {
         true -> limit,
@@ -1428,6 +1459,7 @@ machine uses_requirement(
 public machine collect_missing_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1435,17 +1467,19 @@ public machine collect_missing_providers(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
+    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
     transition {
         provider_rows.length == 0u64 -> true,
         pages.retained == 0u64 || pages.retained > pages.files.length -> false,
-        pages.packages.count > pages.packages.packages.length -> false,
-        _ -> collect_missing(retained, provider_rows, pages, additional_bindings, product_pool, resolved, extras, 0u64)
+        pages.packages.count > pkg_slice.length -> false,
+        _ -> collect_missing(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, extras, 0u64)
     }
 
     machine collect_missing(
         retained: @Retained,
         provider_rows: @[ChildProvider],
         pages: @|sources|::Workspace,
+        packages_bufs: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1455,33 +1489,44 @@ public machine collect_missing_providers(
         reaches |vm|::OsPageMemory
         requires row_index <= provider_rows.length
         terminates by provider_rows.length - row_index {
+        let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
         transition {
             row_index == provider_rows.length -> true,
-            pages.packages.count > pages.packages.packages.length -> false,
+            pages.packages.count > pkg_slice.length -> false,
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = provider_rows[row_index];
-                let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+                let subject_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.subject.file);
                 let subject_name: @[u8] = span_bytes(retained, row.subject.member);
                 let provider_bytes: @[u8] = span_bytes(retained, row.provider.file.path);
-                let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+                let provider_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 transition {
                     subject_page >= limit || provider_page < limit || (row.provider.file.owner in Owner::Toolchain) || provider_bytes.length <= 4u64 ->
-                        collect_missing(retained, provider_rows, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
+                        collect_missing(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
                     _ -> {
                         let subject: u32 = lookup_root_symbol(pages, additional_bindings, limit, subject_page, resolved, subject_name, |symbols|::KIND_TRAIT);
                         transition {
                             subject == 0 || !uses_requirement(resolved, subject, |symbols|::first_child_symbol(resolved, subject), resolved.symbol_count) ->
-                                collect_missing(retained, provider_rows, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
+                                collect_missing(
+                                    retained,
+                                    provider_rows,
+                                    pages,
+                                    packages_bufs,
+                                    additional_bindings,
+                                    product_pool,
+                                    resolved,
+                                    extras,
+                                    row_index + 1u64
+                                ),
                             _ -> {
                                 let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
-                                let key: |provenance|::PackageKeyIdentity = operand_package(pages, retained, row.package_key, row.provider.file);
+                                let key: |provenance|::PackageKeyIdentity = operand_package(pages, packages_bufs, retained, row.package_key, row.provider.file);
                                 let digest: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: key.digest };
                                 let count: u64 = pages.packages.count;
                                 transition {
-                                    count > pages.packages.packages.length || !|provenance|::package_key_is_valid(key) -> false,
+                                    count > pkg_slice.length || !|provenance|::package_key_is_valid(key) -> false,
                                     _ -> {
-                                        let owner: u64 = 1 +| |graph|::binary_search_package(@pages.packages.packages[..count], @digest);
+                                        let owner: u64 = 1 +| |graph|::binary_search_package(@pkg_slice[..count], @digest);
                                         transition {
                                             owner > count -> false,
                                             !|sources|::extra_members_has(extras, owner, stem) && !|sources|::extra_members_push(extras, owner, stem) -> false,
@@ -1490,6 +1535,7 @@ public machine collect_missing_providers(
                                                     retained,
                                                     provider_rows,
                                                     pages,
+                                                    packages_bufs,
                                                     additional_bindings,
                                                     product_pool,
                                                     resolved,
@@ -1518,6 +1564,7 @@ public const BIND_ERR_PROVIDER_SUBJECT: u8 = 2u8;
 public machine request_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
@@ -1527,13 +1574,14 @@ public machine request_providers(
         provider_rows.length == 0u64 -> true,
         pages.retained == 0u64 || pages.retained > pages.files.length -> false,
         !|symbols|::is_ok(resolved) -> false,
-        _ -> visit(retained, provider_rows, pages, additional_bindings, product_pool, resolved, 0u64)
+        _ -> visit(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, 0u64)
     }
 
     machine visit(
         retained: @Retained,
         provider_rows: @[ChildProvider],
         pages: @|sources|::Workspace,
+        packages_bufs: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -1546,8 +1594,8 @@ public machine request_providers(
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = provider_rows[row_index];
-                let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
-                let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+                let subject_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+                let provider_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 match subject_page < limit && provider_page < limit {
                     true -> {
                         let provider: u32 = lookup_root_symbol(
@@ -1566,7 +1614,7 @@ public machine request_providers(
                     },
                     false -> {}
                 };
-                visit(retained, provider_rows, pages, additional_bindings, product_pool, resolved, row_index + 1u64)
+                visit(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, row_index + 1u64)
             }
         }
     }
@@ -1611,6 +1659,7 @@ public const BIND_ERR_PROVIDER_APPLICATION: u8 = 7u8;
 public machine bind_status(
     retained: @Retained,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1624,10 +1673,10 @@ public machine bind_status(
         pages.retained == 0u64 || pages.retained > pages.files.length -> BIND_ERR_PRECONDITION,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
         _ -> {
-            let prov: u8 = bind_providers(retained, provider_rows, pages, additional_bindings, product_pool, resolved, typed, program, 0u64);
+            let prov: u8 = bind_providers(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program, 0u64);
             transition prov == BIND_OK {
                 false -> prov,
-                true -> bind_natives(retained, native_rows, pages, additional_bindings, product_pool, resolved, program, 0u64)
+                true -> bind_natives(retained, native_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, program, 0u64)
             }
         }
     }
@@ -1636,19 +1685,21 @@ public machine bind_status(
 public machine bind(
     retained: @Retained,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    bind_status(retained, pages, additional_bindings, product_pool, resolved, typed, program) == BIND_OK
+    bind_status(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program) == BIND_OK
 }
 
 machine bind_providers(
     retained: @Retained,
     provider_rows: @[ChildProvider],
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1663,10 +1714,11 @@ machine bind_providers(
         _ -> {
             let limit: u64 = total_pages(pages);
             let row: ChildProvider = provider_rows[row_index];
-            let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
-            let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+            let subject_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+            let provider_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.provider.file);
             transition subject_page >= limit || provider_page >= limit {
-                true -> bind_providers(retained, provider_rows, pages, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
+                true ->
+                    bind_providers(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
                 false -> {
                     let subject: u32 = lookup_root_symbol(
                         pages,
@@ -1702,6 +1754,7 @@ machine bind_providers(
                                     ) == subject && |types|::type_data_c(@typed.pool, receiver) == row.subject.arg_count && matches_captured_args(
                                         retained,
                                         pages,
+                                        packages_bufs,
                                         additional_bindings,
                                         product_pool,
                                         limit,
@@ -1723,6 +1776,7 @@ machine bind_providers(
                                                         retained,
                                                         provider_rows,
                                                         pages,
+                                                        packages_bufs,
                                                         additional_bindings,
                                                         product_pool,
                                                         resolved,
@@ -1745,6 +1799,7 @@ machine bind_providers(
                                         retained,
                                         provider_rows,
                                         pages,
+                                        packages_bufs,
                                         additional_bindings,
                                         product_pool,
                                         resolved,
@@ -1766,6 +1821,7 @@ machine bind_natives(
     retained: @Retained,
     native_rows: @[ChildNative],
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1779,9 +1835,9 @@ machine bind_natives(
         _ -> {
             let limit: u64 = total_pages(pages);
             let row: ChildNative = native_rows[row_index];
-            let file_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.file);
+            let file_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.file);
             transition file_page >= limit {
-                true -> bind_natives(retained, native_rows, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
+                true -> bind_natives(retained, native_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, program, row_index + 1u64),
                 false -> {
                     let trait_symbol: u32 = lookup_root_symbol(
                         pages,
@@ -1810,7 +1866,18 @@ machine bind_natives(
                                 span_bytes(retained, row.version_span)
                             ) == true;
                             transition recorded {
-                                true -> bind_natives(retained, native_rows, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
+                                true ->
+                                    bind_natives(
+                                        retained,
+                                        native_rows,
+                                        pages,
+                                        packages_bufs,
+                                        additional_bindings,
+                                        product_pool,
+                                        resolved,
+                                        program,
+                                        row_index + 1u64
+                                    ),
                                 false -> BIND_ERR_NATIVE_RECORD
                             }
                         }
@@ -1889,6 +1956,7 @@ machine push_captured_pairs(
 machine matches_captured_args(
     retained: @Retained,
     pages: @|sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     limit: u64,
@@ -1906,6 +1974,7 @@ machine matches_captured_args(
     drain_captured(
         retained,
         pages,
+        packages_bufs,
         additional_bindings,
         product_pool,
         limit,
@@ -1921,6 +1990,7 @@ machine matches_captured_args(
     machine drain_captured(
         retained: @Retained,
         pages: @|sources|::Workspace,
+        packages_bufs: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
         limit: u64,
@@ -1953,6 +2023,7 @@ machine matches_captured_args(
                                         drain_captured(
                                             retained,
                                             pages,
+                                            packages_bufs,
                                             additional_bindings,
                                             product_pool,
                                             limit,
@@ -1968,7 +2039,7 @@ machine matches_captured_args(
                                 }
                             },
                             false -> {
-                                let arg_page: u64 = operand_page(pages, @product_pool[..], limit, retained, issuer, arg.file);
+                                let arg_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, issuer, arg.file);
                                 transition arg_page >= limit {
                                     true -> false,
                                     false -> {
@@ -1996,6 +2067,7 @@ machine matches_captured_args(
                                                                 drain_captured(
                                                                     retained,
                                                                     pages,
+                                                                    packages_bufs,
                                                                     additional_bindings,
                                                                     product_pool,
                                                                     limit,
@@ -2027,6 +2099,7 @@ machine matches_captured_args(
                                                                 drain_captured(
                                                                     retained,
                                                                     pages,
+                                                                    packages_bufs,
                                                                     additional_bindings,
                                                                     product_pool,
                                                                     limit,

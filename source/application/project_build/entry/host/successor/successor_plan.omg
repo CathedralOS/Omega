@@ -47,6 +47,7 @@ public machine prepare(
     result: |receiver|::Invocation,
     text: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     work: @mutable |children|::Workspace,
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
@@ -63,7 +64,7 @@ public machine prepare(
     manifest.has_malformed_statement = roots.malformed;
     let joined: |children|::Result = match {
         !completed(host, result) || !|returned|::apply(result, text, manifest, manifest_buffers) -> |children|::Result::InvalidReturn,
-        _ -> |planned|::apply(host, work, manifest, manifest_buffers)
+        _ -> |planned|::apply(host, host_bufs, work, manifest, manifest_buffers)
     };
     // Run the planner on refusals too. Its reset retires the previous
     // target's selection and prevents a rejected batch becoming a plan.

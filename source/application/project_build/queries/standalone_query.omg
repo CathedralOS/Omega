@@ -141,38 +141,56 @@ public machine answer_captured(
     crashes? Trap {
     // Keep the query workspace in a separate frame from its backing pages.
     mutable work: Workspace;
-    transition |frontend|::stage03_workspace_create() {
-        |frontend|::Stage03WorkspaceCreateOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
-        |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned_product } -> {
-            mutable product: |frontend|::Stage03Workspace = move owned_product;
-            let result: |receiver|::Invocation = match drive(
-                    paused,
-                    entry,
-                    artifact,
-                    publication,
-                    roots,
-                    inputs,
-                    input_additional,
-                    input_typed_pages,
-                    input_product_pool,
-                    directory,
-                    directory_bytes,
-                    directory_files,
-                    execution,
-                    vm,
-                    session_buffers,
-                    @mutable work,
-                    work_additional,
-                    work_additional_bindings,
-                    work_typed_pages,
-                    work_scratch,
-                    work_product_pool,
-                    @mutable product
-                ) {
-                Progress::Finished { result as finished } -> finished,
-                Progress::Grow { .. } -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
+    transition |tracked|::allocate_trace_buffers() {
+        |tracked|::TraceBuffersOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+        |tracked|::TraceBuffersOutcome::Ok { buffers as owned_trace } -> {
+            mutable trace_buffers: |tracked|::TraceBuffers = move owned_trace;
+            let result: |receiver|::Invocation = match |packages|::allocate_closure_buffers() {
+                |packages|::ClosureBuffersOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+                |packages|::ClosureBuffersOutcome::Ok { buffers as owned_dep_pkgs } -> {
+                    mutable dep_packages_bufs: |packages|::ClosureBuffers = move owned_dep_pkgs;
+                    let inner_res: |receiver|::Invocation = match |frontend|::stage03_workspace_create() {
+                        |frontend|::Stage03WorkspaceCreateOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+                        |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned_product } -> {
+                            mutable product: |frontend|::Stage03Workspace = move owned_product;
+                            let inner: |receiver|::Invocation = match drive(
+                                    paused,
+                                    entry,
+                                    artifact,
+                                    publication,
+                                    roots,
+                                    inputs,
+                                    input_additional,
+                                    input_typed_pages,
+                                    input_product_pool,
+                                    directory,
+                                    directory_bytes,
+                                    directory_files,
+                                    execution,
+                                    vm,
+                                    session_buffers,
+                                    @mutable trace_buffers,
+                                    @mutable work,
+                                    @dep_packages_bufs,
+                                    work_additional,
+                                    work_additional_bindings,
+                                    work_typed_pages,
+                                    work_scratch,
+                                    work_product_pool,
+                                    @mutable product
+                                ) {
+                                Progress::Finished { result as finished } -> finished,
+                                Progress::Grow { .. } -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
+                            };
+                            |frontend|::stage03_workspace_release(move product);
+                            inner
+                        }
+                    };
+                    |packages|::release_closure_buffers(move dep_packages_bufs);
+                    inner_res
+                }
             };
-            |frontend|::stage03_workspace_release(move product);
+            |tracked|::release_trace_buffers(move trace_buffers);
             result
         }
     }
@@ -194,7 +212,9 @@ public machine drive(
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
+    trace_buffers: @mutable |tracked|::TraceBuffers,
     work: @mutable Workspace,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
     work_typed_pages: @mutable [|typing|::TypedPage],
@@ -224,6 +244,7 @@ public machine drive(
                     directory_bytes,
                     directory_files,
                     execution,
+                    @($session_buffers),
                     vm,
                     work,
                     work_scratch,
@@ -243,6 +264,7 @@ public machine drive(
                         execution,
                         vm,
                         session_buffers,
+                        trace_buffers,
                         work,
                         work_additional,
                         @work_additional_bindings[..],
@@ -267,7 +289,9 @@ public machine drive(
                         execution,
                         vm,
                         session_buffers,
+                        trace_buffers,
                         work,
+                        dep_packages_bufs,
                         work_additional,
                         work_additional_bindings,
                         work_typed_pages,
@@ -292,6 +316,7 @@ public machine drive(
                                 query.used,
                                 "",
                                 work,
+                                dep_packages_bufs,
                                 work_additional,
                                 work_additional_bindings,
                                 work_typed_pages,
@@ -315,6 +340,7 @@ public machine drive(
                                         query.used,
                                         @input_product_pool[name.start..name.start + name.len],
                                         work,
+                                        dep_packages_bufs,
                                         work_additional,
                                         work_additional_bindings,
                                         work_typed_pages,
@@ -343,6 +369,7 @@ public machine drive(
                                         execution,
                                         vm,
                                         session_buffers,
+                                        trace_buffers,
                                         work,
                                         work_additional,
                                         @work_additional_bindings[..],
@@ -367,7 +394,9 @@ public machine drive(
                                         execution,
                                         vm,
                                         session_buffers,
+                                        trace_buffers,
                                         work,
+                                        dep_packages_bufs,
                                         work_additional,
                                         work_additional_bindings,
                                         work_typed_pages,
@@ -827,11 +856,13 @@ machine select_query(
     directory_bytes: @[u8],
     directory_files: @[|members|::Entry],
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     vm: @|storage|::InterpreterState,
     work: @mutable Workspace,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8]
-) -> Selection {
+) -> Selection
+    reaches |os_vm|::OsPageMemory {
     let invalid: Selection = Selection::Failed {
         reason: |receiver|::Invocation::InvalidPublication { reason: 46u8 }
     };
@@ -845,6 +876,7 @@ machine select_query(
                     publication,
                     service_names,
                     execution,
+                    session_buffers,
                     vm,
                     roots,
                     inputs,
@@ -904,6 +936,7 @@ machine reply_checked(
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
+    trace_buffers: @mutable |tracked|::TraceBuffers,
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
@@ -921,7 +954,16 @@ machine reply_checked(
     let file_index: u64 = query.file_index;
     let next: |receiver|::Invocation = match id == 0 {
         true -> {
-            |tracked|::observe(entry, publication, |installed|::published_service_names(session_buffers), execution, vm, @mutable work.trace);
+            |tracked|::observe(
+                entry,
+                publication,
+                |installed|::published_service_names(@($session_buffers)),
+                execution,
+                @($session_buffers),
+                vm,
+                @mutable work.trace,
+                trace_buffers
+            );
             match reused && work.retained_query_absorbed {
                 true -> {},
                 false -> retain_pages(work, work_additional, work_additional_bindings, work_typed_pages, work_scratch, work_product_pool, product)
@@ -1523,6 +1565,7 @@ public machine check_once(
     used: u64,
     name: @[u8],
     work: @mutable Workspace,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
     work_typed_pages: @mutable [|typing|::TypedPage],
@@ -1541,7 +1584,7 @@ public machine check_once(
     work.retained_discovered_valid = false;
     // Keep any bundled dependency closure prepared by `bundled_query`.
     // Standalone Alpha callers never populate `dep_packages`, so this stays 0.
-    let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages);
+    let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages, dep_packages_bufs);
     transition {
         start != 0 || used > work_product_pool.length || size > used -> Attempt::Refused,
         path.start > used || path.len > used - path.start -> Attempt::Refused,
@@ -1565,17 +1608,17 @@ public machine check_once(
                                 1,
                                 directory.owner,
                                 @work.dep_packages,
+                                dep_packages_bufs,
                                 @mutable work.inputs.requests,
                                 0
                             ),
                         false ->
-                            |sources|::page_imports(
+                            |sources|::page_imports_unbound(
                                 @work_product_pool[start..start + size],
                                 @product.parsed,
                                 0,
                                 1,
                                 |sources|::Origin::Product,
-                                @work.dep_packages,
                                 @mutable work.inputs.requests,
                                 0
                             )
@@ -1589,6 +1632,7 @@ public machine check_once(
                                     directory.owner,
                                     use_deps,
                                     @work.dep_packages,
+                                    dep_packages_bufs,
                                     @work.dep_members[..],
                                     work.dep_used,
                                     0u64,
@@ -1668,6 +1712,7 @@ machine check_batch_loaded(
     path_len: u64,
     use_deps: bool8,
     work: @mutable Workspace,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
     work_typed_pages: @mutable [|typing|::TypedPage],
@@ -1711,17 +1756,17 @@ machine check_batch_loaded(
                         1,
                         directory.owner,
                         @work.dep_packages,
+                        dep_packages_bufs,
                         @mutable work.inputs.requests,
                         0
                     ),
                 false ->
-                    |sources|::page_imports(
+                    |sources|::page_imports_unbound(
                         @work_product_pool[0u64..body_len],
                         @product.parsed,
                         0,
                         1,
                         |sources|::Origin::Product,
-                        @work.dep_packages,
                         @mutable work.inputs.requests,
                         0
                     )
@@ -1735,6 +1780,7 @@ machine check_batch_loaded(
                             directory.owner,
                             use_deps,
                             @work.dep_packages,
+                            dep_packages_bufs,
                             @work.dep_members[..],
                             work.dep_used,
                             private_count,
@@ -1797,6 +1843,7 @@ public machine check_batch(
     target_members: @[|members|::Entry],
     target_count: u64,
     work: @mutable Workspace,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
     work_typed_pages: @mutable [|typing|::TypedPage],
@@ -1806,7 +1853,7 @@ public machine check_batch(
 ) -> Attempt
     crashes? Trap {
     clear_retained_state(work);
-    let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages);
+    let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages, dep_packages_bufs);
     transition {
         target_count == 0 || target_count > target_members.length || target_count > work.inputs.files.length -> Attempt::Refused,
         target_count - 1u64 > work.inputs.requests.local_paths.length || target_count - 1u64 > work.inputs.requests.owners.length -> Attempt::Capacity,
@@ -1843,6 +1890,7 @@ public machine check_batch(
                                         path_len,
                                         use_deps,
                                         work,
+                                        dep_packages_bufs,
                                         work_additional,
                                         work_additional_bindings,
                                         work_typed_pages,
@@ -1954,25 +2002,29 @@ machine scan_query_imports(
     generation: u32,
     owner: |provenance|::PackageKeyIdentity,
     graph: @|packages|::Closure,
+    graph_bufs: @|packages|::ClosureBuffers,
     imports: @mutable |authored|::EntryImports,
     index: u64
 ) -> bool8
     requires index <= |authored|::IMPORT_CAPACITY
     terminates by |authored|::IMPORT_CAPACITY - index {
     let roots: @|parser|::ParsedRootItems = @page.roots;
+    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(graph_bufs);
+    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(graph_bufs);
+    let aliases_slice: @[u8] = |packages|::aliases_slice(graph_bufs);
     transition |source_declarations|::page_import(page, source_id, generation, index, true, imports.capture_only) {
         |source_declarations|::Import::End -> true,
         |source_declarations|::Import::Invalid -> false,
         |source_declarations|::Import::Skip -> {
             transition index < |authored|::IMPORT_CAPACITY {
                 false -> false,
-                true -> scan_query_imports(source, page, source_id, generation, owner, graph, imports, index + 1)
+                true -> scan_query_imports(source, page, source_id, generation, owner, graph, graph_bufs, imports, index + 1)
             }
         },
         |source_declarations|::Import::Request { begin, end } -> {
             transition {
                 index >= |authored|::IMPORT_CAPACITY || index >= roots.imports.length || begin >= end || end > roots.members.length -> false,
-                !|packages|::readable(graph) || graph.count > graph.packages.length || graph.length > graph.edges.length || graph.used > graph.aliases.length ->
+                !|packages|::readable(graph, graph_bufs) || graph.count > pkg_slice.length || graph.length > edges_slice.length || graph.used > aliases_slice.length ->
                     false,
                 _ -> {
                     let selected: bool8 = |authored|::select_import(
@@ -1984,13 +2036,13 @@ machine scan_query_imports(
                         index,
                         imports,
                         |authored|::Scope::Product { root: |graph|::PackageKeyDigest { bytes: owner.digest } },
-                        @graph.packages[..graph.count],
-                        @graph.edges[..graph.length],
-                        @graph.aliases[..graph.used]
+                        @pkg_slice[..graph.count],
+                        @edges_slice[..graph.length],
+                        @aliases_slice[..graph.used]
                     );
                     transition selected {
                         false -> false,
-                        true -> scan_query_imports(source, page, source_id, generation, owner, graph, imports, index + 1)
+                        true -> scan_query_imports(source, page, source_id, generation, owner, graph, graph_bufs, imports, index + 1)
                     }
                 }
             }
@@ -2004,6 +2056,7 @@ machine discover(
     key: |provenance|::PackageKeyIdentity,
     use_deps: bool8,
     dep_packages: @|packages|::Closure,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     dep_members: @[|members|::Entry],
     dep_used: u64,
     private_count: u64,
@@ -2018,14 +2071,16 @@ machine discover(
     crashes? Trap {
     let count: u64 = inputs.requests.local_count;
     let index: u64 = cursor + 1;
+    let dep_pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(dep_packages_bufs);
+    let dep_loc_slice: @[|packages|::Location] = |packages|::locations_slice(dep_packages_bufs);
     transition {
         cursor > count || count > |authored|::IMPORT_CAPACITY -> |batch|::BatchResult::InvalidSource,
         cursor == count -> {
-            let assembled: bool8 = match use_deps && dep_packages.count <= dep_packages.packages.length {
+            let assembled: bool8 = match use_deps && dep_packages.count <= dep_pkg_slice.length {
                 true ->
                     |local_sources|::assemble_product(
                         key,
-                        @dep_packages.packages[..dep_packages.count],
+                        @dep_pkg_slice[..dep_packages.count],
                         private_count,
                         @inputs.requests,
                         @mutable inputs.files[..],
@@ -2066,18 +2121,19 @@ machine discover(
             let used: u64 = inputs.requests.used;
             transition {
                 used > inputs.requests.paths.length || path.start > used || path.len > used - path.start -> |batch|::BatchResult::InvalidSource,
-                owner_id != 0 && (!use_deps || owner_id > dep_packages.count || owner_id > dep_packages.packages.length || owner_id > dep_packages.locations.length || dep_used > dep_members.length) ->
+                owner_id != 0 && (!use_deps || owner_id > dep_packages.count || owner_id > dep_pkg_slice.length || owner_id > dep_loc_slice.length || dep_used > dep_members.length) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let name: @[u8] = @inputs.requests.paths[path.start..path.start + path.len];
                     let owner_key: |provenance|::PackageKeyIdentity = match owner_id == 0 {
                         true -> key,
-                        false -> |provenance|::PackageKeyIdentity { digest: dep_packages.packages[owner_id - 1].bytes }
+                        false -> |provenance|::PackageKeyIdentity { digest: dep_pkg_slice[owner_id - 1].bytes }
                     };
                     let lookup: |members|::FileLookup = match owner_id == 0 {
                         true -> |members|::file(bytes, files, name),
-                        false ->
-                            match dep_packages.locations[owner_id - 1].root {
+                        false -> {
+                            let owner_root: |packages|::Root = dep_loc_slice[owner_id - 1].root;
+                            match owner_root {
                                 |packages|::Root::Snapshot { first, end } ->
                                     match first <= end && end <= dep_used && end <= dep_members.length {
                                         true -> |members|::file(bytes, @dep_members[first..end], name),
@@ -2085,6 +2141,7 @@ machine discover(
                                     },
                                 _ -> |members|::FileLookup::Invalid
                             }
+                        }
                     };
                     transition lookup {
                         |members|::FileLookup::Found { file } -> {
@@ -2112,7 +2169,7 @@ machine discover(
                                     );
                                     transition {
                                         !(parsed in |batch|::BatchResult::Complete) -> parsed,
-                                        !scan_discovered(use_deps, dep_packages, owner_key, inputs, additional, scratch, @product_pool[..], index) ->
+                                        !scan_discovered(use_deps, dep_packages, dep_packages_bufs, owner_key, inputs, additional, scratch, @product_pool[..], index) ->
                                             |batch|::BatchResult::InvalidSource,
                                         _ ->
                                             discover(
@@ -2121,6 +2178,7 @@ machine discover(
                                                 key,
                                                 use_deps,
                                                 dep_packages,
+                                                dep_packages_bufs,
                                                 dep_members,
                                                 dep_used,
                                                 private_count,
@@ -2144,6 +2202,7 @@ machine discover(
     machine scan_discovered(
         use_deps: bool8,
         dep_packages: @|packages|::Closure,
+        dep_packages_bufs: @|packages|::ClosureBuffers,
         owner_key: |provenance|::PackageKeyIdentity,
         inputs: @mutable |sources|::Workspace,
         additional: @|packed|::Block,
@@ -2170,6 +2229,7 @@ machine discover(
                                     (index + 1) as u32,
                                     owner_key,
                                     dep_packages,
+                                    dep_packages_bufs,
                                     @mutable inputs.requests,
                                     0
                                 )

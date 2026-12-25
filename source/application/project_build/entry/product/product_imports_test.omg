@@ -1,4 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use host/dependencies/package_closure.omg as packages;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use product/service_declarations.omg as services;
@@ -61,6 +62,7 @@ machine name(
 
 public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     satisfies ProductImportTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "use old.omg; use src/main.omg as app; bind";
     mutable roots: |executed|::Executed;
@@ -290,6 +292,7 @@ machine facts_name_path<'view>(
 
 public machine test_child_uses_installed_path_from_the_issuing_import()
     satisfies ProductImportTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "use old.omg; use {omega}/language/core/process/process_exit.omg as proc;";
     mutable output: |authored|::EntryImports;
@@ -327,69 +330,130 @@ public machine test_child_uses_installed_path_from_the_issuing_import()
 
 public machine test_service_import_belongs_to_the_returning_build()
     satisfies ProductImportTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "use {sys}/clock.omg as s;";
     let members: [|ids|::Identifier; 1] = [name(10, 15)];
     mutable items: [|imports|::Row; 1];
     items[0] = |imports|::declared(name(5, 8), 0, 1, 1, name(23, 24), span(0, 24));
     mutable closure: |packages|::Closure;
+    mutable closure_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Ok { buffers as allocated } -> move allocated,
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     closure.count = 4;
-    closure.packages[0].bytes[31] = 1;
-    closure.packages[1].bytes[31] = 2;
-    closure.packages[2].bytes[31] = 3;
-    closure.packages[3].bytes[31] = 4;
-    closure.root = closure.packages[0];
+    check(|db|::resize_zeroed_in_place::<|graph|::PackageKeyDigest>(@mutable closure_bufs.packages, 4u64));
+    check(|db|::resize_zeroed_in_place::<|graph|::PackageDependencyEdge>(@mutable closure_bufs.edges, 2u64));
+    check(|db|::resize_zeroed_in_place::<u8>(@mutable closure_bufs.aliases, 6u64));
+    check(|db|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable closure_bufs.ceilings.services, 2u64));
+    check(|ceilings|::append_name_bytes(@mutable closure_bufs.ceilings, "|s|::Time"));
+    mutable pkg0: |graph|::PackageKeyDigest;
+    pkg0.bytes[31] = 1;
+    mutable pkg1: |graph|::PackageKeyDigest;
+    pkg1.bytes[31] = 2;
+    mutable pkg2: |graph|::PackageKeyDigest;
+    pkg2.bytes[31] = 3;
+    mutable pkg3: |graph|::PackageKeyDigest;
+    pkg3.bytes[31] = 4;
+    match true {
+        true -> {
+            let pkgs_mut: @mutable [|graph|::PackageKeyDigest] = |packages|::packages_mut_slice(@mutable closure_bufs);
+            check(pkgs_mut.length >= 4u64);
+            pkgs_mut[0] = pkg0;
+            pkgs_mut[1] = pkg1;
+            pkgs_mut[2] = pkg2;
+            pkgs_mut[3] = pkg3;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    closure.root = pkg0;
     closure.length = 2;
     closure.used = 6;
-    check(|codec|::patch_bytes(@mutable closure.aliases[..], 0, "syssys"));
-    closure.edges[0] = |graph|::PackageDependencyEdge {
-        requester: closure.root,
-        target: closure.packages[2],
-        purpose: |graph|::PURPOSE_PRODUCT,
-        alias_offset: 3,
-        alias_len: 3
-    };
-    closure.edges[1] = |graph|::PackageDependencyEdge {
-        requester: closure.packages[1],
-        target: closure.packages[3],
-        purpose: |graph|::PURPOSE_PRODUCT,
-        alias_offset: 0,
-        alias_len: 3
+    check(|codec|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable closure_bufs.aliases), 0, "syssys"));
+    match true {
+        true -> {
+            let edges_mut: @mutable [|graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(@mutable closure_bufs);
+            check(edges_mut.length >= 2u64);
+            edges_mut[0] = |graph|::PackageDependencyEdge {
+                requester: closure.root,
+                target: pkg2,
+                purpose: |graph|::PURPOSE_PRODUCT,
+                alias_offset: 3,
+                alias_len: 3
+            };
+            edges_mut[1] = |graph|::PackageDependencyEdge {
+                requester: pkg1,
+                target: pkg3,
+                purpose: |graph|::PURPOSE_PRODUCT,
+                alias_offset: 0,
+                alias_len: 3
+            };
+        },
+        false -> {
+            crash Trap;
+        }
     };
     closure.ceilings.count = 1;
     closure.ceilings.used = 9;
-    check(|codec|::patch_bytes(@mutable closure.ceilings.names[..], 0, "|s|::Time"));
-    closure.ceilings.services[0] = |ceilings|::Service {
-        identity: |ceilings|::Identity::Deferred,
-        name: |views|::FieldSpan { offset: 0, length: 9 },
-        ..
+    match true {
+        true -> {
+            let svcs_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+            check(svcs_mut.length >= 2u64);
+            svcs_mut[0] = |ceilings|::Service {
+                identity: |ceilings|::Identity::Deferred,
+                name: |views|::FieldSpan { offset: 0, length: 9 },
+                ..
+            };
+        },
+        false -> {
+            crash Trap;
+        }
     };
-    check(!|services|::capture(source, @items[..0], @members[..], @mutable closure.ceilings, 0));
-    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, 0));
+    check(!|services|::capture(source, @items[..0], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 0));
+    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 0));
     // The child returns before the root, and reuses the same qualifier.
-    closure.ceilings.services[0].bound = true;
-    closure.ceilings.services[1] = closure.ceilings.services[0];
-    closure.ceilings.services[1].alias_offset = 3;
-    closure.ceilings.services[1].identity = |ceilings|::Identity::Deferred;
+    match true {
+        true -> {
+            let svcs_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+            check(svcs_mut.length >= 2u64);
+            svcs_mut[0].bound = true;
+            svcs_mut[1] = svcs_mut[0];
+            svcs_mut[1].alias_offset = 3;
+            svcs_mut[1].identity = |ceilings|::Identity::Deferred;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     closure.ceilings.count = 2;
     closure.ceilings.bound = 2;
-    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, 1));
+    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 1));
     closure.status = |packages|::Status::Closed;
     mutable files: |authored|::EntryImports;
     check(|local|::begin("main.omg", @mutable files));
-    check(|services|::reserve(@mutable closure, @mutable files));
+    check(|services|::reserve(@mutable closure, @mutable closure_bufs, @mutable files));
     check(files.count == 0 && files.local_count == 2);
     check(files.owners[0] == 4 && files.owners[1] == 3);
+    let svcs_view: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
+    let names_view: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
+    check(svcs_view.length >= 1u64);
+    let svc_id0: |ceilings|::Identity = svcs_view[0].identity;
     check(
-        match closure.ceilings.services[0].identity {
-            |ceilings|::Identity::Selected { page, member } -> page == 1 && |views|::view_bytes_equal(@closure.ceilings.names[..], member, "Time"),
+        match svc_id0 {
+            |ceilings|::Identity::Selected { page, member } -> page == 1 && |views|::view_bytes_equal(names_view, member, "Time"),
             _ -> false
         }
     );
+    |packages|::release_closure_buffers(move closure_bufs);
 }
 
 public machine test_product_path_ranges_reject_overflow_and_truncation()
     satisfies ProductImportTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let span: |custody|::TextSpan = |product|::member("|app|::member", "app");
     check(span.start == 7 && span.len == 6);

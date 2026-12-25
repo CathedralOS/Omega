@@ -1,4 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use host/native/native_requests.omg as adapter;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native.omg as returned;
@@ -23,6 +24,7 @@ public trait ReturnedNativeTests {
 machine check(
     condition: bool8
 )
+    ensures condition
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition condition {
@@ -52,6 +54,7 @@ machine begin(
     check(|sites|::install(
         @mutable buffers.session.host.native_bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable buffers.session_buffers.native_sites,
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -109,12 +112,50 @@ machine retain(
         @buffers.session_buffers.activation,
         @buffers.session.host.native_bindings,
         @buffers.session_buffers.native_site_names,
+        @buffers.session_buffers.native_sites,
         buffers.session.last_activation,
         root,
         receiver,
         @mutable buffers.session.native,
-        @mutable buffers.session_buffers.native_names
+        @mutable buffers.session_buffers.native_names,
+        @mutable buffers.session_buffers.returned_native
     )
+}
+
+machine set_site_locator(
+    site_bufs: @mutable |sites|::BindingsBuffers,
+    index: u64,
+    value: |adapter|::Locator
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    check(|db|::ensure_len_zeroed_in_place::<|adapter|::Locator>(@mutable site_bufs.locators, index +| 1u64));
+    let slice: @mutable [|adapter|::Locator] = |sites|::locators_mut_slice(site_bufs);
+    check(index < slice.length);
+    slice[index] = value;
+}
+
+machine get_site_locator(
+    site_bufs: @|sites|::BindingsBuffers,
+    index: u64
+) -> |adapter|::Locator
+    crashes? Trap {
+    let slice: @[|adapter|::Locator] = |sites|::locators_slice(site_bufs);
+    check(index < slice.length);
+    slice[index]
+}
+
+machine set_site_pool_byte(
+    site_bufs: @mutable |sites|::BindingsBuffers,
+    index: u64,
+    value: u8
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable site_bufs.pool_bytes, index +| 1u64));
+    let slice: @mutable [u8] = |sites|::pool_bytes_mut_slice(site_bufs);
+    check(index < slice.length);
+    slice[index] = value;
 }
 
 machine imports(
@@ -136,11 +177,11 @@ machine imports(
     mutable second: |decoder|::DecodedImportLocator = first;
     second.part0.offset = 1;
     second.ordinal = 53;
-    buffers.session.host.native_bindings.locators[0] = |adapter|::Locator::Import { value: first };
-    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
+    set_site_locator(@mutable buffers.session_buffers.native_sites, 0, |adapter|::Locator::Import { value: first });
+    set_site_locator(@mutable buffers.session_buffers.native_sites, 1, |adapter|::Locator::Import { value: second });
     buffers.session.host.native_bindings.pool.used = 2;
-    buffers.session.host.native_bindings.pool.bytes[0] = 65;
-    buffers.session.host.native_bindings.pool.bytes[1] = 66;
+    set_site_pool_byte(@mutable buffers.session_buffers.native_sites, 0, 65);
+    set_site_pool_byte(@mutable buffers.session_buffers.native_sites, 1, 66);
     finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
 }
 
@@ -155,17 +196,25 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     buffers.session_buffers.published_names.natives.count = 0;
     buffers.companion.calls[0] = buffers.companion.calls[1];
     check(retain(buffers, 2, 7));
-    |sites|::clear(@mutable buffers.session.host.native_bindings, @mutable buffers.session_buffers.native_site_names);
-    buffers.session.host.native_bindings.pool.bytes[1] = 0;
+    |sites|::clear(
+        @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable buffers.session_buffers.native_sites
+    );
+    set_site_pool_byte(@mutable buffers.session_buffers.native_sites, 1, 0);
     check(buffers.session.native.count == 2 && buffers.session.native.owner.invocation == buffers.session.last_activation);
     check(buffers.session.native.owner.fingerprint[7] == 27 && buffers.session_buffers.native_names.count == 1);
-    let first: |returned|::Binding = buffers.session.native.rows[0];
-    let second: |returned|::Binding = buffers.session.native.rows[1];
+    let ret_rows: @[|returned|::Binding] = |returned|::rows_slice(@buffers.session_buffers.returned_native);
+    let ret_forms: @[|sites|::Selection] = |returned|::formations_slice(@buffers.session_buffers.returned_native);
+    let ret_pool: @[u8] = |returned|::pool_bytes_slice(@buffers.session_buffers.returned_native);
+    check(ret_rows.length >= 2u64 && ret_forms.length >= 1u64 && ret_pool.length >= 2u64);
+    let first: |returned|::Binding = ret_rows[0];
+    let second: |returned|::Binding = ret_rows[1];
     check(buffers.session.native.formation_count == 1 && first.formation == 0 && second.formation == 0);
-    check(buffers.session.native.formations[0].declaration.occurrence == first.declaration.occurrence);
+    check(ret_forms[0].declaration.occurrence == first.declaration.occurrence);
     check(first.target == |catalog|::TARGET_WINDOWS_X86_64 && second.target == |catalog|::TARGET_WINDOWS_ARM64);
     check(|requests|::imported(first.locator).ordinal == 42 && |requests|::imported(second.locator).ordinal == 53 && |requests|::imported(second.locator).part0.offset == 1);
-    check(buffers.session.native.pool.used == 2 && buffers.session.native.pool.bytes[1] == 66);
+    check(buffers.session.native.pool.used == 2 && ret_pool[1] == 66);
     check(first.declaration.occurrence == 5 && first.declaration.selecting_machine.source_id == 2);
     check(second.declaration.operand.source_span.span.start == 18 && second.declaration.operand.subject.written.start == 32);
     check(|companion_names|::matches_text(@buffers.session_buffers.native_names, first.declaration.operand.subject.name, "|io|::Read"));
@@ -187,21 +236,35 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
     check(retain(buffers, 2, 7) && buffers.session.native.count == 0);
     check(buffers.session.native.formation_count == 1 && buffers.session.native.owner.invocation == buffers.session.last_activation);
     check(!retain(buffers, 2, 8) && buffers.session.native.formation_count == 0);
-    buffers.session.host.native_bindings.selections[0].site.operation_id = 11;
+    match true {
+        true -> {
+            let sels: @mutable [|sites|::Selection] = |sites|::selections_mut_slice(@mutable buffers.session_buffers.native_sites);
+            check(sels.length > 0u64);
+            sels[0].site.operation_id = 11;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     check(!retain(buffers, 2, 7) && buffers.session.native.formation_count == 0 && buffers.session_buffers.native_names.count == 0);
     begin(buffers, 0);
     execute(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, |catalog|::TARGET_LINUX_X86_64, 1);
-    buffers.session.host.native_bindings.locators[0] = |adapter|::Locator::Import {
-        value: |decoder|::DecodedImportLocator {
-            binding_kind: |decoder|::BINDING_SYSCALL,
-            syscall_number: 257,
-            ..
+    set_site_locator(
+        @mutable buffers.session_buffers.native_sites,
+        0,
+        |adapter|::Locator::Import {
+            value: |decoder|::DecodedImportLocator {
+                binding_kind: |decoder|::BINDING_SYSCALL,
+                syscall_number: 257,
+                ..
+            }
         }
-    };
+    );
     check(!retain(buffers, 2, 7));
     finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     check(retain(buffers, 2, 7));
-    check(buffers.session.native.count == 1 && |requests|::imported(buffers.session.native.rows[0].locator).syscall_number == 257);
+    let ret_rows2: @[|returned|::Binding] = |returned|::rows_slice(@buffers.session_buffers.returned_native);
+    check(buffers.session.native.count == 1 && ret_rows2.length >= 1u64 && |requests|::imported(ret_rows2[0].locator).syscall_number == 257);
     check(!retain(buffers, 1, 7) && !retain(buffers, 2, 8));
     check(buffers.session.native.count == 0 && buffers.session_buffers.native_names.count == 0);
     buffers.session.host.native_bindings.owner.fingerprint[7] = 28;
@@ -225,21 +288,21 @@ public machine test_invalid_second_import_discards_the_entire_result(
     set_native_index(@mutable buffers.session_buffers.activation, 1u64, 1u64);
     check(!retain(buffers, 2, 7));
     set_native_index(@mutable buffers.session_buffers.activation, 1u64, 0u64);
-    mutable second: |decoder|::DecodedImportLocator = |requests|::imported(buffers.session.host.native_bindings.locators[1]);
+    mutable second: |decoder|::DecodedImportLocator = |requests|::imported(get_site_locator(@buffers.session_buffers.native_sites, 1));
     second.part0.offset = 0;
-    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
+    set_site_locator(@mutable buffers.session_buffers.native_sites, 1, |adapter|::Locator::Import { value: second });
     check(!retain(buffers, 2, 7));
     second.part0.offset = 1;
-    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
+    set_site_locator(@mutable buffers.session_buffers.native_sites, 1, |adapter|::Locator::Import { value: second });
     buffers.session.host.native_bindings.pool.used = 1;
     check(!retain(buffers, 2, 7));
     buffers.session.host.native_bindings.pool.used = 2;
     second.ordinal = 0;
-    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
+    set_site_locator(@mutable buffers.session_buffers.native_sites, 1, |adapter|::Locator::Import { value: second });
     check(!retain(buffers, 2, 7));
     check(buffers.session.native.count == 0 && buffers.session_buffers.native_names.count == 0 && buffers.session.native.pool.used == 0);
     second.ordinal = 53;
-    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
+    set_site_locator(@mutable buffers.session_buffers.native_sites, 1, |adapter|::Locator::Import { value: second });
     check(retain(buffers, 2, 7));
     buffers.session_buffers.native_site_names.count = 0;
     check(!retain(buffers, 2, 7) && buffers.session.native.owner.invocation == 0);
@@ -295,6 +358,7 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     check(|sites|::dormant(
         @mutable buffers.session.host.native_bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable buffers.session_buffers.native_sites,
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -306,15 +370,17 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     check(!retain(buffers, 2, 7));
     finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     check(retain(buffers, 2, 7));
-    |sites|::clear(@mutable buffers.session.host.native_bindings, @mutable buffers.session_buffers.native_site_names);
+    |sites|::clear(
+        @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable buffers.session_buffers.native_sites
+    );
     check(buffers.session.native.count == 0 && buffers.session.native.formation_count == 1);
     check(buffers.session.native.owner.invocation == owner && buffers.session.host.roots.issued == 0);
-    check(|companion_names|::matches_text(
-        @buffers.session_buffers.native_names,
-        buffers.session.native.formations[0].declaration.operand.subject.name,
-        "|io|::Read"
-    ));
-    check(buffers.session.native.formations[0].preparation == 1 && buffers.session.native.formations[0].site.operation_id == 9);
+    let ret_forms3: @[|sites|::Selection] = |returned|::formations_slice(@buffers.session_buffers.returned_native);
+    check(ret_forms3.length >= 1u64);
+    check(|companion_names|::matches_text(@buffers.session_buffers.native_names, ret_forms3[0].declaration.operand.subject.name, "|io|::Read"));
+    check(ret_forms3[0].preparation == 1 && ret_forms3[0].site.operation_id == 9);
 }
 
 public machine test_ba1_10_foreign_export_table_validation(
@@ -324,15 +390,25 @@ public machine test_ba1_10_foreign_export_table_validation(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    |returned|::clear(@mutable buffers.session.native, @mutable buffers.session_buffers.native_names);
+    |returned|::clear(@mutable buffers.session.native, @mutable buffers.session_buffers.native_names, @mutable buffers.session_buffers.returned_native);
     let pool_bytes: @[u8] = "init_fn";
-    buffers.session.native.pool.bytes[0] = pool_bytes[0];
-    buffers.session.native.pool.bytes[1] = pool_bytes[1];
-    buffers.session.native.pool.bytes[2] = pool_bytes[2];
-    buffers.session.native.pool.bytes[3] = pool_bytes[3];
-    buffers.session.native.pool.bytes[4] = pool_bytes[4];
-    buffers.session.native.pool.bytes[5] = pool_bytes[5];
-    buffers.session.native.pool.bytes[6] = pool_bytes[6];
+    check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.session_buffers.returned_native.pool_bytes, 7u64));
+    match true {
+        true -> {
+            let dst: @mutable [u8] = |returned|::pool_bytes_mut_slice(@mutable buffers.session_buffers.returned_native);
+            check(dst.length >= 7u64);
+            dst[0] = pool_bytes[0];
+            dst[1] = pool_bytes[1];
+            dst[2] = pool_bytes[2];
+            dst[3] = pool_bytes[3];
+            dst[4] = pool_bytes[4];
+            dst[5] = pool_bytes[5];
+            dst[6] = pool_bytes[6];
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     buffers.session.native.pool.used = 7u64;
 
     let elf_export: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator {
@@ -343,24 +419,42 @@ public machine test_ba1_10_foreign_export_table_validation(
         ..
     };
     buffers.session.native.count = 1u64;
-    buffers.session.native.rows[0] = |returned|::Binding {
+    check(|db|::ensure_len_zeroed_in_place::<|returned|::Binding>(@mutable buffers.session_buffers.returned_native.rows, 2u64));
+    set_ret_row(
+        @mutable buffers.session_buffers.returned_native,
+        0u64,
+        |returned|::Binding {
+            target: |catalog|::TARGET_LINUX_X86_64,
+            locator: |adapter|::Locator::Export { value: elf_export, end: 7u64 },
+            ..
+        }
+    );
+
+    // Negative twin: Application cannot emit non-Wasm foreign exports.
+    check(|returned|::validate_exports(@buffers.session.native, @buffers.session_buffers.returned_native, |catalog|::TARGET_LINUX_X86_64, false) == |decoder|::EXPORT_TABLE_ERR_NOT_SHARED_LIBRARY);
+    // Positive twin: SharedLibrary accepts valid ELF export on Linux.
+    check(|returned|::validate_exports(@buffers.session.native, @buffers.session_buffers.returned_native, |catalog|::TARGET_LINUX_X86_64, true) == |decoder|::EXPORT_TABLE_OK);
+    // Negative twin: ELF export rejected on PE target.
+    set_ret_row(
+        @mutable buffers.session_buffers.returned_native,
+        0u64,
+        |returned|::Binding {
+            target: |catalog|::TARGET_WINDOWS_X86_64,
+            locator: |adapter|::Locator::Export { value: elf_export, end: 7u64 },
+            ..
+        }
+    );
+    check(|returned|::validate_exports(@buffers.session.native, @buffers.session_buffers.returned_native, |catalog|::TARGET_WINDOWS_X86_64, true) == |decoder|::EXPORT_TABLE_ERR_TARGET_MISMATCH);
+    // Negative twin: duplicate export symbol rejected.
+    buffers.session.native.count = 2u64;
+    let linux_row: |returned|::Binding = |returned|::Binding {
         target: |catalog|::TARGET_LINUX_X86_64,
         locator: |adapter|::Locator::Export { value: elf_export, end: 7u64 },
         ..
     };
-
-    // Negative twin: Application cannot emit non-Wasm foreign exports.
-    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_LINUX_X86_64, false) == |decoder|::EXPORT_TABLE_ERR_NOT_SHARED_LIBRARY);
-    // Positive twin: SharedLibrary accepts valid ELF export on Linux.
-    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_LINUX_X86_64, true) == |decoder|::EXPORT_TABLE_OK);
-    // Negative twin: ELF export rejected on PE target.
-    buffers.session.native.rows[0].target = |catalog|::TARGET_WINDOWS_X86_64;
-    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_WINDOWS_X86_64, true) == |decoder|::EXPORT_TABLE_ERR_TARGET_MISMATCH);
-    // Negative twin: duplicate export symbol rejected.
-    buffers.session.native.count = 2u64;
-    buffers.session.native.rows[0].target = |catalog|::TARGET_LINUX_X86_64;
-    buffers.session.native.rows[1] = buffers.session.native.rows[0];
-    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_LINUX_X86_64, true) == |decoder|::EXPORT_TABLE_ERR_DUPLICATE_SYMBOL);
+    set_ret_row(@mutable buffers.session_buffers.returned_native, 0u64, linux_row);
+    set_ret_row(@mutable buffers.session_buffers.returned_native, 1u64, linux_row);
+    check(|returned|::validate_exports(@buffers.session.native, @buffers.session_buffers.returned_native, |catalog|::TARGET_LINUX_X86_64, true) == |decoder|::EXPORT_TABLE_ERR_DUPLICATE_SYMBOL);
     // Positive twin: valid UTF-8 Wasm export allowed without SharedLibrary.
     let wasm_export: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator {
         status: |decoder|::LOC_OK,
@@ -370,10 +464,25 @@ public machine test_ba1_10_foreign_export_table_validation(
         ..
     };
     buffers.session.native.count = 1u64;
-    buffers.session.native.rows[0] = |returned|::Binding {
-        target: |catalog|::TARGET_WASM32_WASI,
-        locator: |adapter|::Locator::Export { value: wasm_export, end: 7u64 },
-        ..
-    };
-    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_WASM32_WASI, false) == |decoder|::EXPORT_TABLE_OK);
+    set_ret_row(
+        @mutable buffers.session_buffers.returned_native,
+        0u64,
+        |returned|::Binding {
+            target: |catalog|::TARGET_WASM32_WASI,
+            locator: |adapter|::Locator::Export { value: wasm_export, end: 7u64 },
+            ..
+        }
+    );
+    check(|returned|::validate_exports(@buffers.session.native, @buffers.session_buffers.returned_native, |catalog|::TARGET_WASM32_WASI, false) == |decoder|::EXPORT_TABLE_OK);
+
+    machine set_ret_row(
+        bufs: @mutable |returned|::ExecutedBuffers,
+        index: u64,
+        value: |returned|::Binding
+    )
+        crashes? Trap {
+        let rows: @mutable [|returned|::Binding] = |returned|::rows_mut_slice(bufs);
+        check(index < rows.length);
+        rows[index] = value;
+    }
 }

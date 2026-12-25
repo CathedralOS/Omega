@@ -11,6 +11,7 @@ use planning/roster.omg;
 use planning/preflight.omg;
 use planning/private_fs_host.omg;
 use admission/admission.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {backend_target}/target_profile.omg as targets;
 use {omega_interpreter}/engine.omg;
@@ -86,8 +87,64 @@ machine collect_candidates_in<'a>(
     rows: @mutable [|policy|::AdmittedTestGroupRow],
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
-    mutable discovered: [|test_discovery|::Entry; |test_discovery|::ENTRY_CAPACITY];
+    transition |db|::allocate_zeroed::<|test_discovery|::Entry>(roster.tests.length) {
+        |db|::CreateOutcome::<|test_discovery|::Entry>::Failed -> DiscoveryOutcome::DiscoveryFailed,
+        |db|::CreateOutcome::<|test_discovery|::Entry>::Ok { buffer as owned_discovered } -> {
+            mutable discovered: |db|::DynamicBuffer<|test_discovery|::Entry> = move owned_discovered;
+            let outcome: DiscoveryOutcome = collect_candidates_with_discovered(
+                selected,
+                target,
+                route,
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                input,
+                indices,
+                parsed_scratch,
+                rows,
+                |db|::as_mut_slice::<|test_discovery|::Entry>(@mutable discovered),
+                roster
+            );
+            |db|::release::<|test_discovery|::Entry>(move discovered);
+            outcome
+        }
+    }
+}
+
+machine collect_candidates_with_discovered<'a>(
+    selected: @[bool8],
+    target: u8,
+    route: |preflight|::Route,
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |syntax|::ParsedText,
+    rows: @mutable [|policy|::AdmittedTestGroupRow],
+    discovered: @mutable [|test_discovery|::Entry],
+    roster: @mutable |roster|::Plan
+) -> DiscoveryOutcome
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
     roster.group_count = 0;
     roster.count = 0;
     let accepted: |policy|::DeclarationAdmission = |admission|::admit_pages(
@@ -116,7 +173,7 @@ machine collect_candidates_in<'a>(
             DiscoveryOutcome::DiscoveryFailed,
         _ -> {
             let source: @[u8] = @product_pool[start..start + byte_length];
-            transition |registered_sources|::discover(input, source, binding, product, parsed_scratch, @mutable discovered[..]) {
+            transition |registered_sources|::discover(input, source, binding, product, parsed_scratch, discovered) {
                 |test_discovery|::Discovery::Refused -> DiscoveryOutcome::DiscoveryFailed,
                 |test_discovery|::Discovery::Discovered { count as entry_count } -> {
                     transition {
@@ -163,6 +220,7 @@ machine collect_candidates_small<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     mutable rows: [|policy|::AdmittedTestGroupRow; CANDIDATE_ROWS_SMALL];
     collect_candidates_in(
@@ -210,6 +268,7 @@ machine collect_candidates_medium<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     mutable rows: [|policy|::AdmittedTestGroupRow; CANDIDATE_ROWS_MEDIUM];
     collect_candidates_in(
@@ -257,30 +316,38 @@ machine collect_candidates_large<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
-    mutable rows: [|policy|::AdmittedTestGroupRow; 512];
-    collect_candidates_in(
-        selected,
-        target,
-        route,
-        session,
-        group_names,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        input,
-        indices,
-        parsed_scratch,
-        @mutable rows[..],
-        roster
-    )
+    transition |db|::allocate_zeroed::<|policy|::AdmittedTestGroupRow>(session.groups.count) {
+        |db|::CreateOutcome::<|policy|::AdmittedTestGroupRow>::Failed -> DiscoveryOutcome::DiscoveryFailed,
+        |db|::CreateOutcome::<|policy|::AdmittedTestGroupRow>::Ok { buffer as owned_rows } -> {
+            mutable rows: |db|::DynamicBuffer<|policy|::AdmittedTestGroupRow> = move owned_rows;
+            let outcome: DiscoveryOutcome = collect_candidates_in(
+                selected,
+                target,
+                route,
+                session,
+                group_names,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                input,
+                indices,
+                parsed_scratch,
+                |db|::as_mut_slice::<|policy|::AdmittedTestGroupRow>(@mutable rows),
+                roster
+            );
+            |db|::release::<|policy|::AdmittedTestGroupRow>(move rows);
+            outcome
+        }
+    }
 }
 
 // Admit all executed registrations on the checked registration pages and
@@ -306,6 +373,7 @@ public machine collect_candidates<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     let total_count: u64 = session.groups.count;
     transition {

@@ -20,6 +20,8 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine same_operand(
     original: |types|::ProductOperand,
@@ -400,7 +402,8 @@ public machine admit(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
-) -> |policy|::DeclarationAdmission {
+) -> |policy|::DeclarationAdmission
+    reaches |vm|::OsPageMemory {
     admit_pools(session, group_names, pool, build, roots, resolved, typed, pool, file, product, binding, page, output)
 }
 
@@ -420,7 +423,8 @@ public machine admit_pools(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
-) -> |policy|::DeclarationAdmission {
+) -> |policy|::DeclarationAdmission
+    reaches |vm|::OsPageMemory {
     admit_single_page(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
 }
 
@@ -638,26 +642,43 @@ machine admit_single_page_large(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
-) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; 512];
-    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
-    admit_single_page_in(
-        session,
-        group_names,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        output,
-        @mutable rows[..],
-        @mutable events[..]
-    )
+) -> |policy|::DeclarationAdmission
+    reaches |vm|::OsPageMemory {
+    let needed: u64 = session.groups.count;
+    transition |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
+        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY),
+        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
+            match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
+                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
+                    |db|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
+                    refused(|policy|::DECL_CAPACITY)
+                },
+                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
+                    mutable rows: |db|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
+                    mutable events: |db|::DynamicBuffer<|policy|::ExecutedDeclarationEvent> = move owned_events;
+                    let result: |policy|::DeclarationAdmission = admit_single_page_in(
+                        session,
+                        group_names,
+                        build_pool,
+                        build,
+                        roots,
+                        resolved,
+                        typed,
+                        product_pool,
+                        file,
+                        product,
+                        binding,
+                        page,
+                        output,
+                        |db|::as_mut_slice::<|policy|::AuthoredFormationRow>(@mutable rows),
+                        |db|::as_mut_slice::<|policy|::ExecutedDeclarationEvent>(@mutable events)
+                    );
+                    |db|::release::<|policy|::ExecutedDeclarationEvent>(move events);
+                    |db|::release::<|policy|::AuthoredFormationRow>(move rows);
+                    result
+                }
+            }
+    }
 }
 
 machine admit_single_page(
@@ -674,7 +695,8 @@ machine admit_single_page(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
-) -> |policy|::DeclarationAdmission {
+) -> |policy|::DeclarationAdmission
+    reaches |vm|::OsPageMemory {
     let total_count: u64 = session.groups.count;
     transition {
         total_count <= ADMIT_ROWS_SMALL ->
@@ -858,29 +880,46 @@ machine admit_pages_large<'a>(
     input: |product_pages|::Input<'a>,
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
-) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; 512];
-    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
-    admit_pages_in(
-        session,
-        group_names,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        output,
-        input,
-        indices,
-        parsed_scratch,
-        @mutable rows[..],
-        @mutable events[..]
-    )
+) -> |policy|::DeclarationAdmission
+    reaches |vm|::OsPageMemory {
+    let needed: u64 = session.groups.count;
+    transition |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
+        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY),
+        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
+            match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
+                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
+                    |db|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
+                    refused(|policy|::DECL_CAPACITY)
+                },
+                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
+                    mutable rows: |db|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
+                    mutable events: |db|::DynamicBuffer<|policy|::ExecutedDeclarationEvent> = move owned_events;
+                    let result: |policy|::DeclarationAdmission = admit_pages_in(
+                        session,
+                        group_names,
+                        build_pool,
+                        build,
+                        roots,
+                        resolved,
+                        typed,
+                        product_pool,
+                        file,
+                        product,
+                        binding,
+                        page,
+                        output,
+                        input,
+                        indices,
+                        parsed_scratch,
+                        |db|::as_mut_slice::<|policy|::AuthoredFormationRow>(@mutable rows),
+                        |db|::as_mut_slice::<|policy|::ExecutedDeclarationEvent>(@mutable events)
+                    );
+                    |db|::release::<|policy|::ExecutedDeclarationEvent>(move events);
+                    |db|::release::<|policy|::AuthoredFormationRow>(move rows);
+                    result
+                }
+            }
+    }
 }
 
 public machine admit_pages<'a>(
@@ -900,7 +939,8 @@ public machine admit_pages<'a>(
     input: |product_pages|::Input<'a>,
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
-) -> |policy|::DeclarationAdmission {
+) -> |policy|::DeclarationAdmission
+    reaches |vm|::OsPageMemory {
     let total_count: u64 = session.groups.count;
     transition {
         total_count <= ADMIT_ROWS_SMALL ->

@@ -6,6 +6,8 @@ use {compiler_facade}/source/source_declarations.omg as declarations;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Command [copy] {
     case List;
@@ -202,11 +204,19 @@ machine select_initial_large(
     source: @[u8],
     page: @|declarations|::Page,
     requested: @[u8],
-    entries: @mutable |planner|::EntryDeclarations
+    entries: @mutable |planner|::EntryDeclarations,
+    count: u64
 ) -> bool8
-    reaches |process|::StandardError {
-    mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
-    select_initial_in(command, path, source, page, requested, @mutable names[..], entries)
+    reaches |process|::StandardError + |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|discovery|::Name>(count) {
+        |db|::CreateOutcome::<|discovery|::Name>::Failed -> false,
+        |db|::CreateOutcome::<|discovery|::Name>::Ok { buffer as owned_names } -> {
+            mutable names: |db|::DynamicBuffer<|discovery|::Name> = move owned_names;
+            let ok: bool8 = select_initial_in(command, path, source, page, requested, |db|::as_mut_slice::<|discovery|::Name>(@mutable names), entries);
+            |db|::release::<|discovery|::Name>(move names);
+            ok
+        }
+    }
 }
 
 public machine select_initial(
@@ -217,12 +227,12 @@ public machine select_initial(
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError + |vm|::OsPageMemory {
     let count: u64 = page.roots.count;
     transition {
         count <= PROFILES_SMALL -> select_initial_small(command, path, source, page, requested, entries),
         count <= PROFILES_MEDIUM -> select_initial_medium(command, path, source, page, requested, entries),
-        _ -> select_initial_large(command, path, source, page, requested, entries)
+        _ -> select_initial_large(command, path, source, page, requested, entries, count)
     }
 }
 

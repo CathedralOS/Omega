@@ -4,6 +4,7 @@ use {lowered_program_names}/publication_facts.omg as published;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native_test.omg as returned;
+use activation/returned_native.omg;
 use host/bindings/installed_requests.omg as installed;
 use host/native/native_sites.omg as sites;
 use host/native/native_requests_test.omg as calls;
@@ -164,6 +165,7 @@ machine install(
     |pages|::check(|sites|::install(
         @mutable buffer.session.host.native_bindings,
         @mutable buffer.session_buffers.native_site_names,
+        @mutable buffer.session_buffers.native_sites,
         @mutable buffer.session.host.roots,
         @mutable buffer.session_buffers.activation,
         @buffer.companion,
@@ -244,6 +246,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     selects(b, @input, text, 0, "");
     |pages|::check(|sites|::commit(
         @mutable b.session.host.native_bindings,
+        @mutable b.session_buffers.native_sites,
         @mutable b.session.host.roots,
         @mutable b.session_buffers.activation,
         b.session.last_activation,
@@ -258,9 +261,27 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
     |declarations|::verify(@b.session, @b.session_buffers, @input.file, @input.resolved, @input.items[..], @input.members[..]);
     selects(b, @input, text, 1, "");
-    b.session.native.rows[0].declaration.selecting_machine = other;
+    match true {
+        true -> {
+            let rows_mut: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable b.session_buffers.returned_native);
+            |pages|::check(rows_mut.length > 0u64);
+            rows_mut[0].declaration.selecting_machine = other;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     selects(b, @input, text, 0, "");
-    b.session.native.rows[0].declaration.selecting_machine = original;
+    match true {
+        true -> {
+            let rows_mut: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable b.session_buffers.returned_native);
+            |pages|::check(rows_mut.length > 0u64);
+            rows_mut[0].declaration.selecting_machine = original;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     |symbols|::module_in_build_scope_set(@mutable input.resolved, 0, false);
     selects(b, @input, text, 0, "");
     |symbols|::module_in_build_scope_set(@mutable input.resolved, 0, true);

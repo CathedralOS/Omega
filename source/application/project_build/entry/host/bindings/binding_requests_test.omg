@@ -23,6 +23,7 @@ public trait BindingRequestTests {
 machine check(
     ok: bool8
 )
+    ensures ok
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition ok {
@@ -109,13 +110,14 @@ machine advance(
 
 machine prepare(
     host: @mutable |adapter|::Host,
+    host_bufs: @mutable |adapter|::HostBuffers,
     act_bufs: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     vm: @mutable |storage|::InterpreterState
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    match |adapter|::response(host, act_bufs, dep_bufs, "", vm) {
+    match |adapter|::response(host, host_bufs, act_bufs, dep_bufs, "", vm) {
         |requests|::Response::Unsigned { serial, value } -> {
             check(serial == vm.waiting.serial && value == 0);
             |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(value));
@@ -138,13 +140,14 @@ machine prepare(
 
 machine refused(
     host: @mutable |adapter|::Host,
+    host_bufs: @mutable |adapter|::HostBuffers,
     act_bufs: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     vm: @mutable |storage|::InterpreterState
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    match |adapter|::response(host, act_bufs, dep_bufs, "", vm) {
+    match |adapter|::response(host, host_bufs, act_bufs, dep_bufs, "", vm) {
         |requests|::Response::Opaque { reply } -> check(reply.identity == 0),
         _ -> {
             crash Trap;
@@ -162,8 +165,21 @@ public machine test_original_receiver_and_zero_ticket(
     crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
-    prepare(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
-    match |adapter|::response(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, "", @buffers.vm) {
+    prepare(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
+    match |adapter|::response(
+            @mutable host,
+            @mutable buffers.session_buffers.host_bufs,
+            @mutable buffers.session_buffers.activation,
+            @mutable buffers.session_buffers.host_deps,
+            "",
+            @buffers.vm
+        ) {
         |requests|::Response::Unit { serial } -> check(serial == 4),
         _ -> {
             crash Trap;
@@ -185,7 +201,13 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     buffers.vm.waiting.call.aggregate = true;
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     buffers.vm.waiting.call.aggregate = false;
     match true {
         true -> {
@@ -198,7 +220,13 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
 
         false -> {}
     };
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
@@ -221,7 +249,13 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
 
         false -> {}
     };
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
@@ -234,10 +268,22 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         false -> {}
     };
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 1;
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 0;
     buffers.vm.waiting.call.scalar_count = 1;
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     check(host.roots.issued == 0);
 }
 
@@ -250,7 +296,13 @@ public machine test_unused_ticket_revokes_dependency_registration(
     crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
-    prepare(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    prepare(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     host.registrations.count = 1;
     host.used = 4;
     match true {
@@ -264,9 +316,21 @@ public machine test_unused_ticket_revokes_dependency_registration(
 
         false -> {}
     };
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     let result: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
     let failed: |engine|::RecordInvocation = |adapter|::complete(@mutable host, @mutable buffers.session_buffers.activation, result);
     check(failed.event in |engine|::RunEvent::SynchronizationRefused && failed.root_id == 0);
@@ -282,11 +346,36 @@ public machine test_consumed_ticket_and_aborted_build(
     crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
-    prepare(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
-    check(|adapter|::response(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, "", @buffers.vm) in |requests|::Response::Unit);
+    prepare(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
+    check(|adapter|::response(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        "",
+        @buffers.vm
+    ) in |requests|::Response::Unit);
     // A repeated serial and a second bind with a fresh serial are both invalid.
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
-    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.session_buffers.host_deps, @mutable buffers.vm);
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
+    refused(
+        @mutable host,
+        @mutable buffers.session_buffers.host_bufs,
+        @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
+        @mutable buffers.vm
+    );
     check(host.roots.committed == 1);
     let abort: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::Unavailable, root_id: 0 };
     check(|adapter|::complete(@mutable host, @mutable buffers.session_buffers.activation, abort).event in |engine|::RunEvent::Unavailable);

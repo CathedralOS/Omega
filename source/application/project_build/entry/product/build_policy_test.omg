@@ -288,12 +288,19 @@ public machine test_aud3_11_audit_service_root_positive_and_dependency_refusal_t
     buffers.session.host.registrations.owner.activation_id = 5u64;
     buffers.session.host.roots = host;
     mutable cl: |closure|::Closure;
-    |closure|::reset(@mutable cl);
-    |closure|::retain_requests(@mutable cl, @buffers.session.host, @buffers.session_buffers.activation, false);
+    mutable cl_bufs: |closure|::ClosureBuffers = match |closure|::allocate_closure_buffers() {
+        |closure|::ClosureBuffersOutcome::Ok { buffers as allocated } -> move allocated,
+        |closure|::ClosureBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    |closure|::reset(@mutable cl, @mutable cl_bufs);
+    |closure|::retain_requests(@mutable cl, @buffers.session.host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, false);
     check(cl.requires_admission && cl.admission_reason == |closure|::ADMISSION_CHILD_AUDIT_SERVICE);
 
     // Positive twin 2: package_closure accepts root Application with executed `service_audits`.
-    |closure|::reset(@mutable cl);
-    |closure|::retain_requests(@mutable cl, @buffers.session.host, @buffers.session_buffers.activation, true);
+    |closure|::reset(@mutable cl, @mutable cl_bufs);
+    |closure|::retain_requests(@mutable cl, @buffers.session.host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true);
     check(!cl.requires_admission && cl.service_audits == 1u64);
+    |closure|::release_closure_buffers(move cl_bufs);
 }

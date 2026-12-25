@@ -16,6 +16,8 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source/source_imports.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Local lookup joins each selected page to the Product entry. Anchor
 // that entry to the validated root so a consistent foreign set of pages
@@ -234,9 +236,36 @@ public data Choice [copy] {
     provider: u32;
 }
 
-public data Choices {
-    rows: [Choice; |providers|::MAX_SELECTIONS];
-    count: u64;
+public data Choices [linear] {
+    rows: |db|::DynamicBuffer<Choice>;
+}
+
+public data ChoicesOutcome {
+    case Ok(choices: Choices);
+    case Failed;
+}
+
+public machine choices_create(
+) -> ChoicesOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<Choice>(0u64) {
+        |db|::CreateOutcome::<Choice>::Failed -> ChoicesOutcome::Failed,
+        |db|::CreateOutcome::<Choice>::Ok { buffer as rows } -> ChoicesOutcome::Ok { choices: Choices { rows: move rows } }
+    }
+}
+
+public machine choices_release(
+    choices: Choices
+)
+    reaches |vm|::OsPageMemory {
+    let { rows } = move choices;
+    |db|::release::<Choice>(move rows);
+}
+
+public machine choices_slice<'view>(
+    choices: @'view Choices
+) -> @'view [Choice] {
+    |db|::as_slice::<Choice>(@choices.rows)
 }
 
 public machine include(
@@ -244,12 +273,12 @@ public machine include(
     target: u8,
     row: |providers|::Selection,
     declaration: Resolution
-) -> bool8 {
-    let count: u64 = choices.count;
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition declaration {
         Resolution::Selected { subject, provider } -> {
             transition {
-                count > choices.rows.length || target >= |catalog|::TARGET_COUNT -> false,
+                target >= |catalog|::TARGET_COUNT -> false,
                 subject <= |symbols|::ROOT_SYMBOL || provider <= |symbols|::ROOT_SYMBOL || subject == provider -> false,
                 !(row.scope in |tickets|::ProviderScope::Product) -> false,
                 row.target != |catalog|::TARGET_NONE && row.target >= |catalog|::TARGET_COUNT -> false,
@@ -258,15 +287,10 @@ public machine include(
                 // Independent composition needs its own installation evidence.
                 row.mode != |catalog|::COMP_MODE_FUSED -> false,
                 _ -> {
-                    let existing: u32 = selected(@choices.rows[..count], subject, 0);
+                    let existing: u32 = selected(|db|::as_slice::<Choice>(@choices.rows), subject, 0);
                     transition {
                         existing != 0 -> existing == provider,
-                        count == choices.rows.length -> false,
-                        _ -> {
-                            choices.rows[count] = Choice { subject: subject, provider: provider };
-                            choices.count = count + 1;
-                            true
-                        }
+                        _ -> |db|::push_in_place::<Choice>(@mutable choices.rows, Choice { subject: subject, provider: provider })
                     }
                 }
             }

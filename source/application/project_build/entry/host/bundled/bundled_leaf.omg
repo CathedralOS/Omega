@@ -74,12 +74,13 @@ machine without_effects(
 // name. The caller checks the exact sites, occurrences and their owners.
 public machine settled(
     session: @|installed|::Session,
+    session_bufs: @|installed|::SessionBuffers,
     queries: u64
 ) -> bool8 {
     match queries == 0 {
         true -> closed(session),
         false ->
-            queries == session.call_count && queries <= session.calls.length && without_effects(session) && session.query_variant == |project|::PRODUCT_VARIANT_PACKAGE
+            queries == session.call_count && queries <= |installed|::calls_slice(session_bufs).length && without_effects(session) && session.query_variant == |project|::PRODUCT_VARIANT_PACKAGE
                 && session.query_length != 0 && session.query_length <= session.query_name.length
     }
 }
@@ -142,6 +143,7 @@ public machine retain(
     roots: |planner|::EntryDeclarations,
     result: |receiver|::Invocation,
     session: @|installed|::Session,
+    session_bufs: @|installed|::SessionBuffers,
     queries: u64,
     product_files: u64,
     text: @[u8],
@@ -155,7 +157,7 @@ public machine retain(
     transition {
         marker.status != |handles|::HANDLE_OK || marker.opaque_identity == 0 || marker.structural_type == 0 -> Result::Invalid,
         profile == |profiles|::PROFILE_NONE || entry in |entered|::Evidence::Refused || seed in |consumed|::Seed::Invalid -> Result::Invalid,
-        !separate(roots) || !settled(session, queries) || seed in |consumed|::Seed::Pending -> Result::Pending,
+        !separate(roots) || !settled(session, session_bufs, queries) || seed in |consumed|::Seed::Pending -> Result::Pending,
         _ -> {
             |planner|::manifest_init(manifest);
             |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
@@ -275,9 +277,10 @@ public machine current(
     entry: |entered|::Evidence,
     seed: |consumed|::Seed
 ) -> bool8 {
+    let markers: @[|handles|::MintedMarker] = |children|::markers_slice(batch);
     transition {
-        record.slot != slot || slot >= batch.markers.length || record.profile != profile || !valid_custody(record) -> false,
-        batch.markers[slot].status != |handles|::HANDLE_OK || batch.markers[slot].opaque_identity != record.marker.opaque_identity || batch.markers[slot].structural_type != record.marker.structural_type ->
+        record.slot != slot || slot >= markers.length || record.profile != profile || !valid_custody(record) -> false,
+        markers[slot].status != |handles|::HANDLE_OK || markers[slot].opaque_identity != record.marker.opaque_identity || markers[slot].structural_type != record.marker.structural_type ->
             false,
         _ -> {
             let source: bool8 = match |children|::installed(batch, slot) {
