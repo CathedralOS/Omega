@@ -2,18 +2,8 @@
 // 1 MiB. digest writes 64 bytes in the big-endian order of FIPS 180-4.
 // sha512_3 returns the eight numerical words for scalar reduction.
 use collections/byte_observation.omg as byte_obs;
-use numeric/numeric_policy.omg as np;
 
 machine sha512_done() {
-}
-
-machine add_mod64(
-    left: u64,
-    right: u64
-) -> u64 {
-    let aw: u64 in |np|::Wrapping = left as + |np|::Wrapping;
-    let bw: u64 in |np|::Wrapping = right as + |np|::Wrapping;
-    (aw + bw) as - |np|::Wrapping
 }
 
 machine sha512_input_byte(
@@ -98,6 +88,30 @@ machine sha512_word(
     }
 }
 
+machine sha512_load_full_block(
+    width: @mutable [u64; 80],
+    source: @[u8],
+    offset: u64
+)
+    requires source.length >= 128u64 && offset <= source.length - 128u64 {
+    width[0] = bswap64(|byte_obs|::load_u64_le(source, offset));
+    width[1] = bswap64(|byte_obs|::load_u64_le(source, offset + 8u64));
+    width[2] = bswap64(|byte_obs|::load_u64_le(source, offset + 16u64));
+    width[3] = bswap64(|byte_obs|::load_u64_le(source, offset + 24u64));
+    width[4] = bswap64(|byte_obs|::load_u64_le(source, offset + 32u64));
+    width[5] = bswap64(|byte_obs|::load_u64_le(source, offset + 40u64));
+    width[6] = bswap64(|byte_obs|::load_u64_le(source, offset + 48u64));
+    width[7] = bswap64(|byte_obs|::load_u64_le(source, offset + 56u64));
+    width[8] = bswap64(|byte_obs|::load_u64_le(source, offset + 64u64));
+    width[9] = bswap64(|byte_obs|::load_u64_le(source, offset + 72u64));
+    width[10] = bswap64(|byte_obs|::load_u64_le(source, offset + 80u64));
+    width[11] = bswap64(|byte_obs|::load_u64_le(source, offset + 88u64));
+    width[12] = bswap64(|byte_obs|::load_u64_le(source, offset + 96u64));
+    width[13] = bswap64(|byte_obs|::load_u64_le(source, offset + 104u64));
+    width[14] = bswap64(|byte_obs|::load_u64_le(source, offset + 112u64));
+    width[15] = bswap64(|byte_obs|::load_u64_le(source, offset + 120u64));
+}
+
 machine sha512_words(
     width: @mutable [u64; 80],
     left_slice: @[u8],
@@ -124,6 +138,31 @@ machine sha512_words(
     }
 }
 
+machine sha512_load_block(
+    width: @mutable [u64; 80],
+    left_slice: @[u8],
+    bytes: @[u8],
+    count: @[u8],
+    total: u64,
+    block: u64,
+    blocks: u64
+)
+    requires left_slice.length <= 1048576u64
+        && bytes.length <= 1048576u64
+        && count.length <= 1048576u64
+        && total == left_slice.length + bytes.length + count.length
+        && block <= 1048576u64 {
+    let block_pos: u64 = block * 128u64;
+    let ab: u64 = left_slice.length + bytes.length;
+    transition {
+        left_slice.length >= 128u64 && block_pos <= left_slice.length - 128u64 -> sha512_load_full_block(width, left_slice, block_pos),
+        block_pos >= left_slice.length && bytes.length >= 128u64 && block_pos - left_slice.length <= bytes.length - 128u64 ->
+            sha512_load_full_block(width, bytes, block_pos - left_slice.length),
+        block_pos >= ab && count.length >= 128u64 && block_pos - ab <= count.length - 128u64 -> sha512_load_full_block(width, count, block_pos - ab),
+        _ -> sha512_words(width, left_slice, bytes, count, total, block, blocks, 0u64)
+    }
+}
+
 machine sha512_expand(
     width: @mutable [u64; 80],
     index: u64
@@ -136,7 +175,7 @@ machine sha512_expand(
             let second_value: u64 = width[index - 2u64];
             let s0: u64 = ((first_value >> 1u64) | (first_value <<% 63u64)) ^ ((first_value >> 8u64) | (first_value <<% 56u64)) ^ (first_value >> 7u64);
             let s1: u64 = ((second_value >> 19u64) | (second_value <<% 45u64)) ^ ((second_value >> 61u64) | (second_value <<% 3u64)) ^ (second_value >> 6u64);
-            width[index] = add_mod64(add_mod64(width[index - 16u64], s0), add_mod64(width[index - 7u64], s1));
+            width[index] = width[index - 16u64] +% s0 +% width[index - 7u64] +% s1;
             sha512_expand(width, index + 1u64)
         },
         _ -> sha512_done()
@@ -162,105 +201,30 @@ machine sha512_rounds(
             mutable field_value: u64 = value[5];
             mutable group: u64 = value[6];
             mutable handle: u64 = value[7];
-            let t1_0: u64 = add_mod64(
-                add_mod64(handle, ((entry >> 14u64) | (entry <<% 50u64)) ^ ((entry >> 18u64) | (entry <<% 46u64)) ^ ((entry >> 41u64) | (entry <<% 23u64))),
-                add_mod64(group ^ (entry & (field_value ^ group)), add_mod64(key[index], width[index]))
-            );
-            depth = add_mod64(depth, t1_0);
-            handle = add_mod64(
-                t1_0,
-                add_mod64(
-                    ((left >> 28u64) | (left <<% 36u64)) ^ ((left >> 34u64) | (left <<% 30u64)) ^ ((left >> 39u64) | (left <<% 25u64)),
-                    (left & right) ^ (count & (left ^ right))
-                )
-            );
-            let t1_1: u64 = add_mod64(
-                add_mod64(group, ((depth >> 14u64) | (depth <<% 50u64)) ^ ((depth >> 18u64) | (depth <<% 46u64)) ^ ((depth >> 41u64) | (depth <<% 23u64))),
-                add_mod64(field_value ^ (depth & (entry ^ field_value)), add_mod64(key[index + 1u64], width[index + 1u64]))
-            );
-            count = add_mod64(count, t1_1);
-            group = add_mod64(
-                t1_1,
-                add_mod64(
-                    ((handle >> 28u64) | (handle <<% 36u64)) ^ ((handle >> 34u64) | (handle <<% 30u64)) ^ ((handle >> 39u64) | (handle <<% 25u64)),
-                    (handle & left) ^ (right & (handle ^ left))
-                )
-            );
-            let t1_2: u64 = add_mod64(
-                add_mod64(field_value, ((count >> 14u64) | (count <<% 50u64)) ^ ((count >> 18u64) | (count <<% 46u64)) ^ ((count >> 41u64) | (count <<% 23u64))),
-                add_mod64(entry ^ (count & (depth ^ entry)), add_mod64(key[index + 2u64], width[index + 2u64]))
-            );
-            right = add_mod64(right, t1_2);
-            field_value = add_mod64(
-                t1_2,
-                add_mod64(
-                    ((group >> 28u64) | (group <<% 36u64)) ^ ((group >> 34u64) | (group <<% 30u64)) ^ ((group >> 39u64) | (group <<% 25u64)),
-                    (group & handle) ^ (left & (group ^ handle))
-                )
-            );
-            let t1_3: u64 = add_mod64(
-                add_mod64(entry, ((right >> 14u64) | (right <<% 50u64)) ^ ((right >> 18u64) | (right <<% 46u64)) ^ ((right >> 41u64) | (right <<% 23u64))),
-                add_mod64(depth ^ (right & (count ^ depth)), add_mod64(key[index + 3u64], width[index + 3u64]))
-            );
-            left = add_mod64(left, t1_3);
-            entry = add_mod64(
-                t1_3,
-                add_mod64(
-                    ((field_value >> 28u64) | (field_value <<% 36u64)) ^ ((field_value >> 34u64) | (field_value <<% 30u64)) ^ ((field_value >> 39u64) | (field_value <<% 25u64)),
-                    (field_value & group) ^ (handle & (field_value ^ group))
-                )
-            );
-            let t1_4: u64 = add_mod64(
-                add_mod64(depth, ((left >> 14u64) | (left <<% 50u64)) ^ ((left >> 18u64) | (left <<% 46u64)) ^ ((left >> 41u64) | (left <<% 23u64))),
-                add_mod64(count ^ (left & (right ^ count)), add_mod64(key[index + 4u64], width[index + 4u64]))
-            );
-            handle = add_mod64(handle, t1_4);
-            depth = add_mod64(
-                t1_4,
-                add_mod64(
-                    ((entry >> 28u64) | (entry <<% 36u64)) ^ ((entry >> 34u64) | (entry <<% 30u64)) ^ ((entry >> 39u64) | (entry <<% 25u64)),
-                    (entry & field_value) ^ (group & (entry ^ field_value))
-                )
-            );
-            let t1_5: u64 = add_mod64(
-                add_mod64(count, ((handle >> 14u64) | (handle <<% 50u64)) ^ ((handle >> 18u64) | (handle <<% 46u64)) ^ ((handle >> 41u64) | (handle <<% 23u64))),
-                add_mod64(right ^ (handle & (left ^ right)), add_mod64(key[index + 5u64], width[index + 5u64]))
-            );
-            group = add_mod64(group, t1_5);
-            count = add_mod64(
-                t1_5,
-                add_mod64(
-                    ((depth >> 28u64) | (depth <<% 36u64)) ^ ((depth >> 34u64) | (depth <<% 30u64)) ^ ((depth >> 39u64) | (depth <<% 25u64)),
-                    (depth & entry) ^ (field_value & (depth ^ entry))
-                )
-            );
-            let t1_6: u64 = add_mod64(
-                add_mod64(right, ((group >> 14u64) | (group <<% 50u64)) ^ ((group >> 18u64) | (group <<% 46u64)) ^ ((group >> 41u64) | (group <<% 23u64))),
-                add_mod64(left ^ (group & (handle ^ left)), add_mod64(key[index + 6u64], width[index + 6u64]))
-            );
-            field_value = add_mod64(field_value, t1_6);
-            right = add_mod64(
-                t1_6,
-                add_mod64(
-                    ((count >> 28u64) | (count <<% 36u64)) ^ ((count >> 34u64) | (count <<% 30u64)) ^ ((count >> 39u64) | (count <<% 25u64)),
-                    (count & depth) ^ (entry & (count ^ depth))
-                )
-            );
-            let t1_7: u64 = add_mod64(
-                add_mod64(
-                    left,
-                    ((field_value >> 14u64) | (field_value <<% 50u64)) ^ ((field_value >> 18u64) | (field_value <<% 46u64)) ^ ((field_value >> 41u64) | (field_value <<% 23u64))
-                ),
-                add_mod64(handle ^ (field_value & (group ^ handle)), add_mod64(key[index + 7u64], width[index + 7u64]))
-            );
-            entry = add_mod64(entry, t1_7);
-            left = add_mod64(
-                t1_7,
-                add_mod64(
-                    ((right >> 28u64) | (right <<% 36u64)) ^ ((right >> 34u64) | (right <<% 30u64)) ^ ((right >> 39u64) | (right <<% 25u64)),
-                    (right & count) ^ (depth & (right ^ count))
-                )
-            );
+            let t1_0: u64 = handle +% (((entry >> 14u64) | (entry <<% 50u64)) ^ ((entry >> 18u64) | (entry <<% 46u64)) ^ ((entry >> 41u64) | (entry <<% 23u64))) +% (group ^ (entry & (field_value ^ group))) +% key[index] +% width[index];
+            depth = depth +% t1_0;
+            handle = t1_0 +% (((left >> 28u64) | (left <<% 36u64)) ^ ((left >> 34u64) | (left <<% 30u64)) ^ ((left >> 39u64) | (left <<% 25u64))) +% ((left & right) ^ (count & (left ^ right)));
+            let t1_1: u64 = group +% (((depth >> 14u64) | (depth <<% 50u64)) ^ ((depth >> 18u64) | (depth <<% 46u64)) ^ ((depth >> 41u64) | (depth <<% 23u64))) +% (field_value ^ (depth & (entry ^ field_value))) +% key[index + 1u64] +% width[index + 1u64];
+            count = count +% t1_1;
+            group = t1_1 +% (((handle >> 28u64) | (handle <<% 36u64)) ^ ((handle >> 34u64) | (handle <<% 30u64)) ^ ((handle >> 39u64) | (handle <<% 25u64))) +% ((handle & left) ^ (right & (handle ^ left)));
+            let t1_2: u64 = field_value +% (((count >> 14u64) | (count <<% 50u64)) ^ ((count >> 18u64) | (count <<% 46u64)) ^ ((count >> 41u64) | (count <<% 23u64))) +% (entry ^ (count & (depth ^ entry))) +% key[index + 2u64] +% width[index + 2u64];
+            right = right +% t1_2;
+            field_value = t1_2 +% (((group >> 28u64) | (group <<% 36u64)) ^ ((group >> 34u64) | (group <<% 30u64)) ^ ((group >> 39u64) | (group <<% 25u64))) +% ((group & handle) ^ (left & (group ^ handle)));
+            let t1_3: u64 = entry +% (((right >> 14u64) | (right <<% 50u64)) ^ ((right >> 18u64) | (right <<% 46u64)) ^ ((right >> 41u64) | (right <<% 23u64))) +% (depth ^ (right & (count ^ depth))) +% key[index + 3u64] +% width[index + 3u64];
+            left = left +% t1_3;
+            entry = t1_3 +% (((field_value >> 28u64) | (field_value <<% 36u64)) ^ ((field_value >> 34u64) | (field_value <<% 30u64)) ^ ((field_value >> 39u64) | (field_value <<% 25u64))) +% ((field_value & group) ^ (handle & (field_value ^ group)));
+            let t1_4: u64 = depth +% (((left >> 14u64) | (left <<% 50u64)) ^ ((left >> 18u64) | (left <<% 46u64)) ^ ((left >> 41u64) | (left <<% 23u64))) +% (count ^ (left & (right ^ count))) +% key[index + 4u64] +% width[index + 4u64];
+            handle = handle +% t1_4;
+            depth = t1_4 +% (((entry >> 28u64) | (entry <<% 36u64)) ^ ((entry >> 34u64) | (entry <<% 30u64)) ^ ((entry >> 39u64) | (entry <<% 25u64))) +% ((entry & field_value) ^ (group & (entry ^ field_value)));
+            let t1_5: u64 = count +% (((handle >> 14u64) | (handle <<% 50u64)) ^ ((handle >> 18u64) | (handle <<% 46u64)) ^ ((handle >> 41u64) | (handle <<% 23u64))) +% (right ^ (handle & (left ^ right))) +% key[index + 5u64] +% width[index + 5u64];
+            group = group +% t1_5;
+            count = t1_5 +% (((depth >> 28u64) | (depth <<% 36u64)) ^ ((depth >> 34u64) | (depth <<% 30u64)) ^ ((depth >> 39u64) | (depth <<% 25u64))) +% ((depth & entry) ^ (field_value & (depth ^ entry)));
+            let t1_6: u64 = right +% (((group >> 14u64) | (group <<% 50u64)) ^ ((group >> 18u64) | (group <<% 46u64)) ^ ((group >> 41u64) | (group <<% 23u64))) +% (left ^ (group & (handle ^ left))) +% key[index + 6u64] +% width[index + 6u64];
+            field_value = field_value +% t1_6;
+            right = t1_6 +% (((count >> 28u64) | (count <<% 36u64)) ^ ((count >> 34u64) | (count <<% 30u64)) ^ ((count >> 39u64) | (count <<% 25u64))) +% ((count & depth) ^ (entry & (count ^ depth)));
+            let t1_7: u64 = left +% (((field_value >> 14u64) | (field_value <<% 50u64)) ^ ((field_value >> 18u64) | (field_value <<% 46u64)) ^ ((field_value >> 41u64) | (field_value <<% 23u64))) +% (handle ^ (field_value & (group ^ handle))) +% key[index + 7u64] +% width[index + 7u64];
+            entry = entry +% t1_7;
+            left = t1_7 +% (((right >> 28u64) | (right <<% 36u64)) ^ ((right >> 34u64) | (right <<% 30u64)) ^ ((right >> 39u64) | (right <<% 25u64))) +% ((right & count) ^ (depth & (right ^ count)));
             value[0] = left;
             value[1] = right;
             value[2] = count;
@@ -277,6 +241,7 @@ machine sha512_rounds(
 
 machine sha512_blocks(
     handle: @mutable [u64; 8],
+    width: @mutable [u64; 80],
     key: @[u64; 80],
     left_slice: @[u8],
     bytes: @[u8],
@@ -293,9 +258,8 @@ machine sha512_blocks(
     terminates by 1048577u64 - block {
     transition (block < blocks && block <= 1048576u64) {
         true -> {
-            mutable width: [u64; 80];
-            sha512_words(@mutable width, left_slice, bytes, count, total, block, blocks, 0u64);
-            sha512_expand(@mutable width, 16u64);
+            sha512_load_block(width, left_slice, bytes, count, total, block, blocks);
+            sha512_expand(width, 16u64);
             mutable value: [u64; 8] = [
                 handle[0],
                 handle[1],
@@ -306,16 +270,16 @@ machine sha512_blocks(
                 handle[6],
                 handle[7]
             ];
-            sha512_rounds(@mutable value, @width, key, 0u64);
-            handle[0] = add_mod64(handle[0], value[0]);
-            handle[1] = add_mod64(handle[1], value[1]);
-            handle[2] = add_mod64(handle[2], value[2]);
-            handle[3] = add_mod64(handle[3], value[3]);
-            handle[4] = add_mod64(handle[4], value[4]);
-            handle[5] = add_mod64(handle[5], value[5]);
-            handle[6] = add_mod64(handle[6], value[6]);
-            handle[7] = add_mod64(handle[7], value[7]);
-            sha512_blocks(handle, key, left_slice, bytes, count, total, block + 1u64, blocks)
+            sha512_rounds(@mutable value, width, key, 0u64);
+            handle[0] = handle[0] +% value[0];
+            handle[1] = handle[1] +% value[1];
+            handle[2] = handle[2] +% value[2];
+            handle[3] = handle[3] +% value[3];
+            handle[4] = handle[4] +% value[4];
+            handle[5] = handle[5] +% value[5];
+            handle[6] = handle[6] +% value[6];
+            handle[7] = handle[7] +% value[7];
+            sha512_blocks(handle, width, key, left_slice, bytes, count, total, block + 1u64, blocks)
         },
         _ -> sha512_done()
     }
@@ -347,9 +311,10 @@ public machine sha512_3(
         0x6a09e667f3bcc908u64, 0xbb67ae8584caa73bu64, 0x3c6ef372fe94f82bu64, 0xa54ff53a5f1d36f1u64, 0x510e527fade682d1u64, 0x9b05688c2b3e6c1fu64,
         0x1f83d9abfb41bd6bu64, 0x5be0cd19137e2179u64
     ];
+    mutable width: [u64; 80];
     let total: u64 = left_slice.length + bytes.length + count.length;
     let blocks: u64 = (total + 17u64 + 127u64) / 128u64;
-    sha512_blocks(@mutable handle, @key, left_slice, bytes, count, total, 0u64, blocks);
+    sha512_blocks(@mutable handle, @mutable width, @key, left_slice, bytes, count, total, 0u64, blocks);
     handle
 }
 
@@ -357,23 +322,14 @@ public machine words_to_bytes(
     words: @[u64; 8],
     output: @mutable [u8; 64]
 ) {
-    sha512_words_to_bytes(words, output, 0u64);
-}
-
-machine sha512_words_to_bytes(
-    handle: @[u64; 8],
-    out: @mutable [u8; 64],
-    index: u64
-)
-    requires index <= 8u64
-    terminates by 8u64 - index {
-    transition (index < 8u64) {
-        true -> {
-            |byte_obs|::store_u64_le(@mutable out[index * 8u64..index * 8u64 + 8u64], 0u64, bswap64(handle[index]));
-            sha512_words_to_bytes(handle, out, index + 1u64)
-        },
-        _ -> sha512_done()
-    }
+    |byte_obs|::store_u64_le(@mutable output[..], 0u64, bswap64(words[0]));
+    |byte_obs|::store_u64_le(@mutable output[..], 8u64, bswap64(words[1]));
+    |byte_obs|::store_u64_le(@mutable output[..], 16u64, bswap64(words[2]));
+    |byte_obs|::store_u64_le(@mutable output[..], 24u64, bswap64(words[3]));
+    |byte_obs|::store_u64_le(@mutable output[..], 32u64, bswap64(words[4]));
+    |byte_obs|::store_u64_le(@mutable output[..], 40u64, bswap64(words[5]));
+    |byte_obs|::store_u64_le(@mutable output[..], 48u64, bswap64(words[6]));
+    |byte_obs|::store_u64_le(@mutable output[..], 56u64, bswap64(words[7]));
 }
 
 public machine digest(

@@ -1,4 +1,6 @@
 use collections/byte_observation.omg as byte_obs;
+use collections/slice.omg as slice_ops;
+use numeric/integer.omg as int_ops;
 use numeric/numeric_conversion.omg;
 use types/reflect.omg;
 use wire/wire.omg;
@@ -312,74 +314,23 @@ machine compact_copy(
     cursor: u64,
     remaining_steps: u64
 ) -> CompactCopy
-    terminates by remaining_steps
     requires remaining_steps > 0u64 {
     transition {
         start == end -> CompactCopy::Copied { next: cursor, remaining_steps: remaining_steps },
-        start < end && start <= bytes.length && end <= bytes.length && cursor <= out.length && end - start >= 32u64 && out.length - cursor >= 32u64 && remaining_steps > 32u64 ->
-            copy32_loop(bytes, start, end, out, cursor, remaining_steps),
-        _ -> copy_tail(bytes, start, end, out, cursor, remaining_steps)
-    }
-
-    machine copy32_loop(
-        bytes: @[u8],
-        start: u64,
-        end: u64,
-        out: @mutable [u8],
-        cursor: u64,
-        remaining_steps: u64
-    ) -> CompactCopy
-        requires start <= end && end <= bytes.length && cursor <= out.length && remaining_steps > 0u64
-        terminates by remaining_steps {
-        transition end >= 32u64 && start <= end - 32u64 && out.length >= 32u64 && cursor <= out.length - 32u64 && remaining_steps > 32u64 {
-            true -> {
-                let w0: u64 = |byte_obs|::load_u64_le(bytes, start);
-                let w1: u64 = |byte_obs|::load_u64_le(bytes, start + 8u64);
-                let w2: u64 = |byte_obs|::load_u64_le(bytes, start + 16u64);
-                let w3: u64 = |byte_obs|::load_u64_le(bytes, start + 24u64);
-                |byte_obs|::store_u64_le(out, cursor, w0);
-                |byte_obs|::store_u64_le(out, cursor + 8u64, w1);
-                |byte_obs|::store_u64_le(out, cursor + 16u64, w2);
-                |byte_obs|::store_u64_le(out, cursor + 24u64, w3);
-                copy32_loop(bytes, start + 32u64, end, out, cursor + 32u64, remaining_steps - 32u64)
-            },
-            false -> copy_tail(bytes, start, end, out, cursor, remaining_steps)
-        }
-    }
-
-    machine copy_tail(
-        bytes: @[u8],
-        start: u64,
-        end: u64,
-        out: @mutable [u8],
-        cursor: u64,
-        remaining_steps: u64
-    ) -> CompactCopy
-        terminates by remaining_steps
-        requires remaining_steps > 0u64 {
-        transition {
-            start == end -> CompactCopy::Copied { next: cursor, remaining_steps: remaining_steps },
-            start < end && start <= bytes.length && end <= bytes.length && cursor <= out.length && end - start >= 8u64 && out.length - cursor >= 8u64 && remaining_steps > 8u64 -> {
-                let word: u64 = |byte_obs|::load_u64_le(bytes, start);
-                |byte_obs|::store_u64_le(out, cursor, word);
-                copy_tail(bytes, start + 8u64, end, out, cursor + 8u64, remaining_steps - 8u64)
-            },
-            start < end && start <= bytes.length && end <= bytes.length && cursor <= out.length && end - start >= 4u64 && out.length - cursor >= 4u64 && remaining_steps > 4u64 -> {
-                let word: u32 = |byte_obs|::load_u32_le(bytes, start);
-                |byte_obs|::store_u32_le(out, cursor, word);
-                copy_tail(bytes, start + 4u64, end, out, cursor + 4u64, remaining_steps - 4u64)
-            },
-            start < end && start < bytes.length && cursor < out.length && remaining_steps > 1u64 -> {
-                out[cursor] = bytes[start];
-                copy_tail(bytes, start + 1u64, end, out, cursor + 1u64, remaining_steps - 1u64)
-            },
-            _ -> CompactCopy::Exhausted
-        }
+        start < end && start <= bytes.length && end <= bytes.length && cursor <= out.length && end - start <= out.length - cursor && end - start < remaining_steps -> {
+            let count: u64 = end - start;
+            _ = |slice_ops|::copy_bytes_range(bytes, out, start, cursor, count);
+            CompactCopy::Copied {
+                next: cursor + count,
+                remaining_steps: remaining_steps - count
+            }
+        },
+        _ -> CompactCopy::Exhausted
     }
 }
 
-// Emits staged fields in ascending `stable_number` order. Rejects duplicate
-// field numbers, invalid scratch ranges, or an exhausted step budget.
+// Emits staged fields in ascending `stable_number` order. Fast-paths already
+// strictly-ascending fields in O(N), falling back to selection scan otherwise.
 machine flush_fields(
     bytes: @[u8],
     fields: @[|wire|::EncodedField],
@@ -390,7 +341,58 @@ machine flush_fields(
 ) -> |wire|::EncodeResult
     terminates by remaining_steps
     requires count <= fields.length && remaining_steps > 0u64 {
-    emit(bytes, fields, count, out, cursor, count, 0u64, false, remaining_steps)
+    transition count <= 1u64 || is_sorted_fields(fields, count, 1u64) {
+        true -> emit_sorted(bytes, fields, count, 0u64, out, cursor, remaining_steps),
+        false -> emit(bytes, fields, count, out, cursor, count, 0u64, false, remaining_steps)
+    }
+
+    machine is_sorted_fields(
+        fields: @[|wire|::EncodedField],
+        count: u64,
+        slot: u64
+    ) -> bool8
+        requires count <= fields.length && slot >= 1u64 && slot <= count
+        terminates by count - slot {
+        transition slot < count {
+            false -> true,
+            true ->
+                match fields[slot - 1u64].number < fields[slot].number {
+                    true -> is_sorted_fields(fields, count, slot + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine emit_sorted(
+        bytes: @[u8],
+        fields: @[|wire|::EncodedField],
+        count: u64,
+        slot: u64,
+        out: @mutable [u8],
+        cursor: u64,
+        remaining_steps: u64
+    ) -> |wire|::EncodeResult
+        requires count <= fields.length && slot <= count && remaining_steps > 0u64
+        terminates by count - slot {
+        transition slot == count {
+            true -> |wire|::EncodeResult::Encoded { next: cursor },
+            false -> {
+                let frame: |wire|::EncodedField = fields[slot];
+                transition frame.start <= frame.end && frame.end <= bytes.length && remaining_steps > 1u64 {
+                    false -> |wire|::EncodeResult::Exhausted,
+                    true ->
+                        match compact_copy(bytes, frame.start, frame.end, out, cursor, remaining_steps - 1u64) {
+                            CompactCopy::Copied { next, remaining_steps as left } ->
+                                match left > 0u64 {
+                                    true -> emit_sorted(bytes, fields, count, slot + 1u64, out, next, left),
+                                    false -> |wire|::EncodeResult::Exhausted
+                                },
+                            _ -> |wire|::EncodeResult::Exhausted
+                        }
+                }
+            }
+        }
+    }
 
     machine emit(
         bytes: @[u8],
@@ -901,7 +903,8 @@ public machine read_scalar_fields(
 }
 
 // Decodes sorted tagged fields for a nested record payload (no leading era
-// byte) within the caller's slice and step budget.
+// byte) within the caller's slice and step budget. Fast-paths strictly
+// ascending field plans in O(N), falling back to selection scan otherwise.
 public machine read_payload_fields(
     bytes: @[u8],
     fields: @mutable [|wire|::ScalarSlot],
@@ -910,7 +913,80 @@ public machine read_payload_fields(
     remaining_steps: u64
 ) -> |wire|::FrameRead
     requires count <= fields.length && remaining_steps > 0u64 {
-    emit(bytes, fields, count, cursor, count, 0u64, false, remaining_steps)
+    transition count <= 1u64 || is_sorted_slots(fields, count, 1u64) {
+        true -> read_sorted(bytes, fields, count, 0u64, cursor, remaining_steps),
+        false -> emit(bytes, fields, count, cursor, count, 0u64, false, remaining_steps)
+    }
+
+    machine is_sorted_slots(
+        fields: @[|wire|::ScalarSlot],
+        count: u64,
+        slot: u64
+    ) -> bool8
+        requires count <= fields.length && slot >= 1u64 && slot <= count
+        terminates by count - slot {
+        transition slot < count {
+            false -> true,
+            true ->
+                match fields[slot - 1u64].number < fields[slot].number {
+                    true -> is_sorted_slots(fields, count, slot + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine read_sorted(
+        bytes: @[u8],
+        fields: @mutable [|wire|::ScalarSlot],
+        count: u64,
+        slot: u64,
+        cursor: u64,
+        remaining_steps: u64
+    ) -> |wire|::FrameRead
+        requires count <= fields.length && slot <= count && remaining_steps > 0u64
+        terminates by count - slot {
+        transition {
+            slot == count -> |wire|::FrameRead::Read { next: cursor },
+            remaining_steps <= 1u64 -> |wire|::FrameRead::Invalid,
+            fields[slot].is_payload ->
+                match read_blob_field(bytes, cursor, fields[slot].number) {
+                    |wire|::BlobRead::Read { value, next } ->
+                        match value.length <= next && next <= bytes.length {
+                            true -> {
+                                fields[slot].start = next - value.length;
+                                fields[slot].end = next;
+                                read_sorted(bytes, fields, count, slot + 1u64, next, remaining_steps - 1u64)
+                            },
+                            false -> |wire|::FrameRead::Invalid
+                        },
+                    _ -> |wire|::FrameRead::Invalid
+                },
+            fields[slot].is_signed ->
+                match read_signed_field(bytes, cursor, fields[slot].number) {
+                    |wire|::SignedRead::Read { value, next } ->
+                        match value >= fields[slot].minimum && value <= fields[slot].maximum {
+                            true -> {
+                                fields[slot].signed = value;
+                                read_sorted(bytes, fields, count, slot + 1u64, next, remaining_steps - 1u64)
+                            },
+                            false -> |wire|::FrameRead::Invalid
+                        },
+                    _ -> |wire|::FrameRead::Invalid
+                },
+            _ ->
+                match read_scalar_field(bytes, cursor, fields[slot].number) {
+                    |wire|::UnsignedRead::Read { value, next } ->
+                        match value <= fields[slot].unsigned_maximum {
+                            true -> {
+                                fields[slot].unsigned = value;
+                                read_sorted(bytes, fields, count, slot + 1u64, next, remaining_steps - 1u64)
+                            },
+                            false -> |wire|::FrameRead::Invalid
+                        },
+                    _ -> |wire|::FrameRead::Invalid
+                }
+        }
+    }
 
     machine emit(
         bytes: @[u8],
@@ -1273,21 +1349,8 @@ data CompactMeasure {
 machine compact_word_width(
     value: u64
 ) -> u64 {
-    group(value, 1u64, 10u64)
-
-    machine group(
-        value: u64,
-        size: u64,
-        remaining_steps: u64
-    ) -> u64
-        terminates by remaining_steps
-        requires remaining_steps > 0u64 && size <= 10u64 {
-        transition {
-            value < 128u64 -> size,
-            remaining_steps > 1u64 && size < 10u64 -> group(value >> 7u64, size + 1u64, remaining_steps - 1u64),
-            _ -> 10u64
-        }
-    }
+    let highest_bit: u64 = 63u64 - (|int_ops|::leading_zeros_u64(value | 1u64) as u64);
+    1u64 + ((highest_bit * 37u64) >> 8u64)
 }
 
 machine compact_measure_words<Element>(

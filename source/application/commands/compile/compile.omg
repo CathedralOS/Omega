@@ -839,44 +839,35 @@ machine compile_batch(
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
                     mutable stage06: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned_stage06;
-                    transition |db|::allocate::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+                    transition |db|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
                         |db|::CreateOutcome::Failed -> {
                             |page_slabs|::release_stage06(move stage06);
                             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                             false
                         },
-                        |db|::CreateOutcome::Ok { buffer } ->
-                            match |db|::resize_zeroed::<u8>(move buffer, |executable|::MAX_ARTIFACT_BYTES) {
-                                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                                    |db|::release::<u8>(move unchanged);
-                                    |page_slabs|::release_stage06(move stage06);
-                                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                                    false
-                                },
-                                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                                    mutable artifact_buf: |db|::DynamicBuffer<u8> = move sized;
-                                    let ok: bool8 = blocks? compile_batch_with_artifact(
-                                        artifact,
-                                        ids,
-                                        rows,
-                                        batch,
-                                        result,
-                                        entry,
-                                        path,
-                                        request,
-                                        inputs,
-                                        project,
-                                        |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06),
-                                        emission,
-                                        |db|::as_mut_slice::<u8>(@mutable artifact_buf),
-                                        slabs,
-                                        buffers
-                                    );
-                                    |db|::release::<u8>(move artifact_buf);
-                                    |page_slabs|::release_stage06(move stage06);
-                                    ok
-                                }
-                            }
+                        |db|::CreateOutcome::Ok { buffer as sized } -> {
+                            mutable artifact_buf: |db|::DynamicBuffer<u8> = move sized;
+                            let ok: bool8 = blocks? compile_batch_with_artifact(
+                                artifact,
+                                ids,
+                                rows,
+                                batch,
+                                result,
+                                entry,
+                                path,
+                                request,
+                                inputs,
+                                project,
+                                |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06),
+                                emission,
+                                |db|::as_mut_slice::<u8>(@mutable artifact_buf),
+                                slabs,
+                                buffers
+                            );
+                            |db|::release::<u8>(move artifact_buf);
+                            |page_slabs|::release_stage06(move stage06);
+                            ok
+                        }
                     }
                 }
             }
@@ -930,42 +921,34 @@ machine compile_batch_with_artifact(
             )
         },
         true -> {
-            transition |db|::allocate::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+            transition |db|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
                 |db|::CreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                     false
                 },
-                |db|::CreateOutcome::Ok { buffer } ->
-                    match |db|::resize_zeroed::<u8>(move buffer, |executable|::MAX_ARTIFACT_BYTES) {
-                        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                            |db|::release::<u8>(move unchanged);
-                            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                            false
-                        },
-                        |db|::GrowOutcome::Ok { buffer as sized } -> {
-                            mutable retained_buf: |db|::DynamicBuffer<u8> = move sized;
-                            let ok: bool8 = blocks? compile_batch_with_workspaces(
-                                artifact,
-                                ids,
-                                rows,
-                                batch,
-                                result,
-                                entry,
-                                path,
-                                request,
-                                inputs,
-                                project,
-                                workspaces,
-                                emission,
-                                artifact_buf,
-                                |db|::as_mut_slice::<u8>(@mutable retained_buf),
-                                slabs,
-                                buffers
-                            );
-                            |db|::release::<u8>(move retained_buf);
-                            ok
-                        }
-                    }
+                |db|::CreateOutcome::Ok { buffer as sized } -> {
+                    mutable retained_buf: |db|::DynamicBuffer<u8> = move sized;
+                    let ok: bool8 = blocks? compile_batch_with_workspaces(
+                        artifact,
+                        ids,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        workspaces,
+                        emission,
+                        artifact_buf,
+                        |db|::as_mut_slice::<u8>(@mutable retained_buf),
+                        slabs,
+                        buffers
+                    );
+                    |db|::release::<u8>(move retained_buf);
+                    ok
+                }
             }
         }
     }
@@ -995,43 +978,35 @@ machine compile_batch_with_workspaces(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |db|::allocate::<u8>(|subject|::SUBJECT_BYTES_CAPACITY) {
+    transition |db|::allocate_zeroed::<u8>(|subject|::SUBJECT_BYTES_CAPACITY) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             false
         },
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, |subject|::SUBJECT_BYTES_CAPACITY) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    false
-                },
-                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                    mutable subject_bytes: |db|::DynamicBuffer<u8> = move sized;
-                    let ok: bool8 = blocks? compile_batch_with_library_bytes(
-                        artifact,
-                        ids,
-                        rows,
-                        batch,
-                        result,
-                        entry,
-                        path,
-                        request,
-                        inputs,
-                        project,
-                        |db|::as_mut_slice::<u8>(@mutable subject_bytes),
-                        workspaces,
-                        emission,
-                        artifact_buf,
-                        retained_bytes,
-                        slabs,
-                        buffers
-                    );
-                    |db|::release::<u8>(move subject_bytes);
-                    ok
-                }
-            }
+        |db|::CreateOutcome::Ok { buffer as sized } -> {
+            mutable subject_bytes: |db|::DynamicBuffer<u8> = move sized;
+            let ok: bool8 = blocks? compile_batch_with_library_bytes(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                |db|::as_mut_slice::<u8>(@mutable subject_bytes),
+                workspaces,
+                emission,
+                artifact_buf,
+                retained_bytes,
+                slabs,
+                buffers
+            );
+            |db|::release::<u8>(move subject_bytes);
+            ok
+        }
     }
 }
 
@@ -1060,44 +1035,36 @@ machine compile_batch_with_library_bytes(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |db|::allocate::<u8>(|bundled|::LIBRARY_BYTES_CAPACITY) {
+    transition |db|::allocate_zeroed::<u8>(|bundled|::LIBRARY_BYTES_CAPACITY) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             false
         },
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, |bundled|::LIBRARY_BYTES_CAPACITY) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    false
-                },
-                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                    mutable library_bytes: |db|::DynamicBuffer<u8> = move sized;
-                    let ok: bool8 = blocks? compile_batch_with_subject(
-                        artifact,
-                        ids,
-                        rows,
-                        batch,
-                        result,
-                        entry,
-                        path,
-                        request,
-                        inputs,
-                        project,
-                        subject_bytes,
-                        |db|::as_mut_slice::<u8>(@mutable library_bytes),
-                        workspaces,
-                        emission,
-                        artifact_buf,
-                        retained_bytes,
-                        slabs,
-                        buffers
-                    );
-                    |db|::release::<u8>(move library_bytes);
-                    ok
-                }
-            }
+        |db|::CreateOutcome::Ok { buffer as sized } -> {
+            mutable library_bytes: |db|::DynamicBuffer<u8> = move sized;
+            let ok: bool8 = blocks? compile_batch_with_subject(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                subject_bytes,
+                |db|::as_mut_slice::<u8>(@mutable library_bytes),
+                workspaces,
+                emission,
+                artifact_buf,
+                retained_bytes,
+                slabs,
+                buffers
+            );
+            |db|::release::<u8>(move library_bytes);
+            ok
+        }
     }
 }
 

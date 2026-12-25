@@ -131,17 +131,7 @@ machine allocate_bytes_buffer(
     initial_length: u64
 ) -> |db|::CreateOutcome<u8>
     reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<u8>(initial_length) {
-        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
-                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |db|::CreateOutcome::<u8>::Failed
-                }
-            }
-    }
+    |db|::allocate_zeroed::<u8>(initial_length)
 }
 
 public data Outcome [copy] {

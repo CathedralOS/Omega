@@ -96,17 +96,7 @@ machine allocate_zeroed_buffer<T [copy]>(
     initial_length: u64
 ) -> |db|::CreateOutcome<T>
     reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<T>(initial_length) {
-        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<T>::Failed,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<T>(move buffer, initial_length) {
-                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<T>::Ok { buffer: move sized },
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<T>(move unchanged);
-                    |db|::CreateOutcome::<T>::Failed
-                }
-            }
-    }
+    |db|::allocate_zeroed::<T>(initial_length)
 }
 
 machine release_format_lex_buffers(
@@ -397,10 +387,7 @@ machine has_omg_extension(
 ) -> bool8 {
     transition name.length < 5u64 {
         true -> false,
-        false -> {
-            let dot: u64 = name.length - 4u64;
-            name[dot] == 46u8 && name[dot + 1u64] == 111u8 && name[dot + 2u64] == 109u8 && name[dot + 3u64] == 103u8
-        }
+        false -> |bytes|::load_u32_le(name, name.length - 4u64) == 0x676d6f2eu32
     }
 }
 

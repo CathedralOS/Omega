@@ -38,6 +38,18 @@ machine clear(
     requires remaining <= buckets.length
     terminates by remaining {
     transition {
+        remaining >= 8u64 -> {
+            let base: u64 = remaining - 8u64;
+            buckets[base] = 0u64;
+            buckets[base + 1u64] = 0u64;
+            buckets[base + 2u64] = 0u64;
+            buckets[base + 3u64] = 0u64;
+            buckets[base + 4u64] = 0u64;
+            buckets[base + 5u64] = 0u64;
+            buckets[base + 6u64] = 0u64;
+            buckets[base + 7u64] = 0u64;
+            clear(buckets, base)
+        },
         remaining >= 4u64 -> {
             let base: u64 = remaining - 4u64;
             buckets[base] = 0u64;
@@ -85,6 +97,16 @@ machine hash(
     requires index <= bytes.length
     terminates by bytes.length - index {
     transition {
+        bytes.length >= 32u64 && index <= bytes.length - 32u64 -> {
+            let m0: u64 = (state ^ |byte_obs|::load_u64_le(bytes, index)) *% 11400714819323198485u64;
+            let s1: u64 = m0 ^ (m0 >> 32u64);
+            let m1: u64 = (s1 ^ |byte_obs|::load_u64_le(bytes, index + 8u64)) *% 11400714819323198485u64;
+            let s2: u64 = m1 ^ (m1 >> 32u64);
+            let m2: u64 = (s2 ^ |byte_obs|::load_u64_le(bytes, index + 16u64)) *% 11400714819323198485u64;
+            let s3: u64 = m2 ^ (m2 >> 32u64);
+            let m3: u64 = (s3 ^ |byte_obs|::load_u64_le(bytes, index + 24u64)) *% 11400714819323198485u64;
+            hash(bytes, index + 32u64, m3 ^ (m3 >> 32u64))
+        },
         bytes.length - index >= 8u64 -> {
             let mixed: u64 = (state ^ |byte_obs|::load_u64_le(bytes, index)) *% 11400714819323198485u64;
             hash(bytes, index + 8u64, mixed ^ (mixed >> 32u64))
