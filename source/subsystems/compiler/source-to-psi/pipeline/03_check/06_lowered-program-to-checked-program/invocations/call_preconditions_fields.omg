@@ -127,7 +127,7 @@ machine call_param_field_bound_extra(
                 caller_machine_idx,
                 arg_val,
                 bound
-            )
+            ) || pfb_mut_param_slice_len_preserved(program, caller_machine_idx, arg_val, bound)
         }
     }
 
@@ -1922,6 +1922,537 @@ machine cp_indexed_branch_pfb_holds(
                     }
                 };
                 scan_idx_br(program, facts, workspace, verdict, set, truth, arg_base, arg_loc, bound, slot + 1u64, limit, next_iv)
+            }
+        }
+    }
+}
+
+// Pass 10 (P10-4): preserve `@mutable` struct parameter slice-length `ParameterFieldBound`
+// across intervening calls (e.g. `analyze.omg` `views: @mutable AnalyzeViews` passed to
+// helpers that only index-write elements via `OP_FIELD_READ` + `OP_INDEX_WRITE` and never
+// overwrite the slice field header). Fail-closed on any field write to `field_off`, local
+// overwrite, indirect/boundary call, unknown borrow escape, or depth > 4.
+data ScanOutcome [copy] {
+    ok: bool8;
+    work_len: u64;
+    seen_len: u64;
+}
+
+machine pfb_mut_param_slice_len_preserved(
+    program: @|lpir|::LoweredProgram,
+    caller_machine_idx: u32,
+    arg_val: u32,
+    bound: |lpir|::ParameterFieldBound
+) -> bool8 {
+    let midx: u64 = (caller_machine_idx as u64) -| 1u64;
+    let param_loc: u32 = param_local_of(program, arg_val, 4u8);
+    transition !bound.is_length || bound.depth != 1u64 || caller_machine_idx == 0u32 || midx >= program.machines.length || param_loc == 0u32 {
+        true -> false,
+        false -> caller_has_slice_len_pfb(program, midx, param_loc, bound) && verify_worklist(program, caller_machine_idx, param_loc, bound.offsets[0])
+    }
+
+    machine param_local_of(
+        program: @|lpir|::LoweredProgram,
+        val: u32,
+        fuel: u8
+    ) -> u32
+        terminates by fuel {
+        transition fuel == 0u8 || val == 0u32 {
+            true -> 0u32,
+            false -> {
+                let row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, val);
+                match {
+                    row.op == |lpir|::OP_PARAM -> row.arg_a,
+                    row.op == |lpir|::OP_LOAD_LOCAL -> {
+                        let lid: u64 = (row.arg_a as u64) -| 1u64;
+                        match row.arg_a != 0u32 && lid < program.locals.length && program.locals[lid].is_param {
+                            true -> row.arg_a,
+                            false -> 0u32
+                        }
+                    },
+                    row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_DEREF -> param_local_of(program, row.arg_a, fuel - 1u8),
+                    _ -> 0u32
+                }
+            }
+        }
+    }
+
+    machine caller_has_slice_len_pfb(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        param_loc: u32,
+        want: |lpir|::ParameterFieldBound
+    ) -> bool8 {
+        let lim: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
+            true -> program.param_field_bound_count,
+            false -> program.param_field_bounds.length
+        };
+        transition want.has_index {
+            true -> false,
+            false -> scan_pfb(program, owner, param_loc, want, 0u64, lim)
+        }
+    }
+
+    machine pfb_implies(
+        row: |lpir|::ParameterFieldBound,
+        want: |lpir|::ParameterFieldBound
+    ) -> bool8 {
+        let low_ok: bool8 = !want.lower || (row.lower && ((want.strict && row.strict && row.endpoint >= want.endpoint) || (want.strict && !row.strict
+            && row.endpoint > want.endpoint) || (!want.strict && row.endpoint >= want.endpoint)));
+        let high_ok: bool8 = !want.upper || (row.upper && ((want.strict && row.strict && row.endpoint <= want.endpoint) || (want.strict && !row.strict
+            && row.endpoint < want.endpoint) || (!want.strict && row.endpoint <= want.endpoint)));
+        (want.lower || want.upper) && low_ok && high_ok
+    }
+
+    machine scan_pfb(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        param_loc: u32,
+        want: |lpir|::ParameterFieldBound,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.param_field_bounds.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false -> {
+                let row: |lpir|::ParameterFieldBound = program.param_field_bounds[idx];
+                let hit: bool8 = row.owner == owner && row.param_local == param_loc && row.is_length && !row.has_index && row.depth == 1u64 && row.offsets[0] == want.offsets[0]
+                    && pfb_implies(row, want);
+                transition hit {
+                    true -> true,
+                    false -> scan_pfb(program, owner, param_loc, want, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine verify_worklist(
+        program: @|lpir|::LoweredProgram,
+        root_machine: u32,
+        root_loc: u32,
+        field_off: u32
+    ) -> bool8 {
+        mutable work_m: [u32; 16];
+        mutable work_loc: [u32; 16];
+        mutable work_depth: [u8; 16];
+        mutable seen_m: [u32; 16];
+        mutable seen_loc: [u32; 16];
+        work_m[0] = root_machine;
+        work_loc[0] = root_loc;
+        work_depth[0] = 4u8;
+        seen_m[0] = root_machine;
+        seen_loc[0] = root_loc;
+        drain_worklist(
+            program,
+            field_off,
+            @mutable work_m[..],
+            @mutable work_loc[..],
+            @mutable work_depth[..],
+            1u64,
+            @mutable seen_m[..],
+            @mutable seen_loc[..],
+            1u64,
+            32u64
+        )
+    }
+
+    machine is_seen_pair(
+        seen_m: @[u32],
+        seen_loc: @[u32],
+        idx: u64,
+        seen_len: u64,
+        mid: u32,
+        loc: u32
+    ) -> bool8
+        requires idx <= seen_len && seen_len <= seen_m.length && seen_len <= seen_loc.length
+        terminates by seen_len - idx {
+        transition idx == seen_len {
+            true -> false,
+            false ->
+                match seen_m[idx] == mid && seen_loc[idx] == loc {
+                    true -> true,
+                    false -> is_seen_pair(seen_m, seen_loc, idx + 1u64, seen_len, mid, loc)
+                }
+        }
+    }
+
+    machine drain_worklist(
+        program: @|lpir|::LoweredProgram,
+        field_off: u32,
+        work_m: @mutable [u32],
+        work_loc: @mutable [u32],
+        work_depth: @mutable [u8],
+        wlen: u64,
+        seen_m: @mutable [u32],
+        seen_loc: @mutable [u32],
+        slen: u64,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel {
+        transition {
+            wlen == 0u64 -> true,
+            fuel == 0u64 || wlen > work_m.length || wlen > work_loc.length || wlen > work_depth.length || slen > seen_m.length || slen > seen_loc.length ->
+                false,
+            _ -> {
+                let base_w: u64 = wlen - 1u64;
+                let cur_m: u32 = work_m[base_w];
+                let cur_loc: u32 = work_loc[base_w];
+                let cur_d: u8 = work_depth[base_w];
+                let midx: u64 = (cur_m as u64) -| 1u64;
+                transition cur_m == 0u32 || midx >= program.machines.length || cur_loc == 0u32 {
+                    true -> false,
+                    false -> {
+                        let m: |lpir|::LoweredMachine = program.machines[midx];
+                        let bstart: u64 = m.block_start as u64;
+                        let bend: u64 = bstart +| (m.block_count as u64);
+                        transition bstart <= bend && bend <= program.blocks.length {
+                            false -> false,
+                            true -> {
+                                let res: ScanOutcome = scan_blocks(
+                                    program,
+                                    cur_loc,
+                                    field_off,
+                                    cur_d,
+                                    bstart,
+                                    bend,
+                                    work_m,
+                                    work_loc,
+                                    work_depth,
+                                    base_w,
+                                    seen_m,
+                                    seen_loc,
+                                    slen
+                                );
+                                transition res.ok {
+                                    false -> false,
+                                    true ->
+                                        drain_worklist(
+                                            program,
+                                            field_off,
+                                            work_m,
+                                            work_loc,
+                                            work_depth,
+                                            res.work_len,
+                                            seen_m,
+                                            seen_loc,
+                                            res.seen_len,
+                                            fuel - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        program: @|lpir|::LoweredProgram,
+        param_loc: u32,
+        field_off: u32,
+        depth: u8,
+        bidx: u64,
+        bend: u64,
+        work_m: @mutable [u32],
+        work_loc: @mutable [u32],
+        work_depth: @mutable [u8],
+        wlen: u64,
+        seen_m: @mutable [u32],
+        seen_loc: @mutable [u32],
+        slen: u64
+    ) -> ScanOutcome
+        requires bidx <= bend && bend <= program.
+        blocks.length
+        terminates by bend - bidx {
+        transition bidx == bend {
+            true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
+            false -> {
+                let blk: |lpir|::LoweredBlock = program.blocks[bidx];
+                let istart: u64 = blk.inst_start as u64;
+                let iend: u64 = istart +| (blk.inst_count as u64);
+                transition istart <= iend && iend <= program.insts.length {
+                    false -> ScanOutcome { .. },
+                    true -> {
+                        let res: ScanOutcome = scan_insts(
+                            program,
+                            param_loc,
+                            field_off,
+                            depth,
+                            istart,
+                            iend,
+                            work_m,
+                            work_loc,
+                            work_depth,
+                            wlen,
+                            seen_m,
+                            seen_loc,
+                            slen
+                        );
+                        transition res.ok {
+                            false -> ScanOutcome { .. },
+                            true ->
+                                scan_blocks(
+                                    program,
+                                    param_loc,
+                                    field_off,
+                                    depth,
+                                    bidx + 1u64,
+                                    bend,
+                                    work_m,
+                                    work_loc,
+                                    work_depth,
+                                    res.work_len,
+                                    seen_m,
+                                    seen_loc,
+                                    res.seen_len
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine derives_from_param(
+        program: @|lpir|::LoweredProgram,
+        val: u32,
+        param_loc: u32,
+        fuel: u8
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u8 || val == 0u32 {
+            true -> false,
+            false -> {
+                let r: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, val);
+                match {
+                    r.op == |lpir|::OP_PARAM || r.op == |lpir|::OP_LOAD_LOCAL -> r.arg_a == param_loc,
+                    r.op == |lpir|::OP_BORROW || r.op == |lpir|::OP_DEREF -> derives_from_param(program, r.arg_a, param_loc, fuel - 1u8),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine enqueue_callee_param(
+        program: @|lpir|::LoweredProgram,
+        callee_spec: u32,
+        pos: u64,
+        depth: u8,
+        work_m: @mutable [u32],
+        work_loc: @mutable [u32],
+        work_depth: @mutable [u8],
+        wlen: u64,
+        seen_m: @mutable [u32],
+        seen_loc: @mutable [u32],
+        slen: u64
+    ) -> ScanOutcome {
+        let callee_id: u32 = |lpir|::find_machine_by_spec(program, callee_spec);
+        let cidx: u64 = (callee_id as u64) -| 1u64;
+        transition callee_id == 0u32 || cidx >= program.machines.length || depth == 0u8 || slen > seen_m.length || slen > seen_loc.length {
+            true -> ScanOutcome { .. },
+            false -> {
+                let cm: |lpir|::LoweredMachine = program.machines[cidx];
+                let callee_param_slot: u64 = (cm.param_start as u64) +| pos;
+                transition pos < (cm.param_count as u64) && callee_param_slot < program.locals.length && callee_param_slot < 4294967294u64 {
+                    false -> ScanOutcome { .. },
+                    true -> {
+                        let callee_param_loc: u32 = (callee_param_slot + 1u64) as u32;
+                        match is_seen_pair(seen_m, seen_loc, 0u64, slen, callee_id, callee_param_loc) {
+                            true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
+                            false ->
+                                match wlen < work_m.length && wlen < work_loc.length && wlen < work_depth.length && slen < seen_m.length && slen < seen_loc.length {
+                                    false -> ScanOutcome { .. },
+                                    true -> {
+                                        work_m[wlen] = callee_id;
+                                        work_loc[wlen] = callee_param_loc;
+                                        work_depth[wlen] = depth - 1u8;
+                                        seen_m[slen] = callee_id;
+                                        seen_loc[slen] = callee_param_loc;
+                                        ScanOutcome { ok: true, work_len: wlen + 1u64, seen_len: slen + 1u64 }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_call_args(
+        program: @|lpir|::LoweredProgram,
+        callee_id: u32,
+        param_loc: u32,
+        depth: u8,
+        astart: u64,
+        pos: u64,
+        acount: u64,
+        work_m: @mutable [u32],
+        work_loc: @mutable [u32],
+        work_depth: @mutable [u8],
+        wlen: u64,
+        seen_m: @mutable [u32],
+        seen_loc: @mutable [u32],
+        slen: u64
+    ) -> ScanOutcome
+        requires pos <= acount && astart <= program.args.length && acount <= program.args.length - astart
+        terminates by acount - pos {
+        transition pos == acount {
+            true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
+            false -> {
+                let arg_v: u32 = program.args[astart + pos];
+                let res: ScanOutcome = match derives_from_param(program, arg_v, param_loc, 4u8) {
+                    false -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
+                    true -> enqueue_callee_param(program, callee_id, pos, depth, work_m, work_loc, work_depth, wlen, seen_m, seen_loc, slen)
+                };
+                transition res.ok {
+                    false -> ScanOutcome { .. },
+                    true ->
+                        check_call_args(
+                            program,
+                            callee_id,
+                            param_loc,
+                            depth,
+                            astart,
+                            pos + 1u64,
+                            acount,
+                            work_m,
+                            work_loc,
+                            work_depth,
+                            res.work_len,
+                            seen_m,
+                            seen_loc,
+                            res.seen_len
+                        )
+                }
+            }
+        }
+    }
+
+    machine any_arg_derives(
+        program: @|lpir|::LoweredProgram,
+        param_loc: u32,
+        idx: u64,
+        end: u64
+    ) -> bool8
+        requires idx <= end && end <= program.args.length
+        terminates by end - idx {
+        transition idx == end {
+            true -> false,
+            false ->
+                match derives_from_param(program, program.args[idx], param_loc, 4u8) {
+                    true -> true,
+                    false -> any_arg_derives(program, param_loc, idx + 1u64, end)
+                }
+        }
+    }
+
+    machine scan_insts(
+        program: @|lpir|::LoweredProgram,
+        param_loc: u32,
+        field_off: u32,
+        depth: u8,
+        idx: u64,
+        iend: u64,
+        work_m: @mutable [u32],
+        work_loc: @mutable [u32],
+        work_depth: @mutable [u8],
+        wlen: u64,
+        seen_m: @mutable [u32],
+        seen_loc: @mutable [u32],
+        slen: u64
+    ) -> ScanOutcome
+        requires idx <= iend && iend <= program.insts.length
+        terminates by iend - idx {
+        transition idx == iend {
+            true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[idx];
+                transition inst.op == |lpir|::OP_CALL {
+                    true -> {
+                        let astart: u64 = inst.arg_b as u64;
+                        let acnt: u64 = inst.imm_u64;
+                        transition astart <= program.args.length && acnt <= program.args.length - astart {
+                            false -> ScanOutcome { .. },
+                            true -> {
+                                let res: ScanOutcome = check_call_args(
+                                    program,
+                                    inst.arg_a,
+                                    param_loc,
+                                    depth,
+                                    astart,
+                                    0u64,
+                                    acnt,
+                                    work_m,
+                                    work_loc,
+                                    work_depth,
+                                    wlen,
+                                    seen_m,
+                                    seen_loc,
+                                    slen
+                                );
+                                transition res.ok {
+                                    false -> ScanOutcome { .. },
+                                    true ->
+                                        scan_insts(
+                                            program,
+                                            param_loc,
+                                            field_off,
+                                            depth,
+                                            idx + 1u64,
+                                            iend,
+                                            work_m,
+                                            work_loc,
+                                            work_depth,
+                                            res.work_len,
+                                            seen_m,
+                                            seen_loc,
+                                            res.seen_len
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let ok: bool8 = match {
+                            inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == param_loc -> false,
+                            inst.op == |lpir|::OP_STORE_LOCAL && derives_from_param(program, inst.arg_b, param_loc, 4u8) -> false,
+                            inst.op == |lpir|::OP_FIELD_WRITE && derives_from_param(program, inst.arg_a, param_loc, 4u8) ->
+                                inst.imm_u64 != (field_off as u64) && !derives_from_param(program, inst.arg_b, param_loc, 4u8),
+                            inst.op == |lpir|::OP_FIELD_WRITE && derives_from_param(program, inst.arg_b, param_loc, 4u8) -> false,
+                            inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_STRUCT_INIT || inst.op == |lpir|::OP_ARRAY_INIT -> {
+                                let astart: u64 = inst.arg_b as u64;
+                                let acnt: u64 = match inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL {
+                                    true -> inst.imm_u64,
+                                    false -> inst.imm_u64 & 4294967295u64
+                                };
+                                let aend: u64 = astart +| acnt;
+                                match astart <= aend && aend <= program.args.length {
+                                    false -> false,
+                                    true -> !any_arg_derives(program, param_loc, astart, aend)
+                                }
+                            },
+                            inst.op == |lpir|::OP_PARAM || inst.op == |lpir|::OP_LOAD_LOCAL || inst.op == |lpir|::OP_CONST_UINT || inst.op == |lpir|::OP_CONST_INT || inst.op == |lpir|::OP_CONST_BOOL || inst.op == |lpir|::OP_CONST_FLOAT || inst.op == |lpir|::OP_FIELD_READ || inst.op == |lpir|::OP_DEREF || inst.op == |lpir|::OP_COLLECTION_LENGTH || inst.op == |lpir|::OP_INDEX_READ ->
+                                true,
+                            inst.op == |lpir|::OP_BORROW -> {
+                                let bi: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, inst.arg_a);
+                                inst.arg_b == |lowered_types|::REF_ACCESS_SHARED || !(bi.op == |lpir|::OP_FIELD_READ && bi.imm_u64 == 0u64 && bi.arg_b == field_off
+                                    && derives_from_param(program, bi.arg_a, param_loc, 4u8))
+                            },
+                            inst.op == |lpir|::OP_INDEX_WRITE ->
+                                !derives_from_param(program, inst.arg_a, param_loc, 4u8) && !derives_from_param(program, inst.arg_b, param_loc, 4u8)
+                                    && !(inst.imm_u64 <= 4294967295u64 && derives_from_param(program, inst.imm_u64 as u32, param_loc, 4u8)),
+                            _ -> !derives_from_param(program, inst.arg_a, param_loc, 4u8) && !derives_from_param(program, inst.arg_b, param_loc, 4u8)
+                        };
+                        transition ok {
+                            false -> ScanOutcome { .. },
+                            true ->
+                                scan_insts(program, param_loc, field_off, depth, idx + 1u64, iend, work_m, work_loc, work_depth, wlen, seen_m, seen_loc, slen)
+                        }
+                    }
+                }
             }
         }
     }
