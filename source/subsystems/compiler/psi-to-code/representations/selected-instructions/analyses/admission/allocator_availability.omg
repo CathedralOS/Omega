@@ -518,59 +518,34 @@ public machine compute_terminal_allocator_availability(
                         out_views_len: 0u64
                     },
                 false -> {
-                    transition (policy > POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1 || !is_non_decreasing_u16(reserved, reserved_len)) {
-                        true -> AvailabilityResult {
+                    transition {
+                        policy > POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1 || !is_non_decreasing_u16(reserved, reserved_len) ->
+                            AvailabilityResult {
                                 status: AVAIL_ERR_NON_CANONICAL_PLAN,
                                 error_view: 0u16,
                                 class_count: 0u64,
                                 out_views_len: 0u64
                             },
-                        false -> {
-                            transition (policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1) {
-                                true -> {
-                                    transition (allowlist_len > allowlist.length || !is_strictly_ascending_u16(allowlist, allowlist_len, 0u64)) {
-                                        true ->
-                                            AvailabilityResult {
-                                                status: AVAIL_ERR_NON_CANONICAL_ALLOWLIST,
-                                                error_view: 0u16,
-                                                class_count: 0u64,
-                                                out_views_len: 0u64
-                                            },
-                                        false -> {
-                                            let value: AvailabilityResult = validate_allowlist_views_loop(
-                                                allowlist,
-                                                allowlist_len,
-                                                0u64,
-                                                views,
-                                                view_len,
-                                                all_units,
-                                                reserved,
-                                                reserved_len
-                                            );
-                                            transition (value.status != AVAIL_OK) {
-                                                true -> value,
-                                                false ->
-                                                    project_classes_loop(
-                                                        classes,
-                                                        class_len,
-                                                        0u64,
-                                                        class_view_ids,
-                                                        policy,
-                                                        allowlist,
-                                                        allowlist_len,
-                                                        views,
-                                                        view_len,
-                                                        all_units,
-                                                        reserved,
-                                                        reserved_len,
-                                                        out_rows,
-                                                        out_views,
-                                                        0u64
-                                                    )
-                                            }
-                                        }
-                                    }
-                                },
+                        policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1 && (allowlist_len > allowlist.length || !is_strictly_ascending_u16(allowlist, allowlist_len, 0u64)) ->
+                            AvailabilityResult {
+                                status: AVAIL_ERR_NON_CANONICAL_ALLOWLIST,
+                                error_view: 0u16,
+                                class_count: 0u64,
+                                out_views_len: 0u64
+                            },
+                        policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1 -> {
+                            let value: AvailabilityResult = validate_allowlist_views_loop(
+                                allowlist,
+                                allowlist_len,
+                                0u64,
+                                views,
+                                view_len,
+                                all_units,
+                                reserved,
+                                reserved_len
+                            );
+                            transition (value.status != AVAIL_OK) {
+                                true -> value,
                                 false ->
                                     project_classes_loop(
                                         classes,
@@ -590,7 +565,25 @@ public machine compute_terminal_allocator_availability(
                                         0u64
                                     )
                             }
-                        }
+                        },
+                        _ ->
+                            project_classes_loop(
+                                classes,
+                                class_len,
+                                0u64,
+                                class_view_ids,
+                                policy,
+                                allowlist,
+                                allowlist_len,
+                                views,
+                                view_len,
+                                all_units,
+                                reserved,
+                                reserved_len,
+                                out_rows,
+                                out_views,
+                                0u64
+                            )
                     }
                 }
             }
