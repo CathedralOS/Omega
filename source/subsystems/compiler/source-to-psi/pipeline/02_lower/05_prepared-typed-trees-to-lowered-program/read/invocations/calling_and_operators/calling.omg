@@ -248,6 +248,61 @@ machine same_source_digest(
     }
 }
 
+machine admit_single_entry_nomination(
+    nom: EntryNominationInput,
+    admitted_instances: @[CallingInstanceRow],
+    instance_count: u64,
+    seen_targets: @mutable [u64],
+    seen_count: u64,
+    entries: @mutable [EntryContractRow],
+    entry_count: u64
+) -> EntryAdmitResult
+    requires instance_count <= admitted_instances.length
+    requires seen_count <= seen_targets.length
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length {
+    match nom.target_empty || targets_contains_loop(@seen_targets[..], seen_count, nom.target_hash, 0u64) || seen_count >= seen_targets.length {
+        true -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+        false -> {
+            seen_targets[seen_count] = nom.target_hash;
+            let inst_pos: u64 = find_calling_instance_loop(admitted_instances, instance_count, nom.declaration_hash, nom.application_hash, 0u64);
+            match inst_pos < instance_count {
+                false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                true -> {
+                    let known_pos: u64 = find_entry_target_loop(@entries[..], entry_count, nom.target_hash, 0u64);
+                    match known_pos < entry_count {
+                        true -> {
+                            let known: EntryContractRow = entries[known_pos];
+                            match known.declaration_hash != nom.declaration_hash || known.application_hash != nom.application_hash || !same_source_digest(
+                                    @known.physical_source_digest,
+                                    @nom.physical_source_digest,
+                                    0
+                                ) || known.entry_machine != nom.entry_machine {
+                                true -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                                false -> EntryAdmitResult { status: CALL_OK, entry_count: entry_count }
+                            }
+                        },
+                        false ->
+                            match entry_count < entries.length {
+                                false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                                true -> {
+                                    entries[entry_count] = EntryContractRow {
+                                        target_hash: nom.target_hash,
+                                        declaration_hash: nom.declaration_hash,
+                                        application_hash: nom.application_hash,
+                                        physical_source_digest: nom.physical_source_digest,
+                                        entry_machine: nom.entry_machine
+                                    };
+                                    EntryAdmitResult { status: CALL_OK, entry_count: entry_count + 1u64 }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine admit_entries_loop(
     nominations: @[EntryNominationInput],
     index: u64,
@@ -266,66 +321,28 @@ machine admit_entries_loop(
     match index < nominations.length {
         false -> EntryAdmitResult { status: CALL_OK, entry_count: entry_count },
         true -> {
-            let nom: EntryNominationInput = nominations[index];
-            match nom.target_empty || targets_contains_loop(@seen_targets[..], seen_count, nom.target_hash, 0u64) {
-                true -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
-                false ->
-                    match seen_count < seen_targets.length {
-                        false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
-                        true -> {
-                            seen_targets[seen_count] = nom.target_hash;
-                            let inst_pos: u64 = find_calling_instance_loop(admitted_instances, instance_count, nom.declaration_hash, nom.application_hash, 0u64);
-                            match inst_pos < instance_count {
-                                false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
-                                true -> {
-                                    let known_pos: u64 = find_entry_target_loop(@entries[..], entry_count, nom.target_hash, 0u64);
-                                    match known_pos < entry_count {
-                                        true -> {
-                                            let known: EntryContractRow = entries[known_pos];
-                                            match known.declaration_hash != nom.declaration_hash || known.application_hash != nom.application_hash
-                                                    || !same_source_digest(@known.physical_source_digest, @nom.physical_source_digest, 0) || known.entry_machine != nom.entry_machine {
-                                                true -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
-                                                false ->
-                                                    admit_entries_loop(
-                                                        nominations,
-                                                        index + 1u64,
-                                                        admitted_instances,
-                                                        instance_count,
-                                                        seen_targets,
-                                                        seen_count + 1u64,
-                                                        entries,
-                                                        entry_count
-                                                    )
-                                            }
-                                        },
-                                        false ->
-                                            match entry_count < entries.length {
-                                                false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
-                                                true -> {
-                                                    entries[entry_count] = EntryContractRow {
-                                                        target_hash: nom.target_hash,
-                                                        declaration_hash: nom.declaration_hash,
-                                                        application_hash: nom.application_hash,
-                                                        physical_source_digest: nom.physical_source_digest,
-                                                        entry_machine: nom.entry_machine
-                                                    };
-                                                    admit_entries_loop(
-                                                        nominations,
-                                                        index + 1u64,
-                                                        admitted_instances,
-                                                        instance_count,
-                                                        seen_targets,
-                                                        seen_count + 1u64,
-                                                        entries,
-                                                        entry_count + 1u64
-                                                    )
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let step: EntryAdmitResult = admit_single_entry_nomination(
+                nominations[index],
+                admitted_instances,
+                instance_count,
+                seen_targets,
+                seen_count,
+                entries,
+                entry_count
+            );
+            match step.status == CALL_OK && seen_count < seen_targets.length {
+                true ->
+                    admit_entries_loop(
+                        nominations,
+                        index + 1u64,
+                        admitted_instances,
+                        instance_count,
+                        seen_targets,
+                        seen_count + 1u64,
+                        entries,
+                        step.entry_count
+                    ),
+                false -> step
             }
         }
     }

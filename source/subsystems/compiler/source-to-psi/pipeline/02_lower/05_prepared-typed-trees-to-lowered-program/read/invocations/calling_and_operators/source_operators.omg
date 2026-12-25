@@ -52,8 +52,65 @@ public data OperandAgreementInput [copy] {
     accessor_array_matches: bool8;
 }
 
+public data OrCollectResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+data OrStepOutcome [copy] {
+    ok: bool8;
+    next_sp: u64;
+    next_out: u64;
+}
+
+machine step_or_node(
+    node: DisjExprNode,
+    nid: u64,
+    work: @mutable [u64],
+    top: u64,
+    out_ors: @mutable [u64],
+    out_len: u64
+) -> OrStepOutcome
+    requires top <= work.length
+    requires out_len <= out_ors.length
+    ensures result.next_sp <= work.length && result.next_out <= out_ors.length {
+    match out_len < out_ors.length {
+        false -> OrStepOutcome { ok: false, next_sp: top, next_out: out_len },
+        true -> {
+            out_ors[out_len] = nid;
+            let next_out: u64 = out_len + 1u64;
+            match node.left_valid && top >= work.length {
+                true -> OrStepOutcome { ok: false, next_sp: top, next_out: next_out },
+                false -> {
+                    let sp1: u64 = match node.left_valid && top < work.length {
+                        true -> {
+                            work[top] = node.left;
+                            top + 1u64
+                        },
+                        false -> top
+                    };
+                    match node.right_valid && sp1 >= work.length {
+                        true -> OrStepOutcome { ok: false, next_sp: sp1, next_out: next_out },
+                        false -> {
+                            let sp2: u64 = match node.right_valid && sp1 < work.length {
+                                true -> {
+                                    work[sp1] = node.right;
+                                    sp1 + 1u64
+                                },
+                                false -> sp1
+                            };
+                            OrStepOutcome { ok: true, next_sp: sp2, next_out: next_out }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Fast-path non-`Or` root without touching `work_stack`; iteratively walks
-// nested `||` trees to record every completed builtin `||` node.
+// nested `||` trees to record every completed builtin `||` node, failing closed
+// with `OP_REJECT` if `work`, `out_ors`, or the step budget is exhausted.
 machine collect_or_loop(
     nodes: @[DisjExprNode],
     work: @mutable [u64],
@@ -61,48 +118,56 @@ machine collect_or_loop(
     out_ors: @mutable [u64],
     out_len: u64,
     steps_left: u64
-) -> u64
+) -> OrCollectResult
     requires sp <= work.length
     requires out_len <= out_ors.length
-    ensures result <= out_ors.length
+    ensures result.count <= out_ors.length
     terminates by steps_left {
-    match sp == 0u64 || steps_left == 0u64 {
-        true -> out_len,
-        false -> {
-            let top: u64 = sp - 1u64;
-            let nid: u64 = work[top];
-            match nid < nodes.length {
-                false -> collect_or_loop(nodes, work, top, out_ors, out_len, steps_left - 1u64),
-                true -> {
-                    let count: DisjExprNode = nodes[nid];
-                    match !count.is_or {
-                        true -> collect_or_loop(nodes, work, top, out_ors, out_len, steps_left - 1u64),
-                        false -> {
-                            let next_out: u64 = match out_len < out_ors.length {
-                                true -> {
-                                    out_ors[out_len] = nid;
-                                    out_len + 1u64
-                                },
-                                false -> out_len
-                            };
-                            let sp1: u64 = match count.left_valid && top < work.length {
-                                true -> {
-                                    work[top] = count.left;
-                                    top + 1u64
-                                },
-                                false -> top
-                            };
-                            let sp2: u64 = match count.right_valid && sp1 < work.length {
-                                true -> {
-                                    work[sp1] = count.right;
-                                    sp1 + 1u64
-                                },
-                                false -> sp1
-                            };
-                            collect_or_loop(nodes, work, sp2, out_ors, next_out, steps_left - 1u64)
+    match sp == 0u64 {
+        true -> OrCollectResult { status: OP_OK, count: out_len },
+        false ->
+            match steps_left == 0u64 {
+                true -> OrCollectResult { status: OP_REJECT, count: out_len },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let nid: u64 = work[top];
+                    match nid < nodes.length && nodes[nid].is_or {
+                        false -> collect_or_loop(nodes, work, top, out_ors, out_len, steps_left - 1u64),
+                        true -> {
+                            let step: OrStepOutcome = step_or_node(nodes[nid], nid, work, top, out_ors, out_len);
+                            match step.ok {
+                                true -> collect_or_loop(nodes, work, step.next_sp, out_ors, step.next_out, steps_left - 1u64),
+                                false -> OrCollectResult { status: OP_REJECT, count: step.next_out }
+                            }
                         }
                     }
                 }
+            }
+    }
+}
+
+public machine collect_vacuous_or_nodes_checked(
+    nodes: @[DisjExprNode],
+    root: u64,
+    work: @mutable [u64],
+    out_ors: @mutable [u64]
+) -> OrCollectResult
+    ensures result.count <= out_ors.length {
+    match root < nodes.length {
+        false -> OrCollectResult { status: OP_OK, count: 0u64 },
+        true -> {
+            let root_node: DisjExprNode = nodes[root];
+            match !root_node.is_or {
+                true -> OrCollectResult { status: OP_OK, count: 0u64 },
+                false ->
+                    match work.length == 0u64 {
+                        true -> OrCollectResult { status: OP_REJECT, count: 0u64 },
+                        false -> {
+                            work[0u64] = root;
+                            let max_steps: u64 = (nodes.length *| 2u64) +| 1u64;
+                            collect_or_loop(nodes, work, 1u64, out_ors, 0u64, max_steps)
+                        }
+                    }
             }
         }
     }
@@ -115,27 +180,7 @@ public machine collect_vacuous_or_nodes(
     out_ors: @mutable [u64]
 ) -> u64
     ensures result <= out_ors.length {
-    match root < nodes.length {
-        false -> 0u64,
-        true -> {
-            let range_value: DisjExprNode = nodes[root];
-            match !range_value.is_or {
-                true -> 0u64,
-                false ->
-                    match work.length == 0u64 {
-                        true -> 0u64,
-                        false -> {
-                            work[0u64] = root;
-                            let max_steps: u64 = match nodes.length <= 1048576u64 {
-                                true -> nodes.length * 2u64 + 1u64,
-                                false -> nodes.length
-                            };
-                            collect_or_loop(nodes, work, 1u64, out_ors, 0u64, max_steps)
-                        }
-                    }
-            }
-        }
-    }
+    collect_vacuous_or_nodes_checked(nodes, root, work, out_ors).count
 }
 
 public machine check_structural_operand_agreement(
@@ -151,6 +196,18 @@ public machine check_structural_operand_agreement(
     }
 }
 
+machine op_decision(
+    status: u64,
+    record_builtin: bool8,
+    checked_policy_fallback: bool8
+) -> CompleteOpDecision {
+    CompleteOpDecision {
+        status: status,
+        record_builtin: record_builtin,
+        checked_policy_fallback: checked_policy_fallback
+    }
+}
+
 public machine check_qualified_indexed_operator(
     is_indexed: bool8,
     known_intrinsic: bool8,
@@ -160,30 +217,14 @@ public machine check_qualified_indexed_operator(
     has_scoped_meaning: bool8
 ) -> CompleteOpDecision {
     match known_intrinsic || !is_indexed {
-        true -> CompleteOpDecision {
-                status: OP_OK,
-                record_builtin: true,
-                checked_policy_fallback: false
-            },
+        true -> op_decision(OP_OK, true, false),
         false ->
             match !has_collection_operand || resolved_count > 0u64 {
-                true -> CompleteOpDecision {
-                        status: OP_OK,
-                        record_builtin: false,
-                        checked_policy_fallback: false
-                    },
+                true -> op_decision(OP_OK, false, false),
                 false ->
                     match any_operand_qualified && !has_scoped_meaning {
-                        true -> CompleteOpDecision {
-                                status: OP_REJECT,
-                                record_builtin: false,
-                                checked_policy_fallback: false
-                            },
-                        false -> CompleteOpDecision {
-                                status: OP_OK,
-                                record_builtin: true,
-                                checked_policy_fallback: false
-                            }
+                        true -> op_decision(OP_REJECT, false, false),
+                        false -> op_decision(OP_OK, true, false)
                     }
             }
     }
@@ -213,17 +254,35 @@ machine scan_selections_loop(
                     match sel.target == TGT_LATE_BOUND {
                         true -> scan_selections_loop(selections, index + 1u64, true, true),
                         false ->
-                            match sel.target == TGT_BUILTIN {
+                            match sel.target == TGT_BUILTIN || (sel.target == TGT_CORE_INT && sel.core_int_valid) {
                                 true -> scan_selections_loop(selections, index + 1u64, true, pending),
-                                false ->
-                                    match sel.target == TGT_CORE_INT && sel.core_int_valid {
-                                        true -> scan_selections_loop(selections, index + 1u64, true, pending),
-                                        false -> SelectionScanResult { status: OP_FOREIGN, saw_operator: true, pending: pending }
-                                    }
+                                false -> SelectionScanResult { status: OP_FOREIGN, saw_operator: true, pending: pending }
                             }
                     }
             }
         }
+    }
+}
+
+machine decide_pending_operator(
+    owner_valid: bool8,
+    suffixed: bool8,
+    known_intrinsic: bool8,
+    core_int_policy_builtin: bool8,
+    has_spelling: bool8,
+    has_builtin_spelled_meaning: bool8
+) -> CompleteOpDecision {
+    match !owner_valid {
+        true -> op_decision(OP_FOREIGN, false, false),
+        false ->
+            match suffixed || known_intrinsic {
+                true -> op_decision(OP_OK, true, false),
+                false ->
+                    match !core_int_policy_builtin && has_spelling && !has_builtin_spelled_meaning {
+                        true -> op_decision(OP_OK, false, true),
+                        false -> op_decision(OP_OK, true, true)
+                    }
+            }
     }
 }
 
@@ -238,81 +297,35 @@ public machine complete_operator_decision(
     selections: @[AuthoredSelectionRow]
 ) -> CompleteOpDecision {
     match !expr_valid {
-        true -> CompleteOpDecision {
-                status: OP_FOREIGN,
-                record_builtin: false,
-                checked_policy_fallback: false
-            },
+        true -> op_decision(OP_FOREIGN, false, false),
         false ->
             match node_kind == OP_NODE_OTHER {
-                true -> CompleteOpDecision {
-                        status: OP_OK,
-                        record_builtin: false,
-                        checked_policy_fallback: false
-                    },
+                true -> op_decision(OP_OK, false, false),
                 false -> {
                     let has_spelling: bool8 = node_kind == OP_NODE_BINARY_SPELLED || node_kind == OP_NODE_UNARY_BITNOT || node_kind == OP_NODE_INDEX
                         || node_kind == OP_NODE_RANGE;
                     let scan: SelectionScanResult = scan_selections_loop(selections, 0u64, false, false);
                     match scan.status != OP_OK {
-                        true -> CompleteOpDecision {
-                                status: scan.status,
-                                record_builtin: false,
-                                checked_policy_fallback: false
-                            },
+                        true -> op_decision(scan.status, false, false),
                         false ->
                             match !scan.saw_operator {
                                 true ->
                                     match !known_intrinsic && has_spelling {
-                                        true -> CompleteOpDecision {
-                                                status: OP_FOREIGN,
-                                                record_builtin: false,
-                                                checked_policy_fallback: false
-                                            },
-                                        false -> CompleteOpDecision {
-                                                status: OP_OK,
-                                                record_builtin: false,
-                                                checked_policy_fallback: false
-                                            }
+                                        true -> op_decision(OP_FOREIGN, false, false),
+                                        false -> op_decision(OP_OK, false, false)
                                     },
                                 false ->
                                     match !scan.pending {
-                                        true -> CompleteOpDecision {
-                                                status: OP_OK,
-                                                record_builtin: false,
-                                                checked_policy_fallback: false
-                                            },
+                                        true -> op_decision(OP_OK, false, false),
                                         false ->
-                                            match !owner_valid {
-                                                true -> CompleteOpDecision {
-                                                        status: OP_FOREIGN,
-                                                        record_builtin: false,
-                                                        checked_policy_fallback: false
-                                                    },
-                                                false ->
-                                                    match suffixed || known_intrinsic {
-                                                        true -> CompleteOpDecision {
-                                                                status: OP_OK,
-                                                                record_builtin: true,
-                                                                checked_policy_fallback: false
-                                                            },
-                                                        false ->
-                                                            match !core_int_policy_builtin && has_spelling && !has_builtin_spelled_meaning {
-                                                                true ->
-                                                                    CompleteOpDecision {
-                                                                        status: OP_OK,
-                                                                        record_builtin: false,
-                                                                        checked_policy_fallback: true
-                                                                    },
-                                                                false ->
-                                                                    CompleteOpDecision {
-                                                                        status: OP_OK,
-                                                                        record_builtin: true,
-                                                                        checked_policy_fallback: true
-                                                                    }
-                                                            }
-                                                    }
-                                            }
+                                            decide_pending_operator(
+                                                owner_valid,
+                                                suffixed,
+                                                known_intrinsic,
+                                                core_int_policy_builtin,
+                                                has_spelling,
+                                                has_builtin_spelled_meaning
+                                            )
                                     }
                             }
                     }

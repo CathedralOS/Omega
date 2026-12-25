@@ -153,6 +153,13 @@ public machine test_vacuous_or_collection_and_operand_agreement()
     // Nested Or collects both Or nodes (2 and 1).
     let count: u64 = |sop|::collect_vacuous_or_nodes(@nodes[..], 2u64, @mutable work[..], @mutable out_ors[..]);
     assert_true(count == 2u64 && out_ors[0u64] == 2u64 && out_ors[1u64] == 1u64);
+    let checked_ok: |sop|::OrCollectResult = |ep|::collect_vacuous_or_nodes_checked(@nodes[..], 2u64, @mutable work[..], @mutable out_ors[..]);
+    assert_true(checked_ok.status == |sop|::OP_OK && checked_ok.count == 2u64);
+    // Undersized work stack or out_ors buffer fails closed with OP_REJECT.
+    let short_work: |sop|::OrCollectResult = |ep|::collect_vacuous_or_nodes_checked(@nodes[..], 2u64, @mutable work[0u64..1u64], @mutable out_ors[..]);
+    assert_true(short_work.status == |sop|::OP_REJECT);
+    let short_out: |sop|::OrCollectResult = |ep|::collect_vacuous_or_nodes_checked(@nodes[..], 2u64, @mutable work[..], @mutable out_ors[0u64..1u64]);
+    assert_true(short_out.status == |sop|::OP_REJECT);
 
     // Structural operand agreement ladder.
     let agree_ref: |sop|::OperandAgreementInput = |sop|::OperandAgreementInput {
