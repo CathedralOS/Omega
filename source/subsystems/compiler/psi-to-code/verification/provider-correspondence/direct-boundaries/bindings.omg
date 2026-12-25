@@ -343,6 +343,35 @@ machine check_abi_operands_loop(
     }
 }
 
+machine lookup_err(
+    status: u8
+) -> LookupResult {
+    LookupResult { status: status, index: 0u64 }
+}
+
+machine abi_covers_all_method_arguments(
+    method_argument_count: u64,
+    abi_operands: @[u64],
+    operands_start: u64,
+    operands_len: u64,
+    abi_cb_formals: @[u64],
+    cb_formals_start: u64,
+    cb_formals_len: u64
+) -> bool8
+    requires operands_start <= abi_operands.length && operands_len <= abi_operands.length - operands_start
+    requires cb_formals_start <= abi_cb_formals.length && cb_formals_len <= abi_cb_formals.length - cb_formals_start {
+    match {
+        method_argument_count == 0u64 -> true,
+        method_argument_count <= 64u64 -> {
+            let mask_ops: u64 = mark_ordinal_mask_loop(abi_operands, operands_start, operands_len, method_argument_count, 0u64, 0u64);
+            let mask_all: u64 = mark_ordinal_mask_loop(abi_cb_formals, cb_formals_start, cb_formals_len, method_argument_count, 0u64, mask_ops);
+            let expected_mask: u64 = 18446744073709551615u64 >>(64u64 - method_argument_count);
+            mask_all == expected_mask
+        },
+        _ -> check_abi_operands_loop(method_argument_count, abi_operands, operands_start, operands_len, abi_cb_formals, cb_formals_start, cb_formals_len, 0u64)
+    }
+}
+
 public machine declared_calling_abi(
     boundaries: @[|sch|::BoundaryDeclInput],
     abis: @[CallingAbiSpec],
@@ -350,80 +379,29 @@ public machine declared_calling_abi(
     abi_cb_formals: @[u64],
     boundary_id: u64
 ) -> LookupResult {
-    let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
-    transition bidx >= boundaries.length {
-        true -> LookupResult { status: DB_ERR_NO_CALLABLE_DECL, index: 0u64 },
+    let boundary_index: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
+    match boundary_index >= boundaries.length {
+        true -> lookup_err(DB_ERR_NO_CALLABLE_DECL),
         false -> {
-            let b: |sch|::BoundaryDeclInput = boundaries[bidx];
-            transition !b.has_declaration {
-                true -> LookupResult { status: DB_ERR_NO_CALLABLE_DECL, index: 0u64 },
-                false -> {
-                    let aidx: u64 = find_abi_by_boundary_loop(abis, boundary_id, 0u64, 0u64, 0u64);
-                    transition aidx >= abis.length {
-                        true -> LookupResult { status: DB_ERR_ABI_MISMATCH, index: 0u64 },
-                        false -> {
-                            let abi: CallingAbiSpec = abis[aidx];
-                            transition !abi.matches_declaration {
-                                true -> LookupResult { status: DB_ERR_ABI_MISMATCH, index: 0u64 },
-                                false -> {
-                                    let op_s: u64 = abi.operands_start;
-                                    let op_l: u64 = abi.operands_len;
-                                    let cb_s: u64 = abi.callback_formals_start;
-                                    let cb_l: u64 = abi.callback_formals_len;
-                                    transition op_s > abi_operands.length || cb_s > abi_cb_formals.length {
-                                        true -> LookupResult { status: DB_ERR_OMITTED_STATIC_OPERAND, index: 0u64 },
-                                        false -> {
-                                            transition op_l > abi_operands.length - op_s || cb_l > abi_cb_formals.length - cb_s {
-                                                true -> LookupResult { status: DB_ERR_OMITTED_STATIC_OPERAND, index: 0u64 },
-                                                false -> {
-                                                    let ops_ok: bool8 = match b.method_argument_count == 0u64 {
-                                                        true -> true,
-                                                        false ->
-                                                            match b.method_argument_count <= 64u64 {
-                                                                true -> {
-                                                                    let mask_ops: u64 = mark_ordinal_mask_loop(
-                                                                        abi_operands,
-                                                                        op_s,
-                                                                        op_l,
-                                                                        b.method_argument_count,
-                                                                        0u64,
-                                                                        0u64
-                                                                    );
-                                                                    let mask_all: u64 = mark_ordinal_mask_loop(
-                                                                        abi_cb_formals,
-                                                                        cb_s,
-                                                                        cb_l,
-                                                                        b.method_argument_count,
-                                                                        0u64,
-                                                                        mask_ops
-                                                                    );
-                                                                    let expected_mask: u64 = 18446744073709551615u64 >>(64u64 - b.method_argument_count);
-                                                                    mask_all == expected_mask
-                                                                },
-                                                                false ->
-                                                                    check_abi_operands_loop(
-                                                                        b.method_argument_count,
-                                                                        abi_operands,
-                                                                        op_s,
-                                                                        op_l,
-                                                                        abi_cb_formals,
-                                                                        cb_s,
-                                                                        cb_l,
-                                                                        0u64
-                                                                    )
-                                                            }
-                                                    };
-                                                    transition !ops_ok {
-                                                        true -> LookupResult { status: DB_ERR_OMITTED_STATIC_OPERAND, index: 0u64 },
-                                                        false -> LookupResult { status: DB_OK, index: aidx }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            let boundary: |sch|::BoundaryDeclInput = boundaries[boundary_index];
+            let abi_index: u64 = find_abi_by_boundary_loop(abis, boundary_id, 0u64, 0u64, 0u64);
+            match {
+                !boundary.has_declaration -> lookup_err(DB_ERR_NO_CALLABLE_DECL),
+                abi_index >= abis.length -> lookup_err(DB_ERR_ABI_MISMATCH),
+                _ -> {
+                    let abi: CallingAbiSpec = abis[abi_index];
+                    let operands_start: u64 = abi.operands_start;
+                    let operands_len: u64 = abi.operands_len;
+                    let cb_start: u64 = abi.callback_formals_start;
+                    let cb_len: u64 = abi.callback_formals_len;
+                    match {
+                        !abi.matches_declaration -> lookup_err(DB_ERR_ABI_MISMATCH),
+                        operands_start > abi_operands.length || cb_start > abi_cb_formals.length -> lookup_err(DB_ERR_OMITTED_STATIC_OPERAND),
+                        operands_len > abi_operands.length - operands_start || cb_len > abi_cb_formals.length - cb_start ->
+                            lookup_err(DB_ERR_OMITTED_STATIC_OPERAND),
+                        !abi_covers_all_method_arguments(boundary.method_argument_count, abi_operands, operands_start, operands_len, abi_cb_formals, cb_start, cb_len) ->
+                            lookup_err(DB_ERR_OMITTED_STATIC_OPERAND),
+                        _ -> LookupResult { status: DB_OK, index: abi_index }
                     }
                 }
             }
@@ -527,6 +505,51 @@ machine find_unique_method_loop(
     }
 }
 
+machine declared_schema_check_abi_and_method(
+    boundary: |sch|::BoundaryDeclInput,
+    schema_index: u64,
+    boundaries: @[|sch|::BoundaryDeclInput],
+    terminal_schemas: @[TerminalServiceSchemaSpec],
+    schema_methods: @[SchemaMethodEntry],
+    abis: @[CallingAbiSpec],
+    abi_operands: @[u64],
+    abi_cb_formals: @[u64],
+    boundary_id: u64
+) -> LookupResult
+    requires schema_index < terminal_schemas.length {
+    let abi_result: LookupResult = declared_calling_abi(boundaries, abis, abi_operands, abi_cb_formals, boundary_id);
+    match abi_result.status != DB_OK || abi_result.index >= abis.length {
+        true -> abi_result,
+        false -> {
+            let abi: CallingAbiSpec = abis[abi_result.index];
+            let terminal_schema: TerminalServiceSchemaSpec = terminal_schemas[schema_index];
+            let methods_start: u64 = terminal_schema.methods_start;
+            let methods_len: u64 = terminal_schema.methods_len;
+            match {
+                abi.requirement_identity == 0u64 -> lookup_err(DB_ERR_ABI_MISMATCH),
+                methods_start > schema_methods.length -> lookup_err(DB_ERR_NO_UNIQUE_METHOD),
+                methods_len > schema_methods.length - methods_start -> lookup_err(DB_ERR_NO_UNIQUE_METHOD),
+                _ -> {
+                    let method_result: LookupResult = find_unique_method_loop(
+                        schema_methods,
+                        methods_start,
+                        methods_len,
+                        abi.requirement_identity,
+                        0u64,
+                        0u64,
+                        0u64
+                    );
+                    match {
+                        method_result.status != DB_OK -> method_result,
+                        !boundary.memberships_valid -> lookup_err(DB_ERR_MEMBERSHIPS_INVALID),
+                        _ -> LookupResult { status: DB_OK, index: schema_index }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine declared_schema(
     boundaries: @[|sch|::BoundaryDeclInput],
     services: @[|sch|::ServiceDeclInput],
@@ -537,76 +560,35 @@ public machine declared_schema(
     abi_cb_formals: @[u64],
     boundary_id: u64
 ) -> LookupResult {
-    let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
-    transition bidx >= boundaries.length {
-        true -> LookupResult { status: DB_ERR_ABSENT_BOUNDARY, index: 0u64 },
+    let boundary_index: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
+    match boundary_index >= boundaries.length {
+        true -> lookup_err(DB_ERR_ABSENT_BOUNDARY),
         false -> {
-            let b: |sch|::BoundaryDeclInput = boundaries[bidx];
-            let ordinary_trait: bool8 = b.kind == |sch|::BKIND_TRAIT && b.role == |sch|::BROLE_CALLABLE && !b.has_numeric_intrinsic && b.has_declaration
-                && b.execution_kind == |sch|::EXEC_PROVIDER;
-            transition !ordinary_trait {
-                true -> LookupResult { status: DB_ERR_NOT_ORDINARY_TRAIT, index: 0u64 },
-                false -> {
-                    transition !b.has_owning_service {
-                        true -> LookupResult { status: DB_ERR_NO_UNIQUE_SERVICE, index: 0u64 },
-                        false -> {
-                            let sres: LookupResult = find_unique_service_loop(services, b.owning_service_id, 0u64, 0u64, 0u64);
-                            transition sres.status != DB_OK || sres.index >= services.length {
-                                true -> LookupResult { status: DB_ERR_NO_UNIQUE_SERVICE, index: 0u64 },
-                                false -> {
-                                    let svc: |sch|::ServiceDeclInput = services[sres.index];
-                                    let sch_idx: u64 = find_terminal_schema_loop(terminal_schemas, b.owner_id, svc.identity_id, 0u64, 0u64, 0u64);
-                                    transition sch_idx >= terminal_schemas.length {
-                                        true -> LookupResult { status: DB_ERR_NO_SCHEMA, index: 0u64 },
-                                        false -> {
-                                            let abi_res: LookupResult = declared_calling_abi(boundaries, abis, abi_operands, abi_cb_formals, boundary_id);
-                                            transition abi_res.status != DB_OK || abi_res.index >= abis.length {
-                                                true -> abi_res,
-                                                false -> {
-                                                    let abi: CallingAbiSpec = abis[abi_res.index];
-                                                    transition abi.requirement_identity == 0u64 {
-                                                        true -> LookupResult { status: DB_ERR_ABI_MISMATCH, index: 0u64 },
-                                                        false -> {
-                                                            let tsch: TerminalServiceSchemaSpec = terminal_schemas[sch_idx];
-                                                            let ms: u64 = tsch.methods_start;
-                                                            let ml: u64 = tsch.methods_len;
-                                                            transition ms > schema_methods.length {
-                                                                true -> LookupResult { status: DB_ERR_NO_UNIQUE_METHOD, index: 0u64 },
-                                                                false -> {
-                                                                    transition ml > schema_methods.length - ms {
-                                                                        true -> LookupResult { status: DB_ERR_NO_UNIQUE_METHOD, index: 0u64 },
-                                                                        false -> {
-                                                                            let mres: LookupResult = find_unique_method_loop(
-                                                                                schema_methods,
-                                                                                ms,
-                                                                                ml,
-                                                                                abi.requirement_identity,
-                                                                                0u64,
-                                                                                0u64,
-                                                                                0u64
-                                                                            );
-                                                                            transition mres.status != DB_OK {
-                                                                                true -> mres,
-                                                                                false -> {
-                                                                                    transition !b.memberships_valid {
-                                                                                        true -> LookupResult { status: DB_ERR_MEMBERSHIPS_INVALID, index: 0u64 },
-                                                                                        false -> LookupResult { status: DB_OK, index: sch_idx }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            let boundary: |sch|::BoundaryDeclInput = boundaries[boundary_index];
+            let ordinary_trait: bool8 = boundary.kind == |sch|::BKIND_TRAIT && boundary.role == |sch|::BROLE_CALLABLE && !boundary.has_numeric_intrinsic
+                && boundary.has_declaration && boundary.execution_kind == |sch|::EXEC_PROVIDER;
+            let service_result: LookupResult = find_unique_service_loop(services, boundary.owning_service_id, 0u64, 0u64, 0u64);
+            match {
+                !ordinary_trait -> lookup_err(DB_ERR_NOT_ORDINARY_TRAIT),
+                !boundary.has_owning_service -> lookup_err(DB_ERR_NO_UNIQUE_SERVICE),
+                service_result.status != DB_OK || service_result.index >= services.length -> lookup_err(DB_ERR_NO_UNIQUE_SERVICE),
+                _ -> {
+                    let service: |sch|::ServiceDeclInput = services[service_result.index];
+                    let schema_index: u64 = find_terminal_schema_loop(terminal_schemas, boundary.owner_id, service.identity_id, 0u64, 0u64, 0u64);
+                    match schema_index >= terminal_schemas.length {
+                        true -> lookup_err(DB_ERR_NO_SCHEMA),
+                        false ->
+                            declared_schema_check_abi_and_method(
+                                boundary,
+                                schema_index,
+                                boundaries,
+                                terminal_schemas,
+                                schema_methods,
+                                abis,
+                                abi_operands,
+                                abi_cb_formals,
+                                boundary_id
+                            )
                     }
                 }
             }
@@ -745,72 +727,114 @@ machine calling_app_dup_before_loop(
     }
 }
 
-machine validate_foreign_calling_apps_loop(
+machine validate_one_foreign_calling_app(
     leaf: DirectBoundaryLeafSpec,
     calling_apps: @[CallingAppEntry],
-    f_start: u64,
-    f_len: u64,
-    s_start: u64,
-    s_len: u64,
+    foreign_start: u64,
+    foreign_len: u64,
+    satisfied_start: u64,
+    satisfied_len: u64,
     expected_count: u64,
-    i: u64
+    app_index: u64
 ) -> u8
-    requires f_start <= calling_apps.length && f_len <= calling_apps.length - f_start && i <= f_len
-    requires s_start <= calling_apps.length && s_len <= calling_apps.length - s_start
-    terminates by f_len - i {
-    transition i < f_len {
-        true -> {
-            let dup: bool8 = calling_app_dup_before_loop(calling_apps, f_start, f_len, i, 0u64);
-            transition dup {
+    requires foreign_start <= calling_apps.length && foreign_len <= calling_apps.length - foreign_start && app_index < foreign_len
+    requires satisfied_start <= calling_apps.length && satisfied_len <= calling_apps.length - satisfied_start {
+    let is_duplicate: bool8 = calling_app_dup_before_loop(calling_apps, foreign_start, foreign_len, app_index, 0u64);
+    let app: CallingAppEntry = calling_apps[foreign_start + app_index];
+    let app_invalid: bool8 = app.abi_id == 0u64 || app.commitment == 0u64 || app.requirement_identity != leaf.satisfied_requirement_identity || app.recomputed_commitment != app.commitment;
+    match {
+        is_duplicate || app_invalid -> DB_ERR_CALLING_ROSTER_INVALID,
+        expected_count == 0u64 -> DB_OK,
+        _ -> {
+            let selected_index: u64 = find_calling_by_abi_loop(
+                calling_apps,
+                satisfied_start,
+                satisfied_len,
+                leaf.satisfied_requirement_identity,
+                app.abi_id,
+                0u64,
+                0u64,
+                0u64
+            );
+            match selected_index >= calling_apps.length {
                 true -> DB_ERR_CALLING_ROSTER_INVALID,
                 false -> {
-                    let app: CallingAppEntry = calling_apps[f_start + i];
-                    let app_bad: bool8 = app.abi_id == 0u64 || app.commitment == 0u64 || app.requirement_identity != leaf.satisfied_requirement_identity
-                        || app.recomputed_commitment != app.commitment;
-                    transition app_bad {
+                    let selected: CallingAppEntry = calling_apps[selected_index];
+                    match selected.report_fingerprint != app.report_fingerprint || selected.commitment != app.commitment {
                         true -> DB_ERR_CALLING_ROSTER_INVALID,
-                        false -> {
-                            transition expected_count == 0u64 {
-                                true -> validate_foreign_calling_apps_loop(leaf, calling_apps, f_start, f_len, s_start, s_len, expected_count, i + 1u64),
-                                false -> {
-                                    let sel_idx: u64 = find_calling_by_abi_loop(
-                                        calling_apps,
-                                        s_start,
-                                        s_len,
-                                        leaf.satisfied_requirement_identity,
-                                        app.abi_id,
-                                        0u64,
-                                        0u64,
-                                        0u64
-                                    );
-                                    transition sel_idx >= calling_apps.length {
-                                        true -> DB_ERR_CALLING_ROSTER_INVALID,
-                                        false -> {
-                                            let selected: CallingAppEntry = calling_apps[sel_idx];
-                                            transition selected.report_fingerprint != app.report_fingerprint || selected.commitment != app.commitment {
-                                                true -> DB_ERR_CALLING_ROSTER_INVALID,
-                                                false ->
-                                                    validate_foreign_calling_apps_loop(
-                                                        leaf,
-                                                        calling_apps,
-                                                        f_start,
-                                                        f_len,
-                                                        s_start,
-                                                        s_len,
-                                                        expected_count,
-                                                        i + 1u64
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false -> DB_OK
                     }
                 }
             }
-        },
-        false -> DB_OK
+        }
+    }
+}
+
+machine validate_foreign_calling_apps_loop(
+    leaf: DirectBoundaryLeafSpec,
+    calling_apps: @[CallingAppEntry],
+    foreign_start: u64,
+    foreign_len: u64,
+    satisfied_start: u64,
+    satisfied_len: u64,
+    expected_count: u64,
+    app_index: u64
+) -> u8
+    requires foreign_start <= calling_apps.length && foreign_len <= calling_apps.length - foreign_start && app_index <= foreign_len
+    requires satisfied_start <= calling_apps.length && satisfied_len <= calling_apps.length - satisfied_start
+    terminates by foreign_len - app_index {
+    match app_index >= foreign_len {
+        true -> DB_OK,
+        false -> {
+            let entry_status: u8 = validate_one_foreign_calling_app(
+                leaf,
+                calling_apps,
+                foreign_start,
+                foreign_len,
+                satisfied_start,
+                satisfied_len,
+                expected_count,
+                app_index
+            );
+            match entry_status != DB_OK {
+                true -> entry_status,
+                false ->
+                    validate_foreign_calling_apps_loop(
+                        leaf,
+                        calling_apps,
+                        foreign_start,
+                        foreign_len,
+                        satisfied_start,
+                        satisfied_len,
+                        expected_count,
+                        app_index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine validate_foreign_custody_roster(
+    leaf: DirectBoundaryLeafSpec,
+    original_requirement_identity: u64,
+    calling_apps: @[CallingAppEntry]
+) -> u8 {
+    let satisfied_start: u64 = leaf.satisfied_calling_start;
+    let satisfied_len: u64 = leaf.satisfied_calling_len;
+    let foreign_start: u64 = leaf.foreign_calling_start;
+    let foreign_len: u64 = leaf.foreign_calling_len;
+    match {
+        leaf.foreign_requirement_id != leaf.row_requirement_identity -> DB_ERR_CUSTODY_INVALID,
+        satisfied_start > calling_apps.length || foreign_start > calling_apps.length -> DB_ERR_CALLING_ROSTER_INVALID,
+        satisfied_len > calling_apps.length - satisfied_start || foreign_len > calling_apps.length - foreign_start -> DB_ERR_CALLING_ROSTER_INVALID,
+        _ -> {
+            let expected_count: u64 = count_calling_for_req_loop(calling_apps, satisfied_start, satisfied_len, original_requirement_identity, 0u64, 0u64);
+            match expected_count != 0u64 && expected_count != foreign_len {
+                true -> DB_ERR_CALLING_ROSTER_INVALID,
+                false ->
+                    validate_foreign_calling_apps_loop(leaf, calling_apps, foreign_start, foreign_len, satisfied_start, satisfied_len, expected_count, 0u64)
+            }
+        }
     }
 }
 
@@ -819,104 +843,41 @@ public machine validate_calling_custody(
     schema_methods: @[SchemaMethodEntry],
     calling_apps: @[CallingAppEntry]
 ) -> u8 {
-    let basic_bad: bool8 = !leaf.satisfied_schema_valid || leaf.row_count != 1u64 || leaf.plan_method_count != 1u64 || leaf.row_requirement_identity == 0u64
+    let basic_invalid: bool8 = !leaf.satisfied_schema_valid || leaf.row_count != 1u64 || leaf.plan_method_count != 1u64 || leaf.row_requirement_identity == 0u64
         || leaf.plan_method_req_id != leaf.row_declared_requirement_identity || leaf.plan_trait_name_id != leaf.row_requirement_identity || leaf.plan_has_receivers
         || leaf.plan_has_calling_apps || !leaf.plan_has_original_coord;
-    transition basic_bad {
-        true -> DB_ERR_CUSTODY_INVALID,
-        false -> {
-            let sig_bad: bool8 = match leaf.has_row_calling_signature {
-                true ->
-                    leaf.row_calling_signature == 0u64 || leaf.execution_kind != LEAF_EXEC_FOREIGN_OK || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length
-                        || leaf.row_declared_requirement_identity != leaf.satisfied_requirement_identity || calling_apps[leaf.foreign_calling_start].abi_id != leaf.row_calling_signature
-                        || calling_apps[leaf.foreign_calling_start].requirement_identity != leaf.row_declared_requirement_identity,
-                false -> leaf.row_declared_requirement_identity != leaf.row_requirement_identity
-            };
-            transition sig_bad {
+    let signature_invalid: bool8 = match leaf.has_row_calling_signature {
+        true ->
+            leaf.row_calling_signature == 0u64 || leaf.execution_kind != LEAF_EXEC_FOREIGN_OK || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length
+                || leaf.row_declared_requirement_identity != leaf.satisfied_requirement_identity || calling_apps[leaf.foreign_calling_start].abi_id != leaf.row_calling_signature
+                || calling_apps[leaf.foreign_calling_start].requirement_identity != leaf.row_declared_requirement_identity,
+        false -> leaf.row_declared_requirement_identity != leaf.row_requirement_identity
+    };
+    let methods_start: u64 = leaf.satisfied_methods_start;
+    let methods_len: u64 = leaf.satisfied_methods_len;
+    match {
+        basic_invalid || signature_invalid -> DB_ERR_CUSTODY_INVALID,
+        methods_start > schema_methods.length -> DB_ERR_CUSTODY_INVALID,
+        methods_len > schema_methods.length - methods_start -> DB_ERR_CUSTODY_INVALID,
+        _ -> {
+            let orig_result: LookupResult = find_unique_method_loop(
+                schema_methods,
+                methods_start,
+                methods_len,
+                leaf.satisfied_requirement_identity,
+                0u64,
+                0u64,
+                0u64
+            );
+            match orig_result.status != DB_OK || orig_result.index >= schema_methods.length {
                 true -> DB_ERR_CUSTODY_INVALID,
                 false -> {
-                    let sm_s: u64 = leaf.satisfied_methods_start;
-                    let sm_l: u64 = leaf.satisfied_methods_len;
-                    transition sm_s > schema_methods.length {
-                        true -> DB_ERR_CUSTODY_INVALID,
-                        false -> {
-                            transition sm_l > schema_methods.length - sm_s {
-                                true -> DB_ERR_CUSTODY_INVALID,
-                                false -> {
-                                    let orig_res: LookupResult = find_unique_method_loop(
-                                        schema_methods,
-                                        sm_s,
-                                        sm_l,
-                                        leaf.satisfied_requirement_identity,
-                                        0u64,
-                                        0u64,
-                                        0u64
-                                    );
-                                    transition orig_res.status != DB_OK || orig_res.index >= schema_methods.length {
-                                        true -> DB_ERR_CUSTODY_INVALID,
-                                        false -> {
-                                            let original: SchemaMethodEntry = schema_methods[orig_res.index];
-                                            transition leaf.plan_method_contract_digest != original.contract_digest {
-                                                true -> DB_ERR_CUSTODY_INVALID,
-                                                false -> {
-                                                    transition leaf.execution_kind > LEAF_EXEC_CHECKED_MACHINE {
-                                                        true -> DB_ERR_CUSTODY_INVALID,
-                                                        false -> {
-                                                            transition leaf.execution_kind != LEAF_EXEC_FOREIGN_OK {
-                                                                true -> DB_OK,
-                                                                false -> {
-                                                                    transition leaf.foreign_requirement_id != leaf.row_requirement_identity {
-                                                                        true -> DB_ERR_CUSTODY_INVALID,
-                                                                        false -> {
-                                                                            let sc_s: u64 = leaf.satisfied_calling_start;
-                                                                            let sc_l: u64 = leaf.satisfied_calling_len;
-                                                                            let fc_s: u64 = leaf.foreign_calling_start;
-                                                                            let fc_l: u64 = leaf.foreign_calling_len;
-                                                                            transition sc_s > calling_apps.length || fc_s > calling_apps.length {
-                                                                                true -> DB_ERR_CALLING_ROSTER_INVALID,
-                                                                                false -> {
-                                                                                    transition sc_l > calling_apps.length - sc_s || fc_l > calling_apps.length - fc_s {
-                                                                                        true -> DB_ERR_CALLING_ROSTER_INVALID,
-                                                                                        false -> {
-                                                                                            let expected_count: u64 = count_calling_for_req_loop(
-                                                                                                calling_apps,
-                                                                                                sc_s,
-                                                                                                sc_l,
-                                                                                                original.requirement_identity,
-                                                                                                0u64,
-                                                                                                0u64
-                                                                                            );
-                                                                                            transition expected_count != 0u64 && expected_count != fc_l {
-                                                                                                true -> DB_ERR_CALLING_ROSTER_INVALID,
-                                                                                                false ->
-                                                                                                    validate_foreign_calling_apps_loop(
-                                                                                                        leaf,
-                                                                                                        calling_apps,
-                                                                                                        fc_s,
-                                                                                                        fc_l,
-                                                                                                        sc_s,
-                                                                                                        sc_l,
-                                                                                                        expected_count,
-                                                                                                        0u64
-                                                                                                    )
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let original: SchemaMethodEntry = schema_methods[orig_result.index];
+                    match {
+                        leaf.plan_method_contract_digest != original.contract_digest -> DB_ERR_CUSTODY_INVALID,
+                        leaf.execution_kind > LEAF_EXEC_CHECKED_MACHINE -> DB_ERR_CUSTODY_INVALID,
+                        leaf.execution_kind != LEAF_EXEC_FOREIGN_OK -> DB_OK,
+                        _ -> validate_foreign_custody_roster(leaf, original.requirement_identity, calling_apps)
                     }
                 }
             }
@@ -960,6 +921,90 @@ machine find_float_entry_loop(
     }
 }
 
+machine validate_numeric_primitive_leaf(
+    leaf: DirectBoundaryLeafSpec,
+    boundary: |sch|::BoundaryDeclInput,
+    boundary_index: u64,
+    services: @[|sch|::ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    float_entries: @[FloatTargetEntry],
+    sch_scratch: @mutable |sch|::SchemaScratch
+) -> LookupResult {
+    let numeric_result: |sch|::SchemaProjectResult = |sch|::numeric_requirement_schema(
+        boundary,
+        services,
+        param_types,
+        service_ceilings,
+        sync_inv_service_ids,
+        sch_scratch
+    );
+    let float_index: u64 = find_float_entry_loop(float_entries, leaf.target_id, leaf.row_requirement_identity, 0u64, 0u64, 0u64);
+    match {
+        numeric_result.status != |sch|::SCH_OK || leaf.satisfied_schema_digest != numeric_result.schema.schema_fingerprint || !boundary.has_numeric_intrinsic ->
+            lookup_err(DB_ERR_NUMERIC_DRIFT),
+        float_index >= float_entries.length -> lookup_err(DB_ERR_NUMERIC_DRIFT),
+        _ -> {
+            let float_entry: FloatTargetEntry = float_entries[float_index];
+            match {
+                leaf.float_realization_kind != float_entry.realization_kind -> lookup_err(DB_ERR_NUMERIC_DRIFT),
+                float_entry.realization_kind == FLOAT_REAL_CATALOG_INTRINSIC -> {
+                    let intrinsic_ok: bool8 = leaf.execution_kind == LEAF_EXEC_INTRINSIC && leaf.has_intrinsic_id && leaf.intrinsic_id != 0u64
+                        && leaf.intrinsic_id == boundary.numeric_intrinsic_id;
+                    match intrinsic_ok {
+                        true -> LookupResult { status: DB_OK, index: boundary_index },
+                        false -> lookup_err(DB_ERR_NUMERIC_DRIFT)
+                    }
+                },
+                float_entry.realization_kind == FLOAT_REAL_CHECKED_MACHINE -> {
+                    let machine_ok: bool8 = float_entry.cand_boundary_id != 0u64 && float_entry.cand_provider_decl_id != 0u64 && float_entry.cand_provider_id != 0u64
+                        && float_entry.cand_machine_id != 0u64 && float_entry.cand_package_key != 0u64 && float_entry.cand_boundary_id == boundary.id
+                        && leaf.execution_kind == LEAF_EXEC_CHECKED_MACHINE && leaf.checked_provider_decl_id == float_entry.cand_provider_decl_id
+                        && leaf.checked_provider_id == float_entry.cand_provider_id && leaf.checked_machine_id == float_entry.cand_machine_id
+                        && leaf.has_provider_declaration && leaf.provider_declaration_id == float_entry.cand_provider_decl_id && leaf.provider_type_id == float_entry.cand_provider_id
+                        && leaf.origin_package_key == float_entry.cand_package_key && leaf.row_binding_kind == ROW_BIND_CHECKED_ADAPTER && leaf.row_machine_identity == float_entry.cand_machine_id
+                        && leaf.row_machine_package_key == float_entry.cand_package_key;
+                    match machine_ok {
+                        true -> LookupResult { status: DB_OK, index: boundary_index },
+                        false -> lookup_err(DB_ERR_NUMERIC_DRIFT)
+                    }
+                },
+                _ -> lookup_err(DB_ERR_NUMERIC_DRIFT)
+            }
+        }
+    }
+}
+
+machine validate_hosted_primitive_leaf(
+    leaf: DirectBoundaryLeafSpec,
+    boundary: |sch|::BoundaryDeclInput,
+    boundary_index: u64,
+    boundaries: @[|sch|::BoundaryDeclInput],
+    services: @[|sch|::ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    sch_scratch: @mutable |sch|::SchemaScratch
+) -> LookupResult {
+    let host_result: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
+        boundaries,
+        services,
+        param_types,
+        service_ceilings,
+        sync_inv_service_ids,
+        boundary.hosted_op,
+        boundary.hosted_requirement_id,
+        sch_scratch
+    );
+    let hosted_ok: bool8 = host_result.status == |sch|::SCH_OK && boundary.hosted_op == |sch|::HOSTED_OP_PROCESS_EXIT && leaf.satisfied_schema_digest == host_result.schema.schema_fingerprint
+        && leaf.execution_kind == LEAF_EXEC_INTRINSIC && leaf.has_intrinsic_id && leaf.intrinsic_id == INTRINSIC_HOSTED_EXIT_I32;
+    match hosted_ok {
+        true -> LookupResult { status: DB_OK, index: boundary_index },
+        false -> lookup_err(DB_ERR_HOSTED_DRIFT)
+    }
+}
+
 public machine bound_calling_declaration(
     leaf: DirectBoundaryLeafSpec,
     boundaries: @[|sch|::BoundaryDeclInput],
@@ -976,128 +1021,57 @@ public machine bound_calling_declaration(
     float_entries: @[FloatTargetEntry],
     sch_scratch: @mutable |sch|::SchemaScratch
 ) -> LookupResult {
-    let cust_st: u8 = validate_calling_custody(leaf, schema_methods, calling_apps);
-    transition cust_st != DB_OK {
-        true -> LookupResult { status: cust_st, index: 0u64 },
+    let custody_status: u8 = validate_calling_custody(leaf, schema_methods, calling_apps);
+    match custody_status != DB_OK {
+        true -> lookup_err(custody_status),
         false -> {
-            let rec: LookupResult = receiving_decl_loop(boundaries, leaf, true, leaf.row_requirement_identity, 0u64, 0u64, 0u64);
-            transition rec.status != DB_OK || rec.index >= boundaries.length {
-                true -> rec,
+            let receiving_result: LookupResult = receiving_decl_loop(boundaries, leaf, true, leaf.row_requirement_identity, 0u64, 0u64, 0u64);
+            match receiving_result.status != DB_OK || receiving_result.index >= boundaries.length {
+                true -> receiving_result,
                 false -> {
-                    let b: |sch|::BoundaryDeclInput = boundaries[rec.index];
-                    let src_kind: u8 = direct_binding_source_from_execution(b.execution_kind);
-                    transition src_kind == SOURCE_ERR_COMPILER_OWNED {
-                        true -> LookupResult { status: DB_ERR_COMPILER_OWNED_OP, index: 0u64 },
-                        false -> {
-                            transition b.execution_kind == |sch|::EXEC_NUMERIC_PRIMITIVE {
-                                true -> {
-                                    let num_res: |sch|::SchemaProjectResult = |sch|::numeric_requirement_schema(
-                                        b,
-                                        services,
-                                        param_types,
-                                        service_ceilings,
-                                        sync_inv_service_ids,
-                                        sch_scratch
-                                    );
-                                    transition num_res.status != |sch|::SCH_OK || leaf.satisfied_schema_digest != num_res.schema.schema_fingerprint
-                                            || !b.has_numeric_intrinsic {
-                                        true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
-                                        false -> {
-                                            let fidx: u64 = find_float_entry_loop(
-                                                float_entries,
-                                                leaf.target_id,
-                                                leaf.row_requirement_identity,
-                                                0u64,
-                                                0u64,
-                                                0u64
-                                            );
-                                            transition fidx >= float_entries.length {
-                                                true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
-                                                false -> {
-                                                    let fe: FloatTargetEntry = float_entries[fidx];
-                                                    transition leaf.float_realization_kind != fe.realization_kind {
-                                                        true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
-                                                        false -> {
-                                                            transition fe.realization_kind == FLOAT_REAL_CATALOG_INTRINSIC {
-                                                                true -> {
-                                                                    let ok: bool8 = leaf.execution_kind == LEAF_EXEC_INTRINSIC && leaf.has_intrinsic_id
-                                                                        && leaf.intrinsic_id != 0u64 && leaf.intrinsic_id == b.numeric_intrinsic_id;
-                                                                    transition !ok {
-                                                                        true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
-                                                                        false -> LookupResult { status: DB_OK, index: rec.index }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition fe.realization_kind == FLOAT_REAL_CHECKED_MACHINE {
-                                                                        true -> {
-                                                                            let ok: bool8 = fe.cand_boundary_id != 0u64 && fe.cand_provider_decl_id != 0u64
-                                                                                && fe.cand_provider_id != 0u64 && fe.cand_machine_id != 0u64 && fe.cand_package_key != 0u64
-                                                                                && fe.cand_boundary_id == b.id && leaf.execution_kind == LEAF_EXEC_CHECKED_MACHINE
-                                                                                && leaf.checked_provider_decl_id == fe.cand_provider_decl_id && leaf.checked_provider_id == fe.cand_provider_id
-                                                                                && leaf.checked_machine_id == fe.cand_machine_id && leaf.has_provider_declaration
-                                                                                && leaf.provider_declaration_id == fe.cand_provider_decl_id && leaf.provider_type_id == fe.cand_provider_id
-                                                                                && leaf.origin_package_key == fe.cand_package_key && leaf.row_binding_kind == ROW_BIND_CHECKED_ADAPTER
-                                                                                && leaf.row_machine_identity == fe.cand_machine_id && leaf.row_machine_package_key == fe.cand_package_key;
-                                                                            transition !ok {
-                                                                                true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
-                                                                                false -> LookupResult { status: DB_OK, index: rec.index }
-                                                                            }
-                                                                        },
-                                                                        false -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition leaf.float_realization_kind != FLOAT_REAL_NONE {
-                                        true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
-                                        false -> {
-                                            transition b.execution_kind == |sch|::EXEC_HOSTED_PRIMITIVE {
-                                                true -> {
-                                                    let host_res: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
-                                                        boundaries,
-                                                        services,
-                                                        param_types,
-                                                        service_ceilings,
-                                                        sync_inv_service_ids,
-                                                        b.hosted_op,
-                                                        b.hosted_requirement_id,
-                                                        sch_scratch
-                                                    );
-                                                    let ok: bool8 = host_res.status == |sch|::SCH_OK && b.hosted_op == |sch|::HOSTED_OP_PROCESS_EXIT
-                                                        && leaf.satisfied_schema_digest == host_res.schema.schema_fingerprint && leaf.execution_kind == LEAF_EXEC_INTRINSIC
-                                                        && leaf.has_intrinsic_id && leaf.intrinsic_id == INTRINSIC_HOSTED_EXIT_I32;
-                                                    transition !ok {
-                                                        true -> LookupResult { status: DB_ERR_HOSTED_DRIFT, index: 0u64 },
-                                                        false -> LookupResult { status: DB_OK, index: rec.index }
-                                                    }
-                                                },
-                                                false ->
-                                                    validate_bound_provider_leaf(
-                                                        leaf,
-                                                        b,
-                                                        rec.index,
-                                                        boundaries,
-                                                        services,
-                                                        terminal_schemas,
-                                                        schema_methods,
-                                                        calling_apps,
-                                                        abis,
-                                                        abi_operands,
-                                                        abi_cb_formals
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let boundary: |sch|::BoundaryDeclInput = boundaries[receiving_result.index];
+                    let source_kind: u8 = direct_binding_source_from_execution(boundary.execution_kind);
+                    match {
+                        source_kind == SOURCE_ERR_COMPILER_OWNED -> lookup_err(DB_ERR_COMPILER_OWNED_OP),
+                        boundary.execution_kind == |sch|::EXEC_NUMERIC_PRIMITIVE ->
+                            validate_numeric_primitive_leaf(
+                                leaf,
+                                boundary,
+                                receiving_result.index,
+                                services,
+                                param_types,
+                                service_ceilings,
+                                sync_inv_service_ids,
+                                float_entries,
+                                sch_scratch
+                            ),
+                        leaf.float_realization_kind != FLOAT_REAL_NONE -> lookup_err(DB_ERR_NUMERIC_DRIFT),
+                        boundary.execution_kind == |sch|::EXEC_HOSTED_PRIMITIVE ->
+                            validate_hosted_primitive_leaf(
+                                leaf,
+                                boundary,
+                                receiving_result.index,
+                                boundaries,
+                                services,
+                                param_types,
+                                service_ceilings,
+                                sync_inv_service_ids,
+                                sch_scratch
+                            ),
+                        _ ->
+                            validate_bound_provider_leaf(
+                                leaf,
+                                boundary,
+                                receiving_result.index,
+                                boundaries,
+                                services,
+                                terminal_schemas,
+                                schema_methods,
+                                calling_apps,
+                                abis,
+                                abi_operands,
+                                abi_cb_formals
+                            )
                     }
                 }
             }
@@ -1105,10 +1079,11 @@ public machine bound_calling_declaration(
     }
 }
 
-machine validate_bound_provider_leaf(
+machine validate_trait_foreign_contract(
     leaf: DirectBoundaryLeafSpec,
-    b: |sch|::BoundaryDeclInput,
-    b_index: u64,
+    boundary: |sch|::BoundaryDeclInput,
+    boundary_index: u64,
+    abi: CallingAbiSpec,
     boundaries: @[|sch|::BoundaryDeclInput],
     services: @[|sch|::ServiceDeclInput],
     terminal_schemas: @[TerminalServiceSchemaSpec],
@@ -1118,54 +1093,69 @@ machine validate_bound_provider_leaf(
     abi_operands: @[u64],
     abi_cb_formals: @[u64]
 ) -> LookupResult {
-    let need_abi: bool8 = leaf.has_row_calling_signature || b.kind == |sch|::BKIND_TRAIT;
-    transition !need_abi {
-        true -> LookupResult { status: DB_OK, index: b_index },
+    let schema_result: LookupResult = declared_schema(boundaries, services, terminal_schemas, schema_methods, abis, abi_operands, abi_cb_formals, boundary.id);
+    match schema_result.status != DB_OK || schema_result.index >= terminal_schemas.length {
+        true -> schema_result,
         false -> {
-            let abi_res: LookupResult = declared_calling_abi(boundaries, abis, abi_operands, abi_cb_formals, b.id);
-            transition abi_res.status != DB_OK || abi_res.index >= abis.length {
-                true -> abi_res,
+            let terminal_schema: TerminalServiceSchemaSpec = terminal_schemas[schema_result.index];
+            let contract_invalid: bool8 = leaf.satisfied_schema_digest != terminal_schema.surface_digest || leaf.satisfied_requirement_identity != abi.requirement_identity
+                || !leaf.has_row_calling_signature || leaf.row_calling_signature != abi.abi_id || leaf.execution_kind != LEAF_EXEC_FOREIGN_OK
+                || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length;
+            match contract_invalid {
+                true -> lookup_err(DB_ERR_TRAIT_FOREIGN_DRIFT),
                 false -> {
-                    let abi: CallingAbiSpec = abis[abi_res.index];
-                    let sig_mismatch: bool8 = leaf.has_row_calling_signature && (leaf.row_calling_signature != abi.abi_id || abi.requirement_identity != leaf.satisfied_requirement_identity);
-                    transition sig_mismatch {
-                        true -> LookupResult { status: DB_ERR_ABI_MISMATCH, index: 0u64 },
-                        false -> {
-                            transition b.kind != |sch|::BKIND_TRAIT {
-                                true -> LookupResult { status: DB_OK, index: b_index },
-                                false -> {
-                                    let sch_res: LookupResult = declared_schema(
-                                        boundaries,
-                                        services,
-                                        terminal_schemas,
-                                        schema_methods,
-                                        abis,
-                                        abi_operands,
-                                        abi_cb_formals,
-                                        b.id
-                                    );
-                                    transition sch_res.status != DB_OK || sch_res.index >= terminal_schemas.length {
-                                        true -> sch_res,
-                                        false -> {
-                                            let tsch: TerminalServiceSchemaSpec = terminal_schemas[sch_res.index];
-                                            let contract_bad: bool8 = leaf.satisfied_schema_digest != tsch.surface_digest || leaf.satisfied_requirement_identity != abi.requirement_identity
-                                                || !leaf.has_row_calling_signature || leaf.row_calling_signature != abi.abi_id || leaf.execution_kind != LEAF_EXEC_FOREIGN_OK
-                                                || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length;
-                                            transition contract_bad {
-                                                true -> LookupResult { status: DB_ERR_TRAIT_FOREIGN_DRIFT, index: 0u64 },
-                                                false -> {
-                                                    let app: CallingAppEntry = calling_apps[leaf.foreign_calling_start];
-                                                    transition app.abi_id == 0u64 || app.commitment == 0u64 || app.abi_id != abi.abi_id || app.recomputed_commitment != app.commitment {
-                                                        true -> LookupResult { status: DB_ERR_TRAIT_FOREIGN_DRIFT, index: 0u64 },
-                                                        false -> LookupResult { status: DB_OK, index: b_index }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let app: CallingAppEntry = calling_apps[leaf.foreign_calling_start];
+                    match app.abi_id == 0u64 || app.commitment == 0u64 || app.abi_id != abi.abi_id || app.recomputed_commitment != app.commitment {
+                        true -> lookup_err(DB_ERR_TRAIT_FOREIGN_DRIFT),
+                        false -> LookupResult { status: DB_OK, index: boundary_index }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_bound_provider_leaf(
+    leaf: DirectBoundaryLeafSpec,
+    boundary: |sch|::BoundaryDeclInput,
+    boundary_index: u64,
+    boundaries: @[|sch|::BoundaryDeclInput],
+    services: @[|sch|::ServiceDeclInput],
+    terminal_schemas: @[TerminalServiceSchemaSpec],
+    schema_methods: @[SchemaMethodEntry],
+    calling_apps: @[CallingAppEntry],
+    abis: @[CallingAbiSpec],
+    abi_operands: @[u64],
+    abi_cb_formals: @[u64]
+) -> LookupResult {
+    let need_abi: bool8 = leaf.has_row_calling_signature || boundary.kind == |sch|::BKIND_TRAIT;
+    match !need_abi {
+        true -> LookupResult { status: DB_OK, index: boundary_index },
+        false -> {
+            let abi_result: LookupResult = declared_calling_abi(boundaries, abis, abi_operands, abi_cb_formals, boundary.id);
+            match abi_result.status != DB_OK || abi_result.index >= abis.length {
+                true -> abi_result,
+                false -> {
+                    let abi: CallingAbiSpec = abis[abi_result.index];
+                    let signature_mismatch: bool8 = leaf.has_row_calling_signature && (leaf.row_calling_signature != abi.abi_id || abi.requirement_identity != leaf.satisfied_requirement_identity);
+                    match {
+                        signature_mismatch -> lookup_err(DB_ERR_ABI_MISMATCH),
+                        boundary.kind != |sch|::BKIND_TRAIT -> LookupResult { status: DB_OK, index: boundary_index },
+                        _ ->
+                            validate_trait_foreign_contract(
+                                leaf,
+                                boundary,
+                                boundary_index,
+                                abi,
+                                boundaries,
+                                services,
+                                terminal_schemas,
+                                schema_methods,
+                                calling_apps,
+                                abis,
+                                abi_operands,
+                                abi_cb_formals
+                            )
                     }
                 }
             }
@@ -1223,7 +1213,7 @@ public machine validate_plain_execution(
     evaluated: @[EvaluatedReceiptSpec],
     sch_scratch: @mutable |sch|::SchemaScratch
 ) -> LookupResult {
-    let bres: LookupResult = bound_calling_declaration(
+    let bound_result: LookupResult = bound_calling_declaration(
         leaf,
         boundaries,
         services,
@@ -1239,35 +1229,24 @@ public machine validate_plain_execution(
         float_entries,
         sch_scratch
     );
-    transition bres.status != DB_OK {
-        true -> bres,
-        false -> {
-            transition leaf.execution_kind != LEAF_EXEC_FOREIGN_OK {
-                true -> LookupResult { status: DB_ERR_NO_FOREIGN_EXEC, index: 0u64 },
+    let provider_drift: bool8 = leaf.foreign_target_id != leaf.target_id || leaf.has_provider_declaration || leaf.provider_type_id != 0u64 || leaf.foreign_provider_type_id != 0u64;
+    match {
+        bound_result.status != DB_OK -> bound_result,
+        leaf.execution_kind != LEAF_EXEC_FOREIGN_OK -> lookup_err(DB_ERR_NO_FOREIGN_EXEC),
+        provider_drift -> lookup_err(DB_ERR_PLAIN_PROVIDER_DRIFT),
+        _ -> {
+            let receipt_result: LookupResult = find_unique_receipt_loop(evaluated, leaf.target_id, leaf.row_requirement_identity, 0u64, 0u64, 0u64);
+            match receipt_result.status != DB_OK || receipt_result.index >= evaluated.length {
+                true -> receipt_result,
                 false -> {
-                    let drift: bool8 = leaf.foreign_target_id != leaf.target_id || leaf.has_provider_declaration || leaf.provider_type_id != 0u64
-                        || leaf.foreign_provider_type_id != 0u64;
-                    transition drift {
-                        true -> LookupResult { status: DB_ERR_PLAIN_PROVIDER_DRIFT, index: 0u64 },
-                        false -> {
-                            let rres: LookupResult = find_unique_receipt_loop(evaluated, leaf.target_id, leaf.row_requirement_identity, 0u64, 0u64, 0u64);
-                            transition rres.status != DB_OK || rres.index >= evaluated.length {
-                                true -> rres,
-                                false -> {
-                                    let rec: EvaluatedReceiptSpec = evaluated[rres.index];
-                                    transition !rec.producer_valid || rec.provider_binding_digest == 0u64 || leaf.row_binding_digest != rec.provider_binding_digest {
-                                        true -> LookupResult { status: DB_ERR_RECEIPT_BINDING_DRIFT, index: 0u64 },
-                                        false -> {
-                                            transition rec.mechanism_kind > EXT_MECH_FUNCTION_FIELD || leaf.foreign_mechanism_kind > EXT_MECH_FUNCTION_FIELD
-                                                    || rec.mechanism_kind != leaf.foreign_mechanism_kind || rec.mechanism_value != leaf.foreign_mechanism_value {
-                                                true -> LookupResult { status: DB_ERR_MECHANISM_DRIFT, index: 0u64 },
-                                                false -> LookupResult { status: DB_OK, index: rres.index }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let receipt: EvaluatedReceiptSpec = evaluated[receipt_result.index];
+                    let binding_drift: bool8 = !receipt.producer_valid || receipt.provider_binding_digest == 0u64 || leaf.row_binding_digest != receipt.provider_binding_digest;
+                    let mechanism_drift: bool8 = receipt.mechanism_kind > EXT_MECH_FUNCTION_FIELD || leaf.foreign_mechanism_kind > EXT_MECH_FUNCTION_FIELD
+                        || receipt.mechanism_kind != leaf.foreign_mechanism_kind || receipt.mechanism_value != leaf.foreign_mechanism_value;
+                    match {
+                        binding_drift -> lookup_err(DB_ERR_RECEIPT_BINDING_DRIFT),
+                        mechanism_drift -> lookup_err(DB_ERR_MECHANISM_DRIFT),
+                        _ -> LookupResult { status: DB_OK, index: receipt_result.index }
                     }
                 }
             }

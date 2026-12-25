@@ -631,8 +631,6 @@
 80 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/bodies.omg
 56 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/boundary.omg
 64 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/callbacks/callback_roots.omg
-104 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/callbacks/callbacks.omg
-104 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/bindings.omg
 84 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/schemas.omg
 64 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/selection/external_providers.omg
 56 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/selection/intrinsic_selection.omg
