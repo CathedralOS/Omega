@@ -12,6 +12,8 @@ use numerics/float_projection.omg as fp;
 use numerics/core_integer_operators.omg as cio;
 use numerics/intrinsics.omg as intr;
 use numerics/float_semantics.omg as fsem;
+use numerics/slice_ordering.omg as sord;
+use numerics/checked_arithmetic.omg as carith;
 
 public data NumericsTestBufs {
     dde: |dde|::DomainDigestEncoder;
@@ -778,5 +780,77 @@ public machine test_scalar_predicates_with_scratch_above_64_frames_and_512_steps
     require_true(!mismatch_res.some);
 
     // Silence unused bufs.
+    let _id: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
+}
+
+public machine test_slice_ordering_u64_and_u32(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap {
+    mutable values: [u64; 10] = [9u64, 3u64, 7u64, 3u64, 1u64, 9u64, 5u64, 1u64, 100u64, 42u64];
+    require_true(!|sord|::u64_prefix_is_nondecreasing(@values[..], 8u64));
+    require_true(!|sord|::u64_prefix_is_strictly_increasing(@values[..], 8u64));
+    require_true(|sord|::contains_u64_prefix_adaptive(@values[..], 8u64, 5u64));
+    require_true(!|sord|::contains_u64_prefix_adaptive(@values[..], 8u64, 42u64));
+
+    |sord|::heapsort_u64_prefix(@mutable values[..], 8u64);
+    require_true(|sord|::u64_prefix_is_nondecreasing(@values[..], 8u64));
+    require_true(|sord|::u64_prefix_has_adjacent_duplicate(@values[..], 8u64));
+    require_true(values[0u64] == 1u64 && values[1u64] == 1u64 && values[7u64] == 9u64);
+    // Tail beyond prefix must remain untouched.
+    require_true(values[8u64] == 100u64 && values[9u64] == 42u64);
+
+    let unique_count: u64 = |sord|::dedup_sorted_u64_prefix(@mutable values[..], 8u64);
+    require_true(unique_count == 5u64);
+    require_true(|sord|::u64_prefix_is_strictly_increasing(@values[..], unique_count));
+    require_true(!|sord|::u64_prefix_has_adjacent_duplicate(@values[..], unique_count));
+    let expected: [u64; 5] = [1u64, 3u64, 5u64, 7u64, 9u64];
+    require_true(|sord|::u64_prefix_equal(@values[..], @expected[..], 5u64));
+    require_true(|sord|::binary_search_u64_prefix(@values[..], unique_count, 7u64));
+    require_true(!|sord|::binary_search_u64_prefix(@values[..], unique_count, 6u64));
+    let found_pos: |sord|::U64SearchResult = |sord|::binary_search_u64_index_prefix(@values[..], unique_count, 5u64);
+    require_true(found_pos.found && found_pos.index == 2u64);
+
+    mutable values32: [u32; 6] = [8u32, 2u32, 5u32, 2u32, 8u32, 99u32];
+    let unique32: u64 = |sord|::sort_and_dedup_u32_prefix(@mutable values32[..], 5u64);
+    require_true(unique32 == 3u64);
+    require_true(values32[0u64] == 2u32 && values32[1u64] == 5u32 && values32[2u64] == 8u32 && values32[5u64] == 99u32);
+    require_true(|sord|::binary_search_u32_prefix(@values32[..], unique32, 5u32));
+    require_true(!|sord|::binary_search_u32_prefix(@values32[..], unique32, 4u32));
+
+    let _id: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
+}
+
+public machine test_checked_and_saturating_arithmetic(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap {
+    let add_ok: |carith|::CheckedU64 = |carith|::checked_add_u64(10u64, 20u64);
+    require_true(add_ok.ok && add_ok.value == 30u64);
+    let add_ov: |carith|::CheckedU64 = |carith|::checked_add_u64(|carith|::U64_MAX, 1u64);
+    require_true(!add_ov.ok);
+    let mul_ov: |carith|::CheckedU64 = |carith|::checked_mul_u64(|carith|::U64_MAX, 2u64);
+    require_true(!mul_ov.ok);
+    require_true(|carith|::saturating_add_u64(|carith|::U64_MAX - 2u64, 10u64) == |carith|::U64_MAX);
+    require_true(|carith|::saturating_inc_u64(|carith|::U64_MAX) == |carith|::U64_MAX);
+    require_true(|carith|::clamp_u64(50u64, 10u64) == 10u64);
+    require_true(|carith|::clamp_u64_to_u32(5000000000u64) == |carith|::U32_MAX);
+
+    let i_add_ok: |carith|::CheckedI64 = |carith|::checked_add_i64(|carith|::I64_MAX - 5i64, 5i64);
+    require_true(i_add_ok.ok && i_add_ok.value == |carith|::I64_MAX);
+    let i_add_ov: |carith|::CheckedI64 = |carith|::checked_add_i64(|carith|::I64_MAX, 1i64);
+    require_true(!i_add_ov.ok);
+    let i_sub_ov: |carith|::CheckedI64 = |carith|::checked_sub_i64(|carith|::I64_MIN, 1i64);
+    require_true(!i_sub_ov.ok);
+    let i_neg_ov: |carith|::CheckedI64 = |carith|::checked_neg_i64(|carith|::I64_MIN);
+    require_true(!i_neg_ov.ok);
+    let i_mul_ok: |carith|::CheckedI64 = |carith|::checked_mul_i64(-2i64, 4611686018427387904i64);
+    require_true(i_mul_ok.ok && i_mul_ok.value == |carith|::I64_MIN);
+    let i_mul_ov: |carith|::CheckedI64 = |carith|::checked_mul_i64(|carith|::I64_MIN, -1i64);
+    require_true(!i_mul_ov.ok);
+    require_true(|carith|::clamp_range_i64(-10i64, 10i64, 25i64) == 10i64);
+
     let _id: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
 }

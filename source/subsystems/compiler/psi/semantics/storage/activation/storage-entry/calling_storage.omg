@@ -1,5 +1,7 @@
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/activation/calling_storage/calling_storage.rs`.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const CS_SHAPE_SCALAR_OR_REF: u8 = 0u8;
 public const CS_SHAPE_TYPE_PARAM: u8 = 1u8;
 public const CS_SHAPE_OPAQUE: u8 = 2u8;
@@ -414,148 +416,6 @@ machine walk_roots(
     }
 }
 
-machine is_sorted_u64(
-    values: @[u64],
-    value_count: u64,
-    value_index: u64
-) -> bool8
-    requires value_count <= values.length
-    requires value_index >= 1u64 && value_index <= value_count
-    terminates by value_count - value_index {
-    match value_index < value_count {
-        false -> true,
-        true ->
-            match values[value_index - 1u64] <= values[value_index] {
-                true -> is_sorted_u64(values, value_count, value_index + 1u64),
-                false -> false
-            }
-    }
-}
-
-machine sift_down_u64(
-    values: @mutable [u64],
-    heap_count: u64,
-    root_index: u64
-)
-    requires heap_count <= values.length
-    requires root_index < heap_count
-    terminates by heap_count - root_index {
-    let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
-        false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                    match values[left_child] < values[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
-                true -> {
-                    let saved: u64 = values[root_index];
-                    values[root_index] = values[best_child];
-                    values[best_child] = saved;
-                    sift_down_u64(values, heap_count, best_child)
-                },
-                false -> {}
-            }
-        }
-    }
-}
-
-machine heapify_u64(
-    values: @mutable [u64],
-    value_count: u64,
-    next_cursor: u64
-)
-    requires value_count <= values.length
-    requires next_cursor <= value_count
-    terminates by next_cursor {
-    match next_cursor == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = next_cursor - 1u64;
-            sift_down_u64(values, value_count, root_index);
-            heapify_u64(values, value_count, root_index)
-        }
-    }
-}
-
-machine extract_u64(
-    values: @mutable [u64],
-    heap_count: u64
-)
-    requires heap_count <= values.length
-    terminates by heap_count {
-    match heap_count <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_count - 1u64;
-            let saved: u64 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = saved;
-            sift_down_u64(values, last_index, 0u64);
-            extract_u64(values, last_index)
-        }
-    }
-}
-
-machine sort_u64_heapsort(
-    values: @mutable [u64],
-    value_count: u64
-)
-    requires value_count <= values.length {
-    match value_count <= 1u64 {
-        true -> {},
-        false ->
-            match is_sorted_u64(@values[..], value_count, 1u64) {
-                true -> {},
-                false -> {
-                    heapify_u64(values, value_count, value_count / 2u64);
-                    extract_u64(values, value_count)
-                }
-            }
-    }
-}
-
-machine dedup_u64_step(
-    values: @mutable [u64],
-    read_cursor: u64,
-    write_cursor: u64,
-    value_count: u64
-) -> u64
-    requires read_cursor <= value_count
-    requires write_cursor <= value_count
-    requires value_count <= values.length
-    requires write_cursor >= 1u64
-    terminates by value_count - read_cursor {
-    transition read_cursor == value_count {
-        true -> write_cursor,
-        false -> {
-            let current_value: u64 = values[read_cursor];
-            let previous_value: u64 = values[write_cursor - 1u64];
-            transition current_value == previous_value {
-                true -> dedup_u64_step(values, read_cursor + 1u64, write_cursor, value_count),
-                false -> {
-                    transition write_cursor < value_count {
-                        false -> write_cursor,
-                        true -> {
-                            values[write_cursor] = current_value;
-                            dedup_u64_step(values, read_cursor + 1u64, write_cursor + 1u64, value_count)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine copy_u64_loop(
     source_values: @[u64],
     destination_values: @mutable [u64],
@@ -608,8 +468,7 @@ public machine collect_foreign_extent_dependencies(
                     }
                 },
                 _ -> {
-                    sort_u64_heapsort(staged_apps, count);
-                    let unique_count: u64 = dedup_u64_step(staged_apps, 1u64, 1u64, count);
+                    let unique_count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(staged_apps, count);
                     transition unique_count <= out_apps.length && unique_count <= staged_apps.length {
                         true -> {
                             copy_u64_loop(@staged_apps[..], out_apps, 0u64, unique_count);

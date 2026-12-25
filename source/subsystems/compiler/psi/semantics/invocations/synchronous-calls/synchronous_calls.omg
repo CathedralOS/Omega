@@ -7,6 +7,8 @@
 // - `validate_installed_reach_bounds`: topological symbolic-reach resolution & ceiling check
 // - `include_condition_subject`: binary-searched, deduplicated scalar condition demand
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const CALLABLE_MACHINE: u8 = 0u8;
 public const CALLABLE_BOUNDARY: u8 = 1u8;
 
@@ -119,32 +121,8 @@ machine bsearch_u64(
     lo: u64,
     hi: u64
 ) -> bool8
-    requires lo <= hi, hi <= sorted.length
-    terminates by hi - lo {
-    match lo >= hi {
-        true -> false,
-        false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
-                false -> false,
-                true ->
-                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                        false -> false,
-                        true -> {
-                            let cur: u64 = sorted[mid];
-                            match cur == target {
-                                true -> true,
-                                false ->
-                                    match cur < target {
-                                        true -> bsearch_u64(sorted, target, mid + 1u64, hi),
-                                        false -> bsearch_u64(sorted, target, lo, mid)
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
+    requires lo <= hi, hi <= sorted.length {
+    |slice_ordering|::binary_search_u64_prefix(@sorted[lo..hi], hi - lo, target)
 }
 
 machine bsearch_binding(
@@ -205,8 +183,7 @@ machine find_machine(
     transition {
         machines.length == 0u64 -> LookupU64 { found: false, value: 0u64 },
         machines[0u64].id == id -> LookupU64 { found: true, value: 0u64 },
-        id > 1u64 && id <= machines.length && machines[id - 1u64].id == id
-            && machines[id - 2u64].id < id -> LookupU64 { found: true, value: id - 1u64 },
+        id > 1u64 && id <= machines.length && machines[id - 1u64].id == id && machines[id - 2u64].id < id -> LookupU64 { found: true, value: id - 1u64 },
         _ -> {
             let pos: u64 = lower_bound(machines, id, 0u64, machines.length);
             transition pos < machines.length && machines[pos].id == id {
@@ -262,8 +239,7 @@ machine find_boundary(
     transition {
         boundaries.length == 0u64 -> LookupU64 { found: false, value: 0u64 },
         boundaries[0u64].id == id -> LookupU64 { found: true, value: 0u64 },
-        id > 1u64 && id <= boundaries.length && boundaries[id - 1u64].id == id
-            && boundaries[id - 2u64].id < id -> LookupU64 { found: true, value: id - 1u64 },
+        id > 1u64 && id <= boundaries.length && boundaries[id - 1u64].id == id && boundaries[id - 2u64].id < id -> LookupU64 { found: true, value: id - 1u64 },
         _ -> {
             let pos: u64 = lower_bound(boundaries, id, 0u64, boundaries.length);
             transition pos < boundaries.length && boundaries[pos].id == id {

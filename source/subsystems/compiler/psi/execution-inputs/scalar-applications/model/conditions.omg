@@ -2,6 +2,8 @@
 // from `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/conditions.rs`
 // and `completion.rs`.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const SCOPE_SOURCE: u8 = 0u8;
 public const SCOPE_SOURCE_ROOTS: u8 = 1u8;
 public const SCOPE_INVOCATION: u8 = 2u8;
@@ -38,51 +40,14 @@ const LINEAR_LOOKUP_LIMIT: u64 = 16u64;
 public machine is_sorted_u64(
     items: @[u64]
 ) -> bool8 {
-    transition items.length > 1u64 {
-        true -> check_order(items, 1u64),
-        false -> true
-    }
-
-    machine check_order(
-        items: @[u64],
-        element_index: u64
-    ) -> bool8
-        requires element_index >= 1u64
-        requires element_index <= items.length
-        terminates by items.length - element_index {
-        transition element_index < items.length {
-            true ->
-                match items[element_index - 1u64] <= items[element_index] {
-                    true -> check_order(items, element_index + 1u64),
-                    false -> false
-                },
-            false -> true
-        }
-    }
+    |slice_ordering|::u64_slice_is_nondecreasing(items)
 }
 
 public machine contains_u64(
     items: @[u64],
     needle: u64
 ) -> bool8 {
-    scan(items, needle, 0u64)
-
-    machine scan(
-        items: @[u64],
-        needle: u64,
-        element_index: u64
-    ) -> bool8
-        requires element_index <= items.length
-        terminates by items.length - element_index {
-        transition element_index < items.length {
-            true ->
-                match items[element_index] == needle {
-                    true -> true,
-                    false -> scan(items, needle, element_index + 1u64)
-                },
-            false -> false
-        }
-    }
+    |slice_ordering|::contains_u64_linear(items, needle)
 }
 
 machine dense_hit_u64(
@@ -119,68 +84,9 @@ public machine contains_sorted_u64(
     items: @[u64],
     needle: u64
 ) -> bool8 {
-    match items.length == 0u64 {
-        true -> false,
-        false ->
-            match dense_hit_u64(items, needle) {
-                true -> true,
-                false -> {
-                    let first: u64 = items[0u64];
-                    match needle <= first {
-                        true -> needle == first,
-                        false -> {
-                            let last_index: u64 = items.length - 1u64;
-                            let last: u64 = items[last_index];
-                            match needle >= last {
-                                true -> needle == last,
-                                false ->
-                                    match last_index <= 1u64 {
-                                        true -> false,
-                                        false -> binary_search(items, needle, 1u64, last_index - 1u64)
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-
-    machine binary_search(
-        items: @[u64],
-        needle: u64,
-        low_index: u64,
-        remaining_span: u64
-    ) -> bool8
-        requires low_index <= items.length
-        requires remaining_span <= items.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
-            true -> {
-                let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= items.length - low_index {
-                    true -> {
-                        let middle_index: u64 = low_index + half_span;
-                        let current_value: u64 = items[middle_index];
-                        match current_value == needle {
-                            true -> true,
-                            false ->
-                                match current_value < needle {
-                                    true -> {
-                                        let tail_span: u64 = remaining_span - half_span;
-                                        transition tail_span > 0u64 && middle_index + 1u64 <= items.length && tail_span - 1u64 <= items.length - (middle_index + 1u64) {
-                                            true -> binary_search(items, needle, middle_index + 1u64, tail_span - 1u64),
-                                            false -> false
-                                        }
-                                    },
-                                    false -> binary_search(items, needle, low_index, half_span)
-                                }
-                        }
-                    },
-                    false -> false
-                }
-            },
-            false -> false
-        }
+    match dense_hit_u64(items, needle) {
+        true -> true,
+        false -> |slice_ordering|::binary_search_u64(items, needle)
     }
 }
 

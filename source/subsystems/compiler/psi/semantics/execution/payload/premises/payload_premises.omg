@@ -3,6 +3,8 @@
 // - `contains_rebound_premises`, `extend_canonical_premises`, `retain_common_premises`,
 //   `retain_captured_premises`, and `survives_payload_retirement`
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const ALL_ONES: u64 = 18446744073709551615u64;
 
 public data PremiseRow [copy] {
@@ -69,32 +71,8 @@ machine bsearch_u64(
     lo: u64,
     hi: u64
 ) -> bool8
-    requires lo <= hi && hi <= items.length
-    terminates by hi - lo {
-    match lo == hi {
-        true -> false,
-        false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
-                false -> false,
-                true ->
-                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                        false -> false,
-                        true -> {
-                            let v: u64 = items[mid];
-                            match v == target {
-                                true -> true,
-                                false ->
-                                    match v < target {
-                                        true -> bsearch_u64(items, target, mid + 1u64, hi),
-                                        false -> bsearch_u64(items, target, lo, mid)
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
+    requires lo <= hi && hi <= items.length {
+    |slice_ordering|::binary_search_u64_prefix(@items[lo..hi], hi - lo, target)
 }
 
 // Mirrors PremiseTable::free_rank in premise_table.rs
@@ -326,18 +304,11 @@ machine is_non_decreasing(
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx == items.length {
-        true -> true,
-        false -> {
-            let cur: u64 = items[idx];
-            match has_prev && prev > cur {
-                true -> false,
-                false -> is_non_decreasing(items, idx + 1u64, true, cur)
-            }
-        }
-    }
+    requires idx <= items.length {
+    let _unused_idx: u64 = idx;
+    let _unused_has_prev: bool8 = has_prev;
+    let _unused_prev: u64 = prev;
+    |slice_ordering|::u64_slice_is_nondecreasing(items)
 }
 
 machine is_non_decreasing_prefix(
@@ -347,18 +318,11 @@ machine is_non_decreasing_prefix(
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    requires len <= items.length && idx <= len
-    terminates by len - idx {
-    match idx == len {
-        true -> true,
-        false -> {
-            let cur: u64 = items[idx];
-            match has_prev && prev > cur {
-                true -> false,
-                false -> is_non_decreasing_prefix(items, len, idx + 1u64, true, cur)
-            }
-        }
-    }
+    requires len <= items.length && idx <= len {
+    let _unused_idx: u64 = idx;
+    let _unused_has_prev: bool8 = has_prev;
+    let _unused_prev: u64 = prev;
+    |slice_ordering|::u64_prefix_is_nondecreasing(items, len)
 }
 
 machine advance_to_at_least(

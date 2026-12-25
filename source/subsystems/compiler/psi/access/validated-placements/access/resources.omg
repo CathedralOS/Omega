@@ -3,6 +3,7 @@
 // validation & coalescing, O(log R) stable supply checks, profile restriction, and
 // run relocation verification.
 
+use {compiler_foundation}/numerics/checked_arithmetic.omg as checked_arith;
 use access/access_fields.omg as af;
 
 const LOCAL_U64_MAX: u64 = 18446744073709551615u64;
@@ -627,43 +628,6 @@ public machine restrict_resource_profile(
     }
 }
 
-data CheckedMulResult [copy] {
-    ok: bool8;
-    value: u64;
-}
-
-machine checked_mul_u64(
-    a: u64,
-    b: u64
-) -> CheckedMulResult
-    reaches none {
-    let mask32: u64 = 4294967295u64;
-    let a_lo: u64 = a & mask32;
-    let a_hi: u64 = a >> 32u64;
-    let b_lo: u64 = b & mask32;
-    let b_hi: u64 = b >> 32u64;
-    transition a_hi > 0u64 && b_hi > 0u64 {
-        true -> CheckedMulResult { ok: false, value: 0u64 },
-        _ -> {
-            let mid: u64 = match a_hi == 0u64 {
-                true -> a_lo * b_hi,
-                false -> a_hi * b_lo
-            };
-            transition mid > mask32 {
-                true -> CheckedMulResult { ok: false, value: 0u64 },
-                _ -> {
-                    let lo_prod: u64 = a_lo * b_lo;
-                    let mid_shifted: u64 = mid << 32u64;
-                    transition lo_prod <= LOCAL_U64_MAX - mid_shifted {
-                        false -> CheckedMulResult { ok: false, value: 0u64 },
-                        true -> CheckedMulResult { ok: true, value: mid_shifted + lo_prod }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // 1:1 port of the window, stable-supply, and cell-congruence checks in `validate_run_relocation_resources`.
 public machine validate_run_relocation_windows(
     footprint: u64,
@@ -677,7 +641,7 @@ public machine validate_run_relocation_windows(
     dest_regions: @[ResourceRegionSpec]
 ) -> u8
     reaches none {
-    let prod: CheckedMulResult = checked_mul_u64(count, footprint);
+    let prod: |checked_arith|::CheckedU64 = |checked_arith|::checked_mul_u64(count, footprint);
     transition prod.ok {
         false -> RES_RANGE_OVERFLOW,
         true ->

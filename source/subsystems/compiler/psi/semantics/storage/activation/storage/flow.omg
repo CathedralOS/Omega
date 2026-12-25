@@ -3,6 +3,8 @@
 // branch case selection, zero-allocation site overlap checks, loan parent-before-child
 // closure validation, and claim-bearing type reachability.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const FLOW_OK: u8 = 0u8;
 public const FLOW_ERR_COPY_LIVE: u8 = 1u8;
 public const FLOW_ERR_PARENT_LOAN_ENDS_EARLY: u8 = 2u8;
@@ -790,83 +792,10 @@ public data BlockSuccessorEdge [copy] {
     target_block_id: u64;
 }
 
-machine u64_slice_is_sorted_loop(
-    values: @[u64],
-    index: u64
-) -> bool8
-    requires index >= 1u64
-    requires index <= values.length
-    terminates by values.length - index {
-    transition index >= values.length {
-        true -> true,
-        false -> {
-            transition values[index - 1u64] <= values[index] {
-                false -> false,
-                true -> u64_slice_is_sorted_loop(values, index + 1u64)
-            }
-        }
-    }
-}
-
 machine u64_slice_is_sorted(
     values: @[u64]
 ) -> bool8 {
-    transition values.length <= 1u64 {
-        true -> true,
-        false -> u64_slice_is_sorted_loop(values, 1u64)
-    }
-}
-
-machine u64_slice_bsearch_loop(
-    values: @[u64],
-    low: u64,
-    span: u64,
-    target: u64
-) -> bool8
-    requires low <= values.length
-    requires span <= values.length - low
-    terminates by span {
-    transition span == 0u64 {
-        true -> false,
-        false -> {
-            let rem: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            transition half <= rem && half < values.length - low {
-                false -> false,
-                true -> {
-                    let mid: u64 = low + half;
-                    let value: u64 = values[mid];
-                    transition value == target {
-                        true -> true,
-                        false -> {
-                            transition value < target {
-                                true -> u64_slice_bsearch_loop(values, mid + 1u64, rem - half, target),
-                                false -> u64_slice_bsearch_loop(values, low, half, target)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine u64_slice_linear_contains_loop(
-    values: @[u64],
-    index: u64,
-    target: u64
-) -> bool8
-    requires index <= values.length
-    terminates by values.length - index {
-    transition index >= values.length {
-        true -> false,
-        false -> {
-            transition values[index] == target {
-                true -> true,
-                false -> u64_slice_linear_contains_loop(values, index + 1u64, target)
-            }
-        }
-    }
+    |slice_ordering|::u64_slice_is_nondecreasing(values)
 }
 
 machine u64_slice_contains(
@@ -875,8 +804,8 @@ machine u64_slice_contains(
     target: u64
 ) -> bool8 {
     transition is_sorted {
-        true -> u64_slice_bsearch_loop(values, 0u64, values.length, target),
-        false -> u64_slice_linear_contains_loop(values, 0u64, target)
+        true -> |slice_ordering|::binary_search_u64(values, target),
+        false -> |slice_ordering|::contains_u64_linear(values, target)
     }
 }
 

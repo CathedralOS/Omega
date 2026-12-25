@@ -2,6 +2,7 @@
 // contiguous sum-byte initialization, and O(V+E) symbolic-layout detection.
 // Mirrors source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs.
 
+use {compiler_foundation}/numerics/checked_arithmetic.omg as checked_arith;
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 
 public const U64_MAX: u64 = 18446744073709551615u64;
@@ -98,51 +99,16 @@ machine checked_add_u64(
     a: u64,
     b: u64
 ) -> U64Option {
-    match a <= U64_MAX - b {
-        true -> U64Option { valid: true, value: a + b },
-        false -> U64Option { valid: false, value: 0u64 }
-    }
-}
-
-// Linear-proof checked multiplication via binary doubling.
-machine checked_mul_loop(
-    a: u64,
-    b: u64,
-    acc: u64
-) -> U64Option
-    terminates by b {
-    match b == 0u64 {
-        true -> U64Option { valid: true, value: acc },
-        false -> {
-            let next_acc: U64Option = match (b & 1u64) != 0u64 {
-                true -> checked_add_u64(acc, a),
-                false -> U64Option { valid: true, value: acc }
-            };
-            match next_acc.valid {
-                false -> U64Option { valid: false, value: 0u64 },
-                true -> {
-                    let half_b: u64 = b / 2u64;
-                    match half_b == 0u64 {
-                        true -> next_acc,
-                        false -> {
-                            let doubled: U64Option = checked_add_u64(a, a);
-                            match doubled.valid && half_b < b {
-                                false -> U64Option { valid: false, value: 0u64 },
-                                true -> checked_mul_loop(doubled.value, half_b, next_acc.value)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let added: |checked_arith|::CheckedU64 = |checked_arith|::checked_add_u64(a, b);
+    U64Option { valid: added.ok, value: added.value }
 }
 
 machine checked_mul_u64(
     a: u64,
     b: u64
 ) -> U64Option {
-    checked_mul_loop(a, b, 0u64)
+    let product: |checked_arith|::CheckedU64 = |checked_arith|::checked_mul_u64(a, b);
+    U64Option { valid: product.ok, value: product.value }
 }
 
 public machine align_up(
