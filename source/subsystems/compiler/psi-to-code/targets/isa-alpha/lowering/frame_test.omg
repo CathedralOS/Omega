@@ -11548,7 +11548,7 @@ public machine test_wide_128_bit_integers_on_alpha_vm()
     require_true(!|wide|::emit_wide_bit_op(@mutable bad_t, @mutable bad_code[..], 99u8, 16u8, 17u8, 18u8, 19u8));
     require_true(!|wide|::emit_wide_bit_op(@mutable bad_t, @mutable bad_code[..], |wide|::ALPHA_WIDE_BIT_OP_LEADING_ZEROS, 16u8, 17u8, 18u8, 18u8));
     mutable bt: |tape|::Tape;
-    mutable bcode: [u8; 8192];
+    mutable bcode: [u8; 16384];
     bt.writing = true;
     // CLZ(0) == 128, CTZ(0) == 128, popcnt(0) == 0.
     |tape|::immediate(@mutable bt, @mutable bcode[..], 16u8, 0u64);
