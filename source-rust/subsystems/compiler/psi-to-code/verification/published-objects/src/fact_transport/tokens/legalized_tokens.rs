@@ -280,6 +280,7 @@ pub(super) fn collect_legalized_exact_tokens(
 }
 
 pub(super) fn collect_integer_constants(
+    terminal_module: &TerminalModule,
     legalized_plan: &LegalizedOperationPlan,
     lowered_machines: &[MachineId],
 ) -> Vec<(MachineId, ValueId, i128)> {
@@ -287,6 +288,14 @@ pub(super) fn collect_integer_constants(
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
+        }
+        if let Some(terminal_machine) = terminal_module.machine(function.machine) {
+            let expected = super::contracts::independent_extract_machine_facts(terminal_machine);
+            for (value_id, range) in expected.ranges.parameters {
+                if range.min == range.max {
+                    constants.push((function.machine, value_id, range.min));
+                }
+            }
         }
         for instruction in function.instructions() {
             if let LegalizedScalarInstructionKind::Constant(literal) = instruction.kind

@@ -482,3 +482,143 @@ fn fact_transport_mut2_exact_token_operand_substitutions_and_upstream_zero_rejec
     assert_eq!(upstream_zero_report.silent_substitution_count(), 1);
     assert_eq!(upstream_zero_report.exact_tokens_substituted, 1);
 }
+
+#[test]
+fn reconcile_selected_tokens_disambiguates_multiple_inlined_sites_with_same_proof_key() {
+    let machine = MachineId::new(1).unwrap();
+    let obligation = ObligationId::new(2).unwrap();
+    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([0x42; 32]);
+    let v_left_a = ValueId::new(26).unwrap();
+    let v_const_five = ValueId::new(25).unwrap();
+    let v_left_b = ValueId::new(44).unwrap();
+    let v_right_b = ValueId::new(42).unwrap();
+
+    // Two inlined copies of the same callee Subtract operation share one ProofKey:
+    // site A subtracts constant 5; site B subtracts a non-constant runtime operand.
+    let site_a = ExactOperationTokenRecord {
+        machine,
+        operator: ExactArithmeticKind::Subtract,
+        obligation,
+        accepted_fact,
+        left_value: Some(v_left_a),
+        right_value: Some(v_const_five),
+    };
+    let site_b = ExactOperationTokenRecord {
+        machine,
+        operator: ExactArithmeticKind::Subtract,
+        obligation,
+        accepted_fact,
+        left_value: Some(v_left_b),
+        right_value: Some(v_right_b),
+    };
+    let constants = [(machine, v_const_five, 5)];
+
+    let selected_a = SelectedExactTokenRecord {
+        record: ExactOperationTokenRecord {
+            right_value: None,
+            ..site_a
+        },
+        literals: [None, Some(5)],
+    };
+    let selected_b = SelectedExactTokenRecord {
+        record: site_b,
+        literals: [None, None],
+    };
+
+    // Order [site_b, site_a] ensures single-hit binary_search_by_key would have picked site_b.
+    let report = reconcile_selected_exact_tokens(
+        &[site_b, site_a],
+        &[],
+        &constants,
+        vec![selected_a, selected_b],
+        true,
+    );
+    assert!(report.is_clean(true), "unexpected violations: {report:?}");
+    assert!(report.denominators_conserved());
+    assert_eq!(report.exact_tokens_retained, 2);
+
+    // A forged literal (6 instead of 5) must still be rejected as SilentSubstitution.
+    let forged_a = SelectedExactTokenRecord {
+        record: ExactOperationTokenRecord {
+            right_value: None,
+            ..site_a
+        },
+        literals: [None, Some(6)],
+    };
+    let forged_report = reconcile_selected_exact_tokens(
+        &[site_b, site_a],
+        &[],
+        &constants,
+        vec![forged_a, selected_b],
+        true,
+    );
+    assert!(!forged_report.is_clean(true));
+    assert!(forged_report.denominators_conserved());
+    assert_eq!(forged_report.silent_substitution_count(), 1);
+}
+
+#[test]
+fn audit_selected_word_accepts_duplicate_inlined_definitions_with_same_type_and_rejects_mismatch() {
+    use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+    let machine = MachineId::new(1).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
+    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([0x55; 32]);
+    let kind = SelectedInstructionKind::ExactDivideI64 {
+        obligation,
+        accepted_fact,
+    };
+    let signed_i8 =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
+    let unsigned_u64 =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let make_def = |op, val, scalar_type| ExactDefinition {
+        operation: OperationId::new(op).unwrap(),
+        value: ValueId::new(val).unwrap(),
+        scalar_type,
+        token: ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Divide,
+            obligation,
+            accepted_fact,
+            left_value: ValueId::new(val + 10),
+            right_value: ValueId::new(val + 20),
+        },
+    };
+
+    let copy_a = make_def(1, 3, signed_i8);
+    let copy_b = make_def(2, 4, signed_i8);
+    let key = proof_key(&copy_a.token);
+
+    let mut ok_report = FactTransportAuditReport::default();
+    assert!(
+        audit_selected_word(
+            &[&copy_a, &copy_b],
+            key,
+            ExactArithmeticKind::Divide,
+            kind,
+            &mut ok_report,
+        )
+        .is_ok()
+    );
+    assert!(ok_report.is_clean(true));
+    // Recovering a single temporary ValueId still requires a unique definition.
+    assert_eq!(
+        temporary_exact_result(&[&copy_a, &copy_b], machine, kind, signed_i8.as_checking(),),
+        None
+    );
+
+    let conflicting = make_def(3, 5, unsigned_u64);
+    let mut err_report = FactTransportAuditReport::default();
+    assert!(
+        audit_selected_word(
+            &[&copy_a, &conflicting],
+            key,
+            ExactArithmeticKind::Divide,
+            kind,
+            &mut err_report,
+        )
+        .is_err()
+    );
+    assert_eq!(err_report.silent_substitution_count(), 1);
+    assert!(err_report.denominators_conserved());
+}

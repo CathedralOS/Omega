@@ -357,11 +357,14 @@ pub(super) fn reconcile_selected_tokens_with_provenance(
             selected_token.record.obligation,
             selected_token.record.accepted_fact.bytes(),
         );
-        let original = indexed
-            .binary_search_by_key(&key, |record| proof_key(record))
-            .ok()
-            .map(|index| indexed[index]);
-        if selected_token.record.accepted_fact != zero_identity && original.is_none() {
+        let start = indexed.partition_point(|record| proof_key(record) < key);
+        let end = start
+            + indexed[start..]
+                .iter()
+                .take_while(|record| proof_key(record) == key)
+                .count();
+        let candidates = &indexed[start..end];
+        if selected_token.record.accepted_fact != zero_identity && candidates.is_empty() {
             let backed_start = backed_non_exact_facts.partition_point(|entry| {
                 (entry.machine, entry.obligation, entry.accepted_fact) < key
             });
@@ -398,24 +401,66 @@ pub(super) fn reconcile_selected_tokens_with_provenance(
                 continue;
             }
         }
-        if let Some(source) = original
-            && !restore_operands(source, &mut selected_token, integer_constants)
-        {
-            report.exact_tokens_in += 1;
-            report.exact_tokens_substituted += 1;
-            report
-                .violations
-                .push(FactTransportViolation::SilentSubstitution {
-                    stage_boundary: "stage04_to_stage06",
-                    machine: source.machine,
-                    detail: format!(
-                        "unverified operands on {:?} for {:?}: expected {:?} and {:?}, found {:?} and {:?}, literals {:?}",
-                        source.operator, source.obligation, source.left_value, source.right_value,
-                        selected_token.record.left_value, selected_token.record.right_value, selected_token.literals
-                    )
-                    .into(),
-                });
-            continue;
+        if !candidates.is_empty() {
+            let mut best_restored: Option<SelectedExactTokenRecord> = None;
+            let mut best_rank = 0u8;
+            for &source in candidates {
+                let mut attempt = selected_token;
+                if !restore_operands(source, &mut attempt, integer_constants) {
+                    continue;
+                }
+                let rank = if attempt.record.operator != source.operator {
+                    1
+                } else {
+                    match check_exact_operands(
+                        source.operator,
+                        source.left_value,
+                        source.right_value,
+                        attempt.record.left_value,
+                        attempt.record.right_value,
+                    ) {
+                        OperandMatch::Exact => 4,
+                        OperandMatch::Commuted => 3,
+                        OperandMatch::Mismatch(_)
+                            if equivalent_definitions(
+                                definitions,
+                                integer_constants,
+                                source,
+                                &attempt.record,
+                            ) =>
+                        {
+                            2
+                        }
+                        OperandMatch::Mismatch(_) => 1,
+                    }
+                };
+                if rank > best_rank {
+                    best_rank = rank;
+                    best_restored = Some(attempt);
+                    if rank == 4 {
+                        break;
+                    }
+                }
+            }
+            let Some(restored) = best_restored else {
+                let source = candidates[0];
+                report.exact_tokens_in += 1;
+                report.exact_tokens_substituted += 1;
+                report
+                    .violations
+                    .push(FactTransportViolation::SilentSubstitution {
+                        stage_boundary: "stage04_to_stage06",
+                        machine: source.machine,
+                        detail: format!(
+                            "unverified operands on {:?} for {:?}: expected {:?} and {:?}, found {:?} and {:?}, literals {:?}",
+                            source.operator, source.obligation, source.left_value, source.right_value,
+                            selected_token.record.left_value, selected_token.record.right_value, selected_token.literals
+                        )
+                        .into(),
+                    });
+                continue;
+            };
+            selected_token = restored;
         }
         remaining_downstream.push(selected_token.record);
     }

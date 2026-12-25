@@ -6,9 +6,14 @@ use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
 };
 use operation_evidence::provenance::ValueDefinitionSite;
-use selected_instructions::{SelectedInstructionPlan, VirtualRegisterOrigin};
+use selected_instructions::{
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
+    SelectedInstructionPlan, SelectedValueTransport, VirtualRegisterOrigin, terminator_instruction,
+    terminator_successors,
+};
 use semantic_vocabulary::{
-    ClosedScalarType, IntegerCarrier, MachineId, ObligationId, OperationId, ScalarType, ValueId,
+    ClosedScalarType, IntegerCarrier, IntegerSign, MachineId, ObligationId, OperationId,
+    ScalarType, ValueId,
 };
 
 type VerifiedSite = (MachineId, OperationId, ObligationId, [u8; 32]);
@@ -39,6 +44,178 @@ fn widening(row: &LegalizedScalarInstruction) -> Option<(ValueId, ValueId, Close
     ))
 }
 
+fn is_narrow_or_boolean_entry_scalar(scalar_type: ScalarType) -> bool {
+    match scalar_type {
+        ScalarType::Integer(integer_type) => !matches!(integer_type.bits(), Some(64)),
+        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => true,
+    }
+}
+
+fn instruction_strictly_normalizes_narrow_scalar(
+    instruction: &SelectedInstruction,
+    selected: &SelectedFunction,
+) -> bool {
+    let [read, write] = &instruction.operands[..] else {
+        return false;
+    };
+    if !read.access.reads()
+        || read.access.writes()
+        || !write.access.writes()
+        || write.access.reads()
+        || read.class != write.class
+    {
+        return false;
+    }
+    let Some(source_register) = selected.virtual_register(read.virtual_register) else {
+        return false;
+    };
+    let Some(destination_register) = selected.virtual_register(write.virtual_register) else {
+        return false;
+    };
+    if source_register.class != destination_register.class
+        || source_register.scalar_type != destination_register.scalar_type
+    {
+        return false;
+    }
+    match source_register.scalar_type {
+        ScalarType::BooleanBits(_) => {
+            matches!(instruction.kind, SelectedInstructionKind::ZeroExtendU8)
+                || matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::ExtendIntegerWord(extension)
+                        if !extension.is_signed() && extension.bits() == 8
+                )
+        }
+        ScalarType::Integer(integer_type) => match (integer_type.sign(), integer_type.bits()) {
+            (IntegerSign::Signed, Some(8)) => {
+                matches!(instruction.kind, SelectedInstructionKind::SignExtendI8)
+            }
+            (IntegerSign::Signed, Some(16)) => {
+                matches!(instruction.kind, SelectedInstructionKind::SignExtendI16)
+            }
+            (IntegerSign::Signed, Some(32)) => {
+                matches!(instruction.kind, SelectedInstructionKind::SignExtendI32)
+            }
+            (IntegerSign::Unsigned, Some(8)) => {
+                matches!(instruction.kind, SelectedInstructionKind::ZeroExtendU8)
+            }
+            (IntegerSign::Unsigned, Some(16)) => {
+                matches!(instruction.kind, SelectedInstructionKind::ZeroExtendU16)
+            }
+            (IntegerSign::Unsigned, Some(32)) => {
+                matches!(instruction.kind, SelectedInstructionKind::ZeroExtendU32)
+            }
+            (sign, Some(bits)) => matches!(
+                instruction.kind,
+                SelectedInstructionKind::ExtendIntegerWord(extension)
+                    if extension.is_signed() == (sign == IntegerSign::Signed)
+                        && u16::from(extension.bits()) == bits
+            ),
+            (_, None) => false,
+        },
+        ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => false,
+    }
+}
+
+fn compute_unnormalized_entry_taint(selected: &SelectedFunction) -> Vec<bool> {
+    let register_count = selected
+        .virtual_registers
+        .iter()
+        .map(|register| register.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut unnormalized = vec![false; register_count];
+    let mut has_tainted_seed = false;
+    for register in &selected.virtual_registers {
+        let slot = register.id.0 as usize;
+        if slot < register_count
+            && matches!(
+                register.origin,
+                VirtualRegisterOrigin::EntryParameter { .. }
+            )
+            && is_narrow_or_boolean_entry_scalar(register.scalar_type)
+        {
+            unnormalized[slot] = true;
+            has_tainted_seed = true;
+        }
+    }
+    if !has_tainted_seed {
+        return unnormalized;
+    }
+
+    loop {
+        let mut changed = false;
+        for block in &selected.blocks {
+            let terminator = terminator_instruction(&block.terminator);
+            for instruction in block.instructions.iter().chain(std::iter::once(terminator)) {
+                let reads_tainted = instruction.operands.iter().any(|operand| {
+                    operand.access.reads()
+                        && unnormalized
+                            .get(operand.virtual_register.0 as usize)
+                            .copied()
+                            .unwrap_or(false)
+                });
+                if !reads_tainted
+                    || instruction_strictly_normalizes_narrow_scalar(instruction, selected)
+                {
+                    continue;
+                }
+                for operand in &instruction.operands {
+                    if operand.access.writes() {
+                        let slot = operand.virtual_register.0 as usize;
+                        if slot < register_count && !unnormalized[slot] {
+                            unnormalized[slot] = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            for successor in terminator_successors(&block.terminator) {
+                for binding in &successor.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                        && unnormalized
+                            .get(argument.0 as usize)
+                            .copied()
+                            .unwrap_or(false)
+                    {
+                        let parameter_slot = parameter.0 as usize;
+                        if parameter_slot < register_count && !unnormalized[parameter_slot] {
+                            unnormalized[parameter_slot] = true;
+                            changed = true;
+                        }
+                    }
+                }
+                if let Some(structural_case) = &successor.structural_case {
+                    for payload in &structural_case.payloads {
+                        if let SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } = payload.transport
+                            && unnormalized
+                                .get(argument.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
+                        {
+                            let parameter_slot = parameter.0 as usize;
+                            if parameter_slot < register_count && !unnormalized[parameter_slot] {
+                                unnormalized[parameter_slot] = true;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    unnormalized
+}
+
 pub(super) fn collect(
     function: &LegalizedScalarFunction,
     inlined_origins: Option<&abstract_operations::InlinedProvenanceOrigins>,
@@ -47,26 +224,28 @@ pub(super) fn collect(
     evidence: &[VerifiedSite],
 ) -> Vec<(MachineId, ValueId, ValueId)> {
     let machine = function.machine;
-    // Raw external entries may arrive with unnormalized upper bits, so we cannot
-    // treat narrow source registers as equivalent to widened values there.
-    if plan.contracts.requires_entry_integer_normalization(machine)
-        || !function.instructions().any(|row| {
-            matches!(
-                row.kind,
-                LegalizedScalarInstructionKind::IntegerWiden { .. }
-                    | LegalizedScalarInstructionKind::IntegerExactCast { .. }
-            )
-        })
-    {
+    if !function.instructions().any(|row| {
+        matches!(
+            row.kind,
+            LegalizedScalarInstructionKind::IntegerWiden { .. }
+                | LegalizedScalarInstructionKind::IntegerExactCast { .. }
+        )
+    }) {
         return Vec::new();
     }
+    let normalize_entry_integers = plan.contracts.requires_entry_integer_normalization(machine);
     // The audit indexes operands by SSA value. Check every register actually
     // read by an exact instruction for that value, including propagated copies.
-    // When `machine` has been inlined into one or more callers, also scan those
-    // callers for exact instructions owned by `machine` whose operand registers
-    // are defined by instructions owned by `machine`.
+    // Raw external entries may arrive with unnormalized upper bits on narrow
+    // entry parameters, so refuse any register tainted by an unnormalized
+    // external entry parameter while still allowing normalized local results.
     let mut uses = Vec::new();
     if let Some(selected) = plan.function(machine) {
+        let unnormalized = if normalize_entry_integers {
+            compute_unnormalized_entry_taint(selected)
+        } else {
+            Vec::new()
+        };
         let sources = build_vreg_source_value_table(selected);
         for instruction in selected.blocks.iter().flat_map(|block| &block.instructions) {
             if extract_selected_exact_instruction(instruction.kind).is_none() {
@@ -76,7 +255,9 @@ pub(super) fn collect(
                 let Some(&Some(value)) = sources.get(id.0 as usize) else {
                     continue;
                 };
-                let carrier =
+                let carrier = if unnormalized.get(id.0 as usize).copied().unwrap_or(false) {
+                    None
+                } else {
                     selected
                         .virtual_register(id)
                         .and_then(|register| match register.origin {
@@ -97,7 +278,8 @@ pub(super) fn collect(
                             | VirtualRegisterOrigin::SpillAddress { .. }
                             | VirtualRegisterOrigin::StructuralParameter { .. }
                             | VirtualRegisterOrigin::AbiTransport { .. } => None,
-                        });
+                        })
+                };
                 uses.push((value, carrier));
             }
         }

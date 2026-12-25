@@ -2853,7 +2853,19 @@ fn attribute_inlined_obligations(
         }
         return;
     }
-    let Some(origin_machine) = origin_machine else {
+    let resolved_edge_machine = if current_operation_id.is_none()
+        && let Some(origins) = inlined_origins
+        && let Some((&first_edge, rest_edges)) = provenance.edges.split_first()
+    {
+        let (first_machine, _) = origins.resolve_edge(source_machine, first_edge);
+        rest_edges
+            .iter()
+            .all(|&edge| origins.resolve_edge(source_machine, edge).0 == first_machine)
+            .then_some((first_machine != source_machine).then_some(first_machine))
+    } else {
+        None
+    };
+    let Some(origin_machine) = resolved_edge_machine.unwrap_or(origin_machine) else {
         return;
     };
     let trailing = provenance.obligations.split_off(start_index);
@@ -2994,6 +3006,40 @@ mod provenance_tests {
         );
         assert_eq!(pending.obligations, vec![real_caller_obl]);
         assert!(pending.inlined_obligations().is_empty());
+
+        // Terminator edges merged from an inlined callee into a caller block carry
+        // the callee's EdgeId even when `current_operation_id` and `origin_machine`
+        // are `None`; attribute their obligations via `resolve_edge`.
+        let merged_edge = EdgeId::new(41).unwrap();
+        let origin_edge = EdgeId::new(2).unwrap();
+        let mut edge_origins = InlinedProvenanceOrigins {
+            edges: vec![operation_operands::place_facts::InlinedEdgeOrigin {
+                edge: merged_edge,
+                origin_machine: callee_machine,
+                origin_edge,
+            }],
+            ..Default::default()
+        };
+        edge_origins.sort_and_dedup();
+        let mut edge_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                edges: vec![merged_edge],
+                obligations: vec![real_callee_obl],
+                ..Default::default()
+            });
+        attribute_inlined_obligations(
+            caller_machine,
+            Some(&edge_origins),
+            None,
+            None,
+            &mut edge_prov,
+            0,
+        );
+        assert!(edge_prov.obligations.is_empty());
+        assert_eq!(
+            edge_prov.inlined_obligations(),
+            &[(callee_machine, real_callee_obl)]
+        );
     }
 
     #[test]
