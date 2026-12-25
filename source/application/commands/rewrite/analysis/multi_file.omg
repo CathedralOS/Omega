@@ -1,0 +1,177 @@
+// Pure multi-file rewrite finding grouping and CLI exit-code policy.
+// Mirrors `source-rust/application/src/commands/rewrite.rs` (lines 18-21, 40-48, 96-171, 187-232).
+
+public const GROUP_OK: u8 = 0u8;
+public const GROUP_ERR_UNSORTED_SNAPSHOTS: u8 = 1u8;
+public const GROUP_ERR_UNSORTED_FINDINGS: u8 = 2u8;
+public const GROUP_ERR_MISSING_SNAPSHOT: u8 = 3u8;
+public const GROUP_ERR_CAPACITY: u8 = 4u8;
+
+public const EXIT_CLEAN_OR_APPLIED: i32 = 0i32;
+public const EXIT_CHECK_EDITS_AVAILABLE: i32 = 1i32;
+public const EXIT_REWRITE_FAILURE: i32 = 200i32;
+
+public data RewriteSnapshotRow [copy] {
+    source_id: u64;
+    snapshot_index: u64;
+}
+
+public data RewriteFindingRow [copy] {
+    source_id: u64;
+    rule: u8;
+}
+
+public data RewriteFileGroup [copy] {
+    source_id: u64;
+    snapshot_index: u64;
+    finding_start: u64;
+    finding_count: u64;
+}
+
+public data GroupOutcome [copy] {
+    status: u8;
+    group_count: u64;
+}
+
+machine snapshots_are_sorted(
+    snapshots: @[RewriteSnapshotRow],
+    index: u64
+) -> bool8
+    requires index <= snapshots.length
+    terminates by snapshots.length - index {
+    match snapshots.length < 2u64 || index >= snapshots.length - 1u64 {
+        true -> true,
+        false ->
+            match snapshots[index].source_id < snapshots[index + 1u64].source_id {
+                false -> false,
+                true -> snapshots_are_sorted(snapshots, index + 1u64)
+            }
+    }
+}
+
+machine findings_are_sorted(
+    findings: @[RewriteFindingRow],
+    index: u64
+) -> bool8
+    requires index <= findings.length
+    terminates by findings.length - index {
+    match findings.length < 2u64 || index >= findings.length - 1u64 {
+        true -> true,
+        false ->
+            match findings[index].source_id <= findings[index + 1u64].source_id {
+                false -> false,
+                true -> findings_are_sorted(findings, index + 1u64)
+            }
+    }
+}
+
+machine advance_snapshot_cursor(
+    snapshots: @[RewriteSnapshotRow],
+    cursor: u64,
+    target_source_id: u64
+) -> u64
+    requires cursor <= snapshots.length
+    ensures result <= snapshots.length
+    terminates by snapshots.length - cursor {
+    match cursor == snapshots.length {
+        true -> cursor,
+        false ->
+            match snapshots[cursor].source_id < target_source_id {
+                true -> advance_snapshot_cursor(snapshots, cursor + 1u64, target_source_id),
+                false -> cursor
+            }
+    }
+}
+
+machine count_same_source_findings(
+    findings: @[RewriteFindingRow],
+    index: u64,
+    target_source_id: u64
+) -> u64
+    requires index <= findings.length
+    ensures result <= findings.length - index
+    terminates by findings.length - index {
+    match index == findings.length {
+        true -> 0u64,
+        false ->
+            match findings[index].source_id == target_source_id {
+                false -> 0u64,
+                true -> 1u64 + count_same_source_findings(findings, index + 1u64, target_source_id)
+            }
+    }
+}
+
+machine group_loop(
+    snapshots: @[RewriteSnapshotRow],
+    findings: @[RewriteFindingRow],
+    out_groups: @mutable [RewriteFileGroup],
+    snapshot_cursor: u64,
+    finding_cursor: u64,
+    group_count: u64
+) -> GroupOutcome
+    requires snapshot_cursor <= snapshots.length
+    requires finding_cursor <= findings.length
+    requires group_count <= out_groups.length
+    terminates by findings.length - finding_cursor {
+    match finding_cursor == findings.length {
+        true -> GroupOutcome { status: GROUP_OK, group_count: group_count },
+        false -> {
+            let source_id: u64 = findings[finding_cursor].source_id;
+            let matched_pos: u64 = advance_snapshot_cursor(snapshots, snapshot_cursor, source_id);
+            match matched_pos < snapshots.length && snapshots[matched_pos].source_id == source_id {
+                false -> GroupOutcome { status: GROUP_ERR_MISSING_SNAPSHOT, group_count: 0u64 },
+                true ->
+                    match group_count < out_groups.length {
+                        false -> GroupOutcome { status: GROUP_ERR_CAPACITY, group_count: 0u64 },
+                        true -> {
+                            let run_len: u64 = count_same_source_findings(findings, finding_cursor, source_id);
+                            match run_len == 0u64 {
+                                true -> GroupOutcome { status: GROUP_ERR_MISSING_SNAPSHOT, group_count: 0u64 },
+                                false -> {
+                                    out_groups[group_count] = RewriteFileGroup {
+                                        source_id: source_id,
+                                        snapshot_index: snapshots[matched_pos].snapshot_index,
+                                        finding_start: finding_cursor,
+                                        finding_count: run_len
+                                    };
+                                    group_loop(snapshots, findings, out_groups, matched_pos + 1u64, finding_cursor + run_len, group_count + 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Groups sorted findings by `source_id` against strictly-sorted unique snapshots,
+// matching `commands/rewrite.rs::execute` (linear two-pointer pass, no `BTreeMap`).
+public machine group_findings_by_source(
+    snapshots: @[RewriteSnapshotRow],
+    findings: @[RewriteFindingRow],
+    out_groups: @mutable [RewriteFileGroup]
+) -> GroupOutcome {
+    match {
+        !snapshots_are_sorted(snapshots, 0u64) -> GroupOutcome { status: GROUP_ERR_UNSORTED_SNAPSHOTS, group_count: 0u64 },
+        !findings_are_sorted(findings, 0u64) -> GroupOutcome { status: GROUP_ERR_UNSORTED_FINDINGS, group_count: 0u64 },
+        _ -> group_loop(snapshots, findings, out_groups, 0u64, 0u64, 0u64)
+    }
+}
+
+// Exit code contract for `omega source rewrite` (`commands/rewrite.rs`).
+public machine rewrite_exit_code(
+    is_check: bool8,
+    has_pending_journal: bool8,
+    recheck_ok: bool8,
+    commit_ok: bool8,
+    planned_file_count: u64
+) -> i32 {
+    match {
+        !is_check && has_pending_journal -> EXIT_REWRITE_FAILURE,
+        planned_file_count == 0u64 -> EXIT_CLEAN_OR_APPLIED,
+        !recheck_ok -> EXIT_REWRITE_FAILURE,
+        is_check -> EXIT_CHECK_EDITS_AVAILABLE,
+        !commit_ok -> EXIT_REWRITE_FAILURE,
+        _ -> EXIT_CLEAN_OR_APPLIED
+    }
+}

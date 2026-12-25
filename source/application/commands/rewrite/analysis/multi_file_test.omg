@@ -1,0 +1,73 @@
+use multi_file.omg as mf;
+
+public trait MultiFileRewriteTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_group_findings_by_source_and_refusals()
+    satisfies MultiFileRewriteTests::run
+    crashes? Trap {
+    let snapshots: [|mf|::RewriteSnapshotRow; 3] = [
+        |mf|::RewriteSnapshotRow { source_id: 10u64, snapshot_index: 2u64 },
+        |mf|::RewriteSnapshotRow { source_id: 20u64, snapshot_index: 0u64 },
+        |mf|::RewriteSnapshotRow { source_id: 30u64, snapshot_index: 1u64 }
+    ];
+    let findings: [|mf|::RewriteFindingRow; 4] = [
+        |mf|::RewriteFindingRow { source_id: 10u64, rule: 1u8 },
+        |mf|::RewriteFindingRow { source_id: 10u64, rule: 2u8 },
+        |mf|::RewriteFindingRow { source_id: 30u64, rule: 3u8 },
+        |mf|::RewriteFindingRow { source_id: 30u64, rule: 1u8 }
+    ];
+    mutable groups: [|mf|::RewriteFileGroup; 4];
+    let ok: |mf|::GroupOutcome = |mf|::group_findings_by_source(@snapshots[..], @findings[..], @mutable groups[..]);
+    expect(ok.status == |mf|::GROUP_OK && ok.group_count == 2u64);
+    expect(groups[0u64].source_id == 10u64 && groups[0u64].snapshot_index == 2u64 && groups[0u64].finding_start == 0u64 && groups[0u64].finding_count == 2u64);
+    expect(groups[1u64].source_id == 30u64 && groups[1u64].snapshot_index == 1u64 && groups[1u64].finding_start == 2u64 && groups[1u64].finding_count == 2u64);
+
+    // Capacity refusal fails closed.
+    let tiny_res: |mf|::GroupOutcome = |mf|::group_findings_by_source(@snapshots[..], @findings[..], @mutable groups[0u64..1u64]);
+    expect(tiny_res.status == |mf|::GROUP_ERR_CAPACITY && tiny_res.group_count == 0u64);
+
+    // Missing snapshot fails closed.
+    let missing_finding: [|mf|::RewriteFindingRow; 1] = [|mf|::RewriteFindingRow { source_id: 99u64, rule: 1u8 }];
+    expect(|mf|::group_findings_by_source(@snapshots[..], @missing_finding[..], @mutable groups[..]).status == |mf|::GROUP_ERR_MISSING_SNAPSHOT);
+
+    // Unsorted or duplicate snapshots fail closed.
+    let bad_snaps: [|mf|::RewriteSnapshotRow; 2] = [
+        |mf|::RewriteSnapshotRow { source_id: 20u64, snapshot_index: 0u64 },
+        |mf|::RewriteSnapshotRow { source_id: 20u64, snapshot_index: 1u64 }
+    ];
+    expect(|mf|::group_findings_by_source(@bad_snaps[..], @findings[..], @mutable groups[..]).status == |mf|::GROUP_ERR_UNSORTED_SNAPSHOTS);
+
+    // Unsorted findings fail closed.
+    let bad_findings: [|mf|::RewriteFindingRow; 2] = [
+        |mf|::RewriteFindingRow { source_id: 30u64, rule: 1u8 },
+        |mf|::RewriteFindingRow { source_id: 10u64, rule: 1u8 }
+    ];
+    expect(|mf|::group_findings_by_source(@snapshots[..], @bad_findings[..], @mutable groups[..]).status == |mf|::GROUP_ERR_UNSORTED_FINDINGS);
+}
+
+public machine test_rewrite_exit_code_matrix()
+    satisfies MultiFileRewriteTests::run
+    crashes? Trap {
+    expect(|mf|::rewrite_exit_code(false, true, true, true, 0u64) == |mf|::EXIT_REWRITE_FAILURE);
+    expect(|mf|::rewrite_exit_code(true, true, true, true, 0u64) == |mf|::EXIT_CLEAN_OR_APPLIED);
+    expect(|mf|::rewrite_exit_code(true, false, true, true, 2u64) == |mf|::EXIT_CHECK_EDITS_AVAILABLE);
+    expect(|mf|::rewrite_exit_code(true, false, false, true, 2u64) == |mf|::EXIT_REWRITE_FAILURE);
+    expect(|mf|::rewrite_exit_code(false, false, false, true, 2u64) == |mf|::EXIT_REWRITE_FAILURE);
+    expect(|mf|::rewrite_exit_code(false, false, true, false, 2u64) == |mf|::EXIT_REWRITE_FAILURE);
+    expect(|mf|::rewrite_exit_code(false, false, true, true, 2u64) == |mf|::EXIT_CLEAN_OR_APPLIED);
+}
