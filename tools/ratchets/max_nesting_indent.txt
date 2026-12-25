@@ -729,7 +729,6 @@
 76 source/subsystems/compiler/psi/artifact/wire/semantic_module/providers/provider_candidate_wire/provider_candidate_wire.omg
 96 source/subsystems/compiler/psi/artifact/wire/verification.omg
 72 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
-108 source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations/theorem_citations.omg
 88 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
 76 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
 56 source/subsystems/compiler/psi/execution-inputs/providers/reach/call_paths.omg
@@ -975,7 +974,6 @@
 76 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/machine_equations/argument_closure_and_scan.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/machine_equations/argument_types_and_projections.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/type_equations/solver_and_classification.omg
-108 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/type_equations/type_structure_matching.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/lookup/declaration_lookup.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/lowering/body_lowering/guard_hoisting.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/lowering/declaration_lowering/data_lowering.omg
