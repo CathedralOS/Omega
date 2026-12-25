@@ -2016,6 +2016,57 @@ machine step5_scan_insts_range(
     }
 }
 
+machine step5_stop_step(
+) -> Step5WalkStep {
+    Step5WalkStep {
+        stopped: true,
+        found_full_overwrite: false,
+        found_deferred: false,
+        store_op: 0u32,
+        source_place: 0u32
+    }
+}
+
+machine step5_try_enter_plain_jump(
+    blocks: @[PaBlock],
+    cur_block: u64,
+    next_pos: u64,
+    crossed_jump: bool8,
+    pred_counts: @[u32],
+    sc: @mutable AnalyzeScratchHeader,
+    visited_stamp: @mutable [u32]
+) -> bool8
+    requires cur_block <
+    blocks.length
+    requires next_pos <
+    blocks.length && next_pos < pred_counts.length && next_pos < visited_stamp.length && cur_block < visited_stamp.length {
+    let next_blk: PaBlock = blocks[next_pos];
+    match pred_counts[next_pos] != 1u32 || next_blk.is_entry_block || next_blk.param_len > 0u64 {
+        true -> false,
+        false -> {
+            match !crossed_jump {
+                true -> {
+                    let next_stamp: u32 = match sc.walk_stamp == 4294967295u32 {
+                        true -> 1u32,
+                        false -> sc.walk_stamp +% 1u32
+                    };
+                    sc.walk_stamp = next_stamp;
+                    visited_stamp[cur_block] = next_stamp;
+                },
+                false -> {}
+            };
+            let stamp: u32 = sc.walk_stamp;
+            match visited_stamp[next_pos] == stamp {
+                true -> false,
+                false -> {
+                    visited_stamp[next_pos] = stamp;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine step5_walk_blocks(
     blocks: @[PaBlock],
     insts: @[PaInstruction],
@@ -2043,23 +2094,11 @@ machine step5_walk_blocks(
     requires pb_len <= pointer_backed.length
     terminates by remaining {
     transition remaining > 0u64 {
-        false -> Step5WalkStep {
-                stopped: true,
-                found_full_overwrite: false,
-                found_deferred: false,
-                store_op: 0u32,
-                source_place: 0u32
-            },
+        false -> step5_stop_step(),
         true -> {
             let blk: PaBlock = blocks[cur_block];
             transition blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start && start_offset <= blk.inst_len {
-                false -> Step5WalkStep {
-                        stopped: true,
-                        found_full_overwrite: false,
-                        found_deferred: false,
-                        store_op: 0u32,
-                        source_place: 0u32
-                    },
+                false -> step5_stop_step(),
                 true -> {
                     let step_res: Step5WalkStep = step5_scan_insts_range(
                         insts,
@@ -2076,66 +2115,142 @@ machine step5_walk_blocks(
                         pointer_backed,
                         pb_len
                     );
-                    match step_res.stopped {
-                        true -> step_res,
-                        false ->
-                            match blk.plain_jump_target == |pa|::NONE_BLOCK {
-                                true -> step_res,
-                                false -> {
-                                    let next_pos: u64 = blk.plain_jump_target as u64;
-                                    transition next_pos < blocks.length && next_pos < pred_counts.length && next_pos < visited_stamp.length && cur_block < visited_stamp.length {
-                                        false -> step_res,
-                                        true -> {
-                                            let next_blk: PaBlock = blocks[next_pos];
-                                            match pred_counts[next_pos] != 1u32 || next_blk.is_entry_block || next_blk.param_len > 0u64 {
-                                                true -> step_res,
-                                                false -> {
-                                                    match !crossed_jump {
-                                                        true -> {
-                                                            let next_stamp: u32 = match sc.walk_stamp == 4294967295u32 {
-                                                                true -> 1u32,
-                                                                false -> sc.walk_stamp +% 1u32
-                                                            };
-                                                            sc.walk_stamp = next_stamp;
-                                                            visited_stamp[cur_block] = next_stamp;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    let stamp: u32 = sc.walk_stamp;
-                                                    match visited_stamp[next_pos] == stamp {
-                                                        true -> step_res,
-                                                        false -> {
-                                                            visited_stamp[next_pos] = stamp;
-                                                            step5_walk_blocks(
-                                                                blocks,
-                                                                insts,
-                                                                args,
-                                                                next_pos,
-                                                                0u64,
-                                                                dest,
-                                                                dest_byte_size,
-                                                                dest_alignment,
-                                                                deferred_eligible,
-                                                                has_structural,
-                                                                true,
-                                                                remaining - 1u64,
-                                                                mutated,
-                                                                mutated_len,
-                                                                pred_counts,
-                                                                pointer_backed,
-                                                                pb_len,
-                                                                sc,
-                                                                visited_stamp
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                    let next_pos: u64 = blk.plain_jump_target as u64;
+                    transition !step_res.stopped && blk.plain_jump_target != |pa|::NONE_BLOCK && next_pos < blocks.length && next_pos < pred_counts.length
+                            && next_pos < visited_stamp.length && cur_block < visited_stamp.length {
+                        false -> step_res,
+                        true ->
+                            match step5_try_enter_plain_jump(blocks, cur_block, next_pos, crossed_jump, pred_counts, sc, visited_stamp) {
+                                false -> step_res,
+                                true ->
+                                    step5_walk_blocks(
+                                        blocks,
+                                        insts,
+                                        args,
+                                        next_pos,
+                                        0u64,
+                                        dest,
+                                        dest_byte_size,
+                                        dest_alignment,
+                                        deferred_eligible,
+                                        has_structural,
+                                        true,
+                                        remaining - 1u64,
+                                        mutated,
+                                        mutated_len,
+                                        pred_counts,
+                                        pointer_backed,
+                                        pb_len,
+                                        sc,
+                                        visited_stamp
+                                    )
                             }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine step5_record_walk_outcome(
+    row: PaInstruction,
+    dest: u32,
+    walk_res: Step5WalkStep,
+    hdr: @mutable PlaceAliasingFacts,
+    deferred_locals: @mutable [DeferredLocalAlias],
+    overwritten_before_read: @mutable [OpPlacePair]
+) {
+    match {
+        walk_res.found_deferred -> {
+            let d_idx: u64 = hdr.deferred_len;
+            match d_idx < deferred_locals.length {
+                true -> {
+                    deferred_locals[d_idx] = DeferredLocalAlias {
+                        dest_place: dest,
+                        establish_op: row.operation_id,
+                        store_op: walk_res.store_op,
+                        source_place: walk_res.source_place
+                    };
+                    hdr.deferred_len = d_idx + 1u64;
+                },
+                false -> {
+                    hdr.overflowed = true;
+                }
+            }
+        },
+        walk_res.found_full_overwrite -> {
+            let o_idx: u64 = hdr.overwritten_len;
+            match o_idx < overwritten_before_read.length {
+                true -> {
+                    overwritten_before_read[o_idx] = OpPlacePair { operation_id: row.operation_id, place_id: dest };
+                    hdr.overwritten_len = o_idx + 1u64;
+                },
+                false -> {
+                    hdr.overflowed = true;
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine step5_process_local_inst(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    block_idx: u64,
+    next_local_idx: u64,
+    row: PaInstruction,
+    has_structural: bool8,
+    hdr: @mutable PlaceAliasingFacts,
+    mutated: @[u32],
+    pred_counts: @[u32],
+    deferred_locals: @mutable [DeferredLocalAlias],
+    overwritten_before_read: @mutable [OpPlacePair],
+    sc: @mutable AnalyzeScratchHeader,
+    other_mutated: @[u32],
+    stored_places: @[u32],
+    pointer_backed: @[PointerBackedEntry],
+    visited_stamp: @mutable [u32]
+) -> bool8
+    requires block_idx <
+    blocks.length {
+    match sc.stored_len <= stored_places.length && sc.other_mutated_len <= other_mutated.length && hdr.mutated_len <= mutated.length && sc.pb_len <= pointer_backed.length {
+        false -> {
+            hdr.overflowed = true;
+            false
+        },
+        true -> {
+            let dest: u32 = row.result_place_id;
+            match bsearch_u32(stored_places, sc.stored_len, dest, 0u64, sc.stored_len) {
+                false -> true,
+                true -> {
+                    let deferred_eligible: bool8 = !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity)
+                        && !row.result_is_view_descriptor && !bsearch_u32(other_mutated, sc.other_mutated_len, dest, 0u64, sc.other_mutated_len)
+                        && has_sole_u32(stored_places, sc.stored_len, dest);
+                    let walk_res: Step5WalkStep = step5_walk_blocks(
+                        blocks,
+                        insts,
+                        args,
+                        block_idx,
+                        next_local_idx,
+                        dest,
+                        row.result_byte_size,
+                        row.result_alignment,
+                        deferred_eligible,
+                        has_structural,
+                        false,
+                        blocks.length,
+                        mutated,
+                        hdr.mutated_len,
+                        pred_counts,
+                        pointer_backed,
+                        sc.pb_len,
+                        sc,
+                        visited_stamp
+                    );
+                    step5_record_walk_outcome(row, dest, walk_res, hdr, deferred_locals, overwritten_before_read);
+                    true
                 }
             }
         }
@@ -2175,8 +2290,32 @@ machine step5_block_insts_loop(
                 PaInstKind::EstablishLocal -> true,
                 _ -> false
             };
-            match is_local {
-                false ->
+            let ok: bool8 = match is_local {
+                false -> true,
+                true ->
+                    step5_process_local_inst(
+                        blocks,
+                        insts,
+                        args,
+                        block_idx,
+                        local_idx + 1u64,
+                        row,
+                        has_structural,
+                        hdr,
+                        mutated,
+                        pred_counts,
+                        deferred_locals,
+                        overwritten_before_read,
+                        sc,
+                        other_mutated,
+                        stored_places,
+                        pointer_backed,
+                        visited_stamp
+                    )
+            };
+            transition ok {
+                false -> false,
+                true ->
                     step5_block_insts_loop(
                         blocks,
                         insts,
@@ -2196,203 +2335,7 @@ machine step5_block_insts_loop(
                         stored_places,
                         pointer_backed,
                         visited_stamp
-                    ),
-                true -> {
-                    transition sc.stored_len <= stored_places.length && sc.other_mutated_len <= other_mutated.length && hdr.mutated_len <= mutated.length
-                            && sc.pb_len <= pointer_backed.length {
-                        false -> {
-                            hdr.overflowed = true;
-                            false
-                        },
-                        true -> {
-                            let dest: u32 = row.result_place_id;
-                            match bsearch_u32(stored_places, sc.stored_len, dest, 0u64, sc.stored_len) {
-                                false ->
-                                    step5_block_insts_loop(
-                                        blocks,
-                                        insts,
-                                        args,
-                                        block_idx,
-                                        inst_start,
-                                        inst_len,
-                                        local_idx + 1u64,
-                                        has_structural,
-                                        hdr,
-                                        mutated,
-                                        pred_counts,
-                                        deferred_locals,
-                                        overwritten_before_read,
-                                        sc,
-                                        other_mutated,
-                                        stored_places,
-                                        pointer_backed,
-                                        visited_stamp
-                                    ),
-                                true -> {
-                                    let deferred_eligible: bool8 = !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity)
-                                        && !row.result_is_view_descriptor && !bsearch_u32(other_mutated, sc.other_mutated_len, dest, 0u64, sc.other_mutated_len)
-                                        && has_sole_u32(stored_places, sc.stored_len, dest);
-                                    let walk_res: Step5WalkStep = step5_walk_blocks(
-                                        blocks,
-                                        insts,
-                                        args,
-                                        block_idx,
-                                        local_idx + 1u64,
-                                        dest,
-                                        row.result_byte_size,
-                                        row.result_alignment,
-                                        deferred_eligible,
-                                        has_structural,
-                                        false,
-                                        blocks.length,
-                                        mutated,
-                                        hdr.mutated_len,
-                                        pred_counts,
-                                        pointer_backed,
-                                        sc.pb_len,
-                                        sc,
-                                        visited_stamp
-                                    );
-                                    match walk_res.found_deferred {
-                                        true -> {
-                                            let d_idx: u64 = hdr.deferred_len;
-                                            transition d_idx < deferred_locals.length {
-                                                true -> {
-                                                    deferred_locals[d_idx] = DeferredLocalAlias {
-                                                        dest_place: dest,
-                                                        establish_op: row.operation_id,
-                                                        store_op: walk_res.store_op,
-                                                        source_place: walk_res.source_place
-                                                    };
-                                                    hdr.deferred_len = d_idx + 1u64;
-                                                    step5_block_insts_loop(
-                                                        blocks,
-                                                        insts,
-                                                        args,
-                                                        block_idx,
-                                                        inst_start,
-                                                        inst_len,
-                                                        local_idx + 1u64,
-                                                        has_structural,
-                                                        hdr,
-                                                        mutated,
-                                                        pred_counts,
-                                                        deferred_locals,
-                                                        overwritten_before_read,
-                                                        sc,
-                                                        other_mutated,
-                                                        stored_places,
-                                                        pointer_backed,
-                                                        visited_stamp
-                                                    )
-                                                },
-                                                false -> {
-                                                    hdr.overflowed = true;
-                                                    step5_block_insts_loop(
-                                                        blocks,
-                                                        insts,
-                                                        args,
-                                                        block_idx,
-                                                        inst_start,
-                                                        inst_len,
-                                                        local_idx + 1u64,
-                                                        has_structural,
-                                                        hdr,
-                                                        mutated,
-                                                        pred_counts,
-                                                        deferred_locals,
-                                                        overwritten_before_read,
-                                                        sc,
-                                                        other_mutated,
-                                                        stored_places,
-                                                        pointer_backed,
-                                                        visited_stamp
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        false ->
-                                            match walk_res.found_full_overwrite {
-                                                true -> {
-                                                    let o_idx: u64 = hdr.overwritten_len;
-                                                    transition o_idx < overwritten_before_read.length {
-                                                        true -> {
-                                                            overwritten_before_read[o_idx] = OpPlacePair { operation_id: row.operation_id, place_id: dest };
-                                                            hdr.overwritten_len = o_idx + 1u64;
-                                                            step5_block_insts_loop(
-                                                                blocks,
-                                                                insts,
-                                                                args,
-                                                                block_idx,
-                                                                inst_start,
-                                                                inst_len,
-                                                                local_idx + 1u64,
-                                                                has_structural,
-                                                                hdr,
-                                                                mutated,
-                                                                pred_counts,
-                                                                deferred_locals,
-                                                                overwritten_before_read,
-                                                                sc,
-                                                                other_mutated,
-                                                                stored_places,
-                                                                pointer_backed,
-                                                                visited_stamp
-                                                            )
-                                                        },
-                                                        false -> {
-                                                            hdr.overflowed = true;
-                                                            step5_block_insts_loop(
-                                                                blocks,
-                                                                insts,
-                                                                args,
-                                                                block_idx,
-                                                                inst_start,
-                                                                inst_len,
-                                                                local_idx + 1u64,
-                                                                has_structural,
-                                                                hdr,
-                                                                mutated,
-                                                                pred_counts,
-                                                                deferred_locals,
-                                                                overwritten_before_read,
-                                                                sc,
-                                                                other_mutated,
-                                                                stored_places,
-                                                                pointer_backed,
-                                                                visited_stamp
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                false ->
-                                                    step5_block_insts_loop(
-                                                        blocks,
-                                                        insts,
-                                                        args,
-                                                        block_idx,
-                                                        inst_start,
-                                                        inst_len,
-                                                        local_idx + 1u64,
-                                                        has_structural,
-                                                        hdr,
-                                                        mutated,
-                                                        pred_counts,
-                                                        deferred_locals,
-                                                        overwritten_before_read,
-                                                        sc,
-                                                        other_mutated,
-                                                        stored_places,
-                                                        pointer_backed,
-                                                        visited_stamp
-                                                    )
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                    )
             }
         }
     }
@@ -2712,6 +2655,117 @@ machine step6_check_opaque_loop(
     }
 }
 
+machine step6_hop_fail(
+) -> Step6HopScan {
+    Step6HopScan {
+        sole_use_ok: false,
+        owner_term_mentions: false,
+        has_next_hop: false,
+        next_producer_op: 0u32,
+        next_store_op: 0u32,
+        next_place: 0u32
+    }
+}
+
+machine step6_scan_inst_mention(
+    row: PaInstruction,
+    m_block_index: u32,
+    deferred: @[DeferredLocalAlias],
+    deferred_len: u64,
+    owner_block: u32,
+    cur_producer: u32,
+    cur_store_op: u32,
+    cur_place: u32,
+    acc: Step6HopScan
+) -> Step6HopScan
+    requires deferred_len <= deferred.length {
+    let is_store: bool8 = row.has_result_place && row.has_src_0 && row.src_place_0 == cur_place && match row.kind {
+        PaInstKind::StoreStructuralField -> true,
+        _ -> false
+    };
+    match {
+        row.operation_id == cur_producer || row.operation_id == cur_store_op -> acc,
+        m_block_index != owner_block || acc.has_next_hop || !is_store -> step6_hop_fail(),
+        _ -> {
+            let dlk: DeferredLookup = bsearch_deferred(deferred, deferred_len, row.result_place_id, 0u64, deferred_len);
+            match dlk.found && dlk.entry.store_op == row.operation_id && dlk.entry.source_place == cur_place {
+                false -> step6_hop_fail(),
+                true ->
+                    Step6HopScan {
+                        sole_use_ok: true,
+                        owner_term_mentions: acc.owner_term_mentions,
+                        has_next_hop: true,
+                        next_producer_op: dlk.entry.establish_op,
+                        next_store_op: dlk.entry.store_op,
+                        next_place: row.result_place_id
+                    }
+            }
+        }
+    }
+}
+
+machine step6_scan_one_mention(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    m: |pa|::PlaceMentionEntry,
+    deferred: @[DeferredLocalAlias],
+    deferred_len: u64,
+    owner_block: u32,
+    cur_producer: u32,
+    cur_store_op: u32,
+    cur_place: u32,
+    acc: Step6HopScan
+) -> Step6HopScan
+    requires deferred_len <= deferred.length {
+    match m.inst_index == |pa|::TERMINATOR_MENTION_SITE {
+        true ->
+            match m.block_index == owner_block {
+                false -> step6_hop_fail(),
+                true ->
+                    Step6HopScan {
+                        sole_use_ok: true,
+                        owner_term_mentions: true,
+                        has_next_hop: acc.has_next_hop,
+                        next_producer_op: acc.next_producer_op,
+                        next_store_op: acc.next_store_op,
+                        next_place: acc.next_place
+                    }
+            },
+        false -> {
+            let b_pos: u64 = m.block_index as u64;
+            match b_pos < blocks.length {
+                false -> step6_hop_fail(),
+                true -> {
+                    let blk: PaBlock = blocks[b_pos];
+                    let b_start: u64 = blk.inst_start;
+                    let i_off: u64 = m.inst_index as u64;
+                    match b_start <= insts.length && i_off < blk.inst_len && i_off <= insts.length - b_start {
+                        false -> step6_hop_fail(),
+                        true -> {
+                            let pos: u64 = b_start + i_off;
+                            match pos < insts.length {
+                                false -> step6_hop_fail(),
+                                true ->
+                                    step6_scan_inst_mention(
+                                        insts[pos],
+                                        m.block_index,
+                                        deferred,
+                                        deferred_len,
+                                        owner_block,
+                                        cur_producer,
+                                        cur_store_op,
+                                        cur_place,
+                                        acc
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine step6_scan_mentions_loop(
     blocks: @[PaBlock],
     insts: @[PaInstruction],
@@ -2735,178 +2789,35 @@ machine step6_scan_mentions_loop(
             match !acc.sole_use_ok {
                 true -> acc,
                 false -> {
-                    let m: |pa|::PlaceMentionEntry = mentions[start];
-                    match m.inst_index == |pa|::TERMINATOR_MENTION_SITE {
+                    let next_acc: Step6HopScan = step6_scan_one_mention(
+                        blocks,
+                        insts,
+                        mentions[start],
+                        deferred,
+                        deferred_len,
+                        owner_block,
+                        cur_producer,
+                        cur_store_op,
+                        cur_place,
+                        acc
+                    );
+                    transition next_acc.sole_use_ok {
+                        false -> next_acc,
                         true ->
-                            match m.block_index == owner_block {
-                                true ->
-                                    step6_scan_mentions_loop(
-                                        blocks,
-                                        insts,
-                                        mentions,
-                                        deferred,
-                                        deferred_len,
-                                        owner_block,
-                                        cur_producer,
-                                        cur_store_op,
-                                        cur_place,
-                                        start + 1u64,
-                                        end,
-                                        Step6HopScan {
-                                            sole_use_ok: true,
-                                            owner_term_mentions: true,
-                                            has_next_hop: acc.has_next_hop,
-                                            next_producer_op: acc.next_producer_op,
-                                            next_store_op: acc.next_store_op,
-                                            next_place: acc.next_place
-                                        }
-                                    ),
-                                false ->
-                                    Step6HopScan {
-                                        sole_use_ok: false,
-                                        owner_term_mentions: false,
-                                        has_next_hop: false,
-                                        next_producer_op: 0u32,
-                                        next_store_op: 0u32,
-                                        next_place: 0u32
-                                    }
-                            },
-                        false -> {
-                            let b_pos: u64 = m.block_index as u64;
-                            transition b_pos < blocks.length {
-                                false ->
-                                    Step6HopScan {
-                                        sole_use_ok: false,
-                                        owner_term_mentions: false,
-                                        has_next_hop: false,
-                                        next_producer_op: 0u32,
-                                        next_store_op: 0u32,
-                                        next_place: 0u32
-                                    },
-                                true -> {
-                                    let blk: PaBlock = blocks[b_pos];
-                                    let b_start: u64 = blk.inst_start;
-                                    let i_off: u64 = m.inst_index as u64;
-                                    transition b_start <= insts.length && i_off < blk.inst_len && i_off <= insts.length - b_start {
-                                        false ->
-                                            Step6HopScan {
-                                                sole_use_ok: false,
-                                                owner_term_mentions: false,
-                                                has_next_hop: false,
-                                                next_producer_op: 0u32,
-                                                next_store_op: 0u32,
-                                                next_place: 0u32
-                                            },
-                                        true -> {
-                                            let pos: u64 = b_start + i_off;
-                                            transition pos < insts.length {
-                                                false ->
-                                                    Step6HopScan {
-                                                        sole_use_ok: false,
-                                                        owner_term_mentions: false,
-                                                        has_next_hop: false,
-                                                        next_producer_op: 0u32,
-                                                        next_store_op: 0u32,
-                                                        next_place: 0u32
-                                                    },
-                                                true -> {
-                                                    let row: PaInstruction = insts[pos];
-                                                    match row.operation_id == cur_producer || row.operation_id == cur_store_op {
-                                                        true ->
-                                                            step6_scan_mentions_loop(
-                                                                blocks,
-                                                                insts,
-                                                                mentions,
-                                                                deferred,
-                                                                deferred_len,
-                                                                owner_block,
-                                                                cur_producer,
-                                                                cur_store_op,
-                                                                cur_place,
-                                                                start + 1u64,
-                                                                end,
-                                                                acc
-                                                            ),
-                                                        false ->
-                                                            match m.block_index != owner_block || acc.has_next_hop {
-                                                                true ->
-                                                                    Step6HopScan {
-                                                                        sole_use_ok: false,
-                                                                        owner_term_mentions: false,
-                                                                        has_next_hop: false,
-                                                                        next_producer_op: 0u32,
-                                                                        next_store_op: 0u32,
-                                                                        next_place: 0u32
-                                                                    },
-                                                                false -> {
-                                                                    let is_store: bool8 = row.has_result_place && row.has_src_0 && row.src_place_0 == cur_place
-                                                                        && match row.kind {
-                                                                        PaInstKind::StoreStructuralField -> true,
-                                                                        _ -> false
-                                                                    };
-                                                                    match is_store {
-                                                                        false ->
-                                                                            Step6HopScan {
-                                                                                sole_use_ok: false,
-                                                                                owner_term_mentions: false,
-                                                                                has_next_hop: false,
-                                                                                next_producer_op: 0u32,
-                                                                                next_store_op: 0u32,
-                                                                                next_place: 0u32
-                                                                            },
-                                                                        true -> {
-                                                                            let dlk: DeferredLookup = bsearch_deferred(
-                                                                                deferred,
-                                                                                deferred_len,
-                                                                                row.result_place_id,
-                                                                                0u64,
-                                                                                deferred_len
-                                                                            );
-                                                                            match dlk.found && dlk.entry.store_op == row.operation_id && dlk.entry.source_place == cur_place {
-                                                                                false ->
-                                                                                    Step6HopScan {
-                                                                                        sole_use_ok: false,
-                                                                                        owner_term_mentions: false,
-                                                                                        has_next_hop: false,
-                                                                                        next_producer_op: 0u32,
-                                                                                        next_store_op: 0u32,
-                                                                                        next_place: 0u32
-                                                                                    },
-                                                                                true ->
-                                                                                    step6_scan_mentions_loop(
-                                                                                        blocks,
-                                                                                        insts,
-                                                                                        mentions,
-                                                                                        deferred,
-                                                                                        deferred_len,
-                                                                                        owner_block,
-                                                                                        cur_producer,
-                                                                                        cur_store_op,
-                                                                                        cur_place,
-                                                                                        start + 1u64,
-                                                                                        end,
-                                                                                        Step6HopScan {
-                                                                                            sole_use_ok: true,
-                                                                                            owner_term_mentions: acc.owner_term_mentions,
-                                                                                            has_next_hop: true,
-                                                                                            next_producer_op: dlk.entry.establish_op,
-                                                                                            next_store_op: dlk.entry.store_op,
-                                                                                            next_place: row.result_place_id
-                                                                                        }
-                                                                                    )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                            step6_scan_mentions_loop(
+                                blocks,
+                                insts,
+                                mentions,
+                                deferred,
+                                deferred_len,
+                                owner_block,
+                                cur_producer,
+                                cur_store_op,
+                                cur_place,
+                                start + 1u64,
+                                end,
+                                next_acc
+                            )
                     }
                 }
             }
@@ -2936,69 +2847,134 @@ machine step6_trace_hops(
     terminates by remaining_hops {
     transition remaining_hops > 0u64 {
         false -> false,
-        true ->
-            match !step6_check_opaque_loop(blocks, insts, opaque_sites, opaque_len, cur_producer, cur_store_op, 0u64) {
-                true -> false,
-                false -> {
-                    let rng: |pa|::MentionRange = |pa|::find_place_mention_range(@mention_entries[..mention_len], cur_place);
-                    transition rng.start_index <= mention_len && rng.count <= mention_len - rng.start_index {
-                        false -> false,
-                        true -> {
-                            let init_acc: Step6HopScan = Step6HopScan {
-                                sole_use_ok: true,
-                                owner_term_mentions: false,
-                                has_next_hop: false,
-                                next_producer_op: 0u32,
-                                next_store_op: 0u32,
-                                next_place: 0u32
-                            };
-                            let scanned: Step6HopScan = step6_scan_mentions_loop(
+        true -> {
+            let opaque_ok: bool8 = step6_check_opaque_loop(blocks, insts, opaque_sites, opaque_len, cur_producer, cur_store_op, 0u64);
+            let rng: |pa|::MentionRange = |pa|::find_place_mention_range(@mention_entries[..mention_len], cur_place);
+            transition opaque_ok && rng.start_index <= mention_len && rng.count <= mention_len - rng.start_index {
+                false -> false,
+                true -> {
+                    let init_acc: Step6HopScan = Step6HopScan {
+                        sole_use_ok: true,
+                        owner_term_mentions: false,
+                        has_next_hop: false,
+                        next_producer_op: 0u32,
+                        next_store_op: 0u32,
+                        next_place: 0u32
+                    };
+                    let scanned: Step6HopScan = step6_scan_mentions_loop(
+                        blocks,
+                        insts,
+                        @mention_entries[..mention_len],
+                        deferred_locals,
+                        deferred_len,
+                        owner_block,
+                        cur_producer,
+                        cur_store_op,
+                        cur_place,
+                        rng.start_index,
+                        rng.start_index + rng.count,
+                        init_acc
+                    );
+                    transition {
+                        !scanned.sole_use_ok -> false,
+                        !scanned.has_next_hop -> cur_producer == return_producer && cur_place == return_place,
+                        scanned.owner_term_mentions -> false,
+                        _ ->
+                            step6_trace_hops(
                                 blocks,
                                 insts,
-                                @mention_entries[..mention_len],
+                                mention_entries,
+                                mention_len,
+                                opaque_sites,
+                                opaque_len,
                                 deferred_locals,
                                 deferred_len,
                                 owner_block,
-                                cur_producer,
-                                cur_store_op,
-                                cur_place,
-                                rng.start_index,
-                                rng.start_index + rng.count,
-                                init_acc
-                            );
-                            match scanned.sole_use_ok {
-                                false -> false,
-                                true ->
-                                    match scanned.has_next_hop {
-                                        true ->
-                                            match scanned.owner_term_mentions {
-                                                true -> false,
-                                                false ->
-                                                    step6_trace_hops(
-                                                        blocks,
-                                                        insts,
-                                                        mention_entries,
-                                                        mention_len,
-                                                        opaque_sites,
-                                                        opaque_len,
-                                                        deferred_locals,
-                                                        deferred_len,
-                                                        owner_block,
-                                                        scanned.next_producer_op,
-                                                        scanned.next_store_op,
-                                                        scanned.next_place,
-                                                        return_producer,
-                                                        return_place,
-                                                        remaining_hops - 1u64
-                                                    )
-                                            },
-                                        false -> cur_producer == return_producer && cur_place == return_place
-                                    }
-                            }
-                        }
+                                scanned.next_producer_op,
+                                scanned.next_store_op,
+                                scanned.next_place,
+                                return_producer,
+                                return_place,
+                                remaining_hops - 1u64
+                            )
                     }
                 }
             }
+        }
+    }
+}
+
+machine step6_process_record_inst(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    owner_block: u32,
+    row: PaInstruction,
+    ret_bytes: u32,
+    ret_align: u16,
+    return_producer: u32,
+    return_place: u32,
+    hdr: @mutable PlaceAliasingFacts,
+    mutated: @[u32],
+    mention_entries: @[|pa|::PlaceMentionEntry],
+    opaque_sites: @[|pa|::OpaqueMentionSite],
+    deferred_locals: @[DeferredLocalAlias],
+    direct_indirect_return_records: @mutable [OpPlacePair]
+) -> bool8 {
+    match hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.opaque_len <= opaque_sites.length && hdr.deferred_len <= deferred_locals.length {
+        false -> {
+            hdr.overflowed = true;
+            false
+        },
+        true -> {
+            let eligible: bool8 = row.result_byte_size == ret_bytes && row.result_alignment == ret_align && !row.result_has_claims && !row.result_has_quals
+                && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor && !bsearch_u32(
+                mutated,
+                hdr.mutated_len,
+                row.result_place_id,
+                0u64,
+                hdr.mutated_len
+            );
+            let traced: bool8 = match eligible {
+                false -> false,
+                true ->
+                    step6_trace_hops(
+                        blocks,
+                        insts,
+                        mention_entries,
+                        hdr.mention_len,
+                        opaque_sites,
+                        hdr.opaque_len,
+                        deferred_locals,
+                        hdr.deferred_len,
+                        owner_block,
+                        row.operation_id,
+                        row.operation_id,
+                        row.result_place_id,
+                        return_producer,
+                        return_place,
+                        5u64
+                    )
+            };
+            match traced {
+                false -> true,
+                true -> {
+                    let r_idx: u64 = hdr.direct_return_len;
+                    match r_idx < direct_indirect_return_records.length {
+                        true -> {
+                            direct_indirect_return_records[r_idx] = OpPlacePair {
+                                operation_id: row.operation_id,
+                                place_id: row.result_place_id
+                            };
+                            hdr.direct_return_len = r_idx + 1u64;
+                        },
+                        false -> {
+                            hdr.overflowed = true;
+                        }
+                    };
+                    true
+                }
+            }
+        }
     }
 }
 
@@ -3031,8 +3007,29 @@ machine step6_block_insts_loop(
                 PaInstKind::EstablishRecord -> true,
                 _ -> false
             };
-            match is_rec {
-                false ->
+            let ok: bool8 = match is_rec {
+                false -> true,
+                true ->
+                    step6_process_record_inst(
+                        blocks,
+                        insts,
+                        owner_block,
+                        row,
+                        ret_bytes,
+                        ret_align,
+                        return_producer,
+                        return_place,
+                        hdr,
+                        mutated,
+                        mention_entries,
+                        opaque_sites,
+                        deferred_locals,
+                        direct_indirect_return_records
+                    )
+            };
+            transition ok {
+                false -> false,
+                true ->
                     step6_block_insts_loop(
                         blocks,
                         insts,
@@ -3050,136 +3047,7 @@ machine step6_block_insts_loop(
                         opaque_sites,
                         deferred_locals,
                         direct_indirect_return_records
-                    ),
-                true -> {
-                    transition hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.opaque_len <= opaque_sites.length
-                            && hdr.deferred_len <= deferred_locals.length {
-                        false -> {
-                            hdr.overflowed = true;
-                            false
-                        },
-                        true -> {
-                            let eligible: bool8 = row.result_byte_size == ret_bytes && row.result_alignment == ret_align && !row.result_has_claims
-                                && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor && !bsearch_u32(
-                                mutated,
-                                hdr.mutated_len,
-                                row.result_place_id,
-                                0u64,
-                                hdr.mutated_len
-                            );
-                            match eligible {
-                                false ->
-                                    step6_block_insts_loop(
-                                        blocks,
-                                        insts,
-                                        owner_block,
-                                        inst_start,
-                                        inst_len,
-                                        local_idx + 1u64,
-                                        ret_bytes,
-                                        ret_align,
-                                        return_producer,
-                                        return_place,
-                                        hdr,
-                                        mutated,
-                                        mention_entries,
-                                        opaque_sites,
-                                        deferred_locals,
-                                        direct_indirect_return_records
-                                    ),
-                                true ->
-                                    match step6_trace_hops(
-                                            blocks,
-                                            insts,
-                                            mention_entries,
-                                            hdr.mention_len,
-                                            opaque_sites,
-                                            hdr.opaque_len,
-                                            deferred_locals,
-                                            hdr.deferred_len,
-                                            owner_block,
-                                            row.operation_id,
-                                            row.operation_id,
-                                            row.result_place_id,
-                                            return_producer,
-                                            return_place,
-                                            5u64
-                                        ) {
-                                        false ->
-                                            step6_block_insts_loop(
-                                                blocks,
-                                                insts,
-                                                owner_block,
-                                                inst_start,
-                                                inst_len,
-                                                local_idx + 1u64,
-                                                ret_bytes,
-                                                ret_align,
-                                                return_producer,
-                                                return_place,
-                                                hdr,
-                                                mutated,
-                                                mention_entries,
-                                                opaque_sites,
-                                                deferred_locals,
-                                                direct_indirect_return_records
-                                            ),
-                                        true -> {
-                                            let r_idx: u64 = hdr.direct_return_len;
-                                            transition r_idx < direct_indirect_return_records.length {
-                                                true -> {
-                                                    direct_indirect_return_records[r_idx] = OpPlacePair {
-                                                        operation_id: row.operation_id,
-                                                        place_id: row.result_place_id
-                                                    };
-                                                    hdr.direct_return_len = r_idx + 1u64;
-                                                    step6_block_insts_loop(
-                                                        blocks,
-                                                        insts,
-                                                        owner_block,
-                                                        inst_start,
-                                                        inst_len,
-                                                        local_idx + 1u64,
-                                                        ret_bytes,
-                                                        ret_align,
-                                                        return_producer,
-                                                        return_place,
-                                                        hdr,
-                                                        mutated,
-                                                        mention_entries,
-                                                        opaque_sites,
-                                                        deferred_locals,
-                                                        direct_indirect_return_records
-                                                    )
-                                                },
-                                                false -> {
-                                                    hdr.overflowed = true;
-                                                    step6_block_insts_loop(
-                                                        blocks,
-                                                        insts,
-                                                        owner_block,
-                                                        inst_start,
-                                                        inst_len,
-                                                        local_idx + 1u64,
-                                                        ret_bytes,
-                                                        ret_align,
-                                                        return_producer,
-                                                        return_place,
-                                                        hdr,
-                                                        mutated,
-                                                        mention_entries,
-                                                        opaque_sites,
-                                                        deferred_locals,
-                                                        direct_indirect_return_records
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
+                    )
             }
         }
     }
@@ -3368,6 +3236,148 @@ machine call_args_owned_no_binding_loop(
     }
 }
 
+machine step7_last_use_safe(
+    last_row: PaInstruction,
+    args: @[PaCallArg],
+    result_place_id: u32
+) -> bool8 {
+    match !instruction_may_mutate_existing_memory(last_row.kind) {
+        true -> true,
+        false ->
+            match last_row.kind {
+                PaInstKind::Call ->
+                    match last_row.arg_start <= args.length && last_row.arg_len <= args.length - last_row.arg_start {
+                        false -> false,
+                        true -> call_args_owned_no_binding_loop(args, last_row.arg_start, last_row.arg_start + last_row.arg_len, result_place_id)
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine step7_check_same_block_window(
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    inst_start: u64,
+    inst_len: u64,
+    local_idx: u64,
+    max_inst: u64,
+    result_place_id: u32
+) -> bool8
+    requires inst_start <= insts.length && inst_len <= insts.length - inst_start
+    requires local_idx < inst_len {
+    match max_inst > local_idx && max_inst < inst_len {
+        false -> false,
+        true -> {
+            let s_from: u64 = inst_start + local_idx + 1u64;
+            let s_to: u64 = inst_start + max_inst;
+            match s_from <= s_to && s_to <= insts.length {
+                false -> false,
+                true ->
+                    match any_intervening_mutation_loop(insts, s_from, s_to) {
+                        true -> false,
+                        false -> step7_last_use_safe(insts[inst_start + max_inst], args, result_place_id)
+                    }
+            }
+        }
+    }
+}
+
+machine step7_process_inst(
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    owner_block: u32,
+    inst_start: u64,
+    inst_len: u64,
+    local_idx: u64,
+    hdr: @mutable PlaceAliasingFacts,
+    mutated: @[u32],
+    mention_entries: @[|pa|::PlaceMentionEntry],
+    opaque_sites: @[|pa|::OpaqueMentionSite],
+    same_block_unmutated_leaf_copies: @mutable [OpPlacePair]
+) -> bool8
+    requires inst_start <= insts.length && inst_len <= insts.length - inst_start
+    requires local_idx < inst_len {
+    match local_idx <= 4294967295u64 && hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.opaque_len <= opaque_sites.length {
+        false -> false,
+        true -> {
+            let row: PaInstruction = insts[inst_start + local_idx];
+            let is_lc: bool8 = row.has_result_place && row.has_src_0 && match row.kind {
+                PaInstKind::StructuralLeafCopy -> true,
+                _ -> false
+            };
+            let pre_ok: bool8 = is_lc && row.result_byte_size > 0u32 && row.result_place_id != row.src_place_0 && row.is_ordinary_path && !row.result_has_claims
+                && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor && !bsearch_u32(
+                mutated,
+                hdr.mutated_len,
+                row.result_place_id,
+                0u64,
+                hdr.mutated_len
+            );
+            let def_u32: u32 = local_idx as u32;
+            let escapes: bool8 = match pre_ok {
+                false -> true,
+                true ->
+                    |pa|::place_escapes_same_block_window(
+                        @mention_entries[..hdr.mention_len],
+                        @opaque_sites[..hdr.opaque_len],
+                        row.result_place_id,
+                        owner_block,
+                        def_u32
+                    )
+            };
+            match escapes {
+                true -> true,
+                false -> {
+                    let rng: |pa|::MentionRange = |pa|::find_place_mention_range(@mention_entries[..hdr.mention_len], row.result_place_id);
+                    match rng.start_index <= hdr.mention_len && rng.count <= hdr.mention_len - rng.start_index {
+                        false -> false,
+                        true -> {
+                            let init_u: MaxUseScan = MaxUseScan { found: false, max_inst: 0u64 };
+                            let u1: MaxUseScan = find_max_use_in_mentions(
+                                @mention_entries[..hdr.mention_len],
+                                rng.start_index,
+                                rng.start_index + rng.count,
+                                def_u32,
+                                init_u
+                            );
+                            let u2: MaxUseScan = find_max_use_in_opaque(opaque_sites, hdr.opaque_len, owner_block, def_u32, 0u64, u1);
+                            let safe: bool8 = u2.found && step7_check_same_block_window(
+                                insts,
+                                args,
+                                inst_start,
+                                inst_len,
+                                local_idx,
+                                u2.max_inst,
+                                row.result_place_id
+                            );
+                            match safe {
+                                false -> true,
+                                true -> {
+                                    let s_idx: u64 = hdr.same_block_leaf_len;
+                                    match s_idx < same_block_unmutated_leaf_copies.length {
+                                        true -> {
+                                            same_block_unmutated_leaf_copies[s_idx] = OpPlacePair {
+                                                operation_id: row.operation_id,
+                                                place_id: row.result_place_id
+                                            };
+                                            hdr.same_block_leaf_len = s_idx + 1u64;
+                                        },
+                                        false -> {
+                                            hdr.overflowed = true;
+                                        }
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine step7_block_insts_loop(
     insts: @[PaInstruction],
     args: @[PaCallArg],
@@ -3387,228 +3397,34 @@ machine step7_block_insts_loop(
     transition local_idx < inst_len {
         false -> true,
         true -> {
-            transition local_idx <= 4294967295u64 && hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.opaque_len <= opaque_sites.length {
+            transition step7_process_inst(
+                    insts,
+                    args,
+                    owner_block,
+                    inst_start,
+                    inst_len,
+                    local_idx,
+                    hdr,
+                    mutated,
+                    mention_entries,
+                    opaque_sites,
+                    same_block_unmutated_leaf_copies
+                ) {
                 false -> false,
-                true -> {
-                    let row: PaInstruction = insts[inst_start + local_idx];
-                    let is_lc: bool8 = row.has_result_place && row.has_src_0 && match row.kind {
-                        PaInstKind::StructuralLeafCopy -> true,
-                        _ -> false
-                    };
-                    let pre_ok: bool8 = is_lc && row.result_byte_size > 0u32 && row.result_place_id != row.src_place_0 && row.is_ordinary_path
-                        && !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor
-                        && !bsearch_u32(mutated, hdr.mutated_len, row.result_place_id, 0u64, hdr.mutated_len);
-                    match pre_ok {
-                        false ->
-                            step7_block_insts_loop(
-                                insts,
-                                args,
-                                owner_block,
-                                inst_start,
-                                inst_len,
-                                local_idx + 1u64,
-                                hdr,
-                                mutated,
-                                mention_entries,
-                                opaque_sites,
-                                same_block_unmutated_leaf_copies
-                            ),
-                        true -> {
-                            let def_u32: u32 = local_idx as u32;
-                            let escapes: bool8 = |pa|::place_escapes_same_block_window(
-                                @mention_entries[..hdr.mention_len],
-                                @opaque_sites[..hdr.opaque_len],
-                                row.result_place_id,
-                                owner_block,
-                                def_u32
-                            );
-                            match escapes {
-                                true ->
-                                    step7_block_insts_loop(
-                                        insts,
-                                        args,
-                                        owner_block,
-                                        inst_start,
-                                        inst_len,
-                                        local_idx + 1u64,
-                                        hdr,
-                                        mutated,
-                                        mention_entries,
-                                        opaque_sites,
-                                        same_block_unmutated_leaf_copies
-                                    ),
-                                false -> {
-                                    let rng: |pa|::MentionRange = |pa|::find_place_mention_range(@mention_entries[..hdr.mention_len], row.result_place_id);
-                                    transition rng.start_index <= hdr.mention_len && rng.count <= hdr.mention_len - rng.start_index {
-                                        false -> false,
-                                        true -> {
-                                            let init_u: MaxUseScan = MaxUseScan { found: false, max_inst: 0u64 };
-                                            let u1: MaxUseScan = find_max_use_in_mentions(
-                                                @mention_entries[..hdr.mention_len],
-                                                rng.start_index,
-                                                rng.start_index + rng.count,
-                                                def_u32,
-                                                init_u
-                                            );
-                                            let u2: MaxUseScan = find_max_use_in_opaque(opaque_sites, hdr.opaque_len, owner_block, def_u32, 0u64, u1);
-                                            match !u2.found {
-                                                true ->
-                                                    step7_block_insts_loop(
-                                                        insts,
-                                                        args,
-                                                        owner_block,
-                                                        inst_start,
-                                                        inst_len,
-                                                        local_idx + 1u64,
-                                                        hdr,
-                                                        mutated,
-                                                        mention_entries,
-                                                        opaque_sites,
-                                                        same_block_unmutated_leaf_copies
-                                                    ),
-                                                false -> {
-                                                    transition u2.max_inst > local_idx && u2.max_inst < inst_len {
-                                                        false ->
-                                                            step7_block_insts_loop(
-                                                                insts,
-                                                                args,
-                                                                owner_block,
-                                                                inst_start,
-                                                                inst_len,
-                                                                local_idx + 1u64,
-                                                                hdr,
-                                                                mutated,
-                                                                mention_entries,
-                                                                opaque_sites,
-                                                                same_block_unmutated_leaf_copies
-                                                            ),
-                                                        true -> {
-                                                            let s_from: u64 = inst_start + local_idx + 1u64;
-                                                            let s_to: u64 = inst_start + u2.max_inst;
-                                                            transition s_from <= s_to && s_to <= insts.length {
-                                                                false ->
-                                                                    step7_block_insts_loop(
-                                                                        insts,
-                                                                        args,
-                                                                        owner_block,
-                                                                        inst_start,
-                                                                        inst_len,
-                                                                        local_idx + 1u64,
-                                                                        hdr,
-                                                                        mutated,
-                                                                        mention_entries,
-                                                                        opaque_sites,
-                                                                        same_block_unmutated_leaf_copies
-                                                                    ),
-                                                                true -> {
-                                                                    let mut_between: bool8 = any_intervening_mutation_loop(insts, s_from, s_to);
-                                                                    match mut_between {
-                                                                        true ->
-                                                                            step7_block_insts_loop(
-                                                                                insts,
-                                                                                args,
-                                                                                owner_block,
-                                                                                inst_start,
-                                                                                inst_len,
-                                                                                local_idx + 1u64,
-                                                                                hdr,
-                                                                                mutated,
-                                                                                mention_entries,
-                                                                                opaque_sites,
-                                                                                same_block_unmutated_leaf_copies
-                                                                            ),
-                                                                        false -> {
-                                                                            let last_row: PaInstruction = insts[inst_start + u2.max_inst];
-                                                                            let last_safe: bool8 = match !instruction_may_mutate_existing_memory(last_row.kind) {
-                                                                                true -> true,
-                                                                                false ->
-                                                                                    match last_row.kind {
-                                                                                        PaInstKind::Call ->
-                                                                                            match last_row.arg_start <= args.length && last_row.arg_len <= args.length - last_row.arg_start {
-                                                                                                false -> false,
-                                                                                                true ->
-                                                                                                    call_args_owned_no_binding_loop(
-                                                                                                        args,
-                                                                                                        last_row.arg_start,
-                                                                                                        last_row.arg_start + last_row.arg_len,
-                                                                                                        row.result_place_id
-                                                                                                    )
-                                                                                            },
-                                                                                        _ -> false
-                                                                                    }
-                                                                            };
-                                                                            match last_safe {
-                                                                                false ->
-                                                                                    step7_block_insts_loop(
-                                                                                        insts,
-                                                                                        args,
-                                                                                        owner_block,
-                                                                                        inst_start,
-                                                                                        inst_len,
-                                                                                        local_idx + 1u64,
-                                                                                        hdr,
-                                                                                        mutated,
-                                                                                        mention_entries,
-                                                                                        opaque_sites,
-                                                                                        same_block_unmutated_leaf_copies
-                                                                                    ),
-                                                                                true -> {
-                                                                                    let s_idx: u64 = hdr.same_block_leaf_len;
-                                                                                    transition s_idx < same_block_unmutated_leaf_copies.length {
-                                                                                        true -> {
-                                                                                            same_block_unmutated_leaf_copies[s_idx] = OpPlacePair {
-                                                                                                operation_id: row.operation_id,
-                                                                                                place_id: row.result_place_id
-                                                                                            };
-                                                                                            hdr.same_block_leaf_len = s_idx + 1u64;
-                                                                                            step7_block_insts_loop(
-                                                                                                insts,
-                                                                                                args,
-                                                                                                owner_block,
-                                                                                                inst_start,
-                                                                                                inst_len,
-                                                                                                local_idx + 1u64,
-                                                                                                hdr,
-                                                                                                mutated,
-                                                                                                mention_entries,
-                                                                                                opaque_sites,
-                                                                                                same_block_unmutated_leaf_copies
-                                                                                            )
-                                                                                        },
-                                                                                        false -> {
-                                                                                            hdr.overflowed = true;
-                                                                                            step7_block_insts_loop(
-                                                                                                insts,
-                                                                                                args,
-                                                                                                owner_block,
-                                                                                                inst_start,
-                                                                                                inst_len,
-                                                                                                local_idx + 1u64,
-                                                                                                hdr,
-                                                                                                mutated,
-                                                                                                mention_entries,
-                                                                                                opaque_sites,
-                                                                                                same_block_unmutated_leaf_copies
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                true ->
+                    step7_block_insts_loop(
+                        insts,
+                        args,
+                        owner_block,
+                        inst_start,
+                        inst_len,
+                        local_idx + 1u64,
+                        hdr,
+                        mutated,
+                        mention_entries,
+                        opaque_sites,
+                        same_block_unmutated_leaf_copies
+                    )
             }
         }
     }
