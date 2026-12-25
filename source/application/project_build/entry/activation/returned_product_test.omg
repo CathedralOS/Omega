@@ -321,7 +321,7 @@ machine exercise(
     let entry: |storage|::PathKey = |storage|::path_append(successor, |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(vm, 1) as u64);
     check(|storage|::case_set(vm, root, path, 4));
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
-    check(|storage|::ensure_buffer_len::<u8>(@mutable vm.byte_arena, 16u64));
+    check(|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, 16u64));
     check(|codec|::write_bytes(|dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena), 0, "xtinyproduct.omg").ok);
     vm.byte_arena_used = 16;
     mutable value: |storage|::PlaceBinding = |storage|::PlaceBinding {

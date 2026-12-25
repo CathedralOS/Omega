@@ -189,7 +189,7 @@ machine stage_byte_sequence(
                 true -> {
                     let needed_views: u64 = first + spans.length;
                     let needed_arena: u64 = start + backing.length;
-                    transition |st|::ensure_buffer_len::<|st|::ByteFieldCell>(@mutable vm.byte_fields, needed_views) && |st|::ensure_buffer_len::<u8>(
+                    transition |dyn|::ensure_len_zeroed_in_place::<|st|::ByteFieldCell>(@mutable vm.byte_fields, needed_views) && |dyn|::ensure_len_zeroed_in_place::<u8>(
                             @mutable vm.byte_arena,
                             needed_arena
                         ) && (root != 0u64 || |st|::ensure_tmp_place_slots(vm, 1u64)) {

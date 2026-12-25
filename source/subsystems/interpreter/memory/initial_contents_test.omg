@@ -5,6 +5,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use engine_test.omg as engine;
 use memory/initial_contents.omg as contents;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use memory/storage.omg as st;
 
 public trait InitialContentsTests {
@@ -141,8 +142,8 @@ public machine test_late_invalid_span_and_exhaustion_leave_live_storage_unchange
     check(!supply(bufs, "\x01\x02", @spans[..], "ab"));
     check(!supply(bufs, "\x01\x02", @spans[..], "abcd"));
     check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0 && bufs.vm.next_root_id == root);
-    check(|st|::ensure_buffer_len::<|st|::ByteFieldCell>(@mutable bufs.vm.byte_fields, |st|::MAX_BYTE_FIELDS - 2));
-    check(|st|::ensure_buffer_len::<u8>(@mutable bufs.vm.byte_arena, |st|::MAX_BYTE_ARENA - 2));
+    check(|dyn|::ensure_len_zeroed_in_place::<|st|::ByteFieldCell>(@mutable bufs.vm.byte_fields, |st|::MAX_BYTE_FIELDS - 2));
+    check(|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable bufs.vm.byte_arena, |st|::MAX_BYTE_ARENA - 2));
     bufs.vm.byte_field_count = |st|::MAX_BYTE_FIELDS - 2;
     bufs.vm.byte_arena_used = |st|::MAX_BYTE_ARENA - 2;
     check(supply(bufs, "\x01\x02", @spans[..], "abc"));

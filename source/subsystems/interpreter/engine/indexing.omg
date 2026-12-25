@@ -332,7 +332,7 @@ machine index_machine_blocks_loop(
             transition {
                 blk_id.status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
                 slot == 18446744073709551615u64 -> |eng|::INIT_ERR_CAPACITY,
-                !|st|::ensure_buffer_len::<u64>(@mutable vm.block_ids, slot + 1u64) || !|st|::ensure_buffer_len::<u64>(@mutable vm.block_offsets, slot + 1u64) ->
+                !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.block_ids, slot + 1u64) || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.block_offsets, slot + 1u64) ->
                     |eng|::INIT_ERR_CAPACITY,
                 _ -> {
                     let block_ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.block_ids);
@@ -375,7 +375,7 @@ machine index_all_machines(
     transition idx >= machines.length {
         true -> |eng|::INIT_OK,
         false -> {
-            transition !|st|::ensure_buffer_len::<u64>(@mutable vm.machine_block_starts, idx + 1u64) || !|st|::ensure_buffer_len::<u64>(
+            transition !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.machine_block_starts, idx + 1u64) || !|dyn|::ensure_len_zeroed_in_place::<u64>(
                     @mutable vm.machine_block_counts,
                     idx + 1u64
                 ) {
@@ -557,7 +557,7 @@ machine index_field_list_loop(
                     };
                     reader.offset = f.end;
                     let index: u64 = vm.field_map_count;
-                    transition index < 18446744073709551615u64 && |st|::ensure_buffer_len::<u64>(@mutable vm.field_case_ids, index + 1u64) {
+                    transition index < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_case_ids, index + 1u64) {
                         false -> |eng|::INIT_ERR_CAPACITY,
                         true -> {
                             let case_ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_case_ids);
@@ -788,7 +788,7 @@ machine index_structural_types_loop(
     transition idx >= stypes.length {
         true -> |eng|::INIT_OK,
         false -> {
-            let s: u8 = match |st|::ensure_buffer_len::<|st|::ZeroShape>(@mutable vm.zero_shapes, idx + 1u64) {
+            let s: u8 = match |dyn|::ensure_len_zeroed_in_place::<|st|::ZeroShape>(@mutable vm.zero_shapes, idx + 1u64) {
                 false -> |eng|::INIT_ERR_CAPACITY,
                 true -> {
                     let shapes_init: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);

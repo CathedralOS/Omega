@@ -137,23 +137,23 @@ public machine loaded_sources_len(
     |dyn|::len::<LoadedSourceRecord>(@sources.items)
 }
 
-public machine loaded_sources_items<'view>(
-    sources: @'view LoadedSources
-) -> @'view [LoadedSourceRecord]
+public machine loaded_sources_items(
+    sources: @LoadedSources
+) -> @[LoadedSourceRecord]
     reaches none {
     |dyn|::as_slice::<LoadedSourceRecord>(@sources.items)
 }
 
-public machine loaded_sources_path_bytes<'view>(
-    sources: @'view LoadedSources
-) -> @'view [u8]
+public machine loaded_sources_path_bytes(
+    sources: @LoadedSources
+) -> @[u8]
     reaches none {
     |dyn|::as_slice::<u8>(@sources.path_bytes)
 }
 
-public machine loaded_sources_text_bytes<'view>(
-    sources: @'view LoadedSources
-) -> @'view [u8]
+public machine loaded_sources_text_bytes(
+    sources: @LoadedSources
+) -> @[u8]
     reaches none {
     |dyn|::as_slice::<u8>(@sources.text_bytes)
 }

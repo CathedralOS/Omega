@@ -416,7 +416,7 @@ machine push_call_frame(
 ) -> bool8 {
     let found: |st|::IndexLookupResult = |st|::find_machine_index(machines, callee_machine_id);
     let fidx: u64 = vm.frame_depth;
-    transition found.found && found.index < machines.length && fidx < 18446744073709551615u64 && |st|::ensure_buffer_len::<|st|::CallFrame>(
+    transition found.found && found.index < machines.length && fidx < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|st|::CallFrame>(
             @mutable vm.frames,
             fidx + 1u64
         ) {
@@ -1480,7 +1480,7 @@ machine exec_boundary_call_op(
                                             transition counts.scalars >= 1u64 {
                                                 false -> yield_op(RunEvent::Malformed { code: 98u8 }),
                                                 true -> {
-                                                    transition |st|::ensure_buffer_len::<u8>(@mutable vm.out_buf, 1u64) {
+                                                    transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 1u64) {
                                                         false -> yield_op(RunEvent::Malformed { code: 98u8 }),
                                                         true -> {
                                                             let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
@@ -1520,7 +1520,7 @@ machine exec_boundary_call_op(
                                             transition counts.scalars >= 1u64 {
                                                 false -> yield_op(RunEvent::Malformed { code: 101u8 }),
                                                 true -> {
-                                                    transition |st|::ensure_buffer_len::<u8>(@mutable vm.out_buf, 1u64) {
+                                                    transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, 1u64) {
                                                         false -> yield_op(RunEvent::Malformed { code: 101u8 }),
                                                         true -> {
                                                             let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
@@ -1758,13 +1758,13 @@ machine begin_successor_cleanup(
             let fidx: u64 = vm.frame_depth - 1u64;
             let sc_end: u64 = sc_base + in_scalars;
             let pl_end: u64 = pl_base + in_structs;
-            transition !|st|::ensure_buffer_len::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars, sc_end) || !|st|::ensure_buffer_len::<|st|::PlaceBinding>(
+            transition !|dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars, sc_end) || !|dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(
                     @mutable vm.cleanup_places,
                     pl_end
-                ) || !|st|::ensure_buffer_len::<u64>(@mutable vm.cleanup_place_qual_start, pl_end) || !|st|::ensure_buffer_len::<u64>(
+                ) || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.cleanup_place_qual_start, pl_end) || !|dyn|::ensure_len_zeroed_in_place::<u64>(
                     @mutable vm.cleanup_place_qual_end,
                     pl_end
-                ) || !|st|::ensure_buffer_len::<u64>(@mutable vm.cleanup_place_proj_qual_start, pl_end) || !|st|::ensure_buffer_len::<u64>(
+                ) || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.cleanup_place_proj_qual_start, pl_end) || !|dyn|::ensure_len_zeroed_in_place::<u64>(
                     @mutable vm.cleanup_place_proj_qual_end,
                     pl_end
                 ) {
@@ -2128,13 +2128,13 @@ machine continue_cleanup_actions(
                             transition s1 == |codec|::CODEC_OK && sty.value != 0u64 && cmid.value != 0u64 {
                                 false -> yield_op(RunEvent::Malformed { code: 136u8 }),
                                 true -> {
-                                    transition |st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1u64) && |st|::ensure_buffer_len::<u64>(
+                                    transition |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                                             @mutable vm.tmp_place_qual_start,
                                             1u64
-                                        ) && |st|::ensure_buffer_len::<u64>(@mutable vm.tmp_place_qual_end, 1u64) && |st|::ensure_buffer_len::<u64>(
+                                        ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_end, 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                                             @mutable vm.tmp_place_proj_qual_start,
                                             1u64
-                                        ) && |st|::ensure_buffer_len::<u64>(@mutable vm.tmp_place_proj_qual_end, 1u64) {
+                                        ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_end, 1u64) {
                                         false -> yield_op(RunEvent::Malformed { code: 136u8 }),
                                         true -> {
                                             let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
@@ -3393,7 +3393,7 @@ machine execute_selected(
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_status == INIT_ERR_UNAVAILABLE -> RunEvent::Unavailable,
         init_status != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        dispatch in |report|::ExecutionCalls::NeedsProviders && (!|st|::ensure_buffer_len::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !|providers|::install(semantic, target, @selected.counts, tables, |dyn|::as_mut_slice::<u64>(@mutable vm.provider_machines))) ->
+        dispatch in |report|::ExecutionCalls::NeedsProviders && (!|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !|providers|::install(semantic, target, @selected.counts, tables, |dyn|::as_mut_slice::<u64>(@mutable vm.provider_machines))) ->
             RunEvent::SynchronizationRefused,
         _ -> {
             match dispatch {
