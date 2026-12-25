@@ -1105,13 +1105,17 @@ machine entry_operand(
 // same two immutable parameters on the normal edge of exact or trapping arithmetic.
 machine embedded_sum_holds(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     caller: u32,
     call: |ir|::LoweredInst,
     factor: |ir|::GuardSubject,
     addend: |ir|::GuardSubject,
     scale: u64,
-    endpoint: u64
+    endpoint: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool8 {
     let weighted: u32 = actual(program, call, factor);
     let plain: u32 = actual(program, call, addend);
@@ -1120,8 +1124,8 @@ machine embedded_sum_holds(
     transition {
         scale == 0 || left == 0 || right == 0 || left > |checks|::MAX_CHECKED_VALUES || right > |checks|::MAX_CHECKED_VALUES -> false,
         _ -> {
-            let count: |checks|::Interval = |checks|::value_range_at(verdict, left - 1);
-            let rest: |checks|::Interval = |checks|::value_range_at(verdict, right - 1);
+            let count: |checks|::Interval = eg_tight_unsigned_interval(program, facts, verdict, weighted, branches, positive, negative);
+            let rest: |checks|::Interval = eg_tight_unsigned_interval(program, facts, verdict, plain, branches, positive, negative);
             let limit: i128 = endpoint as i128;
             transition {
                 count.known && rest.known && count.minimum >= 0 && rest.minimum >= 0 && rest.maximum >= rest.minimum && count.maximum >= count.minimum && rest.maximum <= limit && count.maximum <= (((limit - rest.maximum) as u64) / scale) as i128 ->
@@ -1202,7 +1206,7 @@ public machine admits(
         let negative: @|bounds|::BlockSet = @workspace.dominators[block_local].negative;
         guard.machine_id != call.arg_a || match guard.predicate {
             |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
-                embedded_sum_holds(program, verdict, caller_machine_idx, call, factor, addend, scale, endpoint),
+                embedded_sum_holds(program, facts, verdict, caller_machine_idx, call, factor, addend, scale, endpoint, branches, positive, negative),
             |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                 (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (|record_limits|::unsigned_cursor(guard.carrier)
                     && cursor_argument(
@@ -8658,8 +8662,8 @@ machine field_no_wrap_call_holds(
         true -> unwrap_u64_address_cast(program, len_arg),
         false -> record_init_field_arg(program, len_arg, len_field)
     };
-    let base_rec_local: u32 = |bounds|::stable_local(program, base_arg);
-    let len_rec_local: u32 = |bounds|::stable_local(program, len_arg);
+    let base_rec_local: u32 = |bounds|::stable_local(program, eg_peel_borrow_or_load(program, base_arg));
+    let len_rec_local: u32 = |bounds|::stable_local(program, eg_peel_borrow_or_load(program, len_arg));
     let by_init: bool8 = base_val != 0u32 && len_val != 0u32 && (no_wrap_by_entry_or_range(program, verdict, caller_machine_idx, base_val, len_val, strict_u64)
         || established_no_wrap_fits_sum(program, workspace, block_local_slot, base_val, len_val, strict_u64) || no_wrap_by_record_field(
         program,
@@ -8830,12 +8834,16 @@ machine field_no_wrap_call_holds(
         rec_local: u32,
         field_one_based: u32
     ) -> bool8 {
-        let init: u32 = |bounds|::unique_immutable_init(program, value);
+        let unwrapped: u32 = unwrap_u64_address_cast(program, value);
+        let init: u32 = |bounds|::unique_immutable_init(program, unwrapped);
         let inst: |ir|::LoweredInst = instruction(program, init);
         match field_one_based == 0u32 {
-            true -> |bounds|::stable_local(program, value) == rec_local,
+            true -> |bounds|::stable_local(program, unwrapped) == rec_local || |bounds|::stable_local(program, value) == rec_local,
             false ->
-                inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == field_one_based - 1u32 && |bounds|::stable_local(program, inst.arg_a) == rec_local
+                inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == field_one_based - 1u32 && |bounds|::stable_local(
+                    program,
+                    eg_peel_borrow_or_load(program, inst.arg_a)
+                ) == rec_local
         }
     }
 
@@ -9586,7 +9594,10 @@ machine eg_same_scalar_leaf(
     let same_const: bool8 = (ai.op == |ir|::OP_CONST_UINT && bi.op == |ir|::OP_CONST_UINT && ai.imm_u64 == bi.imm_u64) || (ai.op == |ir|::OP_CONST_INT
         && bi.op == |ir|::OP_CONST_INT && ai.imm_u64 == bi.imm_u64);
     let same_fr: bool8 = ai.op == |ir|::OP_FIELD_READ && bi.op == |ir|::OP_FIELD_READ && ai.imm_u64 == bi.imm_u64 && ai.arg_b == bi.arg_b && (ai.arg_a == bi.arg_a
-        || (|bounds|::stable_local(program, ai.arg_a) != 0u32 && |bounds|::stable_local(program, ai.arg_a) == |bounds|::stable_local(program, bi.arg_a)));
+        || eg_matches_rec_local(program, ai.arg_a, bi.arg_a) || (|bounds|::stable_local(program, ai.arg_a) != 0u32 && |bounds|::stable_local(program, ai.arg_a) == |bounds|::stable_local(
+        program,
+        bi.arg_a
+    )));
     let same_cl: bool8 = ai.op == |ir|::OP_COLLECTION_LENGTH && bi.op == |ir|::OP_COLLECTION_LENGTH && (ai.arg_a == bi.arg_a || (stable_window_collection_local(
         program,
         facts,
@@ -9735,7 +9746,13 @@ machine eg_same_value_or_field(
                     oi.op == |ir|::OP_FIELD_READ && oi.imm_u64 == 0u64 && oi.arg_b == outer_1 - 1u32 && eg_matches_rec_local(program, oi.arg_a, target_arg)
                 }
             };
-            let call_d2: bool8 = inner_ok && inner_1 == 2u32 && eg_call_is_dyn_len_of(program, ei, target_arg, outer_1 - 1u32, true);
+            let call_d2: bool8 = inner_ok && inner_1 == 2u32 && (eg_call_is_dyn_len_of(program, ei, target_arg, outer_1 - 1u32, true) || eg_col_len_is_dyn_len_of(
+                program,
+                ei,
+                target_arg,
+                outer_1 - 1u32,
+                true
+            ));
             direct_d2 || call_d2
         },
         target_field != 0u32 -> {
@@ -9745,7 +9762,13 @@ machine eg_same_value_or_field(
                 ei.arg_a,
                 target_arg
             );
-            let call_d1: bool8 = target_field == 2u32 && eg_call_is_dyn_len_of(program, ei, target_arg, 0u32, false);
+            let call_d1: bool8 = target_field == 2u32 && (eg_call_is_dyn_len_of(program, ei, target_arg, 0u32, false) || eg_col_len_is_dyn_len_of(
+                program,
+                ei,
+                target_arg,
+                0u32,
+                false
+            ));
             transition {
                 field_read_match || call_d1 -> true,
                 direct_val == 0u32 -> false,
@@ -13742,4 +13765,316 @@ machine assume_ensures_nowrap_guard(
             };
         }
     };
+}
+
+// ============================================================================
+// Shard 1 Pass 5 helpers:
+// 1. eg_tight_unsigned_interval: peel same-carrier/policy OP_CAST & OP_CONST_UINT
+//    and tighten with dominating branch constant bounds for EmbeddedSum.
+// 2. eg_col_len_is_dyn_len_of: match `as_slice`/`as_mut_slice` `.length` against
+//    `|dyn|::len` via ResultFieldIdentity (`result_is_length: true`).
+// ============================================================================
+
+machine eg_intersect_interval(
+    first_iv: |checks|::Interval,
+    second_iv: |checks|::Interval
+) -> |checks|::Interval {
+    transition {
+        !first_iv.known -> second_iv,
+        !second_iv.known -> first_iv,
+        _ -> {
+            let next_min: i128 = match first_iv.minimum >= second_iv.minimum {
+                true -> first_iv.minimum,
+                false -> second_iv.minimum
+            };
+            let next_max: i128 = match first_iv.maximum <= second_iv.maximum {
+                true -> first_iv.maximum,
+                false -> second_iv.maximum
+            };
+            match next_min <= next_max {
+                true -> |checks|::Interval { known: true, minimum: next_min, maximum: next_max },
+                false -> first_iv
+            }
+        }
+    }
+}
+
+machine eg_peel_same_unsigned_cast_iv(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value_id: u32,
+    acc: |checks|::Interval,
+    depth: u64
+) -> |checks|::Interval
+    terminates by depth {
+    let slot: u64 = value_id as u64;
+    transition depth == 0u64 || slot == 0u64 || slot > program.insts.length {
+        true -> acc,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[slot - 1u64];
+            let range_here: |checks|::Interval = |checks|::value_range_at(verdict, slot - 1u64);
+            let const_here: |checks|::Interval = match inst.op == |ir|::OP_CONST_UINT {
+                true -> |checks|::unsigned_interval(inst.imm_u64, inst.imm_u64),
+                false -> |checks|::Interval { .. }
+            };
+            let merged: |checks|::Interval = eg_intersect_interval(eg_intersect_interval(acc, range_here), const_here);
+            let dst_carrier: u32 = |bounds|::unwrap_integer_carrier(facts, inst.type_id as u32);
+            let dst_unsigned: bool8 = |types|::type_kind(@facts.pool, dst_carrier) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, dst_carrier) == 0u32
+                && |types|::type_data_b(@facts.pool, dst_carrier) <= 64u32;
+            let src_slot: u64 = inst.arg_a as u64;
+            let same_carrier_cast: bool8 = inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_b == 0u32 && dst_unsigned && src_slot > 0u64
+                && src_slot < slot && src_slot <= program.insts.length && |bounds|::unwrap_integer_carrier(facts, program.insts[src_slot - 1u64].type_id as u32) == dst_carrier;
+            let peeled_local: u32 = match !same_carrier_cast {
+                true -> |bounds|::unique_immutable_init(program, value_id),
+                false -> 0u32
+            };
+            transition {
+                same_carrier_cast -> eg_peel_same_unsigned_cast_iv(program, facts, verdict, inst.arg_a, merged, depth - 1u64),
+                peeled_local != 0u32 && peeled_local != value_id -> eg_peel_same_unsigned_cast_iv(program, facts, verdict, peeled_local, merged, depth - 1u64),
+                _ -> merged
+            }
+        }
+    }
+}
+
+machine eg_const_u64_interval(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value_id: u32
+) -> |checks|::Interval {
+    eg_peel_same_unsigned_cast_iv(program, facts, verdict, value_id, |checks|::Interval { .. }, 4u64)
+}
+
+machine eg_apply_branch_const_atom(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    target_val: u32,
+    target_local: u32,
+    op: u8,
+    lhs: u32,
+    rhs: u32,
+    truth: bool8,
+    acc: |checks|::Interval
+) -> |checks|::Interval {
+    let is_le: bool8 = (truth && op == |ir|::OP_LE) || (!truth && op == |ir|::OP_GT);
+    let is_lt: bool8 = (truth && op == |ir|::OP_LT) || (!truth && op == |ir|::OP_GE);
+    let is_ge: bool8 = (truth && op == |ir|::OP_GE) || (!truth && op == |ir|::OP_LT);
+    let is_gt: bool8 = (truth && op == |ir|::OP_GT) || (!truth && op == |ir|::OP_LE);
+    let is_eq: bool8 = (truth && op == |ir|::OP_EQ) || (!truth && op == |ir|::OP_NE);
+    let lhs_match: bool8 = lhs == target_val || (target_local != 0u32 && |bounds|::stable_local(program, lhs) == target_local);
+    let rhs_match: bool8 = !lhs_match && (rhs == target_val || (target_local != 0u32 && |bounds|::stable_local(program, rhs) == target_local));
+    let other: u32 = match lhs_match {
+        true -> rhs,
+        false -> lhs
+    };
+    let bound_iv: |checks|::Interval = match lhs_match || rhs_match {
+        true -> eg_const_u64_interval(program, facts, verdict, other),
+        false -> |checks|::Interval { .. }
+    };
+    let upper_le: bool8 = (lhs_match && (is_le || is_eq)) || (rhs_match && (is_ge || is_eq));
+    let upper_lt: bool8 = (lhs_match && is_lt) || (rhs_match && is_gt);
+    let upper_bound: |checks|::Interval = match {
+        !bound_iv.known || bound_iv.minimum < 0i128 || bound_iv.maximum < 0i128 -> |checks|::Interval { .. },
+        upper_le -> |checks|::Interval { known: true, minimum: 0i128, maximum: bound_iv.maximum },
+        upper_lt && bound_iv.maximum > 0i128 -> |checks|::Interval {
+                known: true,
+                minimum: 0i128,
+                maximum: bound_iv.maximum - 1i128
+            },
+        _ -> |checks|::Interval { .. }
+    };
+    eg_intersect_interval(acc, upper_bound)
+}
+
+machine eg_tighten_iv_from_branches(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    target_val: u32,
+    target_local: u32,
+    branches: @[|bounds|::Branch],
+    edge_set: @|bounds|::BlockSet,
+    truth: bool8,
+    slot: u64,
+    limit: u64,
+    acc: |checks|::Interval
+) -> |checks|::Interval
+    requires slot <= limit
+    terminates by limit - slot {
+    transition slot == limit || slot >= branches.length {
+        true -> acc,
+        false -> {
+            let next_acc: |checks|::Interval = match |bounds|::has_block(edge_set, slot) {
+                false -> acc,
+                true -> {
+                    let edge: |bounds|::Branch = branches[slot];
+                    let direct: |checks|::Interval = eg_apply_branch_const_atom(
+                        program,
+                        facts,
+                        verdict,
+                        target_val,
+                        target_local,
+                        edge.op,
+                        edge.left_value,
+                        edge.right_value,
+                        truth,
+                        acc
+                    );
+                    mutable stack: [EgConjunctItem; 16];
+                    let seeded: u64 = eg_seed_branch(edge, truth, @mutable stack[..]);
+                    match seeded > 0u64 {
+                        true -> drain_branch_iv(program, facts, verdict, target_val, target_local, @mutable stack[..], seeded, 32u64, direct),
+                        false -> direct
+                    }
+                }
+            };
+            eg_tighten_iv_from_branches(program, facts, verdict, target_val, target_local, branches, edge_set, truth, slot + 1u64, limit, next_acc)
+        }
+    }
+
+    machine drain_branch_iv(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        target_val: u32,
+        target_local: u32,
+        stack: @mutable [EgConjunctItem],
+        count: u64,
+        fuel: u64,
+        acc: |checks|::Interval
+    ) -> |checks|::Interval
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 || count > stack.length {
+            true -> acc,
+            false -> {
+                let item: EgConjunctItem = stack[count - 1u64];
+                let rest: u64 = count - 1u64;
+                let inst: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, item.expr_id));
+                let updated: |checks|::Interval = eg_apply_branch_const_atom(
+                    program,
+                    facts,
+                    verdict,
+                    target_val,
+                    target_local,
+                    inst.op,
+                    inst.arg_a,
+                    inst.arg_b,
+                    item.truth,
+                    acc
+                );
+                transition {
+                    inst.op == |ir|::OP_LOG_NOT && inst.arg_a != 0u32 && rest < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: !item.truth };
+                        drain_branch_iv(program, facts, verdict, target_val, target_local, stack, rest + 1u64, fuel - 1u64, updated)
+                    },
+                    ((item.truth && inst.op == |ir|::OP_LOG_AND) || (!item.truth && inst.op == |ir|::OP_LOG_OR)) && inst.arg_a != 0u32 && inst.arg_b != 0u32 && stack.length >= 2u64 && rest <= stack.length - 2u64 -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: item.truth };
+                        stack[rest + 1u64] = EgConjunctItem { expr_id: inst.arg_b, truth: item.truth };
+                        drain_branch_iv(program, facts, verdict, target_val, target_local, stack, rest + 2u64, fuel - 1u64, updated)
+                    },
+                    _ -> drain_branch_iv(program, facts, verdict, target_val, target_local, stack, rest, fuel - 1u64, updated)
+                }
+            }
+        }
+    }
+}
+
+machine eg_tight_unsigned_interval(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value_id: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> |checks|::Interval {
+    let base_iv: |checks|::Interval = eg_peel_same_unsigned_cast_iv(program, facts, verdict, value_id, |checks|::Interval { .. }, 4u64);
+    let target_local: u32 = |bounds|::stable_local(program, value_id);
+    let after_pos: |checks|::Interval = eg_tighten_iv_from_branches(
+        program,
+        facts,
+        verdict,
+        value_id,
+        target_local,
+        branches,
+        positive,
+        true,
+        0u64,
+        positive.limit,
+        base_iv
+    );
+    eg_tighten_iv_from_branches(program, facts, verdict, value_id, target_local, branches, negative, false, 0u64, negative.limit, after_pos)
+}
+
+machine eg_col_len_is_dyn_len_of(
+    program: @|ir|::LoweredProgram,
+    len_inst: |ir|::LoweredInst,
+    target_arg: u32,
+    outer_field_zero_based: u32,
+    has_outer: bool8
+) -> bool8 {
+    transition len_inst.op != |ir|::OP_COLLECTION_LENGTH {
+        true -> false,
+        false -> {
+            let slice_val: u32 = eg_peel_borrow_or_load(program, len_inst.arg_a);
+            let call_inst: |ir|::LoweredInst = instruction(program, slice_val);
+            let callee_id: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+            let arg_base: u64 = call_inst.arg_b as u64;
+            transition call_inst.op != |ir|::OP_CALL || callee_id == 0u64 || callee_id > program.machines.length || arg_base >= program.args.length
+                    || arg_base >= program.arg_count {
+                true -> false,
+                false -> {
+                    let callee_row: |ir|::LoweredMachine = program.machines[callee_id - 1u64];
+                    let first_arg: u32 = program.args[arg_base];
+                    let arg_inner: u32 = eg_peel_borrow_or_load(program, first_arg);
+                    let arg_inst: |ir|::LoweredInst = instruction(program, arg_inner);
+                    let is_slice_rfi: bool8 = eg_callee_len_is_field1(program, callee_id - 1u64);
+                    let rec_matches: bool8 = match has_outer {
+                        false -> eg_matches_rec_local(program, arg_inner, target_arg),
+                        true ->
+                            arg_inst.op == |ir|::OP_FIELD_READ && arg_inst.imm_u64 == 0u64 && arg_inst.arg_b == outer_field_zero_based && eg_matches_rec_local(
+                                program,
+                                arg_inst.arg_a,
+                                target_arg
+                            )
+                    };
+                    callee_row.param_count == 1u32 && is_slice_rfi && rec_matches
+                }
+            }
+        }
+    }
+
+    machine eg_callee_len_is_field1(
+        program: @|ir|::LoweredProgram,
+        owner: u64
+    ) -> bool8 {
+        let limit: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+            true -> program.result_field_identity_count,
+            false -> program.result_field_identities.length
+        };
+        scan_slice_rfi(program, owner, 0u64, limit)
+    }
+
+    machine scan_slice_rfi(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_field_identities.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> false,
+            false -> {
+                let row: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+                match row.owner == owner && row.result_is_length && row.position == 0u32 && row.source_has_field && row.source_position == 1u32 {
+                    true -> true,
+                    false -> scan_slice_rfi(program, owner, index + 1u64, limit)
+                }
+            }
+        }
+    }
 }
