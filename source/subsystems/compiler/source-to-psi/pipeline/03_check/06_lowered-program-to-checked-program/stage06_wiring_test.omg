@@ -28,7 +28,7 @@ use {stage06_obligations}/obligations.omg as s6_obligations;
 use {stage06_proof_arithmetic}/arithmetic.omg as s6_arith_entry;
 use {stage06_proof_counterexample}/counterexample.omg as s6_ce_entry;
 use {stage06_proof_counterexample}/ranges.omg as s6_ce_rg;
-use {stage06_proof_equality}/declarations_and_search.omg as decl;
+use {stage06_proof_equality}/declarations.omg as decl;
 use {stage06_proof_equality}/equality.omg as s6_eq_entry;
 use {stage06_proof_equality}/rearrangement.omg as s6_eq;
 use {stage06_proof_floats}/floats.omg as s6_floats_entry;

@@ -4,7 +4,7 @@
 
 use abstraction.omg;
 use rearrangement.omg;
-use declarations_and_search.omg as ds;
+use declarations.omg as ds;
 
 machine local_compare_term_order(
     nodes: @[|abstraction|::TermNode],

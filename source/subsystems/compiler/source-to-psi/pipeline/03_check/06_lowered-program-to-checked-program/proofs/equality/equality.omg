@@ -3,7 +3,7 @@
 // Directory map:
 // - `equality.omg`: package entry point wiring equality abstraction, rearrangement, and declaration search.
 // - `abstraction.omg`: preorder weighting and equality term abstraction.
-// - `declarations_and_search.omg`: equality declaration lookup, budgets, and refusal classification.
+// - `declarations.omg`: equality declaration lookup, budgets, and refusal classification.
 // - `search.omg`: term ordering, bounded congruence/transitivity search, and ground completion.
 // - `finite_sum.omg`: finite-sum constructor and case-test equality rules.
 // - `product_identity.omg`: product identity decomposition and quotient soundness fallback.
@@ -11,7 +11,7 @@
 // - `declarations_and_search_test.omg`, `equality_test.omg`: Psi + native verification suites.
 
 use abstraction.omg as abs;
-use declarations_and_search.omg as ds;
+use declarations.omg as ds;
 use product_identity.omg as pi;
 use rearrangement.omg as rear;
 use search.omg;
@@ -147,7 +147,7 @@ public machine equality_canonicalize_ac_operands_with_scratch(
     |rear|::canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, stack_scratch, eq_stack)
 }
 
-// 3. declarations_and_search.omg
+// 3. declarations.omg
 public machine equality_map_core_error(
     core_error: u8
 ) -> u8 {

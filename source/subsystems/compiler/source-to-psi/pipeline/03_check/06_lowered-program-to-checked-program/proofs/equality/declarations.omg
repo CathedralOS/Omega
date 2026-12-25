@@ -1194,6 +1194,138 @@ machine find_product_field_step(
     }
 }
 
+machine project_record_field_segment(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    record: ProductRecordSpec,
+    fields: @[ProductFieldSpec],
+    total_field_count: u64,
+    current_term: u64,
+    current_carrier: FieldCarrierSpec,
+    field_id: u64
+) -> FieldPathResult
+    requires node_count <= nodes.length
+    requires total_field_count <= fields.length
+    ensures result.next_node_count <= nodes.length {
+    match record.field_start <= total_field_count && record.field_count <= total_field_count - record.field_start {
+        false ->
+            FieldPathResult {
+                error_code: DECL_ERR_FIELD_OUTSIDE_RECORD,
+                term_handle: |abstraction|::NO_TERM,
+                result_carrier: current_carrier,
+                next_node_count: node_count
+            },
+        true -> {
+            let field_offset: u64 = find_product_field_step(fields, total_field_count, record.field_start, record.field_count, 0u64, field_id);
+            match field_offset < record.field_count {
+                false ->
+                    FieldPathResult {
+                        error_code: DECL_ERR_FIELD_OUTSIDE_RECORD,
+                        term_handle: |abstraction|::NO_TERM,
+                        result_carrier: current_carrier,
+                        next_node_count: node_count
+                    },
+                true -> {
+                    let next_carrier: FieldCarrierSpec = fields[record.field_start + field_offset].carrier;
+                    match next_carrier.kind == FIELD_CARRIER_CLAUSE_SCALAR || next_carrier.kind == FIELD_CARRIER_CLAUSE_STRUCTURAL {
+                        false ->
+                            FieldPathResult {
+                                error_code: DECL_ERR_FIELD_NO_CLAUSE_TYPE,
+                                term_handle: |abstraction|::NO_TERM,
+                                result_carrier: current_carrier,
+                                next_node_count: node_count
+                            },
+                        true -> {
+                            let projected: |abstraction|::ArenaWriteResult = project_tuple_component(
+                                nodes,
+                                node_count,
+                                current_term,
+                                field_offset,
+                                record.field_count
+                            );
+                            match projected.ok {
+                                false ->
+                                    FieldPathResult {
+                                        error_code: DECL_ERR_ARENA_OVERFLOW,
+                                        term_handle: |abstraction|::NO_TERM,
+                                        result_carrier: current_carrier,
+                                        next_node_count: node_count
+                                    },
+                                true ->
+                                    FieldPathResult {
+                                        error_code: DECL_ERR_NONE,
+                                        term_handle: projected.handle,
+                                        result_carrier: next_carrier,
+                                        next_node_count: projected.next_len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_single_field_segment(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    records: @[ProductRecordSpec],
+    record_count: u64,
+    fields: @[ProductFieldSpec],
+    total_field_count: u64,
+    current_term: u64,
+    current_carrier: FieldCarrierSpec,
+    segment: PathSegmentSpec
+) -> FieldPathResult
+    requires node_count <= nodes.length
+    requires record_count <= records.length
+    requires total_field_count <= fields.length
+    ensures result.next_node_count <= nodes.length {
+    match segment.kind == PATH_SEGMENT_FIELD {
+        false ->
+            FieldPathResult {
+                error_code: DECL_ERR_NON_FIELD_PATH_STEP,
+                term_handle: |abstraction|::NO_TERM,
+                result_carrier: current_carrier,
+                next_node_count: node_count
+            },
+        true ->
+            match current_carrier.kind == FIELD_CARRIER_CLAUSE_STRUCTURAL {
+                false ->
+                    FieldPathResult {
+                        error_code: DECL_ERR_NOT_A_PRODUCT_RECORD,
+                        term_handle: |abstraction|::NO_TERM,
+                        result_carrier: current_carrier,
+                        next_node_count: node_count
+                    },
+                true -> {
+                    let record_index: u64 = find_product_record_step(records, record_count, 0u64, current_carrier.structural_type_id);
+                    match record_index < record_count {
+                        false ->
+                            FieldPathResult {
+                                error_code: DECL_ERR_NOT_A_PRODUCT_RECORD,
+                                term_handle: |abstraction|::NO_TERM,
+                                result_carrier: current_carrier,
+                                next_node_count: node_count
+                            },
+                        true ->
+                            project_record_field_segment(
+                                nodes,
+                                node_count,
+                                records[record_index],
+                                fields,
+                                total_field_count,
+                                current_term,
+                                current_carrier,
+                                segment.field_id
+                            )
+                    }
+                }
+            }
+    }
+}
+
 machine resolve_field_path_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
@@ -1222,112 +1354,33 @@ machine resolve_field_path_step(
                 next_node_count: node_count
             },
         true -> {
-            let segment: PathSegmentSpec = path[segment_index];
-            match segment.kind == PATH_SEGMENT_FIELD {
+            let step: FieldPathResult = resolve_single_field_segment(
+                nodes,
+                node_count,
+                records,
+                record_count,
+                fields,
+                total_field_count,
+                current_term,
+                current_carrier,
+                path[segment_index]
+            );
+            match step.error_code != DECL_ERR_NONE {
+                true -> step,
                 false ->
-                    FieldPathResult {
-                        error_code: DECL_ERR_NON_FIELD_PATH_STEP,
-                        term_handle: |abstraction|::NO_TERM,
-                        result_carrier: current_carrier,
-                        next_node_count: node_count
-                    },
-                true ->
-                    match current_carrier.kind == FIELD_CARRIER_CLAUSE_STRUCTURAL {
-                        false ->
-                            FieldPathResult {
-                                error_code: DECL_ERR_NOT_A_PRODUCT_RECORD,
-                                term_handle: |abstraction|::NO_TERM,
-                                result_carrier: current_carrier,
-                                next_node_count: node_count
-                            },
-                        true -> {
-                            let record_index: u64 = find_product_record_step(records, record_count, 0u64, current_carrier.structural_type_id);
-                            match record_index < record_count {
-                                false ->
-                                    FieldPathResult {
-                                        error_code: DECL_ERR_NOT_A_PRODUCT_RECORD,
-                                        term_handle: |abstraction|::NO_TERM,
-                                        result_carrier: current_carrier,
-                                        next_node_count: node_count
-                                    },
-                                true -> {
-                                    let record: ProductRecordSpec = records[record_index];
-                                    match record.field_start <= total_field_count && record.field_count <= total_field_count - record.field_start {
-                                        false ->
-                                            FieldPathResult {
-                                                error_code: DECL_ERR_FIELD_OUTSIDE_RECORD,
-                                                term_handle: |abstraction|::NO_TERM,
-                                                result_carrier: current_carrier,
-                                                next_node_count: node_count
-                                            },
-                                        true -> {
-                                            let field_offset: u64 = find_product_field_step(
-                                                fields,
-                                                total_field_count,
-                                                record.field_start,
-                                                record.field_count,
-                                                0u64,
-                                                segment.field_id
-                                            );
-                                            match field_offset < record.field_count {
-                                                false ->
-                                                    FieldPathResult {
-                                                        error_code: DECL_ERR_FIELD_OUTSIDE_RECORD,
-                                                        term_handle: |abstraction|::NO_TERM,
-                                                        result_carrier: current_carrier,
-                                                        next_node_count: node_count
-                                                    },
-                                                true -> {
-                                                    let next_carrier: FieldCarrierSpec = fields[record.field_start + field_offset].carrier;
-                                                    match next_carrier.kind == FIELD_CARRIER_CLAUSE_SCALAR || next_carrier.kind == FIELD_CARRIER_CLAUSE_STRUCTURAL {
-                                                        false ->
-                                                            FieldPathResult {
-                                                                error_code: DECL_ERR_FIELD_NO_CLAUSE_TYPE,
-                                                                term_handle: |abstraction|::NO_TERM,
-                                                                result_carrier: current_carrier,
-                                                                next_node_count: node_count
-                                                            },
-                                                        true -> {
-                                                            let projected: |abstraction|::ArenaWriteResult = project_tuple_component(
-                                                                nodes,
-                                                                node_count,
-                                                                current_term,
-                                                                field_offset,
-                                                                record.field_count
-                                                            );
-                                                            match projected.ok {
-                                                                false ->
-                                                                    FieldPathResult {
-                                                                        error_code: DECL_ERR_ARENA_OVERFLOW,
-                                                                        term_handle: |abstraction|::NO_TERM,
-                                                                        result_carrier: current_carrier,
-                                                                        next_node_count: node_count
-                                                                    },
-                                                                true ->
-                                                                    resolve_field_path_step(
-                                                                        nodes,
-                                                                        projected.next_len,
-                                                                        records,
-                                                                        record_count,
-                                                                        fields,
-                                                                        total_field_count,
-                                                                        projected.handle,
-                                                                        next_carrier,
-                                                                        path,
-                                                                        path_length,
-                                                                        segment_index + 1u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    resolve_field_path_step(
+                        nodes,
+                        step.next_node_count,
+                        records,
+                        record_count,
+                        fields,
+                        total_field_count,
+                        step.term_handle,
+                        step.result_carrier,
+                        path,
+                        path_length,
+                        segment_index + 1u64
+                    )
             }
         }
     }
@@ -1396,6 +1449,62 @@ machine verify_all_binders_bound_step(
     }
 }
 
+machine bind_single_law_citation_value(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    formal_value: ClauseValueSpec,
+    supplied_value: ClauseValueSpec,
+    binders: @[LawBinderSpec],
+    binder_count: u64,
+    bound_flags: @mutable [bool8],
+    bound_terms: @mutable [u64]
+) -> u8
+    requires node_count <= nodes.length
+    requires binder_count <= binders.length
+    requires binder_count <= bound_flags.length
+    requires binder_count <= bound_terms.length {
+    match field_carriers_equal(formal_value.carrier, supplied_value.carrier) {
+        false -> DECL_ERR_CITATION_CHANGED_TYPE,
+        true -> {
+            let is_structural_binder: bool8 = formal_value.operand_kind == OPERAND_INPUT && supplied_value.operand_kind == OPERAND_INPUT && formal_value.path_is_empty;
+            let is_scalar_binder: bool8 = formal_value.operand_kind == OPERAND_SCALAR_VALUE && supplied_value.operand_kind == OPERAND_SCALAR_VALUE;
+            match is_structural_binder || is_scalar_binder {
+                true -> {
+                    let binder_kind: u8 = match is_structural_binder {
+                        true -> LAW_BINDER_STRUCTURAL,
+                        false -> LAW_BINDER_SCALAR
+                    };
+                    let binder_position: u64 = find_law_binder_step(binders, binder_count, 0u64, binder_kind, formal_value.root_or_value_id);
+                    match binder_position < binder_count {
+                        false -> DECL_ERR_LAW_FOREIGN_FORMAL,
+                        true ->
+                            match bound_flags[binder_position] {
+                                true -> {
+                                    let previous_term: u64 = bound_terms[binder_position];
+                                    match local_structurally_equal_shifted(nodes, node_count, previous_term, supplied_value.resolved_term, 0u64) {
+                                        false -> DECL_ERR_FORMAL_CONFLICTING_VALUES,
+                                        true -> DECL_ERR_NONE
+                                    }
+                                },
+                                false -> {
+                                    bound_flags[binder_position] = true;
+                                    bound_terms[binder_position] = supplied_value.resolved_term;
+                                    DECL_ERR_NONE
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match formal_value.operand_kind == supplied_value.operand_kind && formal_value.root_or_value_id == supplied_value.root_or_value_id
+                            && formal_value.path_is_empty == supplied_value.path_is_empty {
+                        false -> DECL_ERR_CITATION_CHANGED_OPERATION,
+                        true -> DECL_ERR_NONE
+                    }
+            }
+        }
+    }
+}
+
 machine bind_law_citation_values_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
@@ -1419,83 +1528,31 @@ machine bind_law_citation_values_step(
     match value_index < value_count {
         false -> DECL_ERR_NONE,
         true -> {
-            let formal_value: ClauseValueSpec = original_values[value_index];
-            let supplied_value: ClauseValueSpec = actual_values[value_index];
-            match field_carriers_equal(formal_value.carrier, supplied_value.carrier) {
-                false -> DECL_ERR_CITATION_CHANGED_TYPE,
-                true -> {
-                    let is_structural_binder: bool8 = formal_value.operand_kind == OPERAND_INPUT && supplied_value.operand_kind == OPERAND_INPUT
-                        && formal_value.path_is_empty;
-                    let is_scalar_binder: bool8 = formal_value.operand_kind == OPERAND_SCALAR_VALUE && supplied_value.operand_kind == OPERAND_SCALAR_VALUE;
-                    match is_structural_binder || is_scalar_binder {
-                        true -> {
-                            let binder_kind: u8 = match is_structural_binder {
-                                true -> LAW_BINDER_STRUCTURAL,
-                                false -> LAW_BINDER_SCALAR
-                            };
-                            let binder_position: u64 = find_law_binder_step(binders, binder_count, 0u64, binder_kind, formal_value.root_or_value_id);
-                            match binder_position < binder_count {
-                                false -> DECL_ERR_LAW_FOREIGN_FORMAL,
-                                true ->
-                                    match bound_flags[binder_position] {
-                                        true -> {
-                                            let previous_term: u64 = bound_terms[binder_position];
-                                            match local_structurally_equal_shifted(nodes, node_count, previous_term, supplied_value.resolved_term, 0u64) {
-                                                false -> DECL_ERR_FORMAL_CONFLICTING_VALUES,
-                                                true ->
-                                                    bind_law_citation_values_step(
-                                                        nodes,
-                                                        node_count,
-                                                        original_values,
-                                                        actual_values,
-                                                        value_count,
-                                                        value_index + 1u64,
-                                                        binders,
-                                                        binder_count,
-                                                        bound_flags,
-                                                        bound_terms
-                                                    )
-                                            }
-                                        },
-                                        false -> {
-                                            bound_flags[binder_position] = true;
-                                            bound_terms[binder_position] = supplied_value.resolved_term;
-                                            bind_law_citation_values_step(
-                                                nodes,
-                                                node_count,
-                                                original_values,
-                                                actual_values,
-                                                value_count,
-                                                value_index + 1u64,
-                                                binders,
-                                                binder_count,
-                                                bound_flags,
-                                                bound_terms
-                                            )
-                                        }
-                                    }
-                            }
-                        },
-                        false ->
-                            match formal_value.operand_kind == supplied_value.operand_kind && formal_value.root_or_value_id == supplied_value.root_or_value_id
-                                    && formal_value.path_is_empty == supplied_value.path_is_empty {
-                                false -> DECL_ERR_CITATION_CHANGED_OPERATION,
-                                true ->
-                                    bind_law_citation_values_step(
-                                        nodes,
-                                        node_count,
-                                        original_values,
-                                        actual_values,
-                                        value_count,
-                                        value_index + 1u64,
-                                        binders,
-                                        binder_count,
-                                        bound_flags,
-                                        bound_terms
-                                    )
-                            }
-                    }
-                }
+            let err: u8 = bind_single_law_citation_value(
+                nodes,
+                node_count,
+                original_values[value_index],
+                actual_values[value_index],
+                binders,
+                binder_count,
+                bound_flags,
+                bound_terms
+            );
+            match err != DECL_ERR_NONE {
+                true -> err,
+                false ->
+                    bind_law_citation_values_step(
+                        nodes,
+                        node_count,
+                        original_values,
+                        actual_values,
+                        value_count,
+                        value_index + 1u64,
+                        binders,
+                        binder_count,
+                        bound_flags,
+                        bound_terms
+                    )
             }
         }
     }
@@ -1515,6 +1572,77 @@ machine zero_bool_prefix_step(
             flags[idx] = false;
             zero_bool_prefix_step(flags, count, idx + 1u64)
         }
+    }
+}
+
+machine bind_and_apply_law_citation(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    original_values: @[ClauseValueSpec],
+    actual_values: @[ClauseValueSpec],
+    value_count: u64,
+    binders: @[LawBinderSpec],
+    binder_count: u64,
+    law_handle: u64,
+    instantiated_arguments_out: @mutable [u64],
+    bound_flags: @mutable [bool8]
+) -> LawCitationResult
+    requires node_count <= nodes.length
+    requires value_count <= original_values.length
+    requires value_count <= actual_values.length
+    requires binder_count <= binders.length
+    requires binder_count <= instantiated_arguments_out.length
+    requires binder_count <= bound_flags.length
+    ensures result.next_node_count <= nodes.length {
+    zero_bool_prefix_step(bound_flags, binder_count, 0u64);
+    let bind_error: u8 = bind_law_citation_values_step(
+        @nodes[..],
+        node_count,
+        original_values,
+        actual_values,
+        value_count,
+        0u64,
+        binders,
+        binder_count,
+        bound_flags,
+        instantiated_arguments_out
+    );
+    match bind_error != DECL_ERR_NONE {
+        true -> LawCitationResult {
+                error_code: bind_error,
+                instantiated_term: |abstraction|::NO_TERM,
+                argument_count: 0u64,
+                next_node_count: node_count
+            },
+        false ->
+            match verify_all_binders_bound_step(@bound_flags[..], binder_count, 0u64) {
+                false ->
+                    LawCitationResult {
+                        error_code: DECL_ERR_MISSING_FORMAL_ARGUMENT,
+                        instantiated_term: |abstraction|::NO_TERM,
+                        argument_count: 0u64,
+                        next_node_count: node_count
+                    },
+                true -> {
+                    let applied: |abstraction|::ArenaWriteResult = apply_arguments(nodes, node_count, law_handle, @instantiated_arguments_out[..], binder_count);
+                    match applied.ok {
+                        false ->
+                            LawCitationResult {
+                                error_code: DECL_ERR_ARENA_OVERFLOW,
+                                instantiated_term: |abstraction|::NO_TERM,
+                                argument_count: 0u64,
+                                next_node_count: node_count
+                            },
+                        true ->
+                            LawCitationResult {
+                                error_code: DECL_ERR_NONE,
+                                instantiated_term: applied.handle,
+                                argument_count: binder_count,
+                                next_node_count: applied.next_len
+                            }
+                    }
+                }
+            }
     }
 }
 
@@ -1569,65 +1697,19 @@ public machine validate_and_instantiate_law_citation_slice(
                                 argument_count: 0u64,
                                 next_node_count: node_count
                             },
-                        true -> {
-                            zero_bool_prefix_step(bound_flags, binder_count, 0u64);
-                            let bind_error: u8 = bind_law_citation_values_step(
-                                @nodes[..],
+                        true ->
+                            bind_and_apply_law_citation(
+                                nodes,
                                 node_count,
                                 original_values,
                                 actual_values,
                                 original_value_count,
-                                0u64,
                                 binders,
                                 binder_count,
-                                bound_flags,
-                                instantiated_arguments_out
-                            );
-                            match bind_error != DECL_ERR_NONE {
-                                true ->
-                                    LawCitationResult {
-                                        error_code: bind_error,
-                                        instantiated_term: |abstraction|::NO_TERM,
-                                        argument_count: 0u64,
-                                        next_node_count: node_count
-                                    },
-                                false ->
-                                    match verify_all_binders_bound_step(@bound_flags[..], binder_count, 0u64) {
-                                        false ->
-                                            LawCitationResult {
-                                                error_code: DECL_ERR_MISSING_FORMAL_ARGUMENT,
-                                                instantiated_term: |abstraction|::NO_TERM,
-                                                argument_count: 0u64,
-                                                next_node_count: node_count
-                                            },
-                                        true -> {
-                                            let applied: |abstraction|::ArenaWriteResult = apply_arguments(
-                                                nodes,
-                                                node_count,
-                                                law_handle,
-                                                @instantiated_arguments_out[..],
-                                                binder_count
-                                            );
-                                            match applied.ok {
-                                                false ->
-                                                    LawCitationResult {
-                                                        error_code: DECL_ERR_ARENA_OVERFLOW,
-                                                        instantiated_term: |abstraction|::NO_TERM,
-                                                        argument_count: 0u64,
-                                                        next_node_count: node_count
-                                                    },
-                                                true ->
-                                                    LawCitationResult {
-                                                        error_code: DECL_ERR_NONE,
-                                                        instantiated_term: applied.handle,
-                                                        argument_count: binder_count,
-                                                        next_node_count: applied.next_len
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
+                                law_handle,
+                                instantiated_arguments_out,
+                                bound_flags
+                            )
                     }
             }
     }
@@ -1659,6 +1741,156 @@ machine find_operation_license_step(
     }
 }
 
+machine record_commutes_or_associates_law(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    current_law: IdentityTableLawSpec,
+    licenses_out: @mutable [OperationLicense],
+    license_count: u64
+) -> u64
+    requires node_count <= nodes.length
+    requires license_count <= licenses_out.length
+    ensures result <= licenses_out.length {
+    match suppliers_equal(current_law.operation_supplier, current_law.supplier) {
+        false -> license_count,
+        true -> {
+            let existing_index: u64 = find_operation_license_step(nodes, node_count, @licenses_out[..], license_count, 0u64, current_law.operation_term);
+            match existing_index < license_count {
+                true -> {
+                    let existing: OperationLicense = licenses_out[existing_index];
+                    match current_law.shape == OPERAND_LAW_COMMUTES {
+                        true ->
+                            match !existing.has_commutes {
+                                true -> {
+                                    licenses_out[existing_index] = OperationLicense {
+                                        operation: existing.operation,
+                                        carrier: existing.carrier,
+                                        has_associates: existing.has_associates,
+                                        associates_law: existing.associates_law,
+                                        left_nested_first: existing.left_nested_first,
+                                        has_commutes: true,
+                                        commutes_law: current_law.law_term
+                                    };
+                                    license_count
+                                },
+                                false -> license_count
+                            },
+                        false ->
+                            match !existing.has_associates {
+                                true -> {
+                                    licenses_out[existing_index] = OperationLicense {
+                                        operation: existing.operation,
+                                        carrier: existing.carrier,
+                                        has_associates: true,
+                                        associates_law: current_law.law_term,
+                                        left_nested_first: current_law.left_nested_first,
+                                        has_commutes: existing.has_commutes,
+                                        commutes_law: existing.commutes_law
+                                    };
+                                    license_count
+                                },
+                                false -> license_count
+                            }
+                    }
+                },
+                false ->
+                    match license_count < licenses_out.length {
+                        false -> license_count,
+                        true -> {
+                            licenses_out[license_count] = make_initial_operation_license(current_law);
+                            license_count + 1u64
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine classify_single_identity_law(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    current_law: IdentityTableLawSpec,
+    licenses_out: @mutable [OperationLicense],
+    license_count: u64,
+    distributions_out: @mutable [|rearrangement|::DistributionLaw],
+    distribution_count: u64,
+    unit_laws_out: @mutable [u64],
+    unit_law_count: u64
+) -> IdentityTableClassificationResult
+    requires node_count <= nodes.length
+    requires license_count <= licenses_out.length
+    requires distribution_count <= distributions_out.length
+    requires unit_law_count <= unit_laws_out.length
+    ensures result.license_count <= licenses_out.length
+    ensures result.distribution_count <= distributions_out.length
+    ensures result.unit_law_count <= unit_laws_out.length {
+    match !current_law.supplier.has_supplier {
+        true -> IdentityTableClassificationResult {
+                license_count: license_count,
+                distribution_count: distribution_count,
+                unit_law_count: unit_law_count
+            },
+        false ->
+            match current_law.shape == OPERAND_LAW_COMMUTES || current_law.shape == OPERAND_LAW_ASSOCIATES {
+                true -> {
+                    let next_license_count: u64 = record_commutes_or_associates_law(nodes, node_count, current_law, licenses_out, license_count);
+                    IdentityTableClassificationResult {
+                        license_count: next_license_count,
+                        distribution_count: distribution_count,
+                        unit_law_count: unit_law_count
+                    }
+                },
+                false ->
+                    match current_law.shape == OPERAND_LAW_DISTRIBUTES {
+                        true -> {
+                            let matching_suppliers: bool8 = suppliers_equal(current_law.operation_supplier, current_law.supplier) && suppliers_equal(
+                                current_law.inner_operation_supplier,
+                                current_law.supplier
+                            );
+                            match matching_suppliers && distribution_count < distributions_out.length {
+                                true -> {
+                                    distributions_out[distribution_count] = |rearrangement|::DistributionLaw {
+                                        outer_op: current_law.operation_term,
+                                        inner_op: current_law.inner_operation_term,
+                                        from_left: current_law.from_left,
+                                        product_first: current_law.product_first
+                                    };
+                                    IdentityTableClassificationResult {
+                                        license_count: license_count,
+                                        distribution_count: distribution_count + 1u64,
+                                        unit_law_count: unit_law_count
+                                    }
+                                },
+                                false ->
+                                    IdentityTableClassificationResult {
+                                        license_count: license_count,
+                                        distribution_count: distribution_count,
+                                        unit_law_count: unit_law_count
+                                    }
+                            }
+                        },
+                        false ->
+                            match current_law.formal_count <= 1u64 && unit_law_count < unit_laws_out.length {
+                                true -> {
+                                    unit_laws_out[unit_law_count] = current_law.law_term;
+                                    IdentityTableClassificationResult {
+                                        license_count: license_count,
+                                        distribution_count: distribution_count,
+                                        unit_law_count: unit_law_count + 1u64
+                                    }
+                                },
+                                false ->
+                                    IdentityTableClassificationResult {
+                                        license_count: license_count,
+                                        distribution_count: distribution_count,
+                                        unit_law_count: unit_law_count
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine classify_identity_table_laws_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
@@ -1686,254 +1918,30 @@ machine classify_identity_table_laws_step(
                 unit_law_count: unit_law_count
             },
         true -> {
-            let current_law: IdentityTableLawSpec = laws[law_index];
-            match !current_law.supplier.has_supplier {
-                true ->
-                    classify_identity_table_laws_step(
-                        nodes,
-                        node_count,
-                        laws,
-                        law_count,
-                        law_index + 1u64,
-                        licenses_out,
-                        license_count,
-                        distributions_out,
-                        distribution_count,
-                        unit_laws_out,
-                        unit_law_count
-                    ),
-                false ->
-                    match current_law.shape == OPERAND_LAW_COMMUTES || current_law.shape == OPERAND_LAW_ASSOCIATES {
-                        true ->
-                            match suppliers_equal(current_law.operation_supplier, current_law.supplier) {
-                                false ->
-                                    classify_identity_table_laws_step(
-                                        nodes,
-                                        node_count,
-                                        laws,
-                                        law_count,
-                                        law_index + 1u64,
-                                        licenses_out,
-                                        license_count,
-                                        distributions_out,
-                                        distribution_count,
-                                        unit_laws_out,
-                                        unit_law_count
-                                    ),
-                                true -> {
-                                    let existing_index: u64 = find_operation_license_step(
-                                        nodes,
-                                        node_count,
-                                        @licenses_out[..],
-                                        license_count,
-                                        0u64,
-                                        current_law.operation_term
-                                    );
-                                    match existing_index < license_count {
-                                        true -> {
-                                            let existing: OperationLicense = licenses_out[existing_index];
-                                            match current_law.shape == OPERAND_LAW_COMMUTES {
-                                                true ->
-                                                    match !existing.has_commutes {
-                                                        true -> {
-                                                            licenses_out[existing_index] = OperationLicense {
-                                                                operation: existing.operation,
-                                                                carrier: existing.carrier,
-                                                                has_associates: existing.has_associates,
-                                                                associates_law: existing.associates_law,
-                                                                left_nested_first: existing.left_nested_first,
-                                                                has_commutes: true,
-                                                                commutes_law: current_law.law_term
-                                                            };
-                                                            classify_identity_table_laws_step(
-                                                                nodes,
-                                                                node_count,
-                                                                laws,
-                                                                law_count,
-                                                                law_index + 1u64,
-                                                                licenses_out,
-                                                                license_count,
-                                                                distributions_out,
-                                                                distribution_count,
-                                                                unit_laws_out,
-                                                                unit_law_count
-                                                            )
-                                                        },
-                                                        false ->
-                                                            classify_identity_table_laws_step(
-                                                                nodes,
-                                                                node_count,
-                                                                laws,
-                                                                law_count,
-                                                                law_index + 1u64,
-                                                                licenses_out,
-                                                                license_count,
-                                                                distributions_out,
-                                                                distribution_count,
-                                                                unit_laws_out,
-                                                                unit_law_count
-                                                            )
-                                                    },
-                                                false ->
-                                                    match !existing.has_associates {
-                                                        true -> {
-                                                            licenses_out[existing_index] = OperationLicense {
-                                                                operation: existing.operation,
-                                                                carrier: existing.carrier,
-                                                                has_associates: true,
-                                                                associates_law: current_law.law_term,
-                                                                left_nested_first: current_law.left_nested_first,
-                                                                has_commutes: existing.has_commutes,
-                                                                commutes_law: existing.commutes_law
-                                                            };
-                                                            classify_identity_table_laws_step(
-                                                                nodes,
-                                                                node_count,
-                                                                laws,
-                                                                law_count,
-                                                                law_index + 1u64,
-                                                                licenses_out,
-                                                                license_count,
-                                                                distributions_out,
-                                                                distribution_count,
-                                                                unit_laws_out,
-                                                                unit_law_count
-                                                            )
-                                                        },
-                                                        false ->
-                                                            classify_identity_table_laws_step(
-                                                                nodes,
-                                                                node_count,
-                                                                laws,
-                                                                law_count,
-                                                                law_index + 1u64,
-                                                                licenses_out,
-                                                                license_count,
-                                                                distributions_out,
-                                                                distribution_count,
-                                                                unit_laws_out,
-                                                                unit_law_count
-                                                            )
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match license_count < licenses_out.length {
-                                                false ->
-                                                    classify_identity_table_laws_step(
-                                                        nodes,
-                                                        node_count,
-                                                        laws,
-                                                        law_count,
-                                                        law_index + 1u64,
-                                                        licenses_out,
-                                                        license_count,
-                                                        distributions_out,
-                                                        distribution_count,
-                                                        unit_laws_out,
-                                                        unit_law_count
-                                                    ),
-                                                true -> {
-                                                    licenses_out[license_count] = make_initial_operation_license(current_law);
-                                                    classify_identity_table_laws_step(
-                                                        nodes,
-                                                        node_count,
-                                                        laws,
-                                                        law_count,
-                                                        law_index + 1u64,
-                                                        licenses_out,
-                                                        license_count + 1u64,
-                                                        distributions_out,
-                                                        distribution_count,
-                                                        unit_laws_out,
-                                                        unit_law_count
-                                                    )
-                                                }
-                                            }
-                                    }
-                                }
-                            },
-                        false ->
-                            match current_law.shape == OPERAND_LAW_DISTRIBUTES {
-                                true -> {
-                                    let matching_suppliers: bool8 = suppliers_equal(current_law.operation_supplier, current_law.supplier) && suppliers_equal(
-                                        current_law.inner_operation_supplier,
-                                        current_law.supplier
-                                    );
-                                    match matching_suppliers && distribution_count < distributions_out.length {
-                                        true -> {
-                                            distributions_out[distribution_count] = |rearrangement|::DistributionLaw {
-                                                outer_op: current_law.operation_term,
-                                                inner_op: current_law.inner_operation_term,
-                                                from_left: current_law.from_left,
-                                                product_first: current_law.product_first
-                                            };
-                                            classify_identity_table_laws_step(
-                                                nodes,
-                                                node_count,
-                                                laws,
-                                                law_count,
-                                                law_index + 1u64,
-                                                licenses_out,
-                                                license_count,
-                                                distributions_out,
-                                                distribution_count + 1u64,
-                                                unit_laws_out,
-                                                unit_law_count
-                                            )
-                                        },
-                                        false ->
-                                            classify_identity_table_laws_step(
-                                                nodes,
-                                                node_count,
-                                                laws,
-                                                law_count,
-                                                law_index + 1u64,
-                                                licenses_out,
-                                                license_count,
-                                                distributions_out,
-                                                distribution_count,
-                                                unit_laws_out,
-                                                unit_law_count
-                                            )
-                                    }
-                                },
-                                false ->
-                                    match current_law.formal_count <= 1u64 && unit_law_count < unit_laws_out.length {
-                                        true -> {
-                                            unit_laws_out[unit_law_count] = current_law.law_term;
-                                            classify_identity_table_laws_step(
-                                                nodes,
-                                                node_count,
-                                                laws,
-                                                law_count,
-                                                law_index + 1u64,
-                                                licenses_out,
-                                                license_count,
-                                                distributions_out,
-                                                distribution_count,
-                                                unit_laws_out,
-                                                unit_law_count + 1u64
-                                            )
-                                        },
-                                        false ->
-                                            classify_identity_table_laws_step(
-                                                nodes,
-                                                node_count,
-                                                laws,
-                                                law_count,
-                                                law_index + 1u64,
-                                                licenses_out,
-                                                license_count,
-                                                distributions_out,
-                                                distribution_count,
-                                                unit_laws_out,
-                                                unit_law_count
-                                            )
-                                    }
-                            }
-                    }
-            }
+            let next: IdentityTableClassificationResult = classify_single_identity_law(
+                nodes,
+                node_count,
+                laws[law_index],
+                licenses_out,
+                license_count,
+                distributions_out,
+                distribution_count,
+                unit_laws_out,
+                unit_law_count
+            );
+            classify_identity_table_laws_step(
+                nodes,
+                node_count,
+                laws,
+                law_count,
+                law_index + 1u64,
+                licenses_out,
+                next.license_count,
+                distributions_out,
+                next.distribution_count,
+                unit_laws_out,
+                next.unit_law_count
+            )
         }
     }
 }

@@ -3,7 +3,7 @@
 // `equality.rs:789-815`.
 
 use abstraction.omg;
-use declarations_and_search.omg as ds;
+use declarations.omg as ds;
 use finite_sum.omg as fs;
 use search.omg;
 

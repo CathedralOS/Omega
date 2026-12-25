@@ -2,7 +2,7 @@
 // pre-expansion summand counting, expansion attempts, and AC canonicalization.
 
 use abstraction.omg as abs;
-use declarations_and_search.omg as ds;
+use declarations.omg as ds;
 use equality.omg as ep;
 use rearrangement.omg as rear;
 
