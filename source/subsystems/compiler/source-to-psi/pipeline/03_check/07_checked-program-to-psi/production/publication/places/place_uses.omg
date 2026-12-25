@@ -5,6 +5,8 @@ use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
@@ -98,6 +100,7 @@ machine projects_place(
 // a path. A value use needs its own home at the original read, before
 // later operands can change the parent. Index the uses once per program.
 machine mark_value_uses(
+    resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     needed: @mutable [bool8],
@@ -149,7 +152,7 @@ machine mark_value_uses(
                                     }
                             }
                         },
-                        false -> mark_other_instruction(typed, program, needed, last_storage_use, index, instruction)
+                        false -> mark_other_instruction(resolved, typed, program, needed, last_storage_use, index, instruction)
                     }
                 },
                 false -> {}
@@ -160,11 +163,41 @@ machine mark_value_uses(
                 false -> {}
             };
             let selected: bool8 = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
-            mark_value_uses(typed, program, needed, last_storage_use, index + 1, has_callback || selected)
+            mark_value_uses(resolved, typed, program, needed, last_storage_use, index + 1, has_callback || selected)
+        }
+    }
+
+    machine copyable_array_case_subject(
+        resolved: @|resolved_table|::Publication,
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        index: u64,
+        instruction: |lowered_ir|::LoweredInst
+    ) -> bool8
+        requires index < |lowered_ir|::MAX_LOWERED_INSTS {
+        let subject_id: u64 = instruction.arg_a as u64;
+        transition instruction.op == |lowered_ir|::OP_CASE_TEST && subject_id > 0u64 && subject_id <= index && subject_id <= program.insts.length {
+            false -> false,
+            true -> {
+                let subject: |lowered_ir|::LoweredInst = program.insts[subject_id - 1u64];
+                let source_id: u64 = subject.arg_a as u64;
+                let element_type: u32 = subject.type_id as u32;
+                transition subject.op == |lowered_ir|::OP_INDEX_READ && source_id > 0u64 && source_id < subject_id && source_id <= program.insts.length
+                        && |projection|::nominal(@typed.pool, element_type) {
+                    false -> false,
+                    true -> {
+                        let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[source_id - 1u64].type_id as u32);
+                        let owner: u64 = |typed_table|::type_data_a(@typed.pool, element_type) as u64;
+                        |typed_table|::type_kind(@typed.pool, collection) == |typed_table|::TY_KIND_ARRAY && owner > 0u64 && owner <= resolved.multiplicity.length
+                            && resolved.multiplicity[owner - 1u64] == |semantics|::MULTIPLICITY_UNRESTRICTED
+                    }
+                }
+            }
         }
     }
 
     machine mark_other_instruction(
+        resolved: @|resolved_table|::Publication,
         typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         needed: @mutable [bool8],
@@ -174,7 +207,8 @@ machine mark_value_uses(
     )
         requires index < |lowered_ir|::MAX_LOWERED_INSTS {
         let is_nominal_cast: bool8 = instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id as u32);
-        match instruction.op == |lowered_ir|::OP_DEREF || is_nominal_cast {
+        let is_array_case_subject: bool8 = copyable_array_case_subject(resolved, typed, program, index, instruction);
+        match instruction.op == |lowered_ir|::OP_DEREF || is_nominal_cast || is_array_case_subject {
             true -> mark(needed, instruction.arg_a),
             false ->
                 match instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE {

@@ -53,6 +53,7 @@ machine translate_program(
             workspace.dirty_type_count = type_limit;
             workspace.dirty_machine_count = count;
             let selected: bool8 = |place_uses|::mark_value_uses(
+                resolved,
                 typed,
                 program,
                 @mutable workspace.needs_value[..inst_limit],

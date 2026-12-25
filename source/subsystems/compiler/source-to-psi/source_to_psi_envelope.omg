@@ -1983,16 +1983,12 @@ machine supported_local_store(
                 |values|::ExpressionNode::Member { slot as member_slot } -> {
                     let value: |values|::TableMemberExpression = |values|::member_at(@roots.tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    let case_value: bool8 = |application|::nominal_value(@workspace.typed, type_id) && |lpir|::record_for(
-                        @workspace.lowered,
-                        |tside|::type_data_a(@workspace.typed.pool, type_id)
-                    ) in |lpir|::SourceRecord::Cases;
                     local_receiver(roots, workspace, receiver, 16u64) && direct_field(
                         roots,
                         @workspace.typed,
                         value,
                         type_id,
-                        case_value || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)
+                        |application|::nominal_value(@workspace.typed, type_id) || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)
                     )
                 },
                 |values|::ExpressionNode::Unary { expression } ->
@@ -2648,7 +2644,7 @@ machine supported_expressions(
                         result == |tside|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
                         |application|::boolean(typed, result) -> |application|::supported_boolean_operation(typed, expression),
                         _ ->
-                            |application|::local_integer(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
+                            |application|::local_integer(typed, result) || |application|::float_scalar(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
                                 || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_MATHEMATICAL_INTEGER
                     }
                 },
