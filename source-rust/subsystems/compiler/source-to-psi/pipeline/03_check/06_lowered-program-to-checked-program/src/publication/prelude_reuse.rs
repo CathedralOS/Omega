@@ -905,25 +905,23 @@ requires input < 50u64
     fn reused_results_publish_the_same_module_and_seals_as_checking() {
         use crate::publication as owner;
         let judge = |preludes: &VerifiedBuildPreludes, elaboration: &Elaboration| {
-            let mut pending_prior = None;
-            let (judgment, _) = owner::judge_compilation_judgment_with_options_and_reuse(
+            let outcome = owner::judge_compilation_judgment(
                 crate::SideTableTestCompilation::from_elaboration(elaboration.clone()).program,
-                ProofWorkPolicy::default(),
-                owner::CompilationJudgmentOptions::production(
-                    false,
-                    crate::FactAccountingMode::Disabled,
-                ),
-                false,
-                Some(VerifiedPreludeRequest {
-                    preludes,
-                    prelude_source_mask: &[false, true],
-                }),
-                None,
-                false,
-                &mut pending_prior,
-                None,
+                owner::CompilationJudgmentRequest {
+                    verified_prelude: Some(VerifiedPreludeRequest {
+                        preludes,
+                        prelude_source_mask: &[false, true],
+                    }),
+                    ..owner::CompilationJudgmentRequest::new(
+                        ProofWorkPolicy::default(),
+                        owner::CompilationJudgmentOptions::production(
+                            false,
+                            crate::FactAccountingMode::Disabled,
+                        ),
+                    )
+                },
             );
-            owner::accept_compilation_judgment(judgment, None)
+            owner::accept_compilation_judgment(outcome.judgment, None)
                 .expect("the closure is accepted")
                 .closure
         };

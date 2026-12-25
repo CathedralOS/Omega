@@ -36,11 +36,12 @@ pub use prior_proof_reuse::{
 };
 
 use super::verdict::{
-    CompilationJudgment, CompilationJudgmentOptions, CompilationRefusal, PassOneReuse,
-    RouteVerdict, judge_compilation_judgment_with_options_and_reuse, rejudge_optimized_closure,
+    CompilationJudgment, CompilationJudgmentOptions, CompilationJudgmentRequest,
+    CompilationRefusal, PassOneReuse, RouteVerdict, judge_compilation_judgment,
+    rejudge_optimized_closure,
 };
-use checked_program::CheckedProgram;
 use checked_program::issuer::CHECKER;
+use checked_program::{CheckedProgram, CheckedProgramJudgment};
 use diagnostics::{CheckingRefusalKind, Diagnostic};
 use std::sync::Arc;
 use terminal_check_tables::UnprovedCause;
@@ -156,20 +157,22 @@ pub fn judge_publication<Input: CompilationForPublication>(
             ),
             Some(_) | None => (None, None, None, None),
         };
-    let mut pending_prior_proof: Option<prior_proof_reuse::PendingPriorProof> = None;
     let capture_prior_enabled = prior_capture_slot.is_some();
-    let (judgment, mut reuse) = judge_compilation_judgment_with_options_and_reuse(
+    let outcome = judge_compilation_judgment(
         program,
-        policy,
-        options,
-        candidate_closure.is_some(),
-        verified_prelude,
-        prior_input,
-        capture_prior_enabled,
-        &mut pending_prior_proof,
-        prior_stats_slot,
+        CompilationJudgmentRequest {
+            policy,
+            options,
+            retain_reuse: candidate_closure.is_some(),
+            verified_prelude,
+            prior_proof: prior_input,
+            capture_prior_proof: capture_prior_enabled,
+            prior_stats: prior_stats_slot,
+        },
     );
-    let mut accepted = accept_compilation_judgment(judgment, reuse.as_mut())?;
+    let mut reuse = outcome.reuse;
+    let mut pending_prior_proof = outcome.pending_prior_proof;
+    let mut accepted = accept_compilation_judgment(outcome.judgment, reuse.as_mut())?;
     let mut finalized_prior_pass1 = if capture_prior_enabled {
         pending_prior_proof.take().and_then(|pending| {
             let pass1_vocab = accepted.closure.elaboration.module.vocabulary_marker;
@@ -344,13 +347,15 @@ pub fn judge_publication<Input: CompilationForPublication>(
     } else {
         discharge.release_accepted_proofs();
     }
-    let program = Arc::new(CheckedProgram::from_judgment_with_facts_and_pre_encoded(
+    let program = Arc::new(CheckedProgram::from_judgment(
         CHECKER,
-        elaboration,
-        seals,
-        executed,
-        semantic_facts.map(Arc::new),
-        pre_encoded_output,
+        CheckedProgramJudgment {
+            elaboration,
+            seals,
+            optimization: executed,
+            semantic_facts: semantic_facts.map(Arc::new),
+            pre_encoded: pre_encoded_output,
+        },
     ));
     let additional: Vec<_> = additional
         .into_iter()

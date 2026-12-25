@@ -58,48 +58,26 @@ pub struct CheckedProgram {
     cached_identity: std::sync::OnceLock<terminal_psi::TerminalPsiIdentity>, // Cached canonical identity of `elaboration.module`.
 }
 
+/// Inputs produced by Stage 06 when wrapping a checker-accepted program.
+pub struct CheckedProgramJudgment {
+    pub elaboration: Elaboration,
+    pub seals: Vec<ObligationEvidenceSeal>,
+    pub optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
+    pub semantic_facts: Option<Arc<CheckedSemanticFacts>>,
+    pub pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
+}
+
 impl CheckedProgram {
     /// Wraps a checker-accepted program. Only Stage 06 can supply `CheckerIssuer`,
     /// enforced by `./target/release/xtask check-boundary`.
-    pub fn from_judgment(
-        issuer: CheckerIssuer,
-        elaboration: Elaboration,
-        seals: Vec<ObligationEvidenceSeal>,
-        optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
-    ) -> Self {
-        Self::from_judgment_with_facts(issuer, elaboration, seals, optimization, None)
-    }
-
-    /// Wraps a checker-accepted program together with its opt-in Stage 06
-    /// semantic facts. Only Stage 06 can supply `CheckerIssuer`.
-    pub fn from_judgment_with_facts(
-        issuer: CheckerIssuer,
-        elaboration: Elaboration,
-        seals: Vec<ObligationEvidenceSeal>,
-        optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
-        semantic_facts: Option<Arc<CheckedSemanticFacts>>,
-    ) -> Self {
-        Self::from_judgment_with_facts_and_pre_encoded(
-            issuer,
+    pub fn from_judgment(_issuer: CheckerIssuer, judgment: CheckedProgramJudgment) -> Self {
+        let CheckedProgramJudgment {
             elaboration,
             seals,
             optimization,
             semantic_facts,
-            None,
-        )
-    }
-
-    /// Wraps a checker-accepted program together with its opt-in Stage 06
-    /// semantic facts and optional canonical wire bytes already computed for
-    /// `elaboration.module`. Only Stage 06 can supply `CheckerIssuer`.
-    pub fn from_judgment_with_facts_and_pre_encoded(
-        _issuer: CheckerIssuer,
-        elaboration: Elaboration,
-        seals: Vec<ObligationEvidenceSeal>,
-        optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
-        semantic_facts: Option<Arc<CheckedSemanticFacts>>,
-        pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
-    ) -> Self {
+            pre_encoded,
+        } = judgment;
         let cached_identity = std::sync::OnceLock::new();
         if let Some(encoded) = &pre_encoded {
             let _ = cached_identity.set(encoded.identity());
