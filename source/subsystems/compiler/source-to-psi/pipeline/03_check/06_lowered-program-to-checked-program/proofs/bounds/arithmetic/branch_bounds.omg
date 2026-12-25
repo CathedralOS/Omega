@@ -306,6 +306,19 @@ machine operand_with_mode(
                         float_kind: fkind
                     }
                 },
+                |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_UNTYPED_INT -> {
+                    let affine: AffineTerm = affine_term(program, facts, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 8u64);
+                    let valid_untyped: bool8 = known.known && known.minimum <= known.maximum;
+                    Operand {
+                        local: affine.local,
+                        delta: affine.delta,
+                        range: match valid_untyped {
+                            true -> known,
+                            false -> |checks|::Interval { .. }
+                        },
+                        ..
+                    }
+                },
                 |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_INT || kind > 1 -> Operand { .. },
                 !full.known ->
                     match width == 128u32 {
@@ -1122,8 +1135,8 @@ public machine payload_case(
                 // tested parameter must still be unchanged at this point.
                 !stable_subject(program, facts, subject, unmodified, false, |types|::is_boolean_type(@facts.pool, read.type_id as u32) || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
                     0,
-                tested(branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
-                tested(branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
+                tested(program, branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
+                tested(program, branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
                 _ -> {
                     let owner: u32 = |types|::type_data_a(@facts.pool, ty);
                     match |ir|::record_for(program, owner) {
@@ -1150,7 +1163,53 @@ public machine payload_case(
         }
     }
 
+    machine immutable_local_of(
+        program: @|ir|::LoweredProgram,
+        value: u32
+    ) -> u32 {
+        let idx: u64 = value as u64;
+        transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+            true -> 0u32,
+            false -> {
+                let inst: |ir|::LoweredInst = program.insts[idx - 1u64];
+                let loc: u64 = inst.arg_a as u64;
+                match (inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM) && loc > 0u64 && loc <= (program.local_count as u64) && loc <= program.locals.length
+                        && !program.locals[loc - 1u64].is_mutable && program.locals[loc - 1u64].type_id == inst.type_id {
+                    true -> inst.arg_a,
+                    false -> 0u32
+                }
+            }
+        }
+    }
+
+    machine same_immutable_case_subject(
+        program: @|ir|::LoweredProgram,
+        lhs: u32,
+        rhs: u32
+    ) -> bool8 {
+        transition lhs == rhs {
+            true -> true,
+            false -> {
+                let li: u64 = lhs as u64;
+                let ri: u64 = rhs as u64;
+                transition li == 0u64 || ri == 0u64 || li >(program.inst_count as u64) || ri >(program.inst_count as u64) || li > program.insts.length
+                        || ri > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let lrow: |ir|::LoweredInst = program.insts[li - 1u64];
+                        let rrow: |ir|::LoweredInst = program.insts[ri - 1u64];
+                        let lloc: u32 = immutable_local_of(program, lrow.arg_a);
+                        let rloc: u32 = immutable_local_of(program, rrow.arg_a);
+                        lrow.op == |ir|::OP_FIELD_READ && rrow.op == |ir|::OP_FIELD_READ && lrow.imm_u64 == 0u64 && rrow.imm_u64 == 0u64 && lrow.arg_b == rrow.arg_b
+                            && lrow.type_id == rrow.type_id && lloc != 0u32 && lloc == rloc
+                    }
+                }
+            }
+        }
+    }
+
     machine tested(
+        program: @|ir|::LoweredProgram,
         branches: @[Branch],
         edges: @BlockSet,
         subject: u32,
@@ -1163,9 +1222,9 @@ public machine payload_case(
             _ -> {
                 let index: u64 = remaining - 1;
                 let branch: Branch = branches[index];
-                match branch.case_subject == subject && branch.variant == variant && has_block(edges, index) {
+                match branch.variant == variant && has_block(edges, index) && same_immutable_case_subject(program, branch.case_subject, subject) {
                     true -> true,
-                    false -> tested(branches, edges, subject, variant, index)
+                    false -> tested(program, branches, edges, subject, variant, index)
                 }
             }
         }
@@ -1190,7 +1249,7 @@ public machine payload_case(
                 let variant: u64 = program.cases[end - 1].symbol as u64;
                 transition {
                     variant == read.imm_u64 -> remaining_case(program, branches, negative, read, start, end - 1, true),
-                    !tested(branches, negative, read.arg_a, variant, negative.limit) -> false,
+                    !tested(program, branches, negative, read.arg_a, variant, negative.limit) -> false,
                     _ -> remaining_case(program, branches, negative, read, start, end - 1, found)
                 }
             }

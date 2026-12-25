@@ -101,17 +101,19 @@ machine init_local_states(
                     let float_carrier: |cverdict|::Interval = |scalar_facts|::float_carrier_interval(ty);
                     let ref_access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
                     let ref_inner: u32 = |lowered_types|::reference_carrier(@facts.pool, ty);
+                    let ref_inner_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, ref_inner);
+                    let ty_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, ty);
                     let ref_width: u32 = |scalar_facts|::int_type_bit_width(facts, ref_inner);
                     let ref_int_carrier: |cverdict|::Interval = |branch_bounds|::carrier(ref_width, |scalar_facts|::int_type_is_signed(facts, ref_inner));
                     let is_scalar_ref_ok: bool8 = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_REFERENCE && (ref_access == |lowered_types|::REF_ACCESS_SHARED
-                        || ref_access == |lowered_types|::REF_ACCESS_MUTABLE) && ((|lowered_types|::type_kind(@facts.pool, ref_inner) == |lowered_types|::TY_KIND_INT
+                        || ref_access == |lowered_types|::REF_ACCESS_MUTABLE) && ((|lowered_types|::type_kind(@facts.pool, ref_inner_carrier) == |lowered_types|::TY_KIND_INT
                         && ref_int_carrier.known && |integer_bounds|::within(range, ref_int_carrier.minimum, ref_int_carrier.maximum)) || (|lowered_types|::type_kind(
                         @facts.pool,
                         ref_inner
                     ) == |lowered_types|::TY_KIND_BOOL && |integer_bounds|::within(range, 0i128, 1i128)));
                     let is_signed_int: bool8 = |scalar_facts|::int_type_is_signed(facts, ty);
                     let int128_ok: bool8 = width == 128u32 && range.known && range.minimum <= range.maximum && (is_signed_int || range.minimum >= 0i128);
-                    let valid_entry_range: bool8 = program.locals[slot].is_param && ((|lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
+                    let valid_entry_range: bool8 = program.locals[slot].is_param && ((|lowered_types|::type_kind(@facts.pool, ty_carrier) == |lowered_types|::TY_KIND_INT
                         && ((carrier.known && |integer_bounds|::within(range, carrier.minimum, carrier.maximum)) || int128_ok)) || (is_bool && |integer_bounds|::within(
                         range,
                         0i128,
