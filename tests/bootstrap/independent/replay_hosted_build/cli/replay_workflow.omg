@@ -2994,8 +2994,8 @@ machine build_selected_product_packet(
                         packet_buffer: open_empty_buffer()
                     }
                 },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as seen_buffer } -> {
-                    let marked_outcome: SelectedBuildState = mark_selected_units(frozen_tsv, packet, view, digests, 0u64, move seen_buffer);
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as unmarked } -> {
+                    let marked_outcome: SelectedBuildState = mark_selected_units(frozen_tsv, packet, view, digests, 0u64, move unmarked);
                     let { ok as marks_ok, seen_buffer } = move marked_outcome;
                     let encoded: SelectedProductOutcome = encode_if_entry_selected(marks_ok, packet, view, @seen_buffer);
                     |buffer_lib|::buffer_close(move seen_buffer);
