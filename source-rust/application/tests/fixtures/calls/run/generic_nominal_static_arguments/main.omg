@@ -2,7 +2,7 @@
 // arguments: `Step: Tagged<Tag>::enter` at `Tag = Left` accepts a machine
 // that satisfies `Tagged<Left>::enter`.
 data Left [copy] { unused: u64; }
-data Right [copy] { unused: u64; }
+public data Right [copy] { unused: u64; }
 trait Tagged<Tag> {
     machine enter(value: u64) -> u64;
 }

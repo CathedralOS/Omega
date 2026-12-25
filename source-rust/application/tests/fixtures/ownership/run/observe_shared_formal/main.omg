@@ -3,14 +3,14 @@
 // Psi and native execution.
 data Reading [copy] { value: u32; }
 
-machine UnusedObserve<'a, T>(value: @'a T) -> @'a T
+public machine UnusedObserve<'a, T>(value: @'a T) -> @'a T
 reaches none
 {
     value
 }
 
 data ReadFn<T> = machine(value: @T) -> u32 reaches none;
-machine UnusedObserveRead<'a, T, const Read: ReadFn<T>>(value: @'a T) -> u32
+public machine UnusedObserveRead<'a, T, const Read: ReadFn<T>>(value: @'a T) -> u32
 reaches none
 {
     Read(value)

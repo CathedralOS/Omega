@@ -7,21 +7,21 @@ boundary trait Clock {}
 
 data Step = machine(value: u32) -> u32 suspends? blocks? reaches Clock;
 
-machine apply<const Action: Step>(value: u32) -> u32 suspends? blocks? {
+public machine apply<const Action: Step>(value: u32) -> u32 suspends? blocks? {
     suspends? blocks? Action(value)
 }
 
-machine forward<const Selected: Step>(value: u32) -> u32 suspends? blocks? {
+public machine forward<const Selected: Step>(value: u32) -> u32 suspends? blocks? {
     suspends? blocks? apply::<Selected>(value)
 }
 
-machine compose<const First: Step, const Second: Step>(value: u32) -> u32
+public machine compose<const First: Step, const Second: Step>(value: u32) -> u32
 suspends? blocks? {
     let mid: u32 = suspends? blocks? First(value);
     suspends? blocks? Second(mid)
 }
 
-machine choose<const Left: Step, const Right: Step>(pick_left: bool8, value: u32) -> u32
+public machine choose<const Left: Step, const Right: Step>(pick_left: bool8, value: u32) -> u32
 suspends? blocks? {
     transition pick_left {
         true -> suspends? blocks? run_left(value),
@@ -35,10 +35,10 @@ suspends? blocks? {
     }
 }
 
-machine quiet(value: u32) -> u32 reaches none { value }
-machine sleeper(value: u32) -> u32 suspends? reaches none { value }
-machine waiter(value: u32) -> u32 blocks? reaches none { value }
-machine emitter(value: u32) -> u32 reaches Clock { value }
+public machine quiet(value: u32) -> u32 reaches none { value }
+public machine sleeper(value: u32) -> u32 suspends? reaches none { value }
+public machine waiter(value: u32) -> u32 blocks? reaches none { value }
+public machine emitter(value: u32) -> u32 reaches Clock { value }
 "#;
 
 #[test]
@@ -510,13 +510,13 @@ reaches none crashes? Trap {
     value
 }
 
-machine safe(value: u32) -> u32 reaches none { value }
-machine trapper(value: u32) -> u32 reaches none crashes? Trap {
+public machine safe(value: u32) -> u32 reaches none { value }
+public machine trapper(value: u32) -> u32 reaches none crashes? Trap {
     transition value == 0u32 { true -> bad(), false -> ok(value) }
     machine bad() -> u32 crashes? Trap { crash Trap; }
     machine ok(v: u32) -> u32 { v }
 }
-machine aborter(value: u32) -> u32 reaches none crashes? Abort {
+public machine aborter(value: u32) -> u32 reaches none crashes? Abort {
     transition value == 0u32 { true -> bad(), false -> ok(value) }
     machine bad() -> u32 crashes? Abort { crash Abort; }
     machine ok(v: u32) -> u32 { v }
@@ -865,13 +865,13 @@ reaches none {
     machine run_right(v: u32) -> u32 { Right(v) }
 }
 
-machine omits_term<const Unused: SilentStep>(value: u32) -> u32 reaches none terminates? {
+public machine omits_term<const Unused: SilentStep>(value: u32) -> u32 reaches none terminates? {
     value
 }
 
-machine promising(value: u32) -> u32 reaches none { value }
-machine silent_acyclic(value: u32) -> u32 reaches none terminates? { value }
-machine divergent(value: u32) -> u32 reaches none terminates? {
+public machine promising(value: u32) -> u32 reaches none { value }
+public machine silent_acyclic(value: u32) -> u32 reaches none terminates? { value }
+public machine divergent(value: u32) -> u32 reaches none terminates? {
     transition { _ -> divergent(value) }
 }
 "#;

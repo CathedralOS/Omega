@@ -1,6 +1,6 @@
 // Expected exit: 0. Generic cases keep the selected payload and its ownership.
 data Ticket [linear] { number: u64; }
-data Outcome<T> { case Missing; case Present(item: T); }
+public data Outcome<T> { case Missing; case Present(item: T); }
 machine present<T>(value: T) -> Outcome<T> {
     Outcome::Present { item: move value }
 }
@@ -11,7 +11,7 @@ machine rebuild<T>(value: Outcome<T>) -> Outcome<T> {
         Outcome::Present { item } -> Outcome::Present { item: move item }
     }
 }
-machine observe<T>(value: @T) -> Outcome<T> { Outcome::Missing }
+public machine observe<T>(value: @T) -> Outcome<T> { Outcome::Missing }
 machine main() crashes? Trap {
     let empty: Outcome<Ticket> = rebuild::<Ticket>(absent::<Ticket>());
     let full: Outcome<Ticket> = rebuild::<Ticket>(present::<Ticket>(Ticket { number: 29u64 }));

@@ -29,9 +29,9 @@ fn a_retired_number_cannot_repeat_a_case_number() {
 }
 
 /// `relay` forwards a handle it was given; nothing in the program makes one.
-const OPAQUE: &str = "boundary data Handle<T>;
+const OPAQUE: &str = "public boundary data Handle<T>;
 
-machine relay(input: Handle<u64>) -> Handle<u64> { input }
+public machine relay(input: Handle<u64>) -> Handle<u64> { input }
 
 machine main() {}
 ";
