@@ -220,6 +220,80 @@ machine release_tier6b_buffers(
     |dyn|::release::<Tier6bSavedSlotCall>(move next_slots);
 }
 
+machine release_tier6b_prefix5(
+    prior_rows: |dyn|::DynamicBuffer<Tier6bMachineRow>,
+    current_rows: |dyn|::DynamicBuffer<Tier6bMachineRow>,
+    actions: |dyn|::DynamicBuffer<u8>,
+    prior_text: |dyn|::DynamicBuffer<u8>,
+    next_text: |dyn|::DynamicBuffer<u8>
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<Tier6bMachineRow>(move prior_rows);
+    |dyn|::release::<Tier6bMachineRow>(move current_rows);
+    |dyn|::release::<u8>(move actions);
+    |dyn|::release::<u8>(move prior_text);
+    |dyn|::release::<u8>(move next_text);
+}
+
+machine create_tier6b_buffers_tail(
+    prior_rows: |dyn|::DynamicBuffer<Tier6bMachineRow>,
+    current_rows: |dyn|::DynamicBuffer<Tier6bMachineRow>,
+    actions: |dyn|::DynamicBuffer<u8>,
+    prior_text: |dyn|::DynamicBuffer<u8>,
+    next_text: |dyn|::DynamicBuffer<u8>,
+    patch_cap: u64,
+    slot_cap: u64
+) -> Tier6bBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<Tier6bSavedCallPatch>(patch_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            release_tier6b_prefix5(move prior_rows, move current_rows, move actions, move prior_text, move next_text);
+            Tier6bBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as prior_patches } ->
+            match |dyn|::allocate::<Tier6bSavedCallPatch>(patch_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    release_tier6b_prefix5(move prior_rows, move current_rows, move actions, move prior_text, move next_text);
+                    |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
+                    Tier6bBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as next_patches } ->
+                    match |dyn|::allocate::<Tier6bSavedSlotCall>(slot_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            release_tier6b_prefix5(move prior_rows, move current_rows, move actions, move prior_text, move next_text);
+                            |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
+                            |dyn|::release::<Tier6bSavedCallPatch>(move next_patches);
+                            Tier6bBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as prior_slots } ->
+                            match |dyn|::allocate::<Tier6bSavedSlotCall>(slot_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    release_tier6b_prefix5(move prior_rows, move current_rows, move actions, move prior_text, move next_text);
+                                    |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
+                                    |dyn|::release::<Tier6bSavedCallPatch>(move next_patches);
+                                    |dyn|::release::<Tier6bSavedSlotCall>(move prior_slots);
+                                    Tier6bBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as next_slots } ->
+                                    Tier6bBuffersOutcome::Ok {
+                                        buffers: Tier6bBuffers {
+                                            prior_rows: move prior_rows,
+                                            current_rows: move current_rows,
+                                            actions: move actions,
+                                            prior_text: move prior_text,
+                                            next_text: move next_text,
+                                            prior_patches: move prior_patches,
+                                            next_patches: move next_patches,
+                                            prior_slots: move prior_slots,
+                                            next_slots: move next_slots
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine create_tier6b_buffers(
     row_cap: u64,
     text_cap: u64,
@@ -260,69 +334,15 @@ machine create_tier6b_buffers(
                                             Tier6bBuffersOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as next_text } ->
-                                            match |dyn|::allocate::<Tier6bSavedCallPatch>(patch_cap) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<Tier6bMachineRow>(move prior_rows);
-                                                    |dyn|::release::<Tier6bMachineRow>(move current_rows);
-                                                    |dyn|::release::<u8>(move actions);
-                                                    |dyn|::release::<u8>(move prior_text);
-                                                    |dyn|::release::<u8>(move next_text);
-                                                    Tier6bBuffersOutcome::Failed
-                                                },
-                                                |dyn|::CreateOutcome::Ok { buffer as prior_patches } ->
-                                                    match |dyn|::allocate::<Tier6bSavedCallPatch>(patch_cap) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<Tier6bMachineRow>(move prior_rows);
-                                                            |dyn|::release::<Tier6bMachineRow>(move current_rows);
-                                                            |dyn|::release::<u8>(move actions);
-                                                            |dyn|::release::<u8>(move prior_text);
-                                                            |dyn|::release::<u8>(move next_text);
-                                                            |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
-                                                            Tier6bBuffersOutcome::Failed
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as next_patches } ->
-                                                            match |dyn|::allocate::<Tier6bSavedSlotCall>(slot_cap) {
-                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                    |dyn|::release::<Tier6bMachineRow>(move prior_rows);
-                                                                    |dyn|::release::<Tier6bMachineRow>(move current_rows);
-                                                                    |dyn|::release::<u8>(move actions);
-                                                                    |dyn|::release::<u8>(move prior_text);
-                                                                    |dyn|::release::<u8>(move next_text);
-                                                                    |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
-                                                                    |dyn|::release::<Tier6bSavedCallPatch>(move next_patches);
-                                                                    Tier6bBuffersOutcome::Failed
-                                                                },
-                                                                |dyn|::CreateOutcome::Ok { buffer as prior_slots } ->
-                                                                    match |dyn|::allocate::<Tier6bSavedSlotCall>(slot_cap) {
-                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                            |dyn|::release::<Tier6bMachineRow>(move prior_rows);
-                                                                            |dyn|::release::<Tier6bMachineRow>(move current_rows);
-                                                                            |dyn|::release::<u8>(move actions);
-                                                                            |dyn|::release::<u8>(move prior_text);
-                                                                            |dyn|::release::<u8>(move next_text);
-                                                                            |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
-                                                                            |dyn|::release::<Tier6bSavedCallPatch>(move next_patches);
-                                                                            |dyn|::release::<Tier6bSavedSlotCall>(move prior_slots);
-                                                                            Tier6bBuffersOutcome::Failed
-                                                                        },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as next_slots } ->
-                                                                            Tier6bBuffersOutcome::Ok {
-                                                                                buffers: Tier6bBuffers {
-                                                                                    prior_rows: move prior_rows,
-                                                                                    current_rows: move current_rows,
-                                                                                    actions: move actions,
-                                                                                    prior_text: move prior_text,
-                                                                                    next_text: move next_text,
-                                                                                    prior_patches: move prior_patches,
-                                                                                    next_patches: move next_patches,
-                                                                                    prior_slots: move prior_slots,
-                                                                                    next_slots: move next_slots
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
+                                            create_tier6b_buffers_tail(
+                                                move prior_rows,
+                                                move current_rows,
+                                                move actions,
+                                                move prior_text,
+                                                move next_text,
+                                                patch_cap,
+                                                slot_cap
+                                            )
                                     }
                             }
                     }
@@ -351,6 +371,65 @@ machine maybe_grow_next_buffers(
 data Tier6bRunOutcome {
     result: Tier6bRunResult;
     buffers: Tier6bBuffers;
+}
+
+data Tier6bStepOutcome {
+    ok: bool8;
+    failure: Tier6bRunResult;
+    buffers: Tier6bBuffers;
+    text_len: u64;
+    patch_count: u64;
+    slot_count: u64;
+    encoded_count: u64;
+    alloc_vregs: u64;
+    frame_bytes: u64;
+    selected_count: u64;
+}
+
+machine tier6b_step_fail(
+    failure: Tier6bRunResult,
+    buffers: Tier6bBuffers
+) -> Tier6bStepOutcome {
+    Tier6bStepOutcome {
+        ok: false,
+        failure: failure,
+        buffers: move buffers,
+        text_len: 0u64,
+        patch_count: 0u64,
+        slot_count: 0u64,
+        encoded_count: 0u64,
+        alloc_vregs: 0u64,
+        frame_bytes: 0u64,
+        selected_count: 0u64
+    }
+}
+
+machine tier6b_step_ok(
+    summary: Tier6bPlanSummary,
+    profile: u8,
+    entry_machine_id: u64,
+    total_fns: u64,
+    buffers: Tier6bBuffers,
+    text_len: u64,
+    patch_count: u64,
+    slot_count: u64,
+    encoded_count: u64,
+    alloc_vregs: u64,
+    frame_bytes: u64,
+    selected_count: u64
+) -> Tier6bStepOutcome {
+    Tier6bStepOutcome {
+        ok: true,
+        failure: failed_tier6b(summary, profile, entry_machine_id, total_fns, |driver|::STAGE_NONE, 0u32, 0u64),
+        buffers: move buffers,
+        text_len: text_len,
+        patch_count: patch_count,
+        slot_count: slot_count,
+        encoded_count: encoded_count,
+        alloc_vregs: alloc_vregs,
+        frame_bytes: frame_bytes,
+        selected_count: selected_count
+    }
 }
 
 data Tier6bPlanOutcome {
@@ -433,226 +512,279 @@ machine tier6b_verify_and_plan_with_buffers(
                         false -> {
                             transition prior_bytes.length < TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES {
                                 true -> full_recompile_buffers(TIER6B_ERR_TRUNCATED, mcount, move ready),
-                                false -> {
-                                    let ver: u16 = get_u16_le(prior_bytes, 8u64);
-                                    let prof: u16 = get_u16_le(prior_bytes, 10u64);
-                                    let p_mcount: u64 = get_u32_le(prior_bytes, 12u64) as u64;
-                                    let p_comp: [u8; 32] = copy_bytes32(prior_bytes, 16u64);
-                                    let p_sel: [u8; 32] = copy_bytes32(prior_bytes, 48u64);
-                                    let p_text: u64 = get_u64_le(prior_bytes, 80u64);
-                                    let p_patches: u64 = get_u64_le(prior_bytes, 88u64);
-                                    let p_slots: u64 = get_u64_le(prior_bytes, 96u64);
-                                    transition {
-                                        !verify_magic(prior_bytes) -> full_recompile_buffers(TIER6B_ERR_BAD_MAGIC, mcount, move ready),
-                                        ver != TIER6B_VERSION -> full_recompile_buffers(TIER6B_ERR_BAD_VERSION, mcount, move ready),
-                                        prof != (target_profile as u16) -> full_recompile_buffers(TIER6B_ERR_TARGET_MISMATCH, mcount, move ready),
-                                        !all_zero(prior_bytes, 104u64, 24u64, 0u64) -> full_recompile_buffers(TIER6B_ERR_BAD_RESERVED, mcount, move ready),
-                                        !bytes32_eq(@p_comp, @compiler_identity) -> full_recompile_buffers(TIER6B_ERR_COMPILER_IDENTITY, mcount, move ready),
-                                        !bytes32_eq(@p_sel, @selections_digest) -> full_recompile_buffers(TIER6B_ERR_SELECTIONS_MISMATCH, mcount, move ready),
-                                        _ -> {
-                                            let expected_len: u64 = tier6b_encoded_length(p_mcount, p_text, p_patches, p_slots);
-                                            transition {
-                                                prior_bytes.length < expected_len -> full_recompile_buffers(TIER6B_ERR_TRUNCATED, mcount, move ready),
-                                                prior_bytes.length > expected_len -> full_recompile_buffers(TIER6B_ERR_TRAILING_BYTES, mcount, move ready),
-                                                _ -> {
-                                                    let trailer_off: u64 = expected_len - TIER6B_TRAILER_BYTES;
-                                                    let got_digest: [u8; 32] = copy_bytes32(prior_bytes, trailer_off);
-                                                    let want_digest: [u8; 32] = |de|::dde_content(
-                                                        @mutable ws.digest_enc,
-                                                        @TIER6B_DIGEST_DOMAIN[..],
-                                                        @prior_bytes[..trailer_off]
-                                                    );
-                                                    transition !bytes32_eq(@got_digest, @want_digest) {
-                                                        true -> full_recompile_buffers(TIER6B_ERR_DIGEST_MISMATCH, mcount, move ready),
-                                                        false ->
-                                                            match ensure_tier6b_prior_sizes(move ready, mcount, p_mcount, p_text, p_patches, p_slots) {
-                                                                GrowBuffersOutcome::Failed { buffers as kept2 } ->
-                                                                    full_recompile_buffers(TIER6B_ERR_CAPACITY, mcount, move kept2),
-                                                                GrowBuffersOutcome::Ok { buffers as grown } -> {
-                                                                    let dir_off: u64 = TIER6B_HEADER_BYTES;
-                                                                    let max_rows_fit: u64 = (18446744073709551615u64 - dir_off) / TIER6B_ROW_BYTES;
-                                                                    let row_bytes_ok: bool8 = p_mcount <= max_rows_fit;
-                                                                    let safe_rows: u64 = match row_bytes_ok {
-                                                                        true -> p_mcount,
-                                                                        false -> 0u64
-                                                                    };
-                                                                    let text_off: u64 = dir_off + safe_rows * TIER6B_ROW_BYTES;
-                                                                    let text_end_ok: bool8 = row_bytes_ok && p_text <= 18446744073709551615u64 - text_off;
-                                                                    let safe_text: u64 = match text_end_ok {
-                                                                        true -> p_text,
-                                                                        false -> 0u64
-                                                                    };
-                                                                    let patch_off: u64 = text_off + safe_text;
-                                                                    let max_patches_fit: u64 = (18446744073709551615u64 - patch_off) / TIER6B_PATCH_BYTES;
-                                                                    let patch_bytes_ok: bool8 = text_end_ok && p_patches <= max_patches_fit;
-                                                                    let slot_off: u64 = match p_patches <= 1073741824u64 && patch_off <= 18446744073709551615u64 - p_patches * TIER6B_PATCH_BYTES {
-                                                                        true -> patch_off + p_patches * TIER6B_PATCH_BYTES,
-                                                                        false -> 0u64
-                                                                    };
-
-                                                                    transition dir_off > text_off || text_off > patch_off || patch_off > slot_off
-                                                                            || slot_off > trailer_off || trailer_off > prior_bytes.length || text_off > prior_bytes.length
-                                                                            || p_text > prior_bytes.length - text_off || p_text != patch_off - text_off {
-                                                                        true -> full_recompile_buffers(TIER6B_ERR_BAD_BOUNDS, mcount, move grown),
-                                                                        false -> {
-                                                                            let {
-                                                                                prior_rows,
-                                                                                current_rows,
-                                                                                actions,
-                                                                                prior_text,
-                                                                                next_text,
-                                                                                prior_patches,
-                                                                                next_patches,
-                                                                                prior_slots,
-                                                                                next_slots
-                                                                            } = move grown;
-                                                                            mutable prior_rows_b: |dyn|::DynamicBuffer<Tier6bMachineRow> = move prior_rows;
-                                                                            mutable actions_b: |dyn|::DynamicBuffer<u8> = move actions;
-                                                                            mutable prior_text_b: |dyn|::DynamicBuffer<u8> = move prior_text;
-                                                                            mutable prior_patches_b: |dyn|::DynamicBuffer<Tier6bSavedCallPatch> = move prior_patches;
-                                                                            mutable prior_slots_b: |dyn|::DynamicBuffer<Tier6bSavedSlotCall> = move prior_slots;
-                                                                            let r_ok_b: bool8 = p_mcount <= |dyn|::len::<Tier6bMachineRow>(@prior_rows_b)
-                                                                                && mcount <= |dyn|::len::<u8>(@actions_b) && p_text <= |dyn|::len::<u8>(@prior_text_b)
-                                                                                && p_patches <= |dyn|::len::<Tier6bSavedCallPatch>(@prior_patches_b)
-                                                                                && p_slots <= |dyn|::len::<Tier6bSavedSlotCall>(@prior_slots_b)
-                                                                                && row_bytes_ok && text_end_ok && patch_bytes_ok;
-                                                                            let prior_rows_mut: @mutable [Tier6bMachineRow] = |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable prior_rows_b);
-                                                                            let rows_ok: bool8 = match p_mcount <= prior_rows_mut.length && dir_off <= text_off
-                                                                                    && text_off <= prior_bytes.length {
-                                                                                true ->
-                                                                                    decode_and_check_rows(
-                                                                                        prior_bytes,
-                                                                                        dir_off,
-                                                                                        text_off,
-                                                                                        p_mcount,
-                                                                                        p_text,
-                                                                                        p_patches,
-                                                                                        p_slots,
-                                                                                        prior_rows_mut,
-                                                                                        0u64,
-                                                                                        0u64,
-                                                                                        false
-                                                                                    ),
-                                                                                false -> false
-                                                                            };
-                                                                            match !rows_ok {
-                                                                                true -> {
-                                                                                    let bad_plan: Tier6bPlanSummary = full_recompile_summary(
-                                                                                        TIER6B_ERR_BAD_BOUNDS,
-                                                                                        mcount,
-                                                                                        |dyn|::as_mut_slice::<u8>(@mutable actions_b)
-                                                                                    );
-                                                                                    Tier6bPlanOutcome {
-                                                                                        plan: bad_plan,
-                                                                                        buffers: Tier6bBuffers {
-                                                                                            prior_rows: move prior_rows_b,
-                                                                                            current_rows: move current_rows,
-                                                                                            actions: move actions_b,
-                                                                                            prior_text: move prior_text_b,
-                                                                                            next_text: move next_text,
-                                                                                            prior_patches: move prior_patches_b,
-                                                                                            next_patches: move next_patches,
-                                                                                            prior_slots: move prior_slots_b,
-                                                                                            next_slots: move next_slots
-                                                                                        }
-                                                                                    }
-                                                                                },
-                                                                                false -> {
-                                                                                    let pt_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable prior_text_b);
-                                                                                    match p_text <= pt_mut.length && text_off <= prior_bytes.length
-                                                                                            && p_text <= prior_bytes.length - text_off {
-                                                                                        true ->
-                                                                                            copy_bytes_slice(prior_bytes, text_off, p_text, pt_mut, 0u64, 0u64),
-                                                                                        false -> {}
-                                                                                    };
-                                                                                    let pp_mut: @mutable [Tier6bSavedCallPatch] = |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(@mutable prior_patches_b);
-                                                                                    match p_patches <= pp_mut.length && patch_off <= slot_off
-                                                                                            && slot_off <= prior_bytes.length {
-                                                                                        true ->
-                                                                                            decode_patches(
-                                                                                                prior_bytes,
-                                                                                                patch_off,
-                                                                                                slot_off,
-                                                                                                p_patches,
-                                                                                                pp_mut,
-                                                                                                0u64
-                                                                                            ),
-                                                                                        false -> {}
-                                                                                    };
-                                                                                    let ps_mut: @mutable [Tier6bSavedSlotCall] = |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(@mutable prior_slots_b);
-                                                                                    match p_slots <= ps_mut.length && slot_off <= trailer_off
-                                                                                            && trailer_off <= prior_bytes.length {
-                                                                                        true ->
-                                                                                            decode_slots(
-                                                                                                prior_bytes,
-                                                                                                slot_off,
-                                                                                                trailer_off,
-                                                                                                p_slots,
-                                                                                                ps_mut,
-                                                                                                0u64
-                                                                                            ),
-                                                                                        false -> {}
-                                                                                    };
-                                                                                    let reused: u64 = dyn_classify_machines(
-                                                                                        @prior_rows_b,
-                                                                                        p_mcount,
-                                                                                        summaries,
-                                                                                        content_digests,
-                                                                                        caller_dirty,
-                                                                                        @mutable actions_b,
-                                                                                        0u64,
-                                                                                        0u64
-                                                                                    );
-                                                                                    let recompiled: u64 = mcount - reused;
-                                                                                    let decision: u8 = match recompiled == 0u64 {
-                                                                                        true -> TIER6B_DECISION_REUSE_ALL,
-                                                                                        false ->
-                                                                                            match reused == 0u64 {
-                                                                                                true -> TIER6B_DECISION_FULL_RECOMPILE,
-                                                                                                false -> TIER6B_DECISION_PARTIAL_RECOMPILE
-                                                                                            }
-                                                                                    };
-                                                                                    let ok_plan: Tier6bPlanSummary = Tier6bPlanSummary {
-                                                                                        prior_status: TIER6B_OK,
-                                                                                        decision: decision,
-                                                                                        reused_machines: reused,
-                                                                                        recompiled_machines: recompiled,
-                                                                                        prior_machine_count: p_mcount,
-                                                                                        prior_text_bytes: p_text,
-                                                                                        prior_patch_count: p_patches,
-                                                                                        prior_slot_count: p_slots
-                                                                                    };
-                                                                                    Tier6bPlanOutcome {
-                                                                                        plan: ok_plan,
-                                                                                        buffers: Tier6bBuffers {
-                                                                                            prior_rows: move prior_rows_b,
-                                                                                            current_rows: move current_rows,
-                                                                                            actions: move actions_b,
-                                                                                            prior_text: move prior_text_b,
-                                                                                            next_text: move next_text,
-                                                                                            prior_patches: move prior_patches_b,
-                                                                                            next_patches: move next_patches,
-                                                                                            prior_slots: move prior_slots_b,
-                                                                                            next_slots: move next_slots
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false ->
+                                    verify_prior_header_and_plan(
+                                        prior_bytes,
+                                        target_profile,
+                                        compiler_identity,
+                                        selections_digest,
+                                        summaries,
+                                        content_digests,
+                                        caller_dirty,
+                                        ws,
+                                        move ready
+                                    )
                             }
                         }
                     }
                 }
             }
+    }
+
+    machine verify_prior_header_and_plan(
+        prior_bytes: @[u8],
+        target_profile: u8,
+        compiler_identity: [u8; 32],
+        selections_digest: [u8; 32],
+        summaries: @[|sec6|::MachineSummary],
+        content_digests: @[[u8; 32]],
+        caller_dirty: @[bool8],
+        ws: @mutable Tier6bWorkspace,
+        ready: Tier6bBuffers
+    ) -> Tier6bPlanOutcome
+        requires prior_bytes.length >= TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES
+            && summaries.length == content_digests.length
+            && summaries.length == caller_dirty.length
+        reaches |vm|::OsPageMemory {
+        let mcount: u64 = summaries.length;
+        let ver: u16 = get_u16_le(prior_bytes, 8u64);
+        let prof: u16 = get_u16_le(prior_bytes, 10u64);
+        let p_mcount: u64 = get_u32_le(prior_bytes, 12u64) as u64;
+        let p_comp: [u8; 32] = copy_bytes32(prior_bytes, 16u64);
+        let p_sel: [u8; 32] = copy_bytes32(prior_bytes, 48u64);
+        let p_text: u64 = get_u64_le(prior_bytes, 80u64);
+        let p_patches: u64 = get_u64_le(prior_bytes, 88u64);
+        let p_slots: u64 = get_u64_le(prior_bytes, 96u64);
+        let header_err: u8 = check_prior_header_fields(prior_bytes, ver, prof, target_profile, @p_comp, @compiler_identity, @p_sel, @selections_digest);
+        transition header_err != TIER6B_OK {
+            true -> full_recompile_buffers(header_err, mcount, move ready),
+            false -> {
+                let expected_len: u64 = tier6b_encoded_length(p_mcount, p_text, p_patches, p_slots);
+                transition prior_bytes.length != expected_len {
+                    true ->
+                        full_recompile_buffers(
+                            match prior_bytes.length < expected_len {
+                                true -> TIER6B_ERR_TRUNCATED,
+                                false -> TIER6B_ERR_TRAILING_BYTES
+                            },
+                            mcount,
+                            move ready
+                        ),
+                    false -> {
+                        let trailer_off: u64 = expected_len - TIER6B_TRAILER_BYTES;
+                        let got_digest: [u8; 32] = copy_bytes32(prior_bytes, trailer_off);
+                        let want_digest: [u8; 32] = |de|::dde_content(@mutable ws.digest_enc, @TIER6B_DIGEST_DOMAIN[..], @prior_bytes[..trailer_off]);
+                        transition !bytes32_eq(@got_digest, @want_digest) {
+                            true -> full_recompile_buffers(TIER6B_ERR_DIGEST_MISMATCH, mcount, move ready),
+                            false ->
+                                match ensure_tier6b_prior_sizes(move ready, mcount, p_mcount, p_text, p_patches, p_slots) {
+                                    GrowBuffersOutcome::Failed { buffers as kept2 } -> full_recompile_buffers(TIER6B_ERR_CAPACITY, mcount, move kept2),
+                                    GrowBuffersOutcome::Ok { buffers as grown } ->
+                                        decode_prior_sections_and_classify(
+                                            prior_bytes,
+                                            trailer_off,
+                                            p_mcount,
+                                            p_text,
+                                            p_patches,
+                                            p_slots,
+                                            summaries,
+                                            content_digests,
+                                            caller_dirty,
+                                            move grown
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_prior_header_fields(
+        prior_bytes: @[u8],
+        ver: u16,
+        prof: u16,
+        target_profile: u8,
+        p_comp: @[u8; 32],
+        compiler_identity: @[u8; 32],
+        p_sel: @[u8; 32],
+        selections_digest: @[u8; 32]
+    ) -> u8
+        requires prior_bytes.length >= TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES {
+        let basic_err: u8 = match !verify_magic(prior_bytes) {
+            true -> TIER6B_ERR_BAD_MAGIC,
+            false ->
+                match ver != TIER6B_VERSION {
+                    true -> TIER6B_ERR_BAD_VERSION,
+                    false ->
+                        match prof != (target_profile as u16) {
+                            true -> TIER6B_ERR_TARGET_MISMATCH,
+                            false -> TIER6B_OK
+                        }
+                }
+        };
+        match basic_err != TIER6B_OK {
+            true -> basic_err,
+            false ->
+                match !all_zero(prior_bytes, 104u64, 24u64, 0u64) {
+                    true -> TIER6B_ERR_BAD_RESERVED,
+                    false ->
+                        match !bytes32_eq(p_comp, compiler_identity) {
+                            true -> TIER6B_ERR_COMPILER_IDENTITY,
+                            false ->
+                                match !bytes32_eq(p_sel, selections_digest) {
+                                    true -> TIER6B_ERR_SELECTIONS_MISMATCH,
+                                    false -> TIER6B_OK
+                                }
+                        }
+                }
+        }
+    }
+
+    machine decode_prior_sections_and_classify(
+        prior_bytes: @[u8],
+        trailer_off: u64,
+        p_mcount: u64,
+        p_text: u64,
+        p_patches: u64,
+        p_slots: u64,
+        summaries: @[|sec6|::MachineSummary],
+        content_digests: @[[u8; 32]],
+        caller_dirty: @[bool8],
+        grown: Tier6bBuffers
+    ) -> Tier6bPlanOutcome
+        requires trailer_off <= prior_bytes.length && summaries.length == content_digests.length && summaries.length == caller_dirty.length
+        reaches |vm|::OsPageMemory {
+        let mcount: u64 = summaries.length;
+        let dir_off: u64 = TIER6B_HEADER_BYTES;
+        let max_rows_fit: u64 = (18446744073709551615u64 - dir_off) / TIER6B_ROW_BYTES;
+        let row_bytes_ok: bool8 = p_mcount <= max_rows_fit;
+        let safe_rows: u64 = match row_bytes_ok {
+            true -> p_mcount,
+            false -> 0u64
+        };
+        let text_off: u64 = dir_off + safe_rows * TIER6B_ROW_BYTES;
+        let text_end_ok: bool8 = row_bytes_ok && p_text <= 18446744073709551615u64 - text_off;
+        let safe_text: u64 = match text_end_ok {
+            true -> p_text,
+            false -> 0u64
+        };
+        let patch_off: u64 = text_off + safe_text;
+        let max_patches_fit: u64 = (18446744073709551615u64 - patch_off) / TIER6B_PATCH_BYTES;
+        let patch_bytes_ok: bool8 = text_end_ok && p_patches <= max_patches_fit;
+        let slot_off: u64 = match p_patches <= 1073741824u64 && patch_off <= 18446744073709551615u64 - p_patches * TIER6B_PATCH_BYTES {
+            true -> patch_off + p_patches * TIER6B_PATCH_BYTES,
+            false -> 0u64
+        };
+        transition dir_off > text_off || text_off > patch_off || patch_off > slot_off || slot_off > trailer_off || trailer_off > prior_bytes.length
+                || text_off > prior_bytes.length || p_text > prior_bytes.length - text_off || p_text != patch_off - text_off {
+            true -> full_recompile_buffers(TIER6B_ERR_BAD_BOUNDS, mcount, move grown),
+            false -> {
+                let {
+                    prior_rows,
+                    current_rows,
+                    actions,
+                    prior_text,
+                    next_text,
+                    prior_patches,
+                    next_patches,
+                    prior_slots,
+                    next_slots
+                } = move grown;
+                mutable prior_rows_b: |dyn|::DynamicBuffer<Tier6bMachineRow> = move prior_rows;
+                mutable actions_b: |dyn|::DynamicBuffer<u8> = move actions;
+                mutable prior_text_b: |dyn|::DynamicBuffer<u8> = move prior_text;
+                mutable prior_patches_b: |dyn|::DynamicBuffer<Tier6bSavedCallPatch> = move prior_patches;
+                mutable prior_slots_b: |dyn|::DynamicBuffer<Tier6bSavedSlotCall> = move prior_slots;
+                let r_ok_b: bool8 = p_mcount <= |dyn|::len::<Tier6bMachineRow>(@prior_rows_b) && mcount <= |dyn|::len::<u8>(@actions_b) && p_text <= |dyn|::len::<u8>(@prior_text_b)
+                    && p_patches <= |dyn|::len::<Tier6bSavedCallPatch>(@prior_patches_b) && p_slots <= |dyn|::len::<Tier6bSavedSlotCall>(@prior_slots_b)
+                    && row_bytes_ok && text_end_ok && patch_bytes_ok;
+                let prior_rows_mut: @mutable [Tier6bMachineRow] = |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable prior_rows_b);
+                let rows_ok: bool8 = match p_mcount <= prior_rows_mut.length && dir_off <= text_off && text_off <= prior_bytes.length {
+                    true -> decode_and_check_rows(prior_bytes, dir_off, text_off, p_mcount, p_text, p_patches, p_slots, prior_rows_mut, 0u64, 0u64, false),
+                    false -> false
+                };
+                match !rows_ok {
+                    true -> {
+                        let bad_plan: Tier6bPlanSummary = full_recompile_summary(TIER6B_ERR_BAD_BOUNDS, mcount, |dyn|::as_mut_slice::<u8>(@mutable actions_b));
+                        Tier6bPlanOutcome {
+                            plan: bad_plan,
+                            buffers: Tier6bBuffers {
+                                prior_rows: move prior_rows_b,
+                                current_rows: move current_rows,
+                                actions: move actions_b,
+                                prior_text: move prior_text_b,
+                                next_text: move next_text,
+                                prior_patches: move prior_patches_b,
+                                next_patches: move next_patches,
+                                prior_slots: move prior_slots_b,
+                                next_slots: move next_slots
+                            }
+                        }
+                    },
+                    false -> {
+                        let pt_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable prior_text_b);
+                        match p_text <= pt_mut.length && text_off <= prior_bytes.length && p_text <= prior_bytes.length - text_off {
+                            true -> copy_bytes_slice(prior_bytes, text_off, p_text, pt_mut, 0u64, 0u64),
+                            false -> {}
+                        };
+                        let pp_mut: @mutable [Tier6bSavedCallPatch] = |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(@mutable prior_patches_b);
+                        match p_patches <= pp_mut.length && patch_off <= slot_off && slot_off <= prior_bytes.length {
+                            true -> decode_patches(prior_bytes, patch_off, slot_off, p_patches, pp_mut, 0u64),
+                            false -> {}
+                        };
+                        let ps_mut: @mutable [Tier6bSavedSlotCall] = |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(@mutable prior_slots_b);
+                        match p_slots <= ps_mut.length && slot_off <= trailer_off && trailer_off <= prior_bytes.length {
+                            true -> decode_slots(prior_bytes, slot_off, trailer_off, p_slots, ps_mut, 0u64),
+                            false -> {}
+                        };
+                        let reused: u64 = dyn_classify_machines(
+                            @prior_rows_b,
+                            p_mcount,
+                            summaries,
+                            content_digests,
+                            caller_dirty,
+                            @mutable actions_b,
+                            0u64,
+                            0u64
+                        );
+                        let recompiled: u64 = mcount - reused;
+                        let decision: u8 = match recompiled == 0u64 {
+                            true -> TIER6B_DECISION_REUSE_ALL,
+                            false ->
+                                match reused == 0u64 {
+                                    true -> TIER6B_DECISION_FULL_RECOMPILE,
+                                    false -> TIER6B_DECISION_PARTIAL_RECOMPILE
+                                }
+                        };
+                        let ok_plan: Tier6bPlanSummary = Tier6bPlanSummary {
+                            prior_status: TIER6B_OK,
+                            decision: decision,
+                            reused_machines: reused,
+                            recompiled_machines: recompiled,
+                            prior_machine_count: p_mcount,
+                            prior_text_bytes: p_text,
+                            prior_patch_count: p_patches,
+                            prior_slot_count: p_slots
+                        };
+                        Tier6bPlanOutcome {
+                            plan: ok_plan,
+                            buffers: Tier6bBuffers {
+                                prior_rows: move prior_rows_b,
+                                current_rows: move current_rows,
+                                actions: move actions_b,
+                                prior_text: move prior_text_b,
+                                next_text: move next_text,
+                                prior_patches: move prior_patches_b,
+                                next_patches: move next_patches,
+                                prior_slots: move prior_slots_b,
+                                next_slots: move next_slots
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine decode_and_check_rows(
@@ -1182,6 +1314,90 @@ machine ensure_len_slots(
     }
 }
 
+machine ensure_tier6b_prior_sizes_tail(
+    buffers: Tier6bBuffers,
+    p_text: u64,
+    p_patches: u64,
+    p_slots: u64
+) -> GrowBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let {
+        prior_rows,
+        current_rows,
+        actions,
+        prior_text,
+        next_text,
+        prior_patches,
+        next_patches,
+        prior_slots,
+        next_slots
+    } = move buffers;
+    match ensure_len_bytes(move prior_text, p_text) {
+        |dyn|::GrowOutcome::Failed { buffer as b3 } ->
+            GrowBuffersOutcome::Failed {
+                buffers: Tier6bBuffers {
+                    prior_rows: move prior_rows,
+                    current_rows: move current_rows,
+                    actions: move actions,
+                    prior_text: move b3,
+                    next_text: move next_text,
+                    prior_patches: move prior_patches,
+                    next_patches: move next_patches,
+                    prior_slots: move prior_slots,
+                    next_slots: move next_slots
+                }
+            },
+        |dyn|::GrowOutcome::Ok { buffer as b3 } ->
+            match ensure_len_patches(move prior_patches, p_patches) {
+                |dyn|::GrowOutcome::Failed { buffer as b4 } ->
+                    GrowBuffersOutcome::Failed {
+                        buffers: Tier6bBuffers {
+                            prior_rows: move prior_rows,
+                            current_rows: move current_rows,
+                            actions: move actions,
+                            prior_text: move b3,
+                            next_text: move next_text,
+                            prior_patches: move b4,
+                            next_patches: move next_patches,
+                            prior_slots: move prior_slots,
+                            next_slots: move next_slots
+                        }
+                    },
+                |dyn|::GrowOutcome::Ok { buffer as b4 } ->
+                    match ensure_len_slots(move prior_slots, p_slots) {
+                        |dyn|::GrowOutcome::Failed { buffer as b5 } ->
+                            GrowBuffersOutcome::Failed {
+                                buffers: Tier6bBuffers {
+                                    prior_rows: move prior_rows,
+                                    current_rows: move current_rows,
+                                    actions: move actions,
+                                    prior_text: move b3,
+                                    next_text: move next_text,
+                                    prior_patches: move b4,
+                                    next_patches: move next_patches,
+                                    prior_slots: move b5,
+                                    next_slots: move next_slots
+                                }
+                            },
+                        |dyn|::GrowOutcome::Ok { buffer as b5 } ->
+                            GrowBuffersOutcome::Ok {
+                                buffers: Tier6bBuffers {
+                                    prior_rows: move prior_rows,
+                                    current_rows: move current_rows,
+                                    actions: move actions,
+                                    prior_text: move b3,
+                                    next_text: move next_text,
+                                    prior_patches: move b4,
+                                    next_patches: move next_patches,
+                                    prior_slots: move b5,
+                                    next_slots: move next_slots
+                                }
+                            }
+                    }
+            }
+    }
+}
+
 machine ensure_tier6b_prior_sizes(
     buffers: Tier6bBuffers,
     mcount: u64,
@@ -1250,70 +1466,22 @@ machine ensure_tier6b_prior_sizes(
                                 }
                             },
                         |dyn|::GrowOutcome::Ok { buffer as b2 } ->
-                            match ensure_len_bytes(move prior_text, p_text) {
-                                |dyn|::GrowOutcome::Failed { buffer as b3 } ->
-                                    GrowBuffersOutcome::Failed {
-                                        buffers: Tier6bBuffers {
-                                            prior_rows: move b0,
-                                            current_rows: move b1,
-                                            actions: move b2,
-                                            prior_text: move b3,
-                                            next_text: move next_text,
-                                            prior_patches: move prior_patches,
-                                            next_patches: move next_patches,
-                                            prior_slots: move prior_slots,
-                                            next_slots: move next_slots
-                                        }
-                                    },
-                                |dyn|::GrowOutcome::Ok { buffer as b3 } ->
-                                    match ensure_len_patches(move prior_patches, p_patches) {
-                                        |dyn|::GrowOutcome::Failed { buffer as b4 } ->
-                                            GrowBuffersOutcome::Failed {
-                                                buffers: Tier6bBuffers {
-                                                    prior_rows: move b0,
-                                                    current_rows: move b1,
-                                                    actions: move b2,
-                                                    prior_text: move b3,
-                                                    next_text: move next_text,
-                                                    prior_patches: move b4,
-                                                    next_patches: move next_patches,
-                                                    prior_slots: move prior_slots,
-                                                    next_slots: move next_slots
-                                                }
-                                            },
-                                        |dyn|::GrowOutcome::Ok { buffer as b4 } ->
-                                            match ensure_len_slots(move prior_slots, p_slots) {
-                                                |dyn|::GrowOutcome::Failed { buffer as b5 } ->
-                                                    GrowBuffersOutcome::Failed {
-                                                        buffers: Tier6bBuffers {
-                                                            prior_rows: move b0,
-                                                            current_rows: move b1,
-                                                            actions: move b2,
-                                                            prior_text: move b3,
-                                                            next_text: move next_text,
-                                                            prior_patches: move b4,
-                                                            next_patches: move next_patches,
-                                                            prior_slots: move b5,
-                                                            next_slots: move next_slots
-                                                        }
-                                                    },
-                                                |dyn|::GrowOutcome::Ok { buffer as b5 } ->
-                                                    GrowBuffersOutcome::Ok {
-                                                        buffers: Tier6bBuffers {
-                                                            prior_rows: move b0,
-                                                            current_rows: move b1,
-                                                            actions: move b2,
-                                                            prior_text: move b3,
-                                                            next_text: move next_text,
-                                                            prior_patches: move b4,
-                                                            next_patches: move next_patches,
-                                                            prior_slots: move b5,
-                                                            next_slots: move next_slots
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
+                            ensure_tier6b_prior_sizes_tail(
+                                Tier6bBuffers {
+                                    prior_rows: move b0,
+                                    current_rows: move b1,
+                                    actions: move b2,
+                                    prior_text: move prior_text,
+                                    next_text: move next_text,
+                                    prior_patches: move prior_patches,
+                                    next_patches: move next_patches,
+                                    prior_slots: move prior_slots,
+                                    next_slots: move next_slots
+                                },
+                                p_text,
+                                p_patches,
+                                p_slots
+                            )
                     }
             }
     }
@@ -2179,6 +2347,137 @@ machine alloc_tier6b_emit_buffers_tail_s1(
     }
 }
 
+machine release_tier6b_emit_prefix14(
+    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
+    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
+    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>,
+    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
+    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>,
+    path: |dyn|::DynamicBuffer<u64>,
+    contrib: |dyn|::DynamicBuffer<u64>,
+    text_bytes: |dyn|::DynamicBuffer<u8>,
+    function_offsets: |dyn|::DynamicBuffer<u32>,
+    call_patch_offsets: |dyn|::DynamicBuffer<u32>,
+    block_ids: |dyn|::DynamicBuffer<u64>,
+    block_offsets: |dyn|::DynamicBuffer<u64>,
+    patch_text_offsets: |dyn|::DynamicBuffer<u64>,
+    patch_target_blocks: |dyn|::DynamicBuffer<u64>
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release(move patch_target_blocks);
+    |dyn|::release(move patch_text_offsets);
+    |dyn|::release(move block_offsets);
+    |dyn|::release(move block_ids);
+    |dyn|::release(move call_patch_offsets);
+    |dyn|::release(move function_offsets);
+    |dyn|::release(move text_bytes);
+    |dyn|::release(move contrib);
+    |dyn|::release(move path);
+    |dyn|::release(move st);
+    |dyn|::release(move nodes);
+    |dyn|::release(move calls);
+    |dyn|::release(move sc);
+    |dyn|::release(move fns);
+}
+
+machine alloc_tier6b_emit_buffers_tail_s3(
+    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
+    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
+    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>,
+    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
+    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>,
+    path: |dyn|::DynamicBuffer<u64>,
+    contrib: |dyn|::DynamicBuffer<u64>,
+    text_bytes: |dyn|::DynamicBuffer<u8>,
+    function_offsets: |dyn|::DynamicBuffer<u32>,
+    call_patch_offsets: |dyn|::DynamicBuffer<u32>,
+    block_ids: |dyn|::DynamicBuffer<u64>,
+    block_offsets: |dyn|::DynamicBuffer<u64>,
+    patch_text_offsets: |dyn|::DynamicBuffer<u64>,
+    patch_target_blocks: |dyn|::DynamicBuffer<u64>,
+    patch_kinds: |dyn|::DynamicBuffer<u8>,
+    patch_cond_codes: |dyn|::DynamicBuffer<u8>,
+    flags_dead_after: |dyn|::DynamicBuffer<u8>
+) -> Tier6bEmitAllocOutcome
+    reaches |vm|::OsPageMemory {
+    let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
+    let cnt_cap: u64 = |stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY;
+    match |dyn|::allocate_zeroed::<u8>(sig_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release(move flags_dead_after);
+            |dyn|::release(move patch_cond_codes);
+            |dyn|::release(move patch_kinds);
+            release_tier6b_emit_prefix14(
+                move fns,
+                move sc,
+                move calls,
+                move nodes,
+                move st,
+                move path,
+                move contrib,
+                move text_bytes,
+                move function_offsets,
+                move call_patch_offsets,
+                move block_ids,
+                move block_offsets,
+                move patch_text_offsets,
+                move patch_target_blocks
+            );
+            Tier6bEmitAllocOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as signature_scratch } ->
+            match |dyn|::allocate_zeroed::<u8>(cnt_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release(move signature_scratch);
+                    |dyn|::release(move flags_dead_after);
+                    |dyn|::release(move patch_cond_codes);
+                    |dyn|::release(move patch_kinds);
+                    release_tier6b_emit_prefix14(
+                        move fns,
+                        move sc,
+                        move calls,
+                        move nodes,
+                        move st,
+                        move path,
+                        move contrib,
+                        move text_bytes,
+                        move function_offsets,
+                        move call_patch_offsets,
+                        move block_ids,
+                        move block_offsets,
+                        move patch_text_offsets,
+                        move patch_target_blocks
+                    );
+                    Tier6bEmitAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as container_scratch } ->
+                    Tier6bEmitAllocOutcome::Ok {
+                        buffers: Tier6bEmitBuffers {
+                            fns: move fns,
+                            sc: move sc,
+                            calls: move calls,
+                            nodes: move nodes,
+                            st: move st,
+                            path: move path,
+                            contrib: move contrib,
+                            text_bytes: move text_bytes,
+                            function_offsets: move function_offsets,
+                            call_patch_offsets: move call_patch_offsets,
+                            block_ids: move block_ids,
+                            block_offsets: move block_offsets,
+                            patch_text_offsets: move patch_text_offsets,
+                            patch_target_blocks: move patch_target_blocks,
+                            patch_kinds: move patch_kinds,
+                            patch_cond_codes: move patch_cond_codes,
+                            flags_dead_after_cache: move flags_dead_after,
+                            signature_scratch: move signature_scratch,
+                            container_scratch: move container_scratch
+                        }
+                    }
+            }
+    }
+}
+
 machine alloc_tier6b_emit_buffers_tail_s2(
     fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
     sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
@@ -2198,44 +2497,46 @@ machine alloc_tier6b_emit_buffers_tail_s2(
     reaches |vm|::OsPageMemory {
     let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
     let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
-    let cnt_cap: u64 = |stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY;
     match |dyn|::allocate_zeroed::<u8>(br_cap) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move patch_target_blocks);
-            |dyn|::release(move patch_text_offsets);
-            |dyn|::release(move block_offsets);
-            |dyn|::release(move block_ids);
-            |dyn|::release(move call_patch_offsets);
-            |dyn|::release(move function_offsets);
-            |dyn|::release(move text_bytes);
-            |dyn|::release(move contrib);
-            |dyn|::release(move path);
-            |dyn|::release(move st);
-            |dyn|::release(move nodes);
-            |dyn|::release(move calls);
-            |dyn|::release(move sc);
-            |dyn|::release(move fns);
+            release_tier6b_emit_prefix14(
+                move fns,
+                move sc,
+                move calls,
+                move nodes,
+                move st,
+                move path,
+                move contrib,
+                move text_bytes,
+                move function_offsets,
+                move call_patch_offsets,
+                move block_ids,
+                move block_offsets,
+                move patch_text_offsets,
+                move patch_target_blocks
+            );
             Tier6bEmitAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as patch_kinds } ->
             match |dyn|::allocate_zeroed::<u8>(br_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move patch_kinds);
-                    |dyn|::release(move patch_target_blocks);
-                    |dyn|::release(move patch_text_offsets);
-                    |dyn|::release(move block_offsets);
-                    |dyn|::release(move block_ids);
-                    |dyn|::release(move call_patch_offsets);
-                    |dyn|::release(move function_offsets);
-                    |dyn|::release(move text_bytes);
-                    |dyn|::release(move contrib);
-                    |dyn|::release(move path);
-                    |dyn|::release(move st);
-                    |dyn|::release(move nodes);
-                    |dyn|::release(move calls);
-                    |dyn|::release(move sc);
-                    |dyn|::release(move fns);
+                    release_tier6b_emit_prefix14(
+                        move fns,
+                        move sc,
+                        move calls,
+                        move nodes,
+                        move st,
+                        move path,
+                        move contrib,
+                        move text_bytes,
+                        move function_offsets,
+                        move call_patch_offsets,
+                        move block_ids,
+                        move block_offsets,
+                        move patch_text_offsets,
+                        move patch_target_blocks
+                    );
                     Tier6bEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as patch_cond_codes } ->
@@ -2243,93 +2544,44 @@ machine alloc_tier6b_emit_buffers_tail_s2(
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move patch_cond_codes);
                             |dyn|::release(move patch_kinds);
-                            |dyn|::release(move patch_target_blocks);
-                            |dyn|::release(move patch_text_offsets);
-                            |dyn|::release(move block_offsets);
-                            |dyn|::release(move block_ids);
-                            |dyn|::release(move call_patch_offsets);
-                            |dyn|::release(move function_offsets);
-                            |dyn|::release(move text_bytes);
-                            |dyn|::release(move contrib);
-                            |dyn|::release(move path);
-                            |dyn|::release(move st);
-                            |dyn|::release(move nodes);
-                            |dyn|::release(move calls);
-                            |dyn|::release(move sc);
-                            |dyn|::release(move fns);
+                            release_tier6b_emit_prefix14(
+                                move fns,
+                                move sc,
+                                move calls,
+                                move nodes,
+                                move st,
+                                move path,
+                                move contrib,
+                                move text_bytes,
+                                move function_offsets,
+                                move call_patch_offsets,
+                                move block_ids,
+                                move block_offsets,
+                                move patch_text_offsets,
+                                move patch_target_blocks
+                            );
                             Tier6bEmitAllocOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as flags_dead_after_cache } ->
-                            match |dyn|::allocate_zeroed::<u8>(sig_cap) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move flags_dead_after_cache);
-                                    |dyn|::release(move patch_cond_codes);
-                                    |dyn|::release(move patch_kinds);
-                                    |dyn|::release(move patch_target_blocks);
-                                    |dyn|::release(move patch_text_offsets);
-                                    |dyn|::release(move block_offsets);
-                                    |dyn|::release(move block_ids);
-                                    |dyn|::release(move call_patch_offsets);
-                                    |dyn|::release(move function_offsets);
-                                    |dyn|::release(move text_bytes);
-                                    |dyn|::release(move contrib);
-                                    |dyn|::release(move path);
-                                    |dyn|::release(move st);
-                                    |dyn|::release(move nodes);
-                                    |dyn|::release(move calls);
-                                    |dyn|::release(move sc);
-                                    |dyn|::release(move fns);
-                                    Tier6bEmitAllocOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as signature_scratch } ->
-                                    match |dyn|::allocate_zeroed::<u8>(cnt_cap) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move signature_scratch);
-                                            |dyn|::release(move flags_dead_after_cache);
-                                            |dyn|::release(move patch_cond_codes);
-                                            |dyn|::release(move patch_kinds);
-                                            |dyn|::release(move patch_target_blocks);
-                                            |dyn|::release(move patch_text_offsets);
-                                            |dyn|::release(move block_offsets);
-                                            |dyn|::release(move block_ids);
-                                            |dyn|::release(move call_patch_offsets);
-                                            |dyn|::release(move function_offsets);
-                                            |dyn|::release(move text_bytes);
-                                            |dyn|::release(move contrib);
-                                            |dyn|::release(move path);
-                                            |dyn|::release(move st);
-                                            |dyn|::release(move nodes);
-                                            |dyn|::release(move calls);
-                                            |dyn|::release(move sc);
-                                            |dyn|::release(move fns);
-                                            Tier6bEmitAllocOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as container_scratch } ->
-                                            Tier6bEmitAllocOutcome::Ok {
-                                                buffers: Tier6bEmitBuffers {
-                                                    fns: move fns,
-                                                    sc: move sc,
-                                                    calls: move calls,
-                                                    nodes: move nodes,
-                                                    st: move st,
-                                                    path: move path,
-                                                    contrib: move contrib,
-                                                    text_bytes: move text_bytes,
-                                                    function_offsets: move function_offsets,
-                                                    call_patch_offsets: move call_patch_offsets,
-                                                    block_ids: move block_ids,
-                                                    block_offsets: move block_offsets,
-                                                    patch_text_offsets: move patch_text_offsets,
-                                                    patch_target_blocks: move patch_target_blocks,
-                                                    patch_kinds: move patch_kinds,
-                                                    patch_cond_codes: move patch_cond_codes,
-                                                    flags_dead_after_cache: move flags_dead_after_cache,
-                                                    signature_scratch: move signature_scratch,
-                                                    container_scratch: move container_scratch
-                                                }
-                                            }
-                                    }
-                            }
+                        |dyn|::CreateOutcome::Ok { buffer as flags_dead_after } ->
+                            alloc_tier6b_emit_buffers_tail_s3(
+                                move fns,
+                                move sc,
+                                move calls,
+                                move nodes,
+                                move st,
+                                move path,
+                                move contrib,
+                                move text_bytes,
+                                move function_offsets,
+                                move call_patch_offsets,
+                                move block_ids,
+                                move block_offsets,
+                                move patch_text_offsets,
+                                move patch_target_blocks,
+                                move patch_kinds,
+                                move patch_cond_codes,
+                                move flags_dead_after
+                            )
                     }
             }
     }
@@ -3097,7 +3349,6 @@ public machine tier6b_run_incremental(
                 }
             },
             false -> {
-                let sum: @|sec6|::MachineSummary = @sums[fn_idx];
                 transition fn_idx >= |dyn|::len::<u8>(@buffers.actions) || fn_idx >= |dyn|::len::<Tier6bMachineRow>(@buffers.current_rows) {
                     true ->
                         Tier6bRunOutcome {
@@ -3116,244 +3367,109 @@ public machine tier6b_run_incremental(
                         let action: u8 = |dyn|::as_slice::<u8>(@buffers.actions)[fn_idx];
                         transition action == TIER6B_ACTION_REUSE {
                             true -> {
-                                transition summary.prior_machine_count > |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
-                                    true ->
-                                        Tier6bRunOutcome {
-                                            result: failed_tier6b(
-                                                summary,
-                                                profile,
-                                                src_input.entry_machine_id,
-                                                total_fns,
-                                                |driver|::STAGE_EMIT,
-                                                |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
-                                                fn_idx
-                                            ),
-                                            buffers: move buffers
-                                        },
-                                    false -> {
-                                        let hit_idx: u64 = find_prior_row(
-                                            |dyn|::as_slice::<Tier6bMachineRow>(@buffers.prior_rows),
-                                            summary.prior_machine_count,
-                                            sum.decl_id,
-                                            0u64,
-                                            summary.prior_machine_count
-                                        );
-                                        transition hit_idx >= summary.prior_machine_count || hit_idx >= |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
-                                            true ->
-                                                Tier6bRunOutcome {
-                                                    result: failed_tier6b(
-                                                        summary,
-                                                        profile,
-                                                        src_input.entry_machine_id,
-                                                        total_fns,
-                                                        |driver|::STAGE_EMIT,
-                                                        |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
-                                                        fn_idx
-                                                    ),
-                                                    buffers: move buffers
-                                                },
-                                            false -> {
-                                                let prior_rows_s: @[Tier6bMachineRow] = |dyn|::as_slice::<Tier6bMachineRow>(@buffers.prior_rows);
-                                                let prow: Tier6bMachineRow = prior_rows_s[hit_idx];
-                                                let rlen: u64 = prow.text_len;
-                                                let rp_start: u64 = prow.patch_start as u64;
-                                                let rp_len: u64 = prow.patch_len as u64;
-                                                let rs_start: u64 = prow.slot_start as u64;
-                                                let rs_len: u64 = prow.slot_len as u64;
-                                                buffers = match text_len <= 4294967295u64 && rlen <= 4294967295u64 - text_len && patch_count <= 4294967295u64
-                                                        && rp_len <= 4294967295u64 - patch_count && slot_count <= 4294967295u64 && rs_len <= 4294967295u64 - slot_count {
-                                                    true -> maybe_grow_next_buffers(move buffers, text_len + rlen, patch_count + rp_len, slot_count + rs_len),
-                                                    false -> move buffers
-                                                };
-                                                transition prow.text_offset > |dyn|::len::<u8>(@buffers.prior_text) || rlen > |dyn|::len::<u8>(@buffers.prior_text) - prow.text_offset
-                                                        || text_len > emit_text_bytes.length || rlen > emit_text_bytes.length - text_len || text_len > |dyn|::len::<u8>(@buffers.next_text)
-                                                        || rlen > |dyn|::len::<u8>(@buffers.next_text) - text_len || text_len > 4294967295u64
-                                                        || fn_idx >= emit_functions.length || fn_idx >= emit_function_offsets.length || rp_start > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.prior_patches)
-                                                        || rp_len > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.prior_patches) - rp_start || patch_count > emit_call_patch_offsets.length
-                                                        || rp_len > emit_call_patch_offsets.length - patch_count || patch_count > emit_calls.length
-                                                        || rp_len > emit_calls.length - patch_count || patch_count > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches)
-                                                        || rp_len > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches) - patch_count || patch_count > 4294967295u64
-                                                        || rs_start > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.prior_slots) || rs_len > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.prior_slots) - rs_start
-                                                        || slot_count > emit_slot_calls.length || rs_len > emit_slot_calls.length - slot_count
-                                                        || slot_count > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots) || rs_len > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots) - slot_count
-                                                        || slot_count > 4294967295u64 {
-                                                    true ->
-                                                        Tier6bRunOutcome {
-                                                            result: failed_tier6b(
-                                                                summary,
-                                                                profile,
-                                                                src_input.entry_machine_id,
-                                                                total_fns,
-                                                                |driver|::STAGE_EMIT,
-                                                                |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                fn_idx
-                                                            ),
-                                                            buffers: move buffers
-                                                        },
-                                                    false -> {
-                                                        copy_bytes_slice(
-                                                            |dyn|::as_slice::<u8>(@buffers.prior_text),
-                                                            prow.text_offset,
-                                                            rlen,
-                                                            emit_text_bytes,
-                                                            text_len,
-                                                            0u64
-                                                        );
-                                                        dyn_copy_bytes(@buffers.prior_text, prow.text_offset, rlen, @mutable buffers.next_text, text_len, 0u64);
-                                                        emit_function_offsets[fn_idx] = text_len as u32;
-                                                        emit_functions[fn_idx] = |physical|::PhysicalStackFunction {
-                                                            machine_id: prow.machine_id,
-                                                            local: |physical|::LocalStackExtent { kind: prow.local_kind, bytes: prow.local_bytes },
-                                                            call_start: patch_count as u32,
-                                                            call_count: rp_len as u32,
-                                                            foreign_start: 0u32,
-                                                            foreign_count: 0u32
-                                                        };
-                                                        let ok_p: bool8 = dyn_copy_reused_patches(
-                                                            @buffers.prior_patches,
-                                                            rp_start,
-                                                            rp_len,
-                                                            text_len,
-                                                            emit_call_patch_offsets,
-                                                            emit_calls,
-                                                            @mutable buffers.next_patches,
-                                                            patch_count,
-                                                            0u64
-                                                        );
-                                                        let ok_s: bool8 = dyn_copy_reused_slots(
-                                                            @buffers.prior_slots,
-                                                            rs_start,
-                                                            rs_len,
-                                                            text_len,
-                                                            emit_slot_calls,
-                                                            @mutable buffers.next_slots,
-                                                            slot_count,
-                                                            0u64
-                                                        );
-                                                        transition !ok_p || !ok_s {
-                                                            true ->
-                                                                Tier6bRunOutcome {
-                                                                    result: failed_tier6b(
-                                                                        summary,
-                                                                        profile,
-                                                                        src_input.entry_machine_id,
-                                                                        total_fns,
-                                                                        |driver|::STAGE_EMIT,
-                                                                        |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
-                                                                        fn_idx
-                                                                    ),
-                                                                    buffers: move buffers
-                                                                },
-                                                            false -> {
-                                                                set_tier6b_row_at(
-                                                                    |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable buffers.current_rows),
-                                                                    fn_idx,
-                                                                    Tier6bMachineRow {
-                                                                        machine_id: prow.machine_id,
-                                                                        abi_hash: sum.abi_hash,
-                                                                        content_sha256: digs[fn_idx],
-                                                                        text_offset: text_len,
-                                                                        text_len: rlen,
-                                                                        local_bytes: prow.local_bytes,
-                                                                        local_kind: prow.local_kind,
-                                                                        patch_start: patch_count as u32,
-                                                                        patch_len: rp_len as u32,
-                                                                        slot_start: slot_count as u32,
-                                                                        slot_len: rs_len as u32,
-                                                                        encoded_instructions: prow.encoded_instructions,
-                                                                        allocated_vregs: prow.allocated_vregs,
-                                                                        frame_bytes: prow.frame_bytes
-                                                                    }
-                                                                );
-                                                                process_all_machines(
-                                                                    src_input,
-                                                                    ad_types,
-                                                                    ad_bindings,
-                                                                    ad_args,
-                                                                    ad_ev_idx,
-                                                                    ad_ev_rows,
-                                                                    ad_fns,
-                                                                    ad_blks,
-                                                                    ad_ops,
-                                                                    bt_functions,
-                                                                    bt_blocks,
-                                                                    bt_terminators,
-                                                                    bt_operations,
-                                                                    bt_arguments,
-                                                                    bt_bindings,
-                                                                    bt_facts,
-                                                                    bt_types,
-                                                                    si_functions,
-                                                                    si_blocks,
-                                                                    si_instructions,
-                                                                    si_terminators,
-                                                                    si_trapping,
-                                                                    si_arg_vregs,
-                                                                    si_arg_param_bits,
-                                                                    bf_functions,
-                                                                    bf_parameter_moves,
-                                                                    bf_blocks,
-                                                                    bf_instructions,
-                                                                    bf_terminators,
-                                                                    bf_trapping,
-                                                                    bf_arg_rows,
-                                                                    profile,
-                                                                    opts,
-                                                                    comp_id,
-                                                                    sel_dig,
-                                                                    sums,
-                                                                    digs,
-                                                                    summary,
-                                                                    t6b,
-                                                                    move buffers,
-                                                                    nws,
-                                                                    emit_functions,
-                                                                    emit_slot_calls,
-                                                                    emit_calls,
-                                                                    emit_nodes,
-                                                                    emit_stack,
-                                                                    emit_path,
-                                                                    emit_contributors,
-
-                                                                    emit_text_bytes,
-
-                                                                    emit_function_offsets,
-
-                                                                    emit_call_patch_offsets,
-                                                                    emit_block_ids,
-                                                                    emit_block_offsets,
-                                                                    emit_patch_text_offsets,
-                                                                    emit_patch_target_blocks,
-                                                                    emit_patch_kinds,
-                                                                    emit_patch_cond_codes,
-                                                                    emit_flags_dead_after_cache,
-                                                                    emit_signature_scratch,
-                                                                    emit_container_scratch,
-                                                                    img_out,
-                                                                    snap_out,
-                                                                    fn_idx + 1u64,
-                                                                    total_fns,
-                                                                    text_len + rlen,
-                                                                    patch_count + rp_len,
-                                                                    slot_count + rs_len,
-                                                                    encoded_count +| prow.encoded_instructions,
-                                                                    alloc_vregs +| prow.allocated_vregs,
-                                                                    frame_bytes +| prow.frame_bytes,
-                                                                    selected_count
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                let step: Tier6bStepOutcome = step_reuse_machine(
+                                    src_input.entry_machine_id,
+                                    profile,
+                                    @sums[fn_idx],
+                                    digs[fn_idx],
+                                    summary,
+                                    move buffers,
+                                    emit_functions,
+                                    emit_slot_calls,
+                                    emit_calls,
+                                    emit_text_bytes,
+                                    emit_function_offsets,
+                                    emit_call_patch_offsets,
+                                    fn_idx,
+                                    total_fns,
+                                    text_len,
+                                    patch_count,
+                                    slot_count,
+                                    encoded_count,
+                                    alloc_vregs,
+                                    frame_bytes,
+                                    selected_count
+                                );
+                                transition !step.ok {
+                                    true -> Tier6bRunOutcome { result: step.failure, buffers: move step.buffers },
+                                    false ->
+                                        process_all_machines(
+                                            src_input,
+                                            ad_types,
+                                            ad_bindings,
+                                            ad_args,
+                                            ad_ev_idx,
+                                            ad_ev_rows,
+                                            ad_fns,
+                                            ad_blks,
+                                            ad_ops,
+                                            bt_functions,
+                                            bt_blocks,
+                                            bt_terminators,
+                                            bt_operations,
+                                            bt_arguments,
+                                            bt_bindings,
+                                            bt_facts,
+                                            bt_types,
+                                            si_functions,
+                                            si_blocks,
+                                            si_instructions,
+                                            si_terminators,
+                                            si_trapping,
+                                            si_arg_vregs,
+                                            si_arg_param_bits,
+                                            bf_functions,
+                                            bf_parameter_moves,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            bf_trapping,
+                                            bf_arg_rows,
+                                            profile,
+                                            opts,
+                                            comp_id,
+                                            sel_dig,
+                                            sums,
+                                            digs,
+                                            summary,
+                                            t6b,
+                                            move step.buffers,
+                                            nws,
+                                            emit_functions,
+                                            emit_slot_calls,
+                                            emit_calls,
+                                            emit_nodes,
+                                            emit_stack,
+                                            emit_path,
+                                            emit_contributors,
+                                            emit_text_bytes,
+                                            emit_function_offsets,
+                                            emit_call_patch_offsets,
+                                            emit_block_ids,
+                                            emit_block_offsets,
+                                            emit_patch_text_offsets,
+                                            emit_patch_target_blocks,
+                                            emit_patch_kinds,
+                                            emit_patch_cond_codes,
+                                            emit_flags_dead_after_cache,
+                                            emit_signature_scratch,
+                                            emit_container_scratch,
+                                            img_out,
+                                            snap_out,
+                                            fn_idx + 1u64,
+                                            total_fns,
+                                            step.text_len,
+                                            step.patch_count,
+                                            step.slot_count,
+                                            step.encoded_count,
+                                            step.alloc_vregs,
+                                            step.frame_bytes,
+                                            step.selected_count
+                                        )
                                 }
                             },
                             false -> {
-                                nws.emit_workspace.state.call_patch_count = patch_count;
-                                nws.emit_workspace.state.slot_call_count = slot_count;
-                                let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
+                                let step: Tier6bStepOutcome = step_recompile_machine(
                                     src_input,
                                     ad_types,
                                     ad_bindings,
@@ -3363,10 +3479,6 @@ public machine tier6b_run_incremental(
                                     ad_fns,
                                     ad_blks,
                                     ad_ops,
-                                    fn_idx,
-                                    fn_idx + 1u64,
-                                    opts,
-                                    @mutable nws.abstract_batch,
                                     bt_functions,
                                     bt_blocks,
                                     bt_terminators,
@@ -3375,7 +3487,6 @@ public machine tier6b_run_incremental(
                                     bt_bindings,
                                     bt_facts,
                                     bt_types,
-                                    @mutable nws.selected_program,
                                     si_functions,
                                     si_blocks,
                                     si_instructions,
@@ -3383,26 +3494,69 @@ public machine tier6b_run_incremental(
                                     si_trapping,
                                     si_arg_vregs,
                                     si_arg_param_bits,
-                                    @mutable nws.front_half
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    profile,
+                                    opts,
+                                    @sums[fn_idx],
+                                    digs[fn_idx],
+                                    summary,
+                                    move buffers,
+                                    nws,
+                                    emit_functions,
+                                    emit_slot_calls,
+                                    emit_calls,
+                                    emit_nodes,
+                                    emit_stack,
+                                    emit_path,
+                                    emit_contributors,
+                                    emit_text_bytes,
+                                    emit_function_offsets,
+                                    emit_call_patch_offsets,
+                                    emit_block_ids,
+                                    emit_block_offsets,
+                                    emit_patch_text_offsets,
+                                    emit_patch_target_blocks,
+                                    emit_patch_kinds,
+                                    emit_patch_cond_codes,
+                                    emit_flags_dead_after_cache,
+                                    img_out,
+                                    fn_idx,
+                                    total_fns,
+                                    text_len,
+                                    patch_count,
+                                    slot_count,
+                                    encoded_count,
+                                    alloc_vregs,
+                                    frame_bytes,
+                                    selected_count
                                 );
-                                transition !front.admitted {
-                                    true ->
-                                        Tier6bRunOutcome {
-                                            result: failed_tier6b(
-                                                summary,
-                                                profile,
-                                                src_input.entry_machine_id,
-                                                total_fns,
-                                                front.failed_stage,
-                                                front.status_code,
-                                                front.refusal_site
-                                            ),
-                                            buffers: move buffers
-                                        },
-                                    false -> {
-                                        let abi: u8 = |driver|::abi_for_profile(profile);
-                                        let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
-                                            @nws.selected_program,
+                                transition !step.ok {
+                                    true -> Tier6bRunOutcome { result: step.failure, buffers: move step.buffers },
+                                    false ->
+                                        process_all_machines(
+                                            src_input,
+                                            ad_types,
+                                            ad_bindings,
+                                            ad_args,
+                                            ad_ev_idx,
+                                            ad_ev_rows,
+                                            ad_fns,
+                                            ad_blks,
+                                            ad_ops,
+                                            bt_functions,
+                                            bt_blocks,
+                                            bt_terminators,
+                                            bt_operations,
+                                            bt_arguments,
+                                            bt_bindings,
+                                            bt_facts,
+                                            bt_types,
                                             si_functions,
                                             si_blocks,
                                             si_instructions,
@@ -3410,8 +3564,6 @@ public machine tier6b_run_incremental(
                                             si_trapping,
                                             si_arg_vregs,
                                             si_arg_param_bits,
-                                            abi,
-                                            @mutable nws.bound_program,
                                             bf_functions,
                                             bf_parameter_moves,
                                             bf_blocks,
@@ -3419,252 +3571,595 @@ public machine tier6b_run_incremental(
                                             bf_terminators,
                                             bf_trapping,
                                             bf_arg_rows,
-                                            @mutable nws.allocation
-                                        );
-                                        transition alloc_status != |bound_ir|::ALLOC_OK || !nws.bound_program.admitted {
-                                            true ->
-                                                Tier6bRunOutcome {
-                                                    result: failed_tier6b(
-                                                        summary,
-                                                        profile,
-                                                        src_input.entry_machine_id,
-                                                        total_fns,
-                                                        |driver|::STAGE_ALLOCATE,
-                                                        alloc_status,
-                                                        nws.bound_program.refusal_site
-                                                    ),
-                                                    buffers: move buffers
-                                                },
-                                            false -> {
-                                                let one_emit: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_single_function(
-                                                    emit_text_bytes,
-                                                    @nws.bound_program,
-                                                    bf_functions,
-                                                    bf_parameter_moves,
-                                                    bf_blocks,
-                                                    bf_instructions,
-                                                    bf_terminators,
-                                                    bf_trapping,
-                                                    bf_arg_rows,
-                                                    profile,
-                                                    @mutable nws.emit_workspace.state,
-                                                    emit_functions,
-                                                    emit_function_offsets,
-                                                    emit_slot_calls,
-                                                    emit_call_patch_offsets,
-                                                    emit_calls,
-                                                    emit_nodes,
-                                                    emit_stack,
-                                                    emit_path,
-                                                    emit_contributors,
-                                                    emit_block_ids,
-                                                    emit_block_offsets,
-                                                    emit_patch_text_offsets,
-                                                    emit_patch_target_blocks,
-                                                    emit_patch_kinds,
-                                                    emit_patch_cond_codes,
-                                                    emit_flags_dead_after_cache,
-                                                    img_out,
-                                                    fn_idx,
-                                                    total_fns,
-                                                    text_len,
-                                                    encoded_count
-                                                );
-                                                transition !one_emit.admitted || one_emit.status != |stage04_emit|::EMIT_OK || one_emit.text_byte_length < text_len {
-                                                    true ->
-                                                        Tier6bRunOutcome {
-                                                            result: failed_tier6b(
-                                                                summary,
-                                                                profile,
-                                                                src_input.entry_machine_id,
-                                                                total_fns,
-                                                                |driver|::STAGE_EMIT,
-                                                                one_emit.status,
-                                                                one_emit.refusal_site
-                                                            ),
-                                                            buffers: move buffers
-                                                        },
-                                                    false -> {
-                                                        let new_text_len: u64 = one_emit.text_byte_length;
-                                                        let fn_bytes: u64 = new_text_len - text_len;
-                                                        let new_patches: u64 = nws.emit_workspace.state.call_patch_count;
-                                                        let new_slots: u64 = nws.emit_workspace.state.slot_call_count;
-                                                        let added_enc: u64 = one_emit.encoded_instruction_count -| encoded_count;
-                                                        buffers = match new_text_len <= 4294967295u64 && new_patches <= 4294967295u64 && new_slots <= 4294967295u64 {
-                                                            true -> maybe_grow_next_buffers(move buffers, new_text_len, new_patches, new_slots),
-                                                            false -> move buffers
-                                                        };
-                                                        transition new_patches < patch_count || new_slots < slot_count || new_text_len > emit_text_bytes.length
-                                                                || text_len > |dyn|::len::<u8>(@buffers.next_text) || fn_bytes > |dyn|::len::<u8>(@buffers.next_text) - text_len
-                                                                || new_patches > emit_call_patch_offsets.length || new_patches > emit_calls.length
-                                                                || new_patches > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches) || new_slots > emit_slot_calls.length
-                                                                || new_slots > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots) || fn_idx >= emit_functions.length
-                                                                || patch_count > 4294967295u64 || slot_count > 4294967295u64 || (new_patches - patch_count) > 4294967295u64
-                                                                || (new_slots - slot_count) > 4294967295u64 {
-                                                            true ->
-                                                                Tier6bRunOutcome {
-                                                                    result: failed_tier6b(
-                                                                        summary,
-                                                                        profile,
-                                                                        src_input.entry_machine_id,
-                                                                        total_fns,
-                                                                        |driver|::STAGE_EMIT,
-                                                                        |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                        fn_idx
-                                                                    ),
-                                                                    buffers: move buffers
-                                                                },
-                                                            false -> {
-                                                                let added_p: u64 = new_patches - patch_count;
-                                                                let added_s: u64 = new_slots - slot_count;
-                                                                copy_bytes_slice(
-                                                                    @emit_text_bytes[..],
-                                                                    text_len,
-                                                                    fn_bytes,
-                                                                    |dyn|::as_mut_slice::<u8>(@mutable buffers.next_text),
-                                                                    text_len,
-                                                                    0u64
-                                                                );
-                                                                let ok_rp: bool8 = record_new_patches(
-                                                                    @emit_call_patch_offsets[..],
-                                                                    @emit_calls[..],
-                                                                    patch_count,
-                                                                    added_p,
-                                                                    text_len,
-                                                                    |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(@mutable buffers.next_patches),
-                                                                    0u64
-                                                                );
-                                                                let ok_rs: bool8 = record_new_slots(
-                                                                    @emit_slot_calls[..],
-                                                                    slot_count,
-                                                                    added_s,
-                                                                    text_len,
-                                                                    |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(@mutable buffers.next_slots),
-                                                                    0u64
-                                                                );
-                                                                transition !ok_rp || !ok_rs {
-                                                                    true ->
-                                                                        Tier6bRunOutcome {
-                                                                            result: failed_tier6b(
-                                                                                summary,
-                                                                                profile,
-                                                                                src_input.entry_machine_id,
-                                                                                total_fns,
-                                                                                |driver|::STAGE_EMIT,
-                                                                                |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
-                                                                                fn_idx
-                                                                            ),
-                                                                            buffers: move buffers
-                                                                        },
-                                                                    false -> {
-                                                                        let pfn: @|physical|::PhysicalStackFunction = @emit_functions[fn_idx];
-                                                                        set_tier6b_row_at(
-                                                                            |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable buffers.current_rows),
-                                                                            fn_idx,
-                                                                            Tier6bMachineRow {
-                                                                                machine_id: pfn.machine_id,
-                                                                                abi_hash: sum.abi_hash,
-                                                                                content_sha256: digs[fn_idx],
-                                                                                text_offset: text_len,
-                                                                                text_len: fn_bytes,
-                                                                                local_bytes: pfn.local.bytes,
-                                                                                local_kind: pfn.local.kind,
-                                                                                patch_start: patch_count as u32,
-                                                                                patch_len: added_p as u32,
-                                                                                slot_start: slot_count as u32,
-                                                                                slot_len: added_s as u32,
-                                                                                encoded_instructions: added_enc,
-                                                                                allocated_vregs: nws.bound_program.allocated_vreg_count,
-                                                                                frame_bytes: nws.bound_program.total_frame_bytes
-                                                                            }
-                                                                        );
-                                                                        process_all_machines(
-                                                                            src_input,
-                                                                            ad_types,
-                                                                            ad_bindings,
-                                                                            ad_args,
-                                                                            ad_ev_idx,
-                                                                            ad_ev_rows,
-                                                                            ad_fns,
-                                                                            ad_blks,
-                                                                            ad_ops,
-                                                                            bt_functions,
-                                                                            bt_blocks,
-                                                                            bt_terminators,
-                                                                            bt_operations,
-                                                                            bt_arguments,
-                                                                            bt_bindings,
-                                                                            bt_facts,
-                                                                            bt_types,
-                                                                            si_functions,
-                                                                            si_blocks,
-                                                                            si_instructions,
-                                                                            si_terminators,
-                                                                            si_trapping,
-                                                                            si_arg_vregs,
-                                                                            si_arg_param_bits,
-                                                                            bf_functions,
-                                                                            bf_parameter_moves,
-                                                                            bf_blocks,
-                                                                            bf_instructions,
-                                                                            bf_terminators,
-                                                                            bf_trapping,
-                                                                            bf_arg_rows,
-                                                                            profile,
-                                                                            opts,
-                                                                            comp_id,
-                                                                            sel_dig,
-                                                                            sums,
-                                                                            digs,
-                                                                            summary,
-                                                                            t6b,
-                                                                            move buffers,
-                                                                            nws,
-                                                                            emit_functions,
-                                                                            emit_slot_calls,
-                                                                            emit_calls,
-                                                                            emit_nodes,
-                                                                            emit_stack,
-                                                                            emit_path,
-                                                                            emit_contributors,
+                                            profile,
+                                            opts,
+                                            comp_id,
+                                            sel_dig,
+                                            sums,
+                                            digs,
+                                            summary,
+                                            t6b,
+                                            move step.buffers,
+                                            nws,
+                                            emit_functions,
+                                            emit_slot_calls,
+                                            emit_calls,
+                                            emit_nodes,
+                                            emit_stack,
+                                            emit_path,
+                                            emit_contributors,
+                                            emit_text_bytes,
+                                            emit_function_offsets,
+                                            emit_call_patch_offsets,
+                                            emit_block_ids,
+                                            emit_block_offsets,
+                                            emit_patch_text_offsets,
+                                            emit_patch_target_blocks,
+                                            emit_patch_kinds,
+                                            emit_patch_cond_codes,
+                                            emit_flags_dead_after_cache,
+                                            emit_signature_scratch,
+                                            emit_container_scratch,
+                                            img_out,
+                                            snap_out,
+                                            fn_idx + 1u64,
+                                            total_fns,
+                                            step.text_len,
+                                            step.patch_count,
+                                            step.slot_count,
+                                            step.encoded_count,
+                                            step.alloc_vregs,
+                                            step.frame_bytes,
+                                            step.selected_count
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-                                                                            emit_text_bytes,
-
-                                                                            emit_function_offsets,
-
-                                                                            emit_call_patch_offsets,
-                                                                            emit_block_ids,
-                                                                            emit_block_offsets,
-                                                                            emit_patch_text_offsets,
-                                                                            emit_patch_target_blocks,
-                                                                            emit_patch_kinds,
-                                                                            emit_patch_cond_codes,
-                                                                            emit_flags_dead_after_cache,
-                                                                            emit_signature_scratch,
-                                                                            emit_container_scratch,
-                                                                            img_out,
-                                                                            snap_out,
-                                                                            fn_idx + 1u64,
-                                                                            total_fns,
-                                                                            new_text_len,
-                                                                            new_patches,
-                                                                            new_slots,
-                                                                            one_emit.encoded_instruction_count,
-                                                                            alloc_vregs +| nws.bound_program.allocated_vreg_count,
-                                                                            frame_bytes +| nws.bound_program.total_frame_bytes,
-                                                                            selected_count +| front.selected_instruction_count
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+    machine step_reuse_machine(
+        entry_machine_id: u64,
+        profile: u8,
+        sum: @|sec6|::MachineSummary,
+        content_digest: [u8; 32],
+        summary: Tier6bPlanSummary,
+        buffers_in: Tier6bBuffers,
+        emit_functions: @mutable [|physical|::PhysicalStackFunction],
+        emit_slot_calls: @mutable [|thk|::SlotCallSite],
+        emit_calls: @mutable [|physical|::PhysicalStackCall],
+        emit_text_bytes: @mutable [u8],
+        emit_function_offsets: @mutable [u32],
+        emit_call_patch_offsets: @mutable [u32],
+        fn_idx: u64,
+        total_fns: u64,
+        text_len: u64,
+        patch_count: u64,
+        slot_count: u64,
+        encoded_count: u64,
+        alloc_vregs: u64,
+        frame_bytes: u64,
+        selected_count: u64
+    ) -> Tier6bStepOutcome
+        reaches |vm|::OsPageMemory {
+        mutable buffers: Tier6bBuffers = move buffers_in;
+        transition summary.prior_machine_count > |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
+            true ->
+                tier6b_step_fail(
+                    failed_tier6b(summary, profile, entry_machine_id, total_fns, |driver|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN, fn_idx),
+                    move buffers
+                ),
+            false -> {
+                let hit_idx: u64 = find_prior_row(
+                    |dyn|::as_slice::<Tier6bMachineRow>(@buffers.prior_rows),
+                    summary.prior_machine_count,
+                    sum.decl_id,
+                    0u64,
+                    summary.prior_machine_count
+                );
+                transition hit_idx >= summary.prior_machine_count || hit_idx >= |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
+                    true ->
+                        tier6b_step_fail(
+                            failed_tier6b(
+                                summary,
+                                profile,
+                                entry_machine_id,
+                                total_fns,
+                                |driver|::STAGE_EMIT,
+                                |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
+                                fn_idx
+                            ),
+                            move buffers
+                        ),
+                    false -> {
+                        let prior_rows_s: @[Tier6bMachineRow] = |dyn|::as_slice::<Tier6bMachineRow>(@buffers.prior_rows);
+                        let prow: Tier6bMachineRow = prior_rows_s[hit_idx];
+                        let rlen: u64 = prow.text_len;
+                        let rp_start: u64 = prow.patch_start as u64;
+                        let rp_len: u64 = prow.patch_len as u64;
+                        let rs_start: u64 = prow.slot_start as u64;
+                        let rs_len: u64 = prow.slot_len as u64;
+                        buffers = match text_len <= 4294967295u64 && rlen <= 4294967295u64 - text_len && patch_count <= 4294967295u64 && rp_len <= 4294967295u64 - patch_count
+                                && slot_count <= 4294967295u64 && rs_len <= 4294967295u64 - slot_count {
+                            true -> maybe_grow_next_buffers(move buffers, text_len + rlen, patch_count + rp_len, slot_count + rs_len),
+                            false -> move buffers
+                        };
+                        transition prow.text_offset > |dyn|::len::<u8>(@buffers.prior_text) || rlen > |dyn|::len::<u8>(@buffers.prior_text) - prow.text_offset
+                                || text_len > emit_text_bytes.length || rlen > emit_text_bytes.length - text_len || text_len > |dyn|::len::<u8>(@buffers.next_text)
+                                || rlen > |dyn|::len::<u8>(@buffers.next_text) - text_len || text_len > 4294967295u64 || fn_idx >= emit_functions.length
+                                || fn_idx >= emit_function_offsets.length || rp_start > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.prior_patches)
+                                || rp_len > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.prior_patches) - rp_start || patch_count > emit_call_patch_offsets.length
+                                || rp_len > emit_call_patch_offsets.length - patch_count || patch_count > emit_calls.length || rp_len > emit_calls.length - patch_count
+                                || patch_count > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches) || rp_len > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches) - patch_count
+                                || patch_count > 4294967295u64 || rs_start > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.prior_slots) || rs_len > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.prior_slots) - rs_start
+                                || slot_count > emit_slot_calls.length || rs_len > emit_slot_calls.length - slot_count || slot_count > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots)
+                                || rs_len > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots) - slot_count || slot_count > 4294967295u64 {
+                            true ->
+                                tier6b_step_fail(
+                                    failed_tier6b(
+                                        summary,
+                                        profile,
+                                        entry_machine_id,
+                                        total_fns,
+                                        |driver|::STAGE_EMIT,
+                                        |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                        fn_idx
+                                    ),
+                                    move buffers
+                                ),
+                            false -> {
+                                copy_bytes_slice(|dyn|::as_slice::<u8>(@buffers.prior_text), prow.text_offset, rlen, emit_text_bytes, text_len, 0u64);
+                                dyn_copy_bytes(@buffers.prior_text, prow.text_offset, rlen, @mutable buffers.next_text, text_len, 0u64);
+                                emit_function_offsets[fn_idx] = text_len as u32;
+                                emit_functions[fn_idx] = |physical|::PhysicalStackFunction {
+                                    machine_id: prow.machine_id,
+                                    local: |physical|::LocalStackExtent { kind: prow.local_kind, bytes: prow.local_bytes },
+                                    call_start: patch_count as u32,
+                                    call_count: rp_len as u32,
+                                    foreign_start: 0u32,
+                                    foreign_count: 0u32
+                                };
+                                let ok_p: bool8 = dyn_copy_reused_patches(
+                                    @buffers.prior_patches,
+                                    rp_start,
+                                    rp_len,
+                                    text_len,
+                                    emit_call_patch_offsets,
+                                    emit_calls,
+                                    @mutable buffers.next_patches,
+                                    patch_count,
+                                    0u64
+                                );
+                                let ok_s: bool8 = dyn_copy_reused_slots(
+                                    @buffers.prior_slots,
+                                    rs_start,
+                                    rs_len,
+                                    text_len,
+                                    emit_slot_calls,
+                                    @mutable buffers.next_slots,
+                                    slot_count,
+                                    0u64
+                                );
+                                transition !ok_p || !ok_s {
+                                    true ->
+                                        tier6b_step_fail(
+                                            failed_tier6b(
+                                                summary,
+                                                profile,
+                                                entry_machine_id,
+                                                total_fns,
+                                                |driver|::STAGE_EMIT,
+                                                |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
+                                                fn_idx
+                                            ),
+                                            move buffers
+                                        ),
+                                    false -> {
+                                        set_tier6b_row_at(
+                                            |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable buffers.current_rows),
+                                            fn_idx,
+                                            Tier6bMachineRow {
+                                                machine_id: prow.machine_id,
+                                                abi_hash: sum.abi_hash,
+                                                content_sha256: content_digest,
+                                                text_offset: text_len,
+                                                text_len: rlen,
+                                                local_bytes: prow.local_bytes,
+                                                local_kind: prow.local_kind,
+                                                patch_start: patch_count as u32,
+                                                patch_len: rp_len as u32,
+                                                slot_start: slot_count as u32,
+                                                slot_len: rs_len as u32,
+                                                encoded_instructions: prow.encoded_instructions,
+                                                allocated_vregs: prow.allocated_vregs,
+                                                frame_bytes: prow.frame_bytes
                                             }
-                                        }
+                                        );
+                                        tier6b_step_ok(
+                                            summary,
+                                            profile,
+                                            entry_machine_id,
+                                            total_fns,
+                                            move buffers,
+                                            text_len + rlen,
+                                            patch_count + rp_len,
+                                            slot_count + rs_len,
+                                            encoded_count +| prow.encoded_instructions,
+                                            alloc_vregs +| prow.allocated_vregs,
+                                            frame_bytes +| prow.frame_bytes,
+                                            selected_count
+                                        )
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_recompiled_machine(
+        entry_machine_id: u64,
+        profile: u8,
+        sum: @|sec6|::MachineSummary,
+        content_digest: [u8; 32],
+        summary: Tier6bPlanSummary,
+        buffers_in: Tier6bBuffers,
+        nws: @mutable |driver|::CanonicalNativeWorkspace,
+        emit_functions: @[|physical|::PhysicalStackFunction],
+        emit_slot_calls: @[|thk|::SlotCallSite],
+        emit_calls: @[|physical|::PhysicalStackCall],
+        emit_text_bytes: @[u8],
+        emit_call_patch_offsets: @[u32],
+        one_emit: |stage04_emit|::EmittedNativeImage,
+        front_selected: u64,
+        fn_idx: u64,
+        total_fns: u64,
+        text_len: u64,
+        patch_count: u64,
+        slot_count: u64,
+        encoded_count: u64,
+        alloc_vregs: u64,
+        frame_bytes: u64,
+        selected_count: u64
+    ) -> Tier6bStepOutcome
+        requires one_emit.text_byte_length >= text_len
+        reaches |vm|::OsPageMemory {
+        mutable buffers: Tier6bBuffers = move buffers_in;
+        let new_text_len: u64 = one_emit.text_byte_length;
+        let fn_bytes: u64 = new_text_len - text_len;
+        let new_patches: u64 = nws.emit_workspace.state.call_patch_count;
+        let new_slots: u64 = nws.emit_workspace.state.slot_call_count;
+        let added_enc: u64 = one_emit.encoded_instruction_count -| encoded_count;
+        buffers = match new_text_len <= 4294967295u64 && new_patches <= 4294967295u64 && new_slots <= 4294967295u64 {
+            true -> maybe_grow_next_buffers(move buffers, new_text_len, new_patches, new_slots),
+            false -> move buffers
+        };
+        transition new_patches < patch_count || new_slots < slot_count || new_text_len > emit_text_bytes.length || text_len > |dyn|::len::<u8>(@buffers.next_text)
+                || fn_bytes > |dyn|::len::<u8>(@buffers.next_text) - text_len || new_patches > emit_call_patch_offsets.length || new_patches > emit_calls.length
+                || new_patches > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches) || new_slots > emit_slot_calls.length || new_slots > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots)
+                || fn_idx >= emit_functions.length || patch_count > 4294967295u64 || slot_count > 4294967295u64 || (new_patches - patch_count) > 4294967295u64
+                || (new_slots - slot_count) > 4294967295u64 {
+            true ->
+                tier6b_step_fail(
+                    failed_tier6b(summary, profile, entry_machine_id, total_fns, |driver|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL, fn_idx),
+                    move buffers
+                ),
+            false -> {
+                let added_p: u64 = new_patches - patch_count;
+                let added_s: u64 = new_slots - slot_count;
+                copy_bytes_slice(emit_text_bytes, text_len, fn_bytes, |dyn|::as_mut_slice::<u8>(@mutable buffers.next_text), text_len, 0u64);
+                let ok_rp: bool8 = record_new_patches(
+                    emit_call_patch_offsets,
+                    emit_calls,
+                    patch_count,
+                    added_p,
+                    text_len,
+                    |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(@mutable buffers.next_patches),
+                    0u64
+                );
+                let ok_rs: bool8 = record_new_slots(
+                    emit_slot_calls,
+                    slot_count,
+                    added_s,
+                    text_len,
+                    |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(@mutable buffers.next_slots),
+                    0u64
+                );
+                transition !ok_rp || !ok_rs {
+                    true ->
+                        tier6b_step_fail(
+                            failed_tier6b(
+                                summary,
+                                profile,
+                                entry_machine_id,
+                                total_fns,
+                                |driver|::STAGE_EMIT,
+                                |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
+                                fn_idx
+                            ),
+                            move buffers
+                        ),
+                    false -> {
+                        let pfn: @|physical|::PhysicalStackFunction = @emit_functions[fn_idx];
+                        set_tier6b_row_at(
+                            |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable buffers.current_rows),
+                            fn_idx,
+                            Tier6bMachineRow {
+                                machine_id: pfn.machine_id,
+                                abi_hash: sum.abi_hash,
+                                content_sha256: content_digest,
+                                text_offset: text_len,
+                                text_len: fn_bytes,
+                                local_bytes: pfn.local.bytes,
+                                local_kind: pfn.local.kind,
+                                patch_start: patch_count as u32,
+                                patch_len: added_p as u32,
+                                slot_start: slot_count as u32,
+                                slot_len: added_s as u32,
+                                encoded_instructions: added_enc,
+                                allocated_vregs: nws.bound_program.allocated_vreg_count,
+                                frame_bytes: nws.bound_program.total_frame_bytes
+                            }
+                        );
+                        tier6b_step_ok(
+                            summary,
+                            profile,
+                            entry_machine_id,
+                            total_fns,
+                            move buffers,
+                            new_text_len,
+                            new_patches,
+                            new_slots,
+                            one_emit.encoded_instruction_count,
+                            alloc_vregs +| nws.bound_program.allocated_vreg_count,
+                            frame_bytes +| nws.bound_program.total_frame_bytes,
+                            selected_count +| front_selected
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_recompile_machine(
+        src_input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+        bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        bt_arguments: @mutable [u32],
+        bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+        bt_types: @mutable [u8],
+        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+        si_trapping: @mutable [|selected_ir|::TrappingInteger],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16],
+        bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+        bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+        bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+        profile: u8,
+        opts: |selections|::OptimizationSelections,
+        sum: @|sec6|::MachineSummary,
+        content_digest: [u8; 32],
+        summary: Tier6bPlanSummary,
+        buffers: Tier6bBuffers,
+        nws: @mutable |driver|::CanonicalNativeWorkspace,
+        emit_functions: @mutable [|physical|::PhysicalStackFunction],
+        emit_slot_calls: @mutable [|thk|::SlotCallSite],
+        emit_calls: @mutable [|physical|::PhysicalStackCall],
+        emit_nodes: @mutable [|demand|::VisitNode],
+        emit_stack: @mutable [|demand|::DfsFrame],
+        emit_path: @mutable [u64],
+        emit_contributors: @mutable [u64],
+        emit_text_bytes: @mutable [u8],
+        emit_function_offsets: @mutable [u32],
+        emit_call_patch_offsets: @mutable [u32],
+        emit_block_ids: @mutable [u64],
+        emit_block_offsets: @mutable [u64],
+        emit_patch_text_offsets: @mutable [u64],
+        emit_patch_target_blocks: @mutable [u64],
+        emit_patch_kinds: @mutable [u8],
+        emit_patch_cond_codes: @mutable [u8],
+        emit_flags_dead_after: @mutable [u8],
+        img_out: @mutable [u8],
+        fn_idx: u64,
+        total_fns: u64,
+        text_len: u64,
+        patch_count: u64,
+        slot_count: u64,
+        encoded_count: u64,
+        alloc_vregs: u64,
+        frame_bytes: u64,
+        selected_count: u64
+    ) -> Tier6bStepOutcome
+        requires fn_idx < total_fns
+            && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+            && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+            && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+            && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+            && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+            && bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+            && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+            && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        reaches |vm|::OsPageMemory {
+        nws.emit_workspace.state.call_patch_count = patch_count;
+        nws.emit_workspace.state.slot_call_count = slot_count;
+        let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
+            src_input,
+            ad_types,
+            ad_bindings,
+            ad_args,
+            ad_ev_idx,
+            ad_ev_rows,
+            ad_fns,
+            ad_blks,
+            ad_ops,
+            fn_idx,
+            fn_idx + 1u64,
+            opts,
+            @mutable nws.abstract_batch,
+            bt_functions,
+            bt_blocks,
+            bt_terminators,
+            bt_operations,
+            bt_arguments,
+            bt_bindings,
+            bt_facts,
+            bt_types,
+            @mutable nws.selected_program,
+            si_functions,
+            si_blocks,
+            si_instructions,
+            si_terminators,
+            si_trapping,
+            si_arg_vregs,
+            si_arg_param_bits,
+            @mutable nws.front_half
+        );
+        transition !front.admitted {
+            true ->
+                tier6b_step_fail(
+                    failed_tier6b(summary, profile, src_input.entry_machine_id, total_fns, front.failed_stage, front.status_code, front.refusal_site),
+                    move buffers
+                ),
+            false -> {
+                let abi: u8 = |driver|::abi_for_profile(profile);
+                let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
+                    @nws.selected_program,
+                    si_functions,
+                    si_blocks,
+                    si_instructions,
+                    si_terminators,
+                    si_trapping,
+                    si_arg_vregs,
+                    si_arg_param_bits,
+                    abi,
+                    @mutable nws.bound_program,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    @mutable nws.allocation
+                );
+                transition alloc_status != |bound_ir|::ALLOC_OK || !nws.bound_program.admitted {
+                    true ->
+                        tier6b_step_fail(
+                            failed_tier6b(
+                                summary,
+                                profile,
+                                src_input.entry_machine_id,
+                                total_fns,
+                                |driver|::STAGE_ALLOCATE,
+                                alloc_status,
+                                nws.bound_program.refusal_site
+                            ),
+                            move buffers
+                        ),
+                    false -> {
+                        let one_emit: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_single_function(
+                            emit_text_bytes,
+                            @nws.bound_program,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            profile,
+                            @mutable nws.emit_workspace.state,
+                            emit_functions,
+                            emit_function_offsets,
+                            emit_slot_calls,
+                            emit_call_patch_offsets,
+                            emit_calls,
+                            emit_nodes,
+                            emit_stack,
+                            emit_path,
+                            emit_contributors,
+                            emit_block_ids,
+                            emit_block_offsets,
+                            emit_patch_text_offsets,
+                            emit_patch_target_blocks,
+                            emit_patch_kinds,
+                            emit_patch_cond_codes,
+                            emit_flags_dead_after,
+                            img_out,
+                            fn_idx,
+                            total_fns,
+                            text_len,
+                            encoded_count
+                        );
+                        transition !one_emit.admitted || one_emit.status != |stage04_emit|::EMIT_OK || one_emit.text_byte_length < text_len {
+                            true ->
+                                tier6b_step_fail(
+                                    failed_tier6b(
+                                        summary,
+                                        profile,
+                                        src_input.entry_machine_id,
+                                        total_fns,
+                                        |driver|::STAGE_EMIT,
+                                        one_emit.status,
+                                        one_emit.refusal_site
+                                    ),
+                                    move buffers
+                                ),
+                            false ->
+                                record_recompiled_machine(
+                                    src_input.entry_machine_id,
+                                    profile,
+                                    sum,
+                                    content_digest,
+                                    summary,
+                                    move buffers,
+                                    nws,
+                                    @emit_functions[..],
+                                    @emit_slot_calls[..],
+                                    @emit_calls[..],
+                                    @emit_text_bytes[..],
+                                    @emit_call_patch_offsets[..],
+                                    one_emit,
+                                    front.selected_instruction_count,
+                                    fn_idx,
+                                    total_fns,
+                                    text_len,
+                                    patch_count,
+                                    slot_count,
+                                    encoded_count,
+                                    alloc_vregs,
+                                    frame_bytes,
+                                    selected_count
+                                )
                         }
                     }
                 }
@@ -4028,114 +4523,205 @@ public machine tier6b_mark_direct_callers_dirty(
                             match bytes32_eq(@copy_bytes32(prior_bytes, trailer_off), @want_dig) {
                                 false -> {},
                                 true ->
-                                    match create_tier6b_buffers(mcount, 0u64, 0u64, 0u64) {
-                                        Tier6bBuffersOutcome::Failed -> {},
-                                        Tier6bBuffersOutcome::Ok { buffers } -> {
-                                            match ensure_tier6b_prior_sizes(move buffers, mcount, p_mcount, p_text, p_patches, p_slots) {
-                                                GrowBuffersOutcome::Failed { buffers as kept } -> {
-                                                    release_tier6b_buffers(move kept);
-                                                },
-                                                GrowBuffersOutcome::Ok { buffers as grown } -> {
-                                                    let {
-                                                        prior_rows,
-                                                        current_rows,
-                                                        actions,
-                                                        prior_text,
-                                                        next_text,
-                                                        prior_patches,
-                                                        next_patches,
-                                                        prior_slots,
-                                                        next_slots
-                                                    } = move grown;
-                                                    mutable prior_rows_m: |dyn|::DynamicBuffer<Tier6bMachineRow> = move prior_rows;
-                                                    mutable actions_m: |dyn|::DynamicBuffer<u8> = move actions;
-                                                    let dir_off: u64 = TIER6B_HEADER_BYTES;
-                                                    let max_rows_fit: u64 = (18446744073709551615u64 - dir_off) / TIER6B_ROW_BYTES;
-                                                    let safe_rows: u64 = match p_mcount <= max_rows_fit {
-                                                        true -> p_mcount,
-                                                        false -> 0u64
-                                                    };
-                                                    let text_off: u64 = dir_off + safe_rows * TIER6B_ROW_BYTES;
-                                                    let pr_mut: @mutable [Tier6bMachineRow] = |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable prior_rows_m);
-                                                    let rows_ok: bool8 = match p_mcount <= max_rows_fit && p_mcount <= pr_mut.length && dir_off <= text_off
-                                                            && text_off <= prior_bytes.length {
-                                                        true -> decode_rows_for_mark(prior_bytes, dir_off, p_mcount, pr_mut, 0u64),
-                                                        false -> false
-                                                    };
-                                                    match rows_ok {
-                                                        false -> {
-                                                            |dyn|::release::<Tier6bMachineRow>(move prior_rows_m);
-                                                            |dyn|::release::<Tier6bMachineRow>(move current_rows);
-                                                            |dyn|::release::<u8>(move actions_m);
-                                                            |dyn|::release::<u8>(move prior_text);
-                                                            |dyn|::release::<u8>(move next_text);
-                                                            |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
-                                                            |dyn|::release::<Tier6bSavedCallPatch>(move next_patches);
-                                                            |dyn|::release::<Tier6bSavedSlotCall>(move prior_slots);
-                                                            |dyn|::release::<Tier6bSavedSlotCall>(move next_slots);
-                                                        },
-                                                        true -> {
-                                                            let reused: u64 = dyn_classify_for_mark(
-                                                                @prior_rows_m,
-                                                                p_mcount,
-                                                                summaries,
-                                                                content_digests,
-                                                                @mutable actions_m,
-                                                                mcount,
-                                                                0u64,
-                                                                0u64
-                                                            );
-                                                            match reused < mcount {
-                                                                false -> {
-                                                                    |dyn|::release::<Tier6bMachineRow>(move prior_rows_m);
-                                                                    |dyn|::release::<Tier6bMachineRow>(move current_rows);
-                                                                    |dyn|::release::<u8>(move actions_m);
-                                                                    |dyn|::release::<u8>(move prior_text);
-                                                                    |dyn|::release::<u8>(move next_text);
-                                                                    |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
-                                                                    |dyn|::release::<Tier6bSavedCallPatch>(move next_patches);
-                                                                    |dyn|::release::<Tier6bSavedSlotCall>(move prior_slots);
-                                                                    |dyn|::release::<Tier6bSavedSlotCall>(move next_slots);
-                                                                },
-                                                                true -> {
-                                                                    mark_callers_loop(
-                                                                        input,
-                                                                        ad_types,
-                                                                        ad_bindings,
-                                                                        ad_args,
-                                                                        ad_ev_idx,
-                                                                        ad_ev_rows,
-                                                                        ad_fns,
-                                                                        ad_blks,
-                                                                        ad_ops,
-                                                                        @actions_m,
-                                                                        summaries,
-                                                                        caller_dirty,
-                                                                        input.function_count,
-                                                                        0u64
-                                                                    );
-                                                                    |dyn|::release::<Tier6bMachineRow>(move prior_rows_m);
-                                                                    |dyn|::release::<Tier6bMachineRow>(move current_rows);
-                                                                    |dyn|::release::<u8>(move actions_m);
-                                                                    |dyn|::release::<u8>(move prior_text);
-                                                                    |dyn|::release::<u8>(move next_text);
-                                                                    |dyn|::release::<Tier6bSavedCallPatch>(move prior_patches);
-                                                                    |dyn|::release::<Tier6bSavedCallPatch>(move next_patches);
-                                                                    |dyn|::release::<Tier6bSavedSlotCall>(move prior_slots);
-                                                                    |dyn|::release::<Tier6bSavedSlotCall>(move next_slots);
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    mark_dirty_with_verified_prior(
+                                        input,
+                                        ad_types,
+                                        ad_bindings,
+                                        ad_args,
+                                        ad_ev_idx,
+                                        ad_ev_rows,
+                                        ad_fns,
+                                        ad_blks,
+                                        ad_ops,
+                                        prior_bytes,
+                                        p_mcount,
+                                        p_text,
+                                        p_patches,
+                                        p_slots,
+                                        mcount,
+                                        summaries,
+                                        content_digests,
+                                        caller_dirty
+                                    )
                             }
                         }
                     }
                 }
             }
+    }
+
+    machine mark_dirty_with_verified_prior(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        prior_bytes: @[u8],
+        p_mcount: u64,
+        p_text: u64,
+        p_patches: u64,
+        p_slots: u64,
+        mcount: u64,
+        summaries: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
+        content_digests: @|dyn|::DynamicBuffer<[u8; 32]>,
+        caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>
+    )
+        reaches |vm|::OsPageMemory {
+        match create_tier6b_buffers(mcount, 0u64, 0u64, 0u64) {
+            Tier6bBuffersOutcome::Failed -> {},
+            Tier6bBuffersOutcome::Ok { buffers } ->
+                match ensure_tier6b_prior_sizes(move buffers, mcount, p_mcount, p_text, p_patches, p_slots) {
+                    GrowBuffersOutcome::Failed { buffers as kept } -> {
+                        release_tier6b_buffers(move kept);
+                    },
+                    GrowBuffersOutcome::Ok { buffers as grown } ->
+                        mark_dirty_with_grown_buffers(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            prior_bytes,
+                            p_mcount,
+                            mcount,
+                            summaries,
+                            content_digests,
+                            caller_dirty,
+                            move grown
+                        )
+                }
+        }
+    }
+
+    machine mark_dirty_with_grown_buffers(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        prior_bytes: @[u8],
+        p_mcount: u64,
+        mcount: u64,
+        summaries: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
+        content_digests: @|dyn|::DynamicBuffer<[u8; 32]>,
+        caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>,
+        grown: Tier6bBuffers
+    )
+        reaches |vm|::OsPageMemory {
+        let {
+            prior_rows,
+            current_rows,
+            actions,
+            prior_text,
+            next_text,
+            prior_patches,
+            next_patches,
+            prior_slots,
+            next_slots
+        } = move grown;
+        mutable prior_rows_m: |dyn|::DynamicBuffer<Tier6bMachineRow> = move prior_rows;
+        mutable actions_m: |dyn|::DynamicBuffer<u8> = move actions;
+        let dir_off: u64 = TIER6B_HEADER_BYTES;
+        let max_rows_fit: u64 = (18446744073709551615u64 - dir_off) / TIER6B_ROW_BYTES;
+        let safe_rows: u64 = match p_mcount <= max_rows_fit {
+            true -> p_mcount,
+            false -> 0u64
+        };
+        let text_off: u64 = dir_off + safe_rows * TIER6B_ROW_BYTES;
+        let pr_mut: @mutable [Tier6bMachineRow] = |dyn|::as_mut_slice::<Tier6bMachineRow>(@mutable prior_rows_m);
+        let rows_ok: bool8 = match p_mcount <= max_rows_fit && p_mcount <= pr_mut.length && dir_off <= text_off && text_off <= prior_bytes.length {
+            true -> decode_rows_for_mark(prior_bytes, dir_off, p_mcount, pr_mut, 0u64),
+            false -> false
+        };
+        classify_and_mark_if_rows_ok(
+            rows_ok,
+            input,
+            ad_types,
+            ad_bindings,
+            ad_args,
+            ad_ev_idx,
+            ad_ev_rows,
+            ad_fns,
+            ad_blks,
+            ad_ops,
+            @prior_rows_m,
+            p_mcount,
+            mcount,
+            summaries,
+            content_digests,
+            @mutable actions_m,
+            caller_dirty
+        );
+        release_tier6b_buffers(Tier6bBuffers {
+            prior_rows: move prior_rows_m,
+            current_rows: move current_rows,
+            actions: move actions_m,
+            prior_text: move prior_text,
+            next_text: move next_text,
+            prior_patches: move prior_patches,
+            next_patches: move next_patches,
+            prior_slots: move prior_slots,
+            next_slots: move next_slots
+        });
+    }
+
+    machine classify_and_mark_if_rows_ok(
+        rows_ok: bool8,
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        prior_rows_m: @|dyn|::DynamicBuffer<Tier6bMachineRow>,
+        p_mcount: u64,
+        mcount: u64,
+        summaries: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
+        content_digests: @|dyn|::DynamicBuffer<[u8; 32]>,
+        actions_m: @mutable |dyn|::DynamicBuffer<u8>,
+        caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>
+    ) {
+        match rows_ok {
+            false -> {},
+            true -> {
+                let reused: u64 = dyn_classify_for_mark(prior_rows_m, p_mcount, summaries, content_digests, actions_m, mcount, 0u64, 0u64);
+                match reused < mcount {
+                    false -> {},
+                    true ->
+                        mark_callers_loop(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            actions_m,
+                            summaries,
+                            caller_dirty,
+                            input.function_count,
+                            0u64
+                        )
+                }
+            }
+        }
     }
 
     machine decode_rows_for_mark(
