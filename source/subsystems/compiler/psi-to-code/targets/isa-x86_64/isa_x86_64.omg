@@ -4,7 +4,7 @@
 // - `encoding/`: selected-form, scalar/float, branch, callback, CPU feature, and foreign call encodings
 // - `float/`: IEEE-754 float classification and arithmetic/call emission (`ieee_float.omg`, `ieee_float_arithmetic_and_calls.omg`)
 // - `memory/`: frame protocol, byte loops, and memory validation/effects
-// - `packed/`: SSE/AVX2 SIMD, planar u8, width-change, register, and memory ops
+// - `packed/`: SSE/AVX2/AVX-512 SIMD, planar u8, width-change, register, and memory ops
 // - `system/`: hosted kernel and system register encodings (`hosted_kernel.omg`, `system_registers.omg`)
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
@@ -23,6 +23,7 @@ use memory/frame_protocol.omg as fp;
 use memory/memory_and_byte_loops.omg as mbl;
 use memory/memory_validation_and_effects.omg as mve;
 use packed/packed_avx2_vector256.omg as pa256;
+use packed/packed_avx512.omg as pa512;
 use packed/packed_memory_ops.omg as pmo;
 use packed/packed_planar_u8.omg as ppu;
 use packed/packed_register_ops.omg as pro;
@@ -284,6 +285,17 @@ public machine x86_encode_avx2_zero_or_copy_256(
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
     |pa256|::encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, output)
+}
+
+public machine x86_encode_avx512_load_store_512(
+    is_load: bool8,
+    base_gpr: u8,
+    vector_zmm: u8,
+    displacement: i32,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    |pa512|::encode_avx512_load_store_512(is_load, base_gpr, vector_zmm, displacement, output)
 }
 
 public machine x86_append_crypto_instruction(
