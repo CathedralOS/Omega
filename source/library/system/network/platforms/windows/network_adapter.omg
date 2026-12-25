@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use network/readiness.omg as poll;
 use network/local.omg as streams;
 use filesystem/filesystem_host.omg as paths;
@@ -170,27 +171,7 @@ machine bytes_eq_lit(
     bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition left_slice.length == bytes.length {
-        true -> walk(left_slice, bytes, left_slice.length),
-        false -> false
-    }
-
-    machine walk(
-        left_slice: @[u8],
-        bytes: @[u8],
-        remaining: u64
-    ) -> bool8
-        requires left_slice.length == bytes.length && remaining <= left_slice.length
-        terminates by remaining {
-        transition remaining > 0 {
-            true ->
-                match left_slice[remaining - 1] == bytes[remaining - 1] {
-                    true -> walk(left_slice, bytes, remaining - 1),
-                    false -> false
-                },
-            false -> true
-        }
-    }
+    |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
 data WinIpv4Parse [copy] {

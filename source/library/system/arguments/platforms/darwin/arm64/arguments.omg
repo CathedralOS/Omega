@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use arguments/arguments.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -783,15 +784,9 @@ machine parse_indexed_argument(
             && byte_length <= raw.length
             && start + byte_length <= raw.length
             && written <= byte_length
-            && byte_length <= output.length
-        terminates by byte_length - written {
-        transition written < byte_length {
-            true -> {
-                output[written] = raw[start + written];
-                copy_bytes(raw, output, start, written + 1, byte_length)
-            },
-            false -> |arguments|::ArgumentRead::Ok { length: byte_length }
-        }
+            && byte_length <= output.length {
+        _ = |slice_ops|::copy_bytes_range(raw, output, start + written, written, byte_length - written);
+        |arguments|::ArgumentRead::Ok { length: byte_length }
     }
 }
 

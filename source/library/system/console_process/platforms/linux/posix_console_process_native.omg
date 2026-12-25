@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 // Shared Linux native child-process provider over direct kernel syscalls
 // (`pipe2`, `clone`, `setpgid`, `chdir`, `openat`, `dup3`, `fcntl`, `execve`,
 // `wait4`, `kill`, `read`, `write`, `ioctl`, `close`, `exit_group`).
@@ -199,16 +200,8 @@ machine copy_nul_path(
         destination: @mutable [u8; 4096],
         remaining: u64
     )
-        requires remaining <= source.length && source.length < PATH_BUF_CAP
-        terminates by remaining {
-        transition remaining > 0 {
-            true -> {
-                let index: u64 = remaining - 1;
-                destination[index] = source[index];
-                copy_bytes(source, destination, index)
-            },
-            false -> {}
-        }
+        requires remaining <= source.length && source.length < PATH_BUF_CAP {
+        _ = |slice_ops|::copy_bytes_range(source, @mutable destination[..], 0u64, 0u64, remaining);
     }
 }
 
@@ -263,19 +256,12 @@ machine append_cstr_to_slab(
         count: u64
     )
         requires slab.length <= SLAB_CAP
-            && base < slab.length
+            && base <= slab.length
             && count <= source.length
             && count <= SLAB_CAP
             && base + count < slab.length
-            && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
-            true -> {
-                slab[base + entry_index] = source[entry_index];
-                copy_into(source, slab, base, entry_index + 1, count)
-            },
-            false -> {}
-        }
+            && entry_index <= count {
+        _ = |slice_ops|::copy_bytes_range(source, slab, entry_index, base + entry_index, count - entry_index);
     }
 }
 
