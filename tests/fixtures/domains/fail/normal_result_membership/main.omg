@@ -42,7 +42,6 @@ machine record_value(number: u32) -> u32 requires number > 0u32 {
     let tagged: Ticket in Stamped = plain as +Stamped;
     transition stamped { true -> tagged.number, false -> 0u32 }
 }
-machine other(ticket: Ticket) -> Ticket { ticket }
 domain u32::WordStamped access WordStampAccess;
 machine stamp_word(number: u32) -> u32 ensures result in WordStamped {
     let tagged: u32 in WordStamped = number as +WordStamped;
