@@ -758,3 +758,878 @@ public machine plan_cold_store_and_reload_emission(
             }
     }
 }
+
+// =========================================================================
+// GAP-14: peak_pressure_into, emit_cold_store/emit_cold_reload direct frame
+// operands, flag-liveness refusal, try_split_cold_call_register_with_state,
+// and apply_cold_call_splits_batch (`cold_call_split.rs`).
+// =========================================================================
+
+public const COLD_OP_STORE64_FRAME: u8 = 1u8;
+public const COLD_OP_LOAD64_FRAME: u8 = 2u8;
+public const COLD_OP_STORE_F64_FRAME: u8 = 3u8;
+public const COLD_OP_LOAD_F64_FRAME: u8 = 4u8;
+public const COLD_OP_STORE_PACKED128_FRAME: u8 = 5u8;
+public const COLD_OP_LOAD_PACKED128_FRAME: u8 = 6u8;
+public const COLD_OP_FRAME_ADDRESS: u8 = 7u8;
+public const COLD_OP_LOAD64_INDIRECT: u8 = 8u8;
+public const COLD_OP_STORE_PACKED128_INDIRECT: u8 = 9u8;
+public const COLD_OP_LOAD_PACKED128_INDIRECT: u8 = 10u8;
+public const COLD_OP_STORE_PACKED256_INDIRECT: u8 = 11u8;
+public const COLD_OP_LOAD_PACKED256_INDIRECT: u8 = 12u8;
+public const COLD_OP_STORE_PACKED512_INDIRECT: u8 = 13u8;
+public const COLD_OP_LOAD_PACKED512_INDIRECT: u8 = 14u8;
+
+public const COLD_SCRATCH_NONE: u8 = 0u8;
+public const COLD_SCRATCH_INST: u8 = 1u8;
+public const COLD_SCRATCH_SPILL_ADDR: u8 = 2u8;
+
+public const COLD_NO_OFFSET: u64 = 18446744073709551615u64;
+
+public data ColdBlockDomain [copy] {
+    start_point: u32;
+    end_point: u32;
+}
+
+public data ColdPressureFragment [copy] {
+    block_idx: u64;
+    reg_class: u32;
+    start_point: u32;
+    end_point: u32;
+}
+
+public data ColdEmittedInst [copy] {
+    inst_id: u32;
+    op_kind: u8;
+    slot_reg: u32;
+    vreg0: u32;
+    vreg1: u32;
+    vreg_count: u8;
+    scratch_kind: u8;
+}
+
+public data ColdEmitCursor [copy] {
+    ok: bool8;
+    next_inst: u32;
+    next_reg: u32;
+    out_len: u64;
+    added_vregs: u64;
+}
+
+public data ColdSplitInterval [copy] {
+    block_idx: u64;
+    start_inst: u64;
+    end_inst: u64;
+}
+
+public data ColdSplitEvent [copy] {
+    block_idx: u64;
+    inst_idx: u64;
+    batch_idx: u64;
+    is_store: bool8;
+}
+
+public data ColdBatchSplitSpec [copy] {
+    candidate: u32;
+    transfer_kind: u32;
+    store_has_scratch: bool8;
+    load_has_scratch: bool8;
+    interval_start: u64;
+    interval_len: u64;
+}
+
+public data ColdBatchApplyResult [copy] {
+    ok: bool8;
+    next_inst: u32;
+    next_reg: u32;
+    emitted_count: u64;
+    added_vregs: u64;
+    event_count: u64;
+}
+
+public data ColdFlagCheckInput [copy] {
+    transfer_kind: u32;
+    store_clobbers: UnitMask128;
+    load_clobbers: UnitMask128;
+    address_clobbers: UnitMask128;
+    live_before_start: UnitMask128;
+    live_after_end: UnitMask128;
+}
+
+public data ColdStatefulCandidate [copy] {
+    candidate: u32;
+    leader: u32;
+    reg_class: u32;
+    gate: CandidateGateInput;
+    transfer_kind: u32;
+    store_has_scratch: bool8;
+    load_has_scratch: bool8;
+    store_clobbers: UnitMask128;
+    load_clobbers: UnitMask128;
+    address_clobbers: UnitMask128;
+    live_before_start: UnitMask128;
+    live_after_end: UnitMask128;
+    interval_start: u64;
+    interval_len: u64;
+}
+
+public data ColdStatefulTryResult [copy] {
+    applied: bool8;
+    candidate: u32;
+    emitted_count: u64;
+    added_vregs: u64;
+    next_inst: u32;
+    next_reg: u32;
+}
+
+// Mirrors `cold_call_split.rs::peak_pressure_into`: packs only cold blocks into
+// one flat caller-supplied difference-array scratch buffer and sets
+// `out_over_capacity[block_idx] = (max_live > capacity)`.
+public machine peak_pressure_into(
+    block_count: u64,
+    domains: @[ColdBlockDomain],
+    cold: @[bool8],
+    fragments: @[ColdPressureFragment],
+    word_class: u32,
+    capacity: u64,
+    block_offsets: @mutable [u64],
+    scratch: @mutable [i64],
+    out_over_capacity: @mutable [bool8]
+) -> bool8 {
+    let sizes_ok: bool8 = block_count <= domains.length && block_count <= cold.length && block_count <= block_offsets.length && block_count <= out_over_capacity.length;
+    transition sizes_ok {
+        false -> false,
+        true -> {
+            let total_slots: u64 = assign_cold_offsets(block_count, domains, cold, block_offsets, out_over_capacity, 0u64, 0u64);
+            transition total_slots == COLD_NO_OFFSET || total_slots > scratch.length {
+                true -> false,
+                false -> {
+                    zero_scratch(scratch, total_slots, 0u64);
+                    let applied: bool8 = apply_fragments(block_count, domains, fragments, word_class, @block_offsets[..], scratch, total_slots, 0u64);
+                    transition applied {
+                        false -> false,
+                        true -> {
+                            compute_peaks(block_count, domains, @block_offsets[..], @scratch[..], total_slots, capacity, out_over_capacity, 0u64);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine assign_cold_offsets(
+        bcnt: u64,
+        doms: @[ColdBlockDomain],
+        is_cold: @[bool8],
+        offsets: @mutable [u64],
+        over: @mutable [bool8],
+        index: u64,
+        cursor: u64
+    ) -> u64
+        requires bcnt <= doms.length && bcnt <= is_cold.length && bcnt <= offsets.length && bcnt <= over.length && index <= bcnt
+        terminates by bcnt - index {
+        transition index < bcnt {
+            false -> cursor,
+            true -> {
+                over[index] = false;
+                transition is_cold[index] {
+                    false -> {
+                        offsets[index] = COLD_NO_OFFSET;
+                        assign_cold_offsets(bcnt, doms, is_cold, offsets, over, index + 1u64, cursor)
+                    },
+                    true -> {
+                        let dom: ColdBlockDomain = doms[index];
+                        transition dom.end_point < dom.start_point {
+                            true -> COLD_NO_OFFSET,
+                            false -> {
+                                let span_len: u64 = ((dom.end_point - dom.start_point) as u64) + 1u64;
+                                transition cursor <= 18446744073709551614u64 - span_len {
+                                    false -> COLD_NO_OFFSET,
+                                    true -> {
+                                        offsets[index] = cursor;
+                                        assign_cold_offsets(bcnt, doms, is_cold, offsets, over, index + 1u64, cursor + span_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_scratch(
+        buf: @mutable [i64],
+        len: u64,
+        index: u64
+    )
+        requires len <= buf.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            true -> {
+                buf[index] = 0i64;
+                zero_scratch(buf, len, index + 1u64);
+            },
+            false -> {}
+        }
+    }
+
+    machine add_fragment_delta(
+        dom: ColdBlockDomain,
+        frag: ColdPressureFragment,
+        base: u64,
+        buf: @mutable [i64],
+        total_len: u64
+    ) -> bool8
+        requires total_len <= buf.length {
+        transition frag.start_point < dom.start_point || frag.end_point > dom.end_point || frag.end_point < frag.start_point {
+            true -> false,
+            false -> {
+                let s_rel: u64 = (frag.start_point - dom.start_point) as u64;
+                let e_rel: u64 = (frag.end_point - dom.start_point) as u64;
+                let s_idx: u64 = base +% s_rel;
+                let e_idx: u64 = base +% e_rel;
+                transition s_idx >= base && e_idx >= base && s_idx < total_len && e_idx < total_len && s_idx < buf.length && e_idx < buf.length {
+                    false -> false,
+                    true -> {
+                        let s_val: i64 = buf[s_idx];
+                        transition s_val < 9223372036854775807i64 {
+                            false -> false,
+                            true -> {
+                                buf[s_idx] = s_val + 1i64;
+                                let e_val: i64 = buf[e_idx];
+                                transition e_val > - 9223372036854775808i64 {
+                                    false -> false,
+                                    true -> {
+                                        buf[e_idx] = e_val - 1i64;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_one_fragment(
+        bcnt: u64,
+        doms: @[ColdBlockDomain],
+        frag: ColdPressureFragment,
+        want_class: u32,
+        offsets: @[u64],
+        buf: @mutable [i64],
+        total_len: u64
+    ) -> bool8
+        requires bcnt <= doms.length && bcnt <= offsets.length && total_len <= buf.length {
+        transition frag.block_idx >= bcnt {
+            true -> false,
+            false -> {
+                match frag.reg_class != want_class {
+                    true -> true,
+                    false -> {
+                        let base: u64 = offsets[frag.block_idx];
+                        transition base == COLD_NO_OFFSET {
+                            true -> true,
+                            false -> add_fragment_delta(doms[frag.block_idx], frag, base, buf, total_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_fragments(
+        bcnt: u64,
+        doms: @[ColdBlockDomain],
+        frags: @[ColdPressureFragment],
+        want_class: u32,
+        offsets: @[u64],
+        buf: @mutable [i64],
+        total_len: u64,
+        index: u64
+    ) -> bool8
+        requires bcnt <= doms.length && bcnt <= offsets.length && total_len <= buf.length && index <= frags.length
+        terminates by frags.length - index {
+        transition index < frags.length {
+            false -> true,
+            true -> {
+                let ok: bool8 = apply_one_fragment(bcnt, doms, frags[index], want_class, offsets, buf, total_len);
+                match ok {
+                    false -> false,
+                    true -> apply_fragments(bcnt, doms, frags, want_class, offsets, buf, total_len, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine compute_peaks(
+        bcnt: u64,
+        doms: @[ColdBlockDomain],
+        offsets: @[u64],
+        buf: @[i64],
+        total_len: u64,
+        cap: u64,
+        over: @mutable [bool8],
+        index: u64
+    )
+        requires bcnt <= doms.length && bcnt <= offsets.length && total_len <= buf.length && bcnt <= over.length && index <= bcnt
+        terminates by bcnt - index {
+        transition index < bcnt {
+            false -> {},
+            true -> {
+                let base: u64 = offsets[index];
+                match base != COLD_NO_OFFSET {
+                    true -> {
+                        let dom: ColdBlockDomain = doms[index];
+                        match dom.end_point >= dom.start_point {
+                            true -> {
+                                let span_len: u64 = ((dom.end_point - dom.start_point) as u64) + 1u64;
+                                match base <= buf.length && span_len <= buf.length - base {
+                                    true -> {
+                                        over[index] = scan_block_peak(buf, base, span_len, 0u64, 0i64, 0u64) > cap;
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                compute_peaks(bcnt, doms, offsets, buf, total_len, cap, over, index + 1u64);
+            }
+        }
+    }
+
+    machine scan_block_peak(
+        buf: @[i64],
+        base: u64,
+        span_len: u64,
+        rel: u64,
+        live: i64,
+        max_live: u64
+    ) -> u64
+        requires base <= buf.length && span_len <= buf.length - base && rel <= span_len
+        terminates by span_len - rel {
+        transition rel < span_len {
+            false -> max_live,
+            true -> {
+                let delta: i64 = buf[base + rel];
+                let next_live: i64 = live +% delta;
+                let overflowed: bool8 = (delta >= 0i64 && next_live < live) || (delta < 0i64 && next_live > live);
+                transition overflowed {
+                    true -> 18446744073709551615u64,
+                    false -> {
+                        let next_max: u64 = match next_live > 0i64 && (next_live as u64) > max_live {
+                            true -> next_live as u64,
+                            false -> max_live
+                        };
+                        scan_block_peak(buf, base, span_len, rel + 1u64, next_live, next_max)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `cold_call_split.rs::emit_cold_store` and `emit_cold_reload` with
+// direct-frame scratch operands and fail-closed refusal on float carriers.
+machine emit_direct_frame_transfer(
+    op_kind: u8,
+    victim: u32,
+    has_scratch: bool8,
+    cursor: ColdEmitCursor,
+    out_insts: @mutable [ColdEmittedInst]
+) -> ColdEmitCursor {
+    let fail_cur: ColdEmitCursor = ColdEmitCursor {
+        ok: false,
+        next_inst: cursor.next_inst,
+        next_reg: cursor.next_reg,
+        out_len: cursor.out_len,
+        added_vregs: cursor.added_vregs
+    };
+    transition !cursor.ok || cursor.next_inst == 4294967295u32 || cursor.out_len >= out_insts.length {
+        true -> fail_cur,
+        false -> {
+            let inst_id: u32 = cursor.next_inst;
+            match has_scratch {
+                false -> {
+                    out_insts[cursor.out_len] = ColdEmittedInst {
+                        inst_id: inst_id,
+                        op_kind: op_kind,
+                        slot_reg: victim,
+                        vreg0: victim,
+                        vreg1: victim,
+                        vreg_count: 1u8,
+                        scratch_kind: COLD_SCRATCH_NONE
+                    };
+                    ColdEmitCursor {
+                        ok: true,
+                        next_inst: inst_id + 1u32,
+                        next_reg: cursor.next_reg,
+                        out_len: cursor.out_len + 1u64,
+                        added_vregs: cursor.added_vregs
+                    }
+                },
+                true -> {
+                    transition cursor.next_reg == 4294967295u32 || cursor.added_vregs == 18446744073709551615u64 {
+                        true -> fail_cur,
+                        false -> {
+                            let scratch_id: u32 = cursor.next_reg;
+                            out_insts[cursor.out_len] = ColdEmittedInst {
+                                inst_id: inst_id,
+                                op_kind: op_kind,
+                                slot_reg: victim,
+                                vreg0: victim,
+                                vreg1: scratch_id,
+                                vreg_count: 2u8,
+                                scratch_kind: COLD_SCRATCH_INST
+                            };
+                            ColdEmitCursor {
+                                ok: true,
+                                next_inst: inst_id + 1u32,
+                                next_reg: scratch_id + 1u32,
+                                out_len: cursor.out_len + 1u64,
+                                added_vregs: cursor.added_vregs + 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_indirect_transfer(
+    op_kind: u8,
+    victim: u32,
+    cursor: ColdEmitCursor,
+    out_insts: @mutable [ColdEmittedInst]
+) -> ColdEmitCursor {
+    let fail_cur: ColdEmitCursor = ColdEmitCursor {
+        ok: false,
+        next_inst: cursor.next_inst,
+        next_reg: cursor.next_reg,
+        out_len: cursor.out_len,
+        added_vregs: cursor.added_vregs
+    };
+    transition !cursor.ok || cursor.next_inst >= 4294967294u32 || cursor.next_reg == 4294967295u32 || cursor.added_vregs == 18446744073709551615u64
+            || cursor.out_len >= 18446744073709551614u64 || out_insts.length < 2u64 || cursor.out_len > out_insts.length - 2u64 {
+        true -> fail_cur,
+        false -> {
+            let addr_inst_id: u32 = cursor.next_inst;
+            let xfer_inst_id: u32 = addr_inst_id + 1u32;
+            let addr_reg_id: u32 = cursor.next_reg;
+            out_insts[cursor.out_len] = ColdEmittedInst {
+                inst_id: addr_inst_id,
+                op_kind: COLD_OP_FRAME_ADDRESS,
+                slot_reg: victim,
+                vreg0: addr_reg_id,
+                vreg1: addr_reg_id,
+                vreg_count: 1u8,
+                scratch_kind: COLD_SCRATCH_SPILL_ADDR
+            };
+            out_insts[cursor.out_len + 1u64] = ColdEmittedInst {
+                inst_id: xfer_inst_id,
+                op_kind: op_kind,
+                slot_reg: victim,
+                vreg0: addr_reg_id,
+                vreg1: victim,
+                vreg_count: 2u8,
+                scratch_kind: COLD_SCRATCH_NONE
+            };
+            ColdEmitCursor {
+                ok: true,
+                next_inst: addr_inst_id + 2u32,
+                next_reg: addr_reg_id + 1u32,
+                out_len: cursor.out_len + 2u64,
+                added_vregs: cursor.added_vregs + 1u64
+            }
+        }
+    }
+}
+
+public machine emit_cold_store(
+    transfer_kind: u32,
+    victim: u32,
+    store_has_scratch: bool8,
+    cursor: ColdEmitCursor,
+    out_insts: @mutable [ColdEmittedInst]
+) -> ColdEmitCursor {
+    let fail_cur: ColdEmitCursor = ColdEmitCursor {
+        ok: false,
+        next_inst: cursor.next_inst,
+        next_reg: cursor.next_reg,
+        out_len: cursor.out_len,
+        added_vregs: cursor.added_vregs
+    };
+    transition {
+        transfer_kind == TRANSFER_GPR_WORD_DIRECT_FRAME || transfer_kind == TRANSFER_GPR_WORD_INDIRECT_LOAD ->
+            emit_direct_frame_transfer(COLD_OP_STORE64_FRAME, victim, store_has_scratch, cursor, out_insts),
+        transfer_kind == TRANSFER_FLOAT_WORD_DIRECT_FRAME -> emit_direct_frame_transfer(COLD_OP_STORE_F64_FRAME, victim, store_has_scratch, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED128_DIRECT_FRAME ->
+            emit_direct_frame_transfer(COLD_OP_STORE_PACKED128_FRAME, victim, store_has_scratch, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED128_INDIRECT -> emit_indirect_transfer(COLD_OP_STORE_PACKED128_INDIRECT, victim, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED256_INDIRECT -> emit_indirect_transfer(COLD_OP_STORE_PACKED256_INDIRECT, victim, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED512_INDIRECT -> emit_indirect_transfer(COLD_OP_STORE_PACKED512_INDIRECT, victim, cursor, out_insts),
+        _ -> fail_cur
+    }
+}
+
+public machine emit_cold_reload(
+    transfer_kind: u32,
+    victim: u32,
+    load_has_scratch: bool8,
+    cursor: ColdEmitCursor,
+    out_insts: @mutable [ColdEmittedInst]
+) -> ColdEmitCursor {
+    let fail_cur: ColdEmitCursor = ColdEmitCursor {
+        ok: false,
+        next_inst: cursor.next_inst,
+        next_reg: cursor.next_reg,
+        out_len: cursor.out_len,
+        added_vregs: cursor.added_vregs
+    };
+    transition {
+        transfer_kind == TRANSFER_GPR_WORD_DIRECT_FRAME -> emit_direct_frame_transfer(COLD_OP_LOAD64_FRAME, victim, load_has_scratch, cursor, out_insts),
+        transfer_kind == TRANSFER_GPR_WORD_INDIRECT_LOAD -> emit_indirect_transfer(COLD_OP_LOAD64_INDIRECT, victim, cursor, out_insts),
+        transfer_kind == TRANSFER_FLOAT_WORD_DIRECT_FRAME -> emit_direct_frame_transfer(COLD_OP_LOAD_F64_FRAME, victim, load_has_scratch, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED128_DIRECT_FRAME ->
+            emit_direct_frame_transfer(COLD_OP_LOAD_PACKED128_FRAME, victim, load_has_scratch, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED128_INDIRECT -> emit_indirect_transfer(COLD_OP_LOAD_PACKED128_INDIRECT, victim, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED256_INDIRECT -> emit_indirect_transfer(COLD_OP_LOAD_PACKED256_INDIRECT, victim, cursor, out_insts),
+        transfer_kind == TRANSFER_PACKED512_INDIRECT -> emit_indirect_transfer(COLD_OP_LOAD_PACKED512_INDIRECT, victim, cursor, out_insts),
+        _ -> fail_cur
+    }
+}
+
+// Mirrors `cold_call_split.rs:1190-1264` flag/unit-liveness preservation gate:
+// refuses any cold-call split whose store, reload, or address materialization
+// clobbers a live physical register unit (such as x86-64 condition flags).
+public machine check_cold_split_preserves_live_units(
+    input: @ColdFlagCheckInput
+) -> bool8 {
+    let store_uses_addr: bool8 = input.transfer_kind == TRANSFER_PACKED128_INDIRECT || input.transfer_kind == TRANSFER_PACKED256_INDIRECT || input.transfer_kind == TRANSFER_PACKED512_INDIRECT;
+    let reload_uses_addr: bool8 = store_uses_addr || input.transfer_kind == TRANSFER_GPR_WORD_INDIRECT_LOAD;
+    let before_clobbers: UnitMask128 = match store_uses_addr {
+        true -> UnitMask128 {
+                lo: input.store_clobbers.lo | input.address_clobbers.lo,
+                hi: input.store_clobbers.hi | input.address_clobbers.hi
+            },
+        false -> input.store_clobbers
+    };
+    let after_clobbers: UnitMask128 = match reload_uses_addr {
+        true -> UnitMask128 {
+                lo: input.load_clobbers.lo | input.address_clobbers.lo,
+                hi: input.load_clobbers.hi | input.address_clobbers.hi
+            },
+        false -> input.load_clobbers
+    };
+    !unit_mask_intersects(before_clobbers, input.live_before_start) && !unit_mask_intersects(after_clobbers, input.live_after_end)
+}
+
+// Mirrors `cold_call_split.rs::apply_cold_call_splits_batch`: sorts store/reload
+// events across all planned splits by `(block_idx, inst_idx, !is_store, batch_idx)`
+// and emits all transfers into `out_insts` in a single pass.
+public machine apply_cold_call_splits_batch(
+    batch: @[ColdBatchSplitSpec],
+    intervals: @[ColdSplitInterval],
+    next_inst_start: u32,
+    next_reg_start: u32,
+    events_scratch: @mutable [ColdSplitEvent],
+    out_insts: @mutable [ColdEmittedInst]
+) -> ColdBatchApplyResult {
+    let fail_res: ColdBatchApplyResult = ColdBatchApplyResult {
+        ok: false,
+        next_inst: next_inst_start,
+        next_reg: next_reg_start,
+        emitted_count: 0u64,
+        added_vregs: 0u64,
+        event_count: 0u64
+    };
+    let ev_count: u64 = collect_events(batch, intervals, events_scratch, 0u64, 0u64);
+    transition {
+        ev_count == COLD_NO_OFFSET || ev_count > events_scratch.length -> fail_res,
+        ev_count == 0u64 ->
+            ColdBatchApplyResult {
+                ok: true,
+                next_inst: next_inst_start,
+                next_reg: next_reg_start,
+                emitted_count: 0u64,
+                added_vregs: 0u64,
+                event_count: 0u64
+            },
+        _ -> {
+            sort_events(events_scratch, ev_count, 1u64);
+            let init_cur: ColdEmitCursor = ColdEmitCursor {
+                ok: true,
+                next_inst: next_inst_start,
+                next_reg: next_reg_start,
+                out_len: 0u64,
+                added_vregs: 0u64
+            };
+            let final_cur: ColdEmitCursor = emit_sorted_events(batch, @events_scratch[..], ev_count, 0u64, init_cur, out_insts);
+            match final_cur.ok {
+                false -> fail_res,
+                true ->
+                    ColdBatchApplyResult {
+                        ok: true,
+                        next_inst: final_cur.next_inst,
+                        next_reg: final_cur.next_reg,
+                        emitted_count: final_cur.out_len,
+                        added_vregs: final_cur.added_vregs,
+                        event_count: ev_count
+                    }
+            }
+        }
+    }
+
+    machine collect_events(
+        specs: @[ColdBatchSplitSpec],
+        ivs: @[ColdSplitInterval],
+        ev: @mutable [ColdSplitEvent],
+        spec_idx: u64,
+        ev_len: u64
+    ) -> u64
+        requires spec_idx <= specs.length
+        terminates by specs.length - spec_idx {
+        transition spec_idx < specs.length {
+            false -> ev_len,
+            true -> {
+                let spec: ColdBatchSplitSpec = specs[spec_idx];
+                transition spec.interval_start <= ivs.length && spec.interval_len <= ivs.length - spec.interval_start {
+                    false -> COLD_NO_OFFSET,
+                    true -> {
+                        let next_len: u64 = push_spec_intervals(ivs, spec.interval_start, spec.interval_start + spec.interval_len, spec_idx, ev, ev_len);
+                        transition next_len == COLD_NO_OFFSET {
+                            true -> COLD_NO_OFFSET,
+                            false -> collect_events(specs, ivs, ev, spec_idx + 1u64, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_spec_intervals(
+        ivs: @[ColdSplitInterval],
+        scan: u64,
+        end_idx: u64,
+        spec_idx: u64,
+        ev: @mutable [ColdSplitEvent],
+        ev_len: u64
+    ) -> u64
+        requires scan <= end_idx && end_idx <= ivs.length
+        terminates by end_idx - scan {
+        transition scan < end_idx {
+            false -> ev_len,
+            true -> {
+                let iv: ColdSplitInterval = ivs[scan];
+                transition iv.end_inst < iv.start_inst || ev.length < 2u64 || ev_len > ev.length - 2u64 {
+                    true -> COLD_NO_OFFSET,
+                    false -> {
+                        ev[ev_len] = ColdSplitEvent {
+                            block_idx: iv.block_idx,
+                            inst_idx: iv.start_inst,
+                            batch_idx: spec_idx,
+                            is_store: true
+                        };
+                        ev[ev_len + 1u64] = ColdSplitEvent {
+                            block_idx: iv.block_idx,
+                            inst_idx: iv.end_inst,
+                            batch_idx: spec_idx,
+                            is_store: false
+                        };
+                        push_spec_intervals(ivs, scan + 1u64, end_idx, spec_idx, ev, ev_len + 2u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine event_before(
+        left: ColdSplitEvent,
+        right: ColdSplitEvent
+    ) -> bool8 {
+        transition {
+            left.block_idx != right.block_idx -> left.block_idx < right.block_idx,
+            left.inst_idx != right.inst_idx -> left.inst_idx < right.inst_idx,
+            left.is_store != right.is_store -> left.is_store,
+            _ -> left.batch_idx < right.batch_idx
+        }
+    }
+
+    machine sort_events(
+        ev: @mutable [ColdSplitEvent],
+        len: u64,
+        index: u64
+    )
+        requires len <= ev.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            false -> {},
+            true -> {
+                shift_event(ev, index, ev[index]);
+                sort_events(ev, len, index + 1u64);
+            }
+        }
+    }
+
+    machine shift_event(
+        ev: @mutable [ColdSplitEvent],
+        pos: u64,
+        item: ColdSplitEvent
+    )
+        requires pos < ev.length
+        terminates by pos {
+        transition pos > 0u64 && event_before(item, ev[pos - 1u64]) {
+            true -> {
+                ev[pos] = ev[pos - 1u64];
+                shift_event(ev, pos - 1u64, item);
+            },
+            false -> {
+                ev[pos] = item;
+            }
+        }
+    }
+
+    machine emit_sorted_events(
+        specs: @[ColdBatchSplitSpec],
+        ev: @[ColdSplitEvent],
+        ev_len: u64,
+        index: u64,
+        cur: ColdEmitCursor,
+        out_buf: @mutable [ColdEmittedInst]
+    ) -> ColdEmitCursor
+        requires ev_len <= ev.length && index <= ev_len
+        terminates by ev_len - index {
+        transition index < ev_len && cur.ok {
+            false -> cur,
+            true -> {
+                let event: ColdSplitEvent = ev[index];
+                transition event.batch_idx < specs.length {
+                    false -> ColdEmitCursor {
+                            ok: false,
+                            next_inst: cur.next_inst,
+                            next_reg: cur.next_reg,
+                            out_len: cur.out_len,
+                            added_vregs: cur.added_vregs
+                        },
+                    true -> {
+                        let spec: ColdBatchSplitSpec = specs[event.batch_idx];
+                        let next_cur: ColdEmitCursor = match event.is_store {
+                            true -> emit_cold_store(spec.transfer_kind, spec.candidate, spec.store_has_scratch, cur, out_buf),
+                            false -> emit_cold_reload(spec.transfer_kind, spec.candidate, spec.load_has_scratch, cur, out_buf)
+                        };
+                        emit_sorted_events(specs, ev, ev_len, index + 1u64, next_cur, out_buf)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `cold_call_split.rs::try_split_cold_call_register_with_state`: picks
+// the first eligible candidate that passes gates, component non-cold memoization,
+// and live-unit preservation, marks it handled in `rejected_candidates`, and
+// applies its split rewrite via `apply_cold_call_splits_batch`.
+public machine try_split_cold_call_register_with_state(
+    has_cold_blocks: bool8,
+    has_work: bool8,
+    candidates: @[ColdStatefulCandidate],
+    intervals: @[ColdSplitInterval],
+    rejected_candidates: @mutable [bool8],
+    component_non_cold: @mutable [u8],
+    next_inst_start: u32,
+    next_reg_start: u32,
+    events_scratch: @mutable [ColdSplitEvent],
+    out_insts: @mutable [ColdEmittedInst]
+) -> ColdStatefulTryResult {
+    let none_res: ColdStatefulTryResult = ColdStatefulTryResult {
+        applied: false,
+        candidate: 0u32,
+        emitted_count: 0u64,
+        added_vregs: 0u64,
+        next_inst: next_inst_start,
+        next_reg: next_reg_start
+    };
+    transition has_cold_blocks && has_work {
+        false -> none_res,
+        true ->
+            scan_candidates(
+                candidates,
+                intervals,
+                rejected_candidates,
+                component_non_cold,
+                next_inst_start,
+                next_reg_start,
+                events_scratch,
+                out_insts,
+                0u64,
+                none_res
+            )
+    }
+
+    machine scan_candidates(
+        cands: @[ColdStatefulCandidate],
+        ivs: @[ColdSplitInterval],
+        rejected: @mutable [bool8],
+        comp_state: @mutable [u8],
+        next_inst: u32,
+        next_reg: u32,
+        ev_buf: @mutable [ColdSplitEvent],
+        out_buf: @mutable [ColdEmittedInst],
+        index: u64,
+        none_val: ColdStatefulTryResult
+    ) -> ColdStatefulTryResult
+        requires index <= cands.length
+        terminates by cands.length - index {
+        transition index < cands.length {
+            false -> none_val,
+            true -> {
+                let cand: ColdStatefulCandidate = cands[index];
+                let slot: u64 = cand.candidate as u64;
+                let lslot: u64 = cand.leader as u64;
+                let already_rejected: bool8 = slot < rejected.length && rejected[slot];
+                let comp_hot: bool8 = lslot < comp_state.length && comp_state[lslot] == 2u8;
+                let flag_check: ColdFlagCheckInput = ColdFlagCheckInput {
+                    transfer_kind: cand.transfer_kind,
+                    store_clobbers: cand.store_clobbers,
+                    load_clobbers: cand.load_clobbers,
+                    address_clobbers: cand.address_clobbers,
+                    live_before_start: cand.live_before_start,
+                    live_after_end: cand.live_after_end
+                };
+                let ok_here: bool8 = !already_rejected && !comp_hot && cand.interval_len > 0u64 && check_candidate_split_gates(@cand.gate) && check_cold_split_preserves_live_units(@flag_check);
+                match slot < rejected.length {
+                    true -> {
+                        rejected[slot] = true;
+                    },
+                    false -> {}
+                };
+                transition ok_here {
+                    false -> scan_candidates(cands, ivs, rejected, comp_state, next_inst, next_reg, ev_buf, out_buf, index + 1u64, none_val),
+                    true -> {
+                        let single_batch: [ColdBatchSplitSpec; 1] = [ColdBatchSplitSpec { candidate: cand.candidate, transfer_kind: cand.transfer_kind, store_has_scratch: cand.store_has_scratch, load_has_scratch: cand.load_has_scratch, interval_start: cand.interval_start, interval_len: cand.interval_len }];
+                        let applied: ColdBatchApplyResult = apply_cold_call_splits_batch(@single_batch[..], ivs, next_inst, next_reg, ev_buf, out_buf);
+                        match applied.ok {
+                            false -> scan_candidates(cands, ivs, rejected, comp_state, next_inst, next_reg, ev_buf, out_buf, index + 1u64, none_val),
+                            true ->
+                                ColdStatefulTryResult {
+                                    applied: true,
+                                    candidate: cand.candidate,
+                                    emitted_count: applied.emitted_count,
+                                    added_vregs: applied.added_vregs,
+                                    next_inst: applied.next_inst,
+                                    next_reg: applied.next_reg
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

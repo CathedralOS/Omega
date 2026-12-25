@@ -7,6 +7,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "backend_image_emission" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../native-artifact" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = builder.tests.group::<|ietest|::ImageEmissionTests::run, |ietest|::with_ie_bufs>();

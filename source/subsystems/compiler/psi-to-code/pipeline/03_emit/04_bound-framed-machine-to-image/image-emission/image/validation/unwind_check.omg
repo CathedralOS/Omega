@@ -1,6 +1,8 @@
 // PE32+ unwind record validation against stage 09 frame layouts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/unwind_check.rs` 1:1.
 
+use {image_pe}/unwind/records.omg as ur;
+
 public const UW_OK: u8 = 0u8;
 public const UW_ERR_TRUNCATED: u8 = 1u8;
 public const UW_ERR_OVERFLOW: u8 = 2u8;
@@ -351,6 +353,290 @@ public machine validate_unwind_frames_match(
                     false -> UW_ERR_FRAME_MISMATCH
                 }
             }
+        }
+    }
+}
+
+public const UW_ERR_DECODE_FAILED: u8 = 6u8;
+public const UW_ERR_BUFFER_TOO_SMALL: u8 = 7u8;
+
+public data PlannedUnwindFrame [copy] {
+    begin_rva: u32;
+    end_rva: u32;
+    frame_bytes: u64;
+    saved_start: u64;
+    saved_count: u64;
+}
+
+public data PeUnwindValidateResult [copy] {
+    status: u8;
+    decode_status: u8;
+    found_frames: u64;
+    expected_frames: u64;
+}
+
+machine copy_planned_frames(
+    src: @[PlannedUnwindFrame],
+    dest: @mutable [PlannedUnwindFrame],
+    index: u64
+)
+    requires src.length <= dest.length && index <= src.length
+    terminates by src.length - index {
+    transition index < src.length {
+        false -> {},
+        true -> {
+            dest[index] = src[index];
+            copy_planned_frames(src, dest, index + 1u64)
+        }
+    }
+}
+
+machine sort_planned_frames(
+    frames: @mutable [PlannedUnwindFrame],
+    count: u64,
+    index: u64
+)
+    requires count <= frames.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            shift_frame_left(frames, index, frames[index]);
+            sort_planned_frames(frames, count, index + 1u64)
+        }
+    }
+
+    machine shift_frame_left(
+        entries: @mutable [PlannedUnwindFrame],
+        pos: u64,
+        item: PlannedUnwindFrame
+    )
+        requires pos < entries.length
+        terminates by pos {
+        transition pos > 0u64 && item.begin_rva < entries[pos - 1u64].begin_rva {
+            true -> {
+                entries[pos] = entries[pos - 1u64];
+                shift_frame_left(entries, pos - 1u64, item)
+            },
+            false -> {
+                entries[pos] = item;
+            }
+        }
+    }
+}
+
+machine compare_saved_slices(
+    found_saved: @[|ur|::PeSavedRegister],
+    found_start: u64,
+    planned_saved: @[|ur|::PeSavedRegister],
+    planned_start: u64,
+    count: u64,
+    index: u64
+) -> bool8
+    requires found_start <= found_saved.length
+        && count <= found_saved.length - found_start
+        && planned_start <= planned_saved.length
+        && count <= planned_saved.length - planned_start
+        && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> true,
+        true -> {
+            transition |ur|::pe_saved_eq(found_saved[found_start + index], planned_saved[planned_start + index]) {
+                true -> compare_saved_slices(found_saved, found_start, planned_saved, planned_start, count, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine compare_frames_and_saved(
+    found: @[|ur|::PeFunctionFrame],
+    found_saved: @[|ur|::PeSavedRegister],
+    expected: @[PlannedUnwindFrame],
+    expected_saved: @[|ur|::PeSavedRegister],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= found.length && count <= expected.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> true,
+        true -> {
+            let got: |ur|::PeFunctionFrame = found[index];
+            let exp: PlannedUnwindFrame = expected[index];
+            let header_ok: bool8 = got.begin_rva == exp.begin_rva && got.end_rva == exp.end_rva && got.frame_bytes == exp.frame_bytes && got.saved_count == exp.saved_count;
+            let bounds_ok: bool8 = got.saved_start <= found_saved.length && got.saved_count <= found_saved.length - got.saved_start && exp.saved_start <= expected_saved.length
+                && exp.saved_count <= expected_saved.length - exp.saved_start;
+            transition header_ok && bounds_ok && compare_saved_slices(found_saved, got.saved_start, expected_saved, exp.saved_start, exp.saved_count, 0u64) {
+                true -> compare_frames_and_saved(found, found_saved, expected, expected_saved, count, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Reads back a finished PE32+ image's `.pdata`/`.xdata` unwind records via
+// `image_pe::read_pe_function_frames_into` and verifies exact agreement with
+// the planned frame extents and saved-register slots (ignoring epilogue offsets,
+// matching `unwind_check.rs::validate`).
+public machine validate_pe_unwind_image(
+    image_bytes: @[u8],
+    text_address: u64,
+    planned_frames: @[PlannedUnwindFrame],
+    planned_saved: @[|ur|::PeSavedRegister],
+    sections_scratch: @mutable [|ur|::PeSectionSpan],
+    found_frames_scratch: @mutable [|ur|::PeFunctionFrame],
+    found_saved_scratch: @mutable [|ur|::PeSavedRegister],
+    found_epilogues_scratch: @mutable [u32],
+    child_saved_scratch: @mutable [|ur|::X64SavedRegister],
+    epi_saved_scratch: @mutable [|ur|::PeSavedRegister],
+    sorted_planned_scratch: @mutable [PlannedUnwindFrame],
+    sorted_saved_scratch: @mutable [|ur|::PeSavedRegister]
+) -> PeUnwindValidateResult {
+    let base_res: PeImageBaseResult = read_pe32_plus_image_base(image_bytes);
+    transition base_res.status != UW_OK {
+        true -> PeUnwindValidateResult {
+                status: base_res.status,
+                decode_status: 0u8,
+                found_frames: 0u64,
+                expected_frames: planned_frames.length
+            },
+        false -> {
+            let text_res: PeTextRvaResult = compute_pe_text_rva(text_address, base_res.image_base);
+            transition text_res.status != UW_OK {
+                true -> PeUnwindValidateResult {
+                        status: text_res.status,
+                        decode_status: 0u8,
+                        found_frames: 0u64,
+                        expected_frames: planned_frames.length
+                    },
+                false -> {
+                    transition planned_frames.length > sorted_planned_scratch.length || planned_saved.length > sorted_saved_scratch.length {
+                        true ->
+                            PeUnwindValidateResult {
+                                status: UW_ERR_BUFFER_TOO_SMALL,
+                                decode_status: 0u8,
+                                found_frames: 0u64,
+                                expected_frames: planned_frames.length
+                            },
+                        false ->
+                            check_decoded_against_plan(
+                                image_bytes,
+                                planned_frames,
+                                planned_saved,
+                                sections_scratch,
+                                found_frames_scratch,
+                                found_saved_scratch,
+                                found_epilogues_scratch,
+                                child_saved_scratch,
+                                epi_saved_scratch,
+                                sorted_planned_scratch,
+                                sorted_saved_scratch
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_saved(
+        src: @[|ur|::PeSavedRegister],
+        dest: @mutable [|ur|::PeSavedRegister],
+        index: u64
+    )
+        requires src.length <= dest.length && index <= src.length
+        terminates by src.length - index {
+        transition index < src.length {
+            false -> {},
+            true -> {
+                dest[index] = src[index];
+                copy_saved(src, dest, index + 1u64)
+            }
+        }
+    }
+
+    machine sort_planned_saved(
+        frames: @[PlannedUnwindFrame],
+        count: u64,
+        saved: @mutable [|ur|::PeSavedRegister],
+        index: u64
+    ) -> bool8
+        requires count <= frames.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> true,
+            true -> {
+                let frame: PlannedUnwindFrame = frames[index];
+                transition frame.saved_start <= saved.length && frame.saved_count <= saved.length - frame.saved_start {
+                    false -> false,
+                    true -> {
+                        let dup: bool8 = |ur|::sort_and_has_duplicate_saved(saved, frame.saved_start, frame.saved_count);
+                        transition dup {
+                            true -> false,
+                            false -> sort_planned_saved(frames, count, saved, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_decoded_against_plan(
+        img: @[u8],
+        exp_frames: @[PlannedUnwindFrame],
+        exp_saved: @[|ur|::PeSavedRegister],
+        secs: @mutable [|ur|::PeSectionSpan],
+        got_frames: @mutable [|ur|::PeFunctionFrame],
+        got_saved: @mutable [|ur|::PeSavedRegister],
+        got_epis: @mutable [u32],
+        child_x64: @mutable [|ur|::X64SavedRegister],
+        epi_tmp: @mutable [|ur|::PeSavedRegister],
+        ord_frames: @mutable [PlannedUnwindFrame],
+        ord_saved: @mutable [|ur|::PeSavedRegister]
+    ) -> PeUnwindValidateResult
+        requires exp_frames.length <= ord_frames.length && exp_saved.length <= ord_saved.length {
+        copy_planned_frames(exp_frames, ord_frames, 0u64);
+        copy_saved(exp_saved, ord_saved, 0u64);
+        sort_planned_frames(ord_frames, exp_frames.length, 0u64);
+        let plan_ok: bool8 = sort_planned_saved(@ord_frames[..], exp_frames.length, ord_saved, 0u64);
+        let decoded: |ur|::PeReadFramesResult = |ur|::read_pe_function_frames_into(img, secs, got_frames, got_saved, got_epis, child_x64, epi_tmp);
+        transition {
+            !plan_ok ->
+                PeUnwindValidateResult {
+                    status: UW_ERR_FRAME_MISMATCH,
+                    decode_status: decoded.status,
+                    found_frames: decoded.frame_count,
+                    expected_frames: exp_frames.length
+                },
+            decoded.status != |ur|::PE_UW_OK ->
+                PeUnwindValidateResult {
+                    status: UW_ERR_DECODE_FAILED,
+                    decode_status: decoded.status,
+                    found_frames: decoded.frame_count,
+                    expected_frames: exp_frames.length
+                },
+            decoded.frame_count != exp_frames.length || decoded.frame_count > got_frames.length ->
+                PeUnwindValidateResult {
+                    status: UW_ERR_FRAME_MISMATCH,
+                    decode_status: decoded.status,
+                    found_frames: decoded.frame_count,
+                    expected_frames: exp_frames.length
+                },
+            compare_frames_and_saved(@got_frames[..], @got_saved[..], @ord_frames[..], @ord_saved[..], exp_frames.length, 0u64) ->
+                PeUnwindValidateResult {
+                    status: UW_OK,
+                    decode_status: decoded.status,
+                    found_frames: decoded.frame_count,
+                    expected_frames: exp_frames.length
+                },
+            _ ->
+                PeUnwindValidateResult {
+                    status: UW_ERR_FRAME_MISMATCH,
+                    decode_status: decoded.status,
+                    found_frames: decoded.frame_count,
+                    expected_frames: exp_frames.length
+                }
         }
     }
 }

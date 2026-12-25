@@ -5,6 +5,7 @@ use image/validation/terminal_image_validation.omg as tiv;
 use image/validation/unwind_check.omg as uw;
 use image_emission.omg as ie;
 use {backend_target}/target_profile.omg;
+use {image_pe}/unwind/records.omg as ur;
 
 public data IeTestBufs {
     attr_rows: [|ar|::SemanticAttributionRow; 4];
@@ -1191,4 +1192,134 @@ public machine test_direct_call_relocation(
     require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 4, 0));
     require_ok(|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 4));
     require_ok(arm[0] == 1 && arm[3] == 0x94);
+}
+
+machine put_u16_le_ie(
+    buf: @mutable [u8],
+    off: u64,
+    val: u16
+)
+    requires buf.length >= 2u64 && off <= buf.length - 2u64 {
+    buf[off] = (val & 255u16) as u8;
+    buf[off + 1u64] = ((val >> 8u16) & 255u16) as u8;
+}
+
+public machine test_validate_pe_unwind_image_round_trip(
+    _bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap {
+    // Build a minimal 512-byte PE32+ x64 image with 1 section (.text/.pdata/.xdata) at RVA 0x1000, raw 0x100, size 0x100.
+    mutable img: [u8; 512];
+    fit_put_u32_le(@mutable img[..], 60u64, 64u32);
+    img[64u64] = 80u8;
+    img[65u64] = 69u8;
+    img[66u64] = 0u8;
+    img[67u64] = 0u8;
+    put_u16_le_ie(@mutable img[..], 68u64, 0x8664u16); // machine = x64
+    put_u16_le_ie(@mutable img[..], 70u64, 1u16); // 1 section
+    put_u16_le_ie(@mutable img[..], 84u64, 144u16); // optional header size
+    put_u16_le_ie(@mutable img[..], 88u64, 0x020bu16); // PE32+ magic
+    fit_put_u64_le(@mutable img[..], 112u64, 0x140000000u64); // ImageBase
+    fit_put_u32_le(@mutable img[..], 196u64, 4u32); // NumberOfRvaAndSizes
+    fit_put_u32_le(@mutable img[..], 224u64, 0x1000u32); // Exception dir RVA
+    fit_put_u32_le(@mutable img[..], 228u64, 12u32); // 1 RUNTIME_FUNCTION row
+    // Section header at 88 + 144 = 232.
+    fit_put_u32_le(@mutable img[..], 240u64, 0x100u32); // virtual_size
+    fit_put_u32_le(@mutable img[..], 244u64, 0x1000u32); // virtual_address
+    fit_put_u32_le(@mutable img[..], 248u64, 0x100u32); // raw_size
+    fit_put_u32_le(@mutable img[..], 252u64, 0x100u32); // raw_pointer
+    // RUNTIME_FUNCTION at raw 0x100 (RVA 0x1000): [0x1020, 0x1060), UNWIND_INFO at RVA 0x1040 (raw 0x140).
+    fit_put_u32_le(@mutable img[..], 0x100u64, 0x1020u32);
+    fit_put_u32_le(@mutable img[..], 0x104u64, 0x1060u32);
+    fit_put_u32_le(@mutable img[..], 0x108u64, 0x1040u32);
+    // UNWIND_INFO at raw 0x140: version=1, prolog=8, count=2, frame_reg=0.
+    // Code 0 (offset 8): UWOP_ALLOC_SMALL op=2, info=3 => 32 bytes.
+    // Code 1 (offset 4): UWOP_PUSH_NONVOL op=0, info=3 (RBX) => saved at offset 32.
+    img[0x140u64] = 1u8;
+    img[0x141u64] = 8u8;
+    img[0x142u64] = 2u8;
+    img[0x143u64] = 0u8;
+    put_u16_le_ie(@mutable img[..], 0x144u64, 0x3208u16);
+    put_u16_le_ie(@mutable img[..], 0x146u64, 0x3004u16);
+
+    let planned_frames: [|uw|::PlannedUnwindFrame; 1] = [|uw|::PlannedUnwindFrame { begin_rva: 0x1020u32, end_rva: 0x1060u32, frame_bytes: 40u64, saved_start: 0u64, saved_count: 1u64 }];
+    let planned_saved: [|ur|::PeSavedRegister; 1] = [|ur|::PeSavedRegister { reg_class: |ur|::PE_REG_X86_GPR, reg_num: 3u8, offset: 32u64 }];
+    mutable secs: [|ur|::PeSectionSpan; 4];
+    mutable got_frames: [|ur|::PeFunctionFrame; 4];
+    mutable got_saved: [|ur|::PeSavedRegister; 8];
+    mutable got_epis: [u32; 8];
+    mutable child_x64: [|ur|::X64SavedRegister; 8];
+    mutable epi_tmp: [|ur|::PeSavedRegister; 8];
+    mutable ord_frames: [|uw|::PlannedUnwindFrame; 4];
+    mutable ord_saved: [|ur|::PeSavedRegister; 8];
+
+    let ok_res: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+        @img[..],
+        0x140001000u64,
+        @planned_frames[..],
+        @planned_saved[..],
+        @mutable secs[..],
+        @mutable got_frames[..],
+        @mutable got_saved[..],
+        @mutable got_epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..],
+        @mutable ord_frames[..],
+        @mutable ord_saved[..]
+    );
+    require_ok(ok_res.status == |uw|::UW_OK && ok_res.found_frames == 1u64);
+
+    // Negative 1: planned frame mismatch (wrong frame_bytes).
+    let bad_plan: [|uw|::PlannedUnwindFrame; 1] = [|uw|::PlannedUnwindFrame { begin_rva: 0x1020u32, end_rva: 0x1060u32, frame_bytes: 48u64, saved_start: 0u64, saved_count: 1u64 }];
+    let mis_res: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+        @img[..],
+        0x140001000u64,
+        @bad_plan[..],
+        @planned_saved[..],
+        @mutable secs[..],
+        @mutable got_frames[..],
+        @mutable got_saved[..],
+        @mutable got_epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..],
+        @mutable ord_frames[..],
+        @mutable ord_saved[..]
+    );
+    require_ok(mis_res.status == |uw|::UW_ERR_FRAME_MISMATCH);
+
+    // Negative 2: text address below ImageBase.
+    let low_res: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+        @img[..],
+        0x1000u64,
+        @planned_frames[..],
+        @planned_saved[..],
+        @mutable secs[..],
+        @mutable got_frames[..],
+        @mutable got_saved[..],
+        @mutable got_epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..],
+        @mutable ord_frames[..],
+        @mutable ord_saved[..]
+    );
+    require_ok(low_res.status == |uw|::UW_ERR_TEXT_BELOW_BASE);
+
+    // Negative 3: corrupted UNWIND_INFO version fails closed with UW_ERR_DECODE_FAILED.
+    img[0x140u64] = 2u8;
+    let bad_dec: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+        @img[..],
+        0x140001000u64,
+        @planned_frames[..],
+        @planned_saved[..],
+        @mutable secs[..],
+        @mutable got_frames[..],
+        @mutable got_saved[..],
+        @mutable got_epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..],
+        @mutable ord_frames[..],
+        @mutable ord_saved[..]
+    );
+    require_ok(bad_dec.status == |uw|::UW_ERR_DECODE_FAILED && bad_dec.decode_status == |ur|::PE_UW_ERR_BAD_INFO);
 }
