@@ -757,9 +757,9 @@ pub fn attach_side_table_program_entry_contracts(
                     entry
                         .physical_parameters
                         .iter()
-                        .map(|(name, _)| name.clone())
+                        .map(|param| param.name.clone())
                         .collect(),
-                    entry.physical_result.map(|(name, _)| name.clone()),
+                    entry.physical_result.map(|result| result.name.clone()),
                     None,
                 )
             }
@@ -780,9 +780,8 @@ pub fn attach_side_table_program_entry_contracts(
         } else {
             (Vec::new(), None, None)
         };
-        use typed_trees::side_table::TypeId;
-        fn physical_type((name, ty): &(String, TypeId)) -> (&str, Option<TypeId>) {
-            (name, Some(*ty))
+        fn physical_type(param: &PhysicalEntryType) -> (&str, Option<PhysicalArrivalStorage>) {
+            (param.name.as_str(), Some(param.storage))
         }
         let physical_params: Vec<_> = entry
             .physical_parameters
@@ -838,17 +837,20 @@ pub fn attach_side_table_program_entry_contracts(
                 {
                     continue;
                 }
-                let format_surface_type = |(raw, ty): (&str, Option<TypeId>)| {
-                    if !raw.is_empty()
-                        && ty
-                            .and_then(|ty| arrival_integer(ty, address_type))
-                            .is_some()
-                    {
-                        format!("named(name({raw}))")
-                    } else {
-                        raw.to_owned()
-                    }
-                };
+                let format_surface_type =
+                    |(raw, storage): (&str, Option<PhysicalArrivalStorage>)| {
+                        if !raw.is_empty()
+                            && matches!(
+                                storage,
+                                Some(PhysicalArrivalStorage::Scalar(ty))
+                                    if arrival_integer(ty, address_type).is_some()
+                            )
+                        {
+                            format!("named(name({raw}))")
+                        } else {
+                            raw.to_owned()
+                        }
+                    };
                 let formatted_params: Vec<String> =
                     params.iter().copied().map(format_surface_type).collect();
                 let formatted_result = result.map(format_surface_type);
@@ -1021,17 +1023,33 @@ pub fn attach_side_table_program_entry_contracts(
                         return Err("direct program arrival has no typed machine signature");
                     }
                     let mut storage_type_with_access =
-                        |(name, ty): (&str, Option<TypeId>)| -> Result<_, &'static str> {
-                            if let Some(ty) = ty {
-                                let integer = arrival_integer(ty, address_type)
-                                    .ok_or("physical arrival has no supported scalar storage")?;
+                        |(name, storage): (&str, Option<PhysicalArrivalStorage>)|
+                         -> Result<_, &'static str> {
+                            if let Some(storage) = storage {
+                                let (integer, access) = match storage {
+                                    PhysicalArrivalStorage::Scalar(ty)
+                                    | PhysicalArrivalStorage::TransparentScalar(ty) => (
+                                        arrival_integer(ty, address_type).ok_or(
+                                            "physical arrival has no supported scalar storage",
+                                        )?,
+                                        terminal_psi::StructuralAccess::Owned,
+                                    ),
+                                    PhysicalArrivalStorage::ThinReference(access) => {
+                                        (address_type, access)
+                                    }
+                                    PhysicalArrivalStorage::Unsupported => {
+                                        return Err(
+                                            "physical arrival has no supported scalar storage",
+                                        );
+                                    }
+                                };
                                 let storage = ensure_side_table_structural_scalar(
                                     &mut elaboration.module.types.structural_types,
                                     &mut identities,
                                     semantic_vocabulary::ScalarType::Integer(integer),
                                     name,
                                 );
-                                return Ok((storage, terminal_psi::StructuralAccess::Owned));
+                                return Ok((storage, access));
                             }
                             if !is_linux_cli {
                                 return Err("semantic arrival has no typed storage");

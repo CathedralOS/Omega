@@ -798,7 +798,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
         entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
         semantic_arrival_requirement: "Startup::arrive",
         physical_arrival_requirement: Some("Startup::enter"),
-        physical_parameters: &[("".into(), TypeId::U32)],
+        physical_parameters: &[super::PhysicalEntryType::scalar("", TypeId::U32)],
         physical_result: None,
         physical_source_digest: [0; 32],
         policy_machine: None,
@@ -1107,7 +1107,7 @@ fn hosted_arrival_uses_declared_signed_width_even_for_an_alias() {
     let mut elaboration = lowered_addition();
     let entry = super::MachineId::new(1).unwrap();
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
-    let physical_parameters = [("Offset".into(), TypeId::I64)];
+    let physical_parameters = [super::PhysicalEntryType::scalar("Offset", TypeId::I64)];
     let contract = super::SideTableEntryContractInput {
         calling_origin: None,
         target_name: "linux_x86_64",
@@ -1149,6 +1149,114 @@ fn hosted_arrival_uses_declared_signed_width_even_for_an_alias() {
 }
 
 #[test]
+fn physical_arrival_supports_transparent_scalar_and_thin_reference_and_refuses_unsupported() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    let address = IntegerType::supported_address_representation();
+    let mut elaboration = lowered_addition();
+    let entry = super::MachineId::new(1).unwrap();
+    elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+    let physical_parameters = [
+        super::PhysicalEntryType {
+            name: "EfiImageHandle".into(),
+            storage: super::PhysicalArrivalStorage::TransparentScalar(TypeId::ADDRESS),
+        },
+        super::PhysicalEntryType {
+            name: "@|tables|::EfiSystemTable".into(),
+            storage: super::PhysicalArrivalStorage::ThinReference(
+                terminal_psi::StructuralAccess::SharedBorrow,
+            ),
+        },
+    ];
+    let physical_result = super::PhysicalEntryType {
+        name: "EfiStatus".into(),
+        storage: super::PhysicalArrivalStorage::TransparentScalar(TypeId::U64),
+    };
+    let contract = super::SideTableEntryContractInput {
+        calling_origin: None,
+        target_name: "uefi_x86_64",
+        entry_machine: None,
+        boundary_schema: "targets::uefi_x86_64::UefiApplication",
+        entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
+        semantic_arrival_requirement: "targets::uefi_x86_64::UefiStorageEntry::enter",
+        physical_arrival_requirement: Some("targets::uefi_x86_64::UefiPhysicalEntry::enter"),
+        physical_parameters: &physical_parameters,
+        physical_result: Some(&physical_result),
+        physical_source_digest: [1; 32],
+        policy_machine: Some(entry),
+        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+    };
+    super::attach_side_table_program_entry_contracts(&mut elaboration, &[contract], address)
+        .unwrap();
+    let storage = elaboration
+        .module
+        .interfaces
+        .calling_abi_signatures
+        .iter()
+        .map(|signature| signature.storage.as_ref().unwrap())
+        .find(|storage| storage.parameters.len() == 2)
+        .unwrap();
+    assert_eq!(
+        storage.parameters[0].access,
+        terminal_psi::StructuralAccess::Owned
+    );
+    assert_eq!(
+        storage.parameters[1].access,
+        terminal_psi::StructuralAccess::SharedBorrow
+    );
+    assert_eq!(
+        elaboration
+            .module
+            .structural_type(storage.parameters[0].structural_type)
+            .unwrap()
+            .shape,
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(address))
+    );
+    assert_eq!(
+        elaboration
+            .module
+            .structural_type(storage.parameters[1].structural_type)
+            .unwrap()
+            .shape,
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(address))
+    );
+    assert_eq!(
+        elaboration
+            .module
+            .structural_type(storage.result.unwrap())
+            .unwrap()
+            .shape,
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+        ))
+    );
+
+    let mut failing = lowered_addition();
+    failing.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+    let bad_params = [super::PhysicalEntryType {
+        name: "Pair".into(),
+        storage: super::PhysicalArrivalStorage::Unsupported,
+    }];
+    let bad_contract = super::SideTableEntryContractInput {
+        calling_origin: None,
+        target_name: "uefi_x86_64",
+        entry_machine: None,
+        boundary_schema: "targets::uefi_x86_64::UefiApplication",
+        entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
+        semantic_arrival_requirement: "targets::uefi_x86_64::UefiStorageEntry::enter",
+        physical_arrival_requirement: Some("targets::uefi_x86_64::UefiPhysicalEntry::enter"),
+        physical_parameters: &bad_params,
+        physical_result: None,
+        physical_source_digest: [1; 32],
+        policy_machine: Some(entry),
+        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+    };
+    assert_eq!(
+        super::attach_side_table_program_entry_contracts(&mut failing, &[bad_contract], address),
+        Err("physical arrival has no supported scalar storage")
+    );
+}
+
+#[test]
 fn entry_signatures_keep_complete_structural_backing() {
     use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 
@@ -1166,11 +1274,11 @@ fn entry_signatures_keep_complete_structural_backing() {
             semantic_arrival_requirement: "Startup::arrive",
             physical_arrival_requirement: Some("Startup::enter"),
             physical_parameters: &[
-                ("u64".into(), TypeId::U64),
-                ("address".into(), TypeId::ADDRESS),
-                ("i32".into(), TypeId::I32),
+                super::PhysicalEntryType::scalar("u64", TypeId::U64),
+                super::PhysicalEntryType::scalar("address", TypeId::ADDRESS),
+                super::PhysicalEntryType::scalar("i32", TypeId::I32),
             ],
-            physical_result: Some(&("i32".into(), TypeId::I32)),
+            physical_result: Some(&super::PhysicalEntryType::scalar("i32", TypeId::I32)),
             physical_source_digest: [1; 32],
             policy_machine: Some(entry),
             custody: DeclarationCustody::Toolchain,
@@ -1257,8 +1365,8 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 semantic_arrival_requirement: "HostedProgramEntry::enter",
                 physical_arrival_requirement: Some("LinuxX86_64Arrival::arrive"),
                 physical_parameters: &[
-                    ("u64".into(), TypeId::U64),
-                    ("address".into(), TypeId::ADDRESS),
+                    super::PhysicalEntryType::scalar("u64", TypeId::U64),
+                    super::PhysicalEntryType::scalar("address", TypeId::ADDRESS),
                 ],
                 physical_result: None,
                 physical_source_digest: [1; 32],
@@ -1274,7 +1382,7 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 semantic_arrival_requirement: "HostedProgramEntry::enter",
                 physical_arrival_requirement: Some("WindowsX86_64Arrival::arrive"),
                 physical_parameters: &[],
-                physical_result: Some(&("u32".into(), TypeId::U32)),
+                physical_result: Some(&super::PhysicalEntryType::scalar("u32", TypeId::U32)),
                 physical_source_digest: [2; 32],
                 policy_machine: Some(entry),
                 custody: DeclarationCustody::Toolchain,
@@ -10351,8 +10459,11 @@ fn direct_arrival_preserves_the_typed_scalar_order_and_result() {
             boundary_schema: "Startup",
             semantic_arrival_requirement: "Startup::enter",
             physical_arrival_requirement: Some("Startup::enter"),
-            physical_parameters: &[("Alias".into(), TypeId::I32), ("Alias".into(), TypeId::I32)],
-            physical_result: Some(&("Alias".into(), TypeId::I32)),
+            physical_parameters: &[
+                super::PhysicalEntryType::scalar("Alias", TypeId::I32),
+                super::PhysicalEntryType::scalar("Alias", TypeId::I32),
+            ],
+            physical_result: Some(&super::PhysicalEntryType::scalar("Alias", TypeId::I32)),
             physical_source_digest: [1; 32],
             policy_machine: Some(entry),
             custody: DeclarationCustody::Toolchain,

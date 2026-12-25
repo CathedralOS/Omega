@@ -212,13 +212,113 @@ pub struct DeclaredBoundaryMethod {
     pub result_type: Option<Arc<str>>,
 }
 
+fn classify_physical_arrival_storage(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &typed_trees::side_table::TypedSideTable,
+    ty: typed_trees::side_table::TypeId,
+) -> super::PhysicalArrivalStorage {
+    use typed_trees::side_table::{
+        REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind,
+    };
+
+    let is_supported_scalar = |candidate: TypeId| {
+        matches!(
+            candidate,
+            TypeId::ADDRESS | TypeId::I32 | TypeId::I64 | TypeId::U32 | TypeId::U64
+        )
+    };
+    if is_supported_scalar(ty) {
+        return super::PhysicalArrivalStorage::Scalar(ty);
+    }
+    let Some(row) = typed.type_pool.row(ty) else {
+        return super::PhysicalArrivalStorage::Unsupported;
+    };
+    if row.kind == TypeKind::Reference {
+        let Some(referee) = TypeId::new(row.data_first) else {
+            return super::PhysicalArrivalStorage::Unsupported;
+        };
+        if typed.type_pool.kind(referee) == Some(TypeKind::Slice) {
+            return super::PhysicalArrivalStorage::Unsupported;
+        }
+        let access = match row.data_second {
+            REFERENCE_ACCESS_SHARED => terminal_psi::StructuralAccess::SharedBorrow,
+            REFERENCE_ACCESS_MUTABLE => terminal_psi::StructuralAccess::MutableBorrow,
+            _ => terminal_psi::StructuralAccess::WriteOnlyBorrow,
+        };
+        return super::PhysicalArrivalStorage::ThinReference(access);
+    }
+    let mut current = ty;
+    for _ in 0..4 {
+        let Some(current_row) = typed.type_pool.row(current) else {
+            break;
+        };
+        if current_row.kind != TypeKind::Data {
+            break;
+        }
+        let Some(data_sym) = SymbolId::new(current_row.data_first) else {
+            break;
+        };
+        let Some(data_def) = syntax.root_item_handles().iter().find_map(|&handle| {
+            let syntax_trees::item::Item::Data(def) = syntax.root_item(handle) else {
+                return None;
+            };
+            (resolved.item_symbol(dense, handle) == Some(data_sym)).then_some(def)
+        }) else {
+            break;
+        };
+        if !data_def.type_parameters.is_empty() {
+            break;
+        }
+        let mut sole_field = None;
+        let mut valid_wrapper = true;
+        for member in syntax.items.data_members(data_def.members) {
+            match member {
+                syntax_trees::item::DataMember::Field(field) => {
+                    if field.relevance == language_core::BindingRelevance::Erased {
+                        continue;
+                    }
+                    if sole_field.replace(field.type_reference).is_some() {
+                        valid_wrapper = false;
+                        break;
+                    }
+                }
+                syntax_trees::item::DataMember::Variant(_)
+                | syntax_trees::item::DataMember::Retired(_) => {
+                    valid_wrapper = false;
+                    break;
+                }
+            }
+        }
+        if !valid_wrapper {
+            break;
+        }
+        let Some(field_ref) = sole_field else {
+            break;
+        };
+        let Some(field_ty) = dense
+            .type_reference_slot(field_ref)
+            .and_then(|slot| typed.type_reference_type(slot))
+        else {
+            break;
+        };
+        if is_supported_scalar(field_ty) {
+            return super::PhysicalArrivalStorage::TransparentScalar(field_ty);
+        }
+        current = field_ty;
+    }
+    super::PhysicalArrivalStorage::Unsupported
+}
+
 impl DeclaredBoundaryMethod {
-    /// Keep each published type identity paired with the canonical type of
-    /// the same runtime formal. Erased parameters have no arrival storage.
+    /// Keep each published type identity paired with the canonical physical
+    /// ABI storage of the same runtime formal. Erased parameters have no arrival storage.
     pub fn physical_types(
         self,
         syntax: &SyntaxTrees,
         dense: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
         typed: &typed_trees::side_table::TypedSideTable,
     ) -> Result<
         (
@@ -232,7 +332,10 @@ impl DeclaredBoundaryMethod {
             dense
                 .type_reference_slot(reference)
                 .and_then(|slot| typed.type_reference_type(slot))
-                .map(|ty| (name.as_ref().to_owned(), ty))
+                .map(|ty| super::PhysicalEntryType {
+                    name: name.as_ref().to_owned(),
+                    storage: classify_physical_arrival_storage(syntax, dense, resolved, typed, ty),
+                })
                 .ok_or("physical arrival lost its declared type")
         };
         let parameters = runtime_parameters(syntax, declaration.parameters);
