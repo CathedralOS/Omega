@@ -7175,3 +7175,93 @@ fn match_defers_fresh_truth_arms_until_a_concrete_boolean_arm_arrives() {
         );
     }
 }
+
+#[test]
+fn pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs() {
+    let prelude = r#"
+        data Plan<'storage> { value: u64; }
+        data Pair<'storage> { first: @'storage [u8]; second: @'storage [u8]; }
+        machine combine<'storage>(a: @'storage [u8], b: @'storage [u8]) -> Pair<'storage> {
+            Pair { first: a, second: b }
+        }
+        machine borrow_use<'plan, 'view>(plan: @mutable Plan<'plan>, pair: Pair<'view>) {}
+        machine retain<'storage>(plan: @mutable Plan<'storage>, pair: Pair<'storage>) {}
+        machine pin<'storage>(pair: Pair<'storage>) {}
+    "#;
+
+    // Positive 1: covariant shared-view intersection passes into separate-lifetime consumer.
+    let valid_borrowed = format!(
+        "{prelude}
+        machine ok_borrowed<'a, 'b>(plan: @mutable Plan<'a>, x: @'a [u8], y: @'b [u8]) {{
+            let pair: Pair = combine(x, y);
+            borrow_use(plan, pair);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&valid_borrowed);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    // Positive 2: same caller lifetime satisfies writable-pinned callee.
+    let valid_same = format!(
+        "{prelude}
+        machine ok_same<'a>(plan: @mutable Plan<'a>, x: @'a [u8], y: @'a [u8]) {{
+            let pair: Pair = combine(x, y);
+            retain(plan, pair);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&valid_same);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    // Negative 1: passing intersection result into writable-pinned callee must fail closed.
+    let invalid_retained = format!(
+        "{prelude}
+        machine bad_retained<'a, 'b>(plan: @mutable Plan<'a>, x: @'a [u8], y: @'b [u8]) {{
+            let pair: Pair = combine(x, y);
+            retain(plan, pair);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&invalid_retained);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "writable-pinned callee must reject distinct unrelated lifetimes: {:?}",
+        typed.typing_diagnostics()
+    );
+
+    // Negative 2: annotating a local with one input's lifetime must reject intersection carrying another.
+    let invalid_local = format!(
+        "{prelude}
+        machine bad_local<'a, 'b>(x: @'a [u8], y: @'b [u8]) {{
+            let pair: Pair<'a> = combine(x, y);
+            pin(pair);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&invalid_local);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "explicit local lifetime annotation must reject unrelated carried lifetime: {:?}",
+        typed.typing_diagnostics()
+    );
+
+    // Negative 3: explicit static call lifetime pinning must reject unrelated carried lifetime.
+    let invalid_explicit = format!(
+        "{prelude}
+        machine bad_explicit<'a, 'b>(x: @'a [u8], y: @'b [u8]) {{
+            let pair: Pair = combine(x, y);
+            pin::<'a>(pair);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&invalid_explicit);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "explicit static lifetime argument must reject unrelated carried lifetime: {:?}",
+        typed.typing_diagnostics()
+    );
+}

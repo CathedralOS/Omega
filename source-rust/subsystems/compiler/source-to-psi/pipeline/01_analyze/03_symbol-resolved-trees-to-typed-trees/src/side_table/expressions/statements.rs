@@ -306,8 +306,34 @@ impl<'input> SideTableTyper<'input> {
                     let binding_index = self.local_bindings.len();
                     self.local_borrow_bindings
                         .retain(|(index, _)| *index < binding_index);
+                    self.local_carried_lifetimes
+                        .retain(|(index, _)| *index < binding_index);
                     let borrows_local = local.initial_value.is_valid()
                         && self.expression_borrows_local(local.initial_value);
+                    let carried_lifetimes = if local.initial_value.is_valid() {
+                        self.carried_lifetimes_for_binding(
+                            local.initial_value,
+                            local.type_reference,
+                            local_type,
+                        )
+                    } else {
+                        Vec::new()
+                    };
+                    if local.type_reference.is_valid()
+                        && local.initial_value.is_valid()
+                        && !carried_lifetimes.is_empty()
+                        && !matches!(
+                            self.ast.expressions.expression(local.initial_value),
+                            ExpressionNode::StructLiteral(_)
+                        )
+                    {
+                        self.check_explicit_binding_carried_lifetimes(
+                            local.type_reference,
+                            local.initial_value,
+                            local_type,
+                            &carried_lifetimes,
+                        );
+                    }
                     let domain_unknown = !local.type_reference.is_valid()
                         && domain.is_none()
                         && match inferred_field {
@@ -337,6 +363,10 @@ impl<'input> SideTableTyper<'input> {
                         self.local_borrow_bindings
                             .push((binding_index, std::sync::Arc::from(local_name)));
                     }
+                    if !carried_lifetimes.is_empty() {
+                        self.local_carried_lifetimes
+                            .push((binding_index, carried_lifetimes));
+                    }
                     if !local.pattern_fields.is_empty() {
                         self.bind_pattern_fields(
                             local_type,
@@ -358,18 +388,25 @@ impl<'input> SideTableTyper<'input> {
                         assignment.value,
                         target_type,
                         Destination::Assignment,
-                    ) && let Some(binding) = self.named_binding(assignment.target)
-                        && !self.binding_has_compound_domain(binding)
-                        && !binding
-                            .domain
-                            .is_some_and(|sym| self.is_compound_domain_symbol(sym))
-                    {
-                        self.check_binding_domain(
-                            carrier,
-                            binding.domain,
+                    ) {
+                        self.record_assignment_carried_lifetimes(
+                            assignment.target,
                             assignment.value,
-                            Destination::Assignment,
+                            target_type,
                         );
+                        if let Some(binding) = self.named_binding(assignment.target)
+                            && !self.binding_has_compound_domain(binding)
+                            && !binding
+                                .domain
+                                .is_some_and(|sym| self.is_compound_domain_symbol(sym))
+                        {
+                            self.check_binding_domain(
+                                carrier,
+                                binding.domain,
+                                assignment.value,
+                                Destination::Assignment,
+                            );
+                        }
                     }
                 }
             }
