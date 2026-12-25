@@ -3994,6 +3994,8 @@ public machine type_machine_header(
     transition {
         invalid_span -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         start > |tside|::MAX_TYPE_ARGS || count > |tside|::MAX_TYPE_ARGS - start -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        count > 0 && !|tside|::ensure_type_args(@mutable typed.pool, start + count) ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> {
             // Nested generic arguments must follow the complete signature.
             typed.pool.args_count = (start + count) as u32;

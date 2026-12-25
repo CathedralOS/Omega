@@ -248,7 +248,7 @@ public machine defer_open_call(
             };
             transition {
                 !open && receiver == |rside|::SYMBOL_NONE -> false,
-                base > prepared.open_arguments.length || count > prepared.open_arguments.length - base || !|pside|::append_open_call(prepared, caller, site as u32, destination) -> {
+                base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) || !|pside|::append_open_call(prepared, caller, site as u32, destination) -> {
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
                     true
                 },
@@ -456,7 +456,7 @@ machine close_one(
 )
     requires cursor < |pside|::MAX_SPECS {
     let output: u64 = prepared.closed_count as u64;
-    transition output >= prepared.closed_calls.length {
+    transition output >= 65535u64 {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller),
         false -> {
             let target: |pside|::CallTarget = match row.target {
@@ -481,7 +481,10 @@ machine close_one(
             transition target in |pside|::CallTarget::Missing {
                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, row.caller),
                 false -> {
-                    _ = |pside|::append_closed_call(prepared, (cursor + 1) as u32, row.site, target);
+                    match |pside|::append_closed_call(prepared, (cursor + 1) as u32, row.site, target) {
+                        true -> {},
+                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller)
+                    };
                 }
             }
         }

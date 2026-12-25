@@ -2571,7 +2571,7 @@ public machine parameter_path(
     transition {
         !|data_bounds|::param_projection(tables, resolved, typed, prepared, slot, row, program, @mutable path) || path.has_index || path.depth == 0 || path.depth > path.offsets.length ->
             ParameterPath { .. },
-        (program.field_prefix_count as u64) + path.depth - 1 > program.field_prefixes.length -> {
+        (program.field_prefix_count as u64) + path.depth - 1 > |ir|::MAX_FIELD_PREFIXES -> {
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, path.param_local);
             ParameterPath { .. }
         },

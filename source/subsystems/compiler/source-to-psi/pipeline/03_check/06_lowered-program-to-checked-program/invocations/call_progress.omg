@@ -3724,7 +3724,7 @@ public machine permits_provider(
     provider_slot: u64
 ) -> bool8 {
     transition {
-        provider_slot >= program.reach.rows.length -> false,
+        provider_slot >= |ir|::MAX_LOWERED_MACHINES -> false,
         |ir|::service_row_count(@program.reach, provider_slot) == 0 -> true,
         _ -> {
             let requirement: u64 = |ir|::requirement_id(program, member);
@@ -3743,8 +3743,8 @@ machine permits(
     let caller_count: u64 = |ir|::service_row_count(rows, caller);
     let callee_count: u64 = |ir|::service_row_count(targets, callee);
     transition {
-        caller >= rows.rows.length || callee >= targets.rows.length -> false,
         callee_count == 0 -> true,
+        caller >= rows.rows.length || callee >= targets.rows.length -> false,
         caller_count > |ir|::MAX_SERVICE_REACH || callee_count > |ir|::MAX_SERVICE_REACH -> false,
         _ -> {
             mutable caller_row: [u64; |ir|::MAX_SERVICE_REACH];
@@ -3802,19 +3802,12 @@ machine refine_inherited_scc_ranks(
     )
         reaches |vm|::OsPageMemory
         requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES {
-        transition |dyn|::allocate::<Rank>(count) {
+        transition |dyn|::allocate_zeroed::<Rank>(count) {
             |dyn|::CreateOutcome::Failed -> {},
             |dyn|::CreateOutcome::Ok { buffer as created } -> {
                 mutable ranks: |dyn|::DynamicBuffer<Rank> = move created;
-                transition count <= ranks.length {
-                    true -> {
-                        refine_with_ranks(graph, program, facts, count, edge_count, |dyn|::as_mut_slice::<Rank>(@mutable ranks), verdict);
-                        |dyn|::release::<Rank>(move ranks);
-                    },
-                    false -> {
-                        |dyn|::release::<Rank>(move ranks);
-                    }
-                }
+                refine_with_ranks(graph, program, facts, count, edge_count, |dyn|::as_mut_slice::<Rank>(@mutable ranks), verdict);
+                |dyn|::release::<Rank>(move ranks);
             }
         }
     }

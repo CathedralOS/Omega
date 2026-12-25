@@ -298,31 +298,23 @@ machine closure(
     transition needed > graph.defs.length || needed > 4294967294u64 {
         true -> 0u64,
         false -> {
-            transition |dyn|::allocate::<|reach|::ClosureSlot>(needed) {
+            transition |dyn|::allocate_zeroed::<|reach|::ClosureSlot>(needed) {
                 |dyn|::CreateOutcome::Failed -> 0u64,
                 |dyn|::CreateOutcome::Ok { buffer as slots_buf } -> {
                     mutable slots: |dyn|::DynamicBuffer<|reach|::ClosureSlot> = move slots_buf;
-                    transition slots.length < needed {
-                        true -> {
-                            |dyn|::release::<|reach|::ClosureSlot>(move slots);
-                            0u64
-                        },
-                        false -> {
-                            let result: |reach|::ClosureOut = |reach|::compute_source_closure(
-                                |dyn|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs),
-                                needed,
-                                |dyn|::as_slice::<u64>(@graph.parents),
-                                roots,
-                                roots.length,
-                                |dyn|::as_mut_slice::<|reach|::ClosureSlot>(@mutable slots),
-                                output
-                            );
-                            |dyn|::release::<|reach|::ClosureSlot>(move slots);
-                            transition result.status == |reach|::CLOSURE_OK {
-                                true -> result.count,
-                                false -> 0u64
-                            }
-                        }
+                    let result: |reach|::ClosureOut = |reach|::compute_source_closure(
+                        |dyn|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs),
+                        needed,
+                        |dyn|::as_slice::<u64>(@graph.parents),
+                        roots,
+                        roots.length,
+                        |dyn|::as_mut_slice::<|reach|::ClosureSlot>(@mutable slots),
+                        output
+                    );
+                    |dyn|::release::<|reach|::ClosureSlot>(move slots);
+                    transition result.status == |reach|::CLOSURE_OK {
+                        true -> result.count,
+                        false -> 0u64
                     }
                 }
             }

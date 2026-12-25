@@ -6409,7 +6409,7 @@ public machine is_recursive_inductive_type(
     ) -> bool8
         reaches |vm|::OsPageMemory {
         let needed: u64 = resolved.symbol_count as u64;
-        transition |dyn|::allocate::<InductiveRow>(needed) {
+        transition |dyn|::allocate_zeroed::<InductiveRow>(needed) {
             |dyn|::CreateOutcome::Failed -> false,
             |dyn|::CreateOutcome::Ok { buffer as created } -> {
                 mutable rows: |dyn|::DynamicBuffer<InductiveRow> = move created;
