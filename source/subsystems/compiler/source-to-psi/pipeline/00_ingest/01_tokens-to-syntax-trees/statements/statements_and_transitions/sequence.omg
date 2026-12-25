@@ -1269,18 +1269,16 @@ machine fast_emit_semi_statement(
     transition row == stack.published && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
             && h_idx < 4294967295u32 && (stack.depth == 0u64 || is_call) {
         true -> {
-            |flow|::stmt_statements_set(
-                @mutable table.statements,
-                row as u64,
-                match is_call {
-                    true -> |flow|::StatementNode::Call {
-                            value: |flow|::TableCall { expression: handle, discards_result: false }
-                        },
-                    false -> |flow|::StatementNode::Expression { expression: handle }
-                }
-            );
+            let st_view: @mutable [|flow|::StatementNode] = |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable table.statements.statements);
+            let sh_view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.statements.handles);
+            st_view[row as u64] = match is_call {
+                true -> |flow|::StatementNode::Call {
+                        value: |flow|::TableCall { expression: handle, discards_result: false }
+                    },
+                false -> |flow|::StatementNode::Expression { expression: handle }
+            };
             table.statements.count = row + 1u32;
-            |flow|::stmt_handles_set(@mutable table.statements, h_idx as u64, |spans|::PageHandle { arena_index: row + 1u32, generation: generation });
+            sh_view[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
             table.statements.handle_count = h_idx + 1u32;
             stack.published = row + 1u32;
             set_read(stack, |input|::cursor_advance(stream, rest))
@@ -1530,21 +1528,18 @@ machine fast_init_local(
                     transition shadowed {
                         false -> set_incomplete(stack),
                         true -> {
-                            let local_slot: u32 = |flow|::store_local_data(@mutable table.statements, binding);
-                            transition local_slot == 0u32 {
-                                true -> set_incomplete(stack),
-                                false -> {
-                                    |flow|::stmt_statements_set(
-                                        @mutable table.statements,
-                                        row as u64,
-                                        |flow|::StatementNode::LocalData { slot: local_slot - 1u32 }
-                                    );
+                            let ld_slot: u32 = table.statements.local_data_count;
+                            transition (ld_slot as u64) < table.statements.local_data.length && ld_slot < 4294967295u32 {
+                                false -> set_incomplete(stack),
+                                true -> {
+                                    let ld_view: @mutable [|flow|::TableLocalData] = |dyn|::as_mut_slice::<|flow|::TableLocalData>(@mutable table.statements.local_data);
+                                    let st_view: @mutable [|flow|::StatementNode] = |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable table.statements.statements);
+                                    let sh_view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.statements.handles);
+                                    ld_view[ld_slot as u64] = binding;
+                                    table.statements.local_data_count = ld_slot + 1u32;
+                                    st_view[row as u64] = |flow|::StatementNode::LocalData { slot: ld_slot };
                                     table.statements.count = row + 1u32;
-                                    |flow|::stmt_handles_set(
-                                        @mutable table.statements,
-                                        h_idx as u64,
-                                        |spans|::PageHandle { arena_index: row + 1u32, generation: generation }
-                                    );
+                                    sh_view[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
                                     table.statements.handle_count = h_idx + 1u32;
                                     stack.published = row + 1u32;
                                     set_read(stack, |input|::cursor_advance(stream, init_rest))

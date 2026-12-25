@@ -836,36 +836,29 @@ machine fast_operand(
                                         code == |st|::FAST_DOLLAR -> 5u8,
                                         _ -> 6u8
                                     };
-                                    transition |st|::set_frame(
-                                            @mutable stack.frames,
-                                            depth,
-                                            |st|::Frame::SimplePrefix {
-                                                tag: simple_tag,
-                                                source_id: source_id,
-                                                span_start: tok_start_u32,
-                                                span_end: tok_end_u32
-                                            }
-                                        ) {
-                                        false -> |st|::FAST_INCOMPLETE,
-                                        true -> {
-                                            fast_operand(
-                                                source,
-                                                stream,
-                                                kinds,
-                                                starts,
-                                                limit,
-                                                source_id,
-                                                constant_position,
-                                                generation,
-                                                table,
-                                                types,
-                                                stack,
-                                                |st|::fast_next_pos_slice(kinds, position, limit),
-                                                depth + 1u64,
-                                                remaining - 1u64
-                                            )
-                                        }
-                                    }
+                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    fv[depth] = |st|::Frame::SimplePrefix {
+                                        tag: simple_tag,
+                                        source_id: source_id,
+                                        span_start: tok_start_u32,
+                                        span_end: tok_end_u32
+                                    };
+                                    fast_operand(
+                                        source,
+                                        stream,
+                                        kinds,
+                                        starts,
+                                        limit,
+                                        source_id,
+                                        constant_position,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        |st|::fast_next_pos_slice(kinds, position, limit),
+                                        depth + 1u64,
+                                        remaining - 1u64
+                                    )
                                 }
                             }
                         },
@@ -874,27 +867,24 @@ machine fast_operand(
                             transition !|st|::ensure_frame_slot(stack, depth) {
                                 true -> |st|::FAST_INCOMPLETE,
                                 false -> {
-                                    transition |st|::set_frame(@mutable stack.frames, depth, |st|::Frame::Group) {
-                                        false -> |st|::FAST_INCOMPLETE,
-                                        true -> {
-                                            fast_operand(
-                                                source,
-                                                stream,
-                                                kinds,
-                                                starts,
-                                                limit,
-                                                source_id,
-                                                constant_position,
-                                                generation,
-                                                table,
-                                                types,
-                                                stack,
-                                                |st|::fast_next_pos_slice(kinds, position, limit),
-                                                depth + 1u64,
-                                                remaining - 1u64
-                                            )
-                                        }
-                                    }
+                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    fv[depth] = |st|::Frame::Group;
+                                    fast_operand(
+                                        source,
+                                        stream,
+                                        kinds,
+                                        starts,
+                                        limit,
+                                        source_id,
+                                        constant_position,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        |st|::fast_next_pos_slice(kinds, position, limit),
+                                        depth + 1u64,
+                                        remaining - 1u64
+                                    )
                                 }
                             }
                         },
@@ -1257,27 +1247,24 @@ machine fast_value(
                             transition !|st|::ensure_frame_slot(stack, depth) {
                                 true -> |st|::FAST_INCOMPLETE,
                                 false -> {
-                                    transition |st|::set_frame(@mutable stack.frames, depth, |st|::Frame::SimpleCall { callee: handle, value_base: arg_base }) {
-                                        false -> |st|::FAST_INCOMPLETE,
-                                        true -> {
-                                            fast_operand(
-                                                source,
-                                                stream,
-                                                kinds,
-                                                starts,
-                                                limit,
-                                                source_id,
-                                                constant_position,
-                                                generation,
-                                                table,
-                                                types,
-                                                stack,
-                                                first_arg,
-                                                depth + 1u64,
-                                                remaining - 1u64
-                                            )
-                                        }
-                                    }
+                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    fv[depth] = |st|::Frame::SimpleCall { callee: handle, value_base: arg_base };
+                                    fast_operand(
+                                        source,
+                                        stream,
+                                        kinds,
+                                        starts,
+                                        limit,
+                                        source_id,
+                                        constant_position,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        first_arg,
+                                        depth + 1u64,
+                                        remaining - 1u64
+                                    )
                                 }
                             }
                         },
@@ -1378,20 +1365,18 @@ machine fast_value(
                             transition position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
-                                    transition |st|::set_frame(
-                                            @mutable stack.frames,
-                                            depth,
-                                            |st|::Frame::IndexStart {
+                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    transition depth < fv.length {
+                                        false -> |st|::FAST_INCOMPLETE,
+                                        true -> {
+                                            fv[depth] = |st|::Frame::IndexStart {
                                                 site: |st|::IndexSite {
                                                     collection: handle,
                                                     source_id: source_id,
                                                     span_start: starts[position],
                                                     span_end: starts[position + 1u64]
                                                 }
-                                            }
-                                        ) {
-                                        false -> |st|::FAST_INCOMPLETE,
-                                        true -> {
+                                            };
                                             fast_operand(
                                                 source,
                                                 stream,
@@ -1557,19 +1542,17 @@ machine fast_value(
                                     transition position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
-                                            transition |st|::set_frame(
-                                                    @mutable stack.frames,
-                                                    depth,
-                                                    |st|::Frame::Binary {
+                                            let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                            transition depth < fv.length {
+                                                false -> |st|::FAST_INCOMPLETE,
+                                                true -> {
+                                                    fv[depth] = |st|::Frame::Binary {
                                                         left: handle,
                                                         infix: next_infix,
                                                         source_id: source_id,
                                                         span_start: starts[position],
                                                         span_end: starts[position + 1u64]
-                                                    }
-                                                ) {
-                                                false -> |st|::FAST_INCOMPLETE,
-                                                true -> {
+                                                    };
                                                     fast_operand(
                                                         source,
                                                         stream,
