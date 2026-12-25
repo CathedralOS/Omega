@@ -2,7 +2,10 @@
 // acyclic definitions, shared proof cells, and branch-isolated normalization.
 
 use super::*;
+use proof_admission::ProofRule;
+use semantic_vocabulary::{IntegerMathTerm, PropositionContext, ScalarTerm};
 use terminal_check_tables::values::ValueOrigin;
+use terminal_psi::PrimitiveJudgment;
 
 fn node(conclusion: Proposition, rule: ProofRule) -> ProofNode {
     ProofNode { conclusion, rule }
