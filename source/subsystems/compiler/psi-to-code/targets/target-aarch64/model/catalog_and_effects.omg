@@ -3,6 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/register_model/constraint_catalog.rs`
 // and `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/machine_effects/{machine_effects.rs,scalar_call.rs}` 1:1.
 
+use {wire}/hashes/digest_encoder.omg as dde;
+use {backend_target}/features/aarch64_features.omg as af;
 use {backend_target}/target_profile.omg as tp;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_register_model}/constraint_catalog.omg as cc;
@@ -106,6 +108,7 @@ public const OP_SHAPE_FLOAT_USE_USE_DEF: u8 = 12u8;
 public const OP_SHAPE_FLOAT_USE_USE: u8 = 13u8;
 public const OP_SHAPE_VEC_USE_DEF: u8 = 14u8;
 public const OP_SHAPE_VEC_USE_USE_DEF: u8 = 15u8;
+public const OP_SHAPE_3USE_2EARLY_DEF: u8 = 16u8;
 
 public const IMP_NONE: u8 = 0u8;
 public const IMP_NZCV_DEF: u8 = 1u8;
@@ -129,6 +132,7 @@ public const CLOB_Q31: u8 = 6u8;
 public const CLOB_X9_X15: u8 = 7u8;
 public const CLOB_X9_X10_X11_X15: u8 = 8u8;
 public const CLOB_X9_X16: u8 = 9u8;
+public const CLOB_Q0_3_NZCV: u8 = 10u8;
 
 // --- AArch64 MachineSemanticKind tags (`machine_effects.rs`) ---
 
@@ -323,12 +327,13 @@ public machine check_aarch64_effect_catalog_inputs(
     }
 }
 
-// Exact total count of required AArch64 register constraints (`constraint_catalog.rs:2794-2829`).
+// Exact total count of required AArch64 register constraints (`constraint_catalog.rs:2821-2857`).
 public machine canonical_required_constraint_total(
 ) -> u64 {
-    let private_scalar_and_unit: u64 = 4u64 * 7u64;
+    let register_calls_both_abis: u64 = |ck|::REG_CALL_KEY_COUNT + |ck|::REG_CALL_KEY_COUNT + |ck|::REG_UNIT_CALL_KEY_COUNT + |ck|::REG_UNIT_CALL_KEY_COUNT;
+    let mixed_units_both_abis: u64 = |ck|::MIXED_UNIT_CALL_KEY_COUNT + |ck|::MIXED_UNIT_CALL_KEY_COUNT;
     let per_abi_dynamic: u64 = |ck|::FLOAT_SCALAR_CALL_KEY_COUNT + 1u64 + |ck|::INDIRECT_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_CALL_KEY_COUNT + |ck|::MIXED_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_RET_KEY_COUNT + |ck|::VEC128_UNIT_CALL_KEY_COUNT + |ck|::VEC128_SCALAR_CALL_KEY_COUNT + |ck|::VEC128_AGG_CALL_KEY_COUNT + 1u64;
-    |ck|::AARCH64_REQUIRED_CONSTRAINT_COUNT + private_scalar_and_unit + |ck|::MIXED_UNIT_CALL_KEY_COUNT + |ck|::MIXED_UNIT_CALL_KEY_COUNT + per_abi_dynamic + per_abi_dynamic + 2u64 + |ck|::LINUX_SYSCALL_KEY_COUNT
+    |ck|::AARCH64_REQUIRED_CONSTRAINT_COUNT + register_calls_both_abis + mixed_units_both_abis + per_abi_dynamic + per_abi_dynamic + 2u64 + |ck|::LINUX_SYSCALL_KEY_COUNT
 }
 
 // --- Flat-pool core constraint-row builder (`constraint_catalog.rs`) ---
@@ -372,7 +377,7 @@ machine fixed_op(
 machine op_shape_len(
     shape: u8
 ) -> u64
-    ensures result <= 4u64 {
+    ensures result <= 5u64 {
     match shape {
         0u8 -> 0u64,
         1u8 -> 1u64,
@@ -390,6 +395,7 @@ machine op_shape_len(
         7u8 -> 4u64,
         10u8 -> 4u64,
         11u8 -> 4u64,
+        16u8 -> 5u64,
         _ -> 0u64
     }
 }
@@ -398,7 +404,7 @@ machine op_shape_item(
     shape: u8,
     index: u64
 ) -> |cc|::RegisterOperandConstraint
-    requires index < 4u64 {
+    requires index < 5u64 {
     let position: u16 = index as u16;
     match shape {
         1u8 -> alloc_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false),
@@ -454,6 +460,12 @@ machine op_shape_item(
             match index < 2u64 {
                 true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
                 false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
+            }
+        },
+        16u8 -> {
+            match index < 3u64 {
+                true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+                false -> alloc_op(position, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
             }
         },
         _ -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false)
@@ -550,7 +562,7 @@ machine imp_def_unit(
 machine clob_len(
     clob: u8
 ) -> u64
-    ensures result <= 8u64 {
+    ensures result <= 9u64 {
     match clob {
         1u8 -> 1u64,
         2u8 -> 2u64,
@@ -561,6 +573,7 @@ machine clob_len(
         7u8 -> 2u64,
         8u8 -> 4u64,
         9u8 -> 2u64,
+        10u8 -> 9u64,
         _ -> 0u64
     }
 }
@@ -633,6 +646,19 @@ machine clob_unit(
                 false -> |fe|::UNIT_X16
             }
         },
+        10u8 -> {
+            match index {
+                0u64 -> UNIT_Q0_LO,
+                1u64 -> UNIT_Q0_HI,
+                2u64 -> UNIT_Q1_LO,
+                3u64 -> UNIT_Q1_HI,
+                4u64 -> UNIT_Q2_LO,
+                5u64 -> UNIT_Q2_HI,
+                6u64 -> UNIT_Q3_LO,
+                7u64 -> UNIT_Q3_HI,
+                _ -> |fe|::UNIT_NZCV
+            }
+        },
         _ -> 0u16
     }
 }
@@ -647,7 +673,7 @@ public machine append_core_constraint_row(
     imp: u8,
     clob: u8
 ) -> |ck|::CallRowPoolCursor {
-    let tags_valid: bool8 = op_shape <= OP_SHAPE_VEC_USE_USE_DEF && imp <= IMP_SP_FPCR_USE_FPCR_DEF && clob <= 9u8;
+    let tags_valid: bool8 = op_shape <= OP_SHAPE_3USE_2EARLY_DEF && imp <= IMP_SP_FPCR_USE_FPCR_DEF && clob <= CLOB_Q0_3_NZCV;
     let n_ops: u64 = op_shape_len(op_shape);
     let n_uses: u64 = imp_use_len(imp);
     let n_defs: u64 = imp_def_len(imp);
@@ -712,7 +738,7 @@ public machine append_core_constraint_row(
         operand_index: u64,
         count: u64
     )
-        requires operand_index <= count && count <= 4u64 && base <= 1000000000u64 && base + count <= op_pool.length
+        requires operand_index <= count && count <= 5u64 && base <= 1000000000u64 && base + count <= op_pool.length
         terminates by count - operand_index {
         transition operand_index < count {
             true -> {
@@ -763,7 +789,7 @@ public machine append_core_constraint_row(
         clobber_index: u64,
         count: u64
     )
-        requires clobber_index <= count && count <= 8u64 && base <= 1000000003u64 && base + count <= unit_pool.length
+        requires clobber_index <= count && count <= 9u64 && base <= 1000000003u64 && base + count <= unit_pool.length
         terminates by count - clobber_index {
         transition clobber_index < count {
             true -> {
@@ -3293,5 +3319,471 @@ public machine aarch64_saturating_effect_size_and_flags(
             |fe|::TRAP_NEVER,
             |fe|::CTRL_FALL_THROUGH
         )
+    }
+}
+
+// --- AArch64 Register Constraint Catalog Validation & Target-Scoped Builder (`constraint_catalog.rs`) ---
+
+public data Aarch64CatalogValidationResult [copy] {
+    error: u8;
+    structural_error: u8;
+    bad_constraint: u16;
+    bad_detail: u16;
+    bad_key: |cc|::RegisterConstraintKey;
+    identity: [u8; 32];
+}
+
+public data Aarch64CatalogBuildResult [copy] {
+    ok: bool8;
+    abi: u8;
+    row_len: u64;
+    op_len: u64;
+    unit_len: u64;
+}
+
+machine fail_aarch64_catalog(
+    error_code: u8,
+    structural_error: u8,
+    bad_constraint: u16,
+    bad_detail: u16,
+    bad_key: |cc|::RegisterConstraintKey
+) -> Aarch64CatalogValidationResult {
+    Aarch64CatalogValidationResult {
+        error: error_code,
+        structural_error: structural_error,
+        bad_constraint: bad_constraint,
+        bad_detail: bad_detail,
+        bad_key: bad_key,
+        identity: |af|::digest32_zero()
+    }
+}
+
+// Validates an AArch64 register constraint catalog against the canonical AArch64 physical register model.
+// Checks architecture, canonical model identity, non-empty required key coverage, strictly sorted unique
+// keys, valid register views/classes/units, and computes the domain-separated BLAKE3 catalog identity.
+public machine validate_aarch64_register_constraint_catalog(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    model_digest: [u8; 32],
+    canonical_digest: [u8; 32],
+    catalog_arch: u8,
+    model_arch: u8,
+    model_unit_count: u64,
+    model_views: @[|rv|::RegisterView],
+    model_classes: @[|rv|::RegisterClass],
+    model_view_pool: @[u16],
+    required: @[|cc|::RegisterConstraintKey],
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    unit_pool: @[u16]
+) -> Aarch64CatalogValidationResult {
+    let model_check: u8 = check_aarch64_catalog_model(model_arch, model_digest, canonical_digest);
+    transition model_check != CAT_ERR_NONE {
+        true -> fail_aarch64_catalog(model_check, |cc|::CCAT_OK, 0u16, 0u16, |ck|::key_call(0u32)),
+        false -> {
+            transition catalog_arch != |tp|::ARCH_AARCH64 {
+                true -> fail_aarch64_catalog(CAT_ERR_ARCH_MISMATCH, |cc|::CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, |ck|::key_call(0u32)),
+                false -> {
+                    transition required.length == 0u64 || constraints.length == 0u64 {
+                        true -> fail_aarch64_catalog(CAT_ERR_STRUCTURAL, |cc|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS, 0u16, 0u16, |ck|::key_call(0u32)),
+                        false -> {
+                            let structural: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+                                enc,
+                                scratch,
+                                @model_digest,
+                                catalog_arch,
+                                model_arch,
+                                model_unit_count,
+                                model_views,
+                                model_classes,
+                                model_view_pool,
+                                required,
+                                constraints,
+                                operand_pool,
+                                unit_pool
+                            );
+                            transition structural.error != |cc|::CCAT_OK {
+                                true ->
+                                    fail_aarch64_catalog(
+                                        CAT_ERR_STRUCTURAL,
+                                        structural.error,
+                                        structural.bad_constraint,
+                                        structural.bad_detail,
+                                        structural.bad_key
+                                    ),
+                                false ->
+                                    Aarch64CatalogValidationResult {
+                                        error: CAT_ERR_NONE,
+                                        structural_error: |cc|::CCAT_OK,
+                                        bad_constraint: 0u16,
+                                        bad_detail: 0u16,
+                                        bad_key: |ck|::key_call(0u32),
+                                        identity: structural.identity
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unit_is_call_clobbered(
+    unit_id: u16,
+    darwin: bool8
+) -> bool8 {
+    let is_fixed: bool8 = unit_id == 31u16 || unit_id == 32u16 || unit_id == 98u16 || unit_id == 99u16 || unit_id == 100u16 || (darwin && unit_id == 18u16);
+    let is_call_def: bool8 = unit_id == 30u16;
+    let is_callee_gpr: bool8 = unit_id >= 19u16 && unit_id <= 29u16;
+    let is_callee_vec_lo: bool8 = unit_id == 49u16 || unit_id == 51u16 || unit_id == 53u16 || unit_id == 55u16 || unit_id == 57u16 || unit_id == 59u16
+        || unit_id == 61u16 || unit_id == 63u16;
+    !is_fixed && !is_call_def && !is_callee_gpr && !is_callee_vec_lo
+}
+
+machine append_base_register_unit_call_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: |ck|::CallRowPoolCursor,
+    darwin: bool8
+) -> |ck|::CallRowPoolCursor
+    requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_pool.length
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length {
+    transition !current.ok || current.unit_len > 1000000000u64 || current.unit_len + 4u64 > unit_pool.length {
+        true -> |ck|::CallRowPoolCursor {
+                ok: false,
+                row_len: current.row_len,
+                op_len: current.op_len,
+                unit_len: current.unit_len
+            },
+        false -> {
+            let imp_use_start: u64 = current.unit_len;
+            unit_pool[imp_use_start] = |fe|::UNIT_SP;
+            unit_pool[imp_use_start + 1u64] = |fe|::UNIT_PC;
+            let imp_def_start: u64 = imp_use_start + 2u64;
+            unit_pool[imp_def_start] = UNIT_X30;
+            unit_pool[imp_def_start + 1u64] = |fe|::UNIT_PC;
+            let clob_start: u64 = imp_def_start + 2u64;
+            let clob_end: u64 = write_caller_saved_clobbers(unit_pool, clob_start, darwin, 0u16);
+            transition clob_end == clob_start {
+                true -> |ck|::CallRowPoolCursor {
+                        ok: false,
+                        row_len: current.row_len,
+                        op_len: current.op_len,
+                        unit_len: current.unit_len
+                    },
+                false -> {
+                    let seeded: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor {
+                        ok: true,
+                        row_len: current.row_len,
+                        op_len: current.op_len,
+                        unit_len: clob_end
+                    };
+                    let imp_uses: |rv|::SliceRange = |rv|::SliceRange { start: imp_use_start, end: imp_def_start };
+                    let imp_defs: |rv|::SliceRange = |rv|::SliceRange { start: imp_def_start, end: clob_start };
+                    let clobbers: |rv|::SliceRange = |rv|::SliceRange { start: clob_start, end: clob_end };
+                    emit_unit_rows(rows, op_pool, unit_pool.length, seeded, darwin, imp_uses, imp_defs, clobbers, 0u64)
+                }
+            }
+        }
+    }
+
+    machine write_caller_saved_clobbers(
+        unit_pool: @mutable [u16],
+        write_pos: u64,
+        darwin: bool8,
+        unit_id: u16
+    ) -> u64
+        requires write_pos <= unit_pool.length && unit_id <= 101u16
+        ensures result <= unit_pool.length
+        terminates by 101u16 - unit_id {
+        transition unit_id < 101u16 {
+            true -> {
+                transition unit_is_call_clobbered(unit_id, darwin) {
+                    true -> {
+                        transition write_pos < unit_pool.length {
+                            true -> {
+                                unit_pool[write_pos] = unit_id;
+                                write_caller_saved_clobbers(unit_pool, write_pos + 1u64, darwin, unit_id + 1u16)
+                            },
+                            false -> write_pos
+                        }
+                    },
+                    false -> write_caller_saved_clobbers(unit_pool, write_pos, darwin, unit_id + 1u16)
+                }
+            },
+            false -> write_pos
+        }
+    }
+
+    machine emit_unit_rows(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_cap: u64,
+        current: |ck|::CallRowPoolCursor,
+        darwin: bool8,
+        imp_uses: |rv|::SliceRange,
+        imp_defs: |rv|::SliceRange,
+        clobbers: |rv|::SliceRange,
+        arity: u64
+    ) -> |ck|::CallRowPoolCursor
+        requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_cap && arity <= 9u64
+        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+        terminates by 9u64 - arity {
+        transition current.ok && arity < 9u64 {
+            true -> {
+                let op_start: u64 = current.op_len;
+                transition current.row_len < rows.length && current.row_len < 65535u64 && op_start <= 1000000000u64 && op_start + arity <= op_pool.length {
+                    true -> {
+                        write_arg_ops(op_pool, op_start, 0u64, arity);
+                        rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                            id: current.row_len as u16,
+                            key: |ck|::register_unit_call_key_at(darwin, arity),
+                            operands: |rv|::SliceRange { start: op_start, end: op_start + arity },
+                            implicit_uses: imp_uses,
+                            implicit_defs: imp_defs,
+                            clobbers: clobbers
+                        };
+                        let next_cursor: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor {
+                            ok: true,
+                            row_len: current.row_len + 1u64,
+                            op_len: op_start + arity,
+                            unit_len: current.unit_len
+                        };
+                        emit_unit_rows(rows, op_pool, unit_cap, next_cursor, darwin, imp_uses, imp_defs, clobbers, arity + 1u64)
+                    },
+                    false -> |ck|::CallRowPoolCursor {
+                            ok: false,
+                            row_len: current.row_len,
+                            op_len: current.op_len,
+                            unit_len: current.unit_len
+                        }
+                }
+            },
+            false -> current
+        }
+    }
+
+    machine write_arg_ops(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        base_offset: u64,
+        arg_index: u64,
+        arity: u64
+    )
+        requires base_offset <= 1000000000u64 && arity <= 8u64 && arg_index <= arity && base_offset + arity <= op_pool.length
+        terminates by arity - arg_index {
+        transition arg_index < arity {
+            true -> {
+                op_pool[base_offset + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(arg_index as u8));
+                write_arg_ops(op_pool, base_offset, arg_index + 1u64, arity)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine heapsort_constraint_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    row_count: u64
+)
+    requires row_count <= rows.length {
+    transition row_count <= 1u64 || row_count > 1000000000u64 {
+        true -> {},
+        false -> {
+            heapify_loop(rows, row_count, row_count / 2u64);
+            extract_loop(rows, row_count)
+        }
+    }
+
+    machine sift_down(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        root_index: u64,
+        heap_end: u64
+    )
+        requires heap_end <= rows.length && heap_end <= 1000000000u64 && root_index < heap_end
+        terminates by heap_end - root_index {
+        let left_child: u64 = 2u64 * root_index + 1u64;
+        transition left_child < heap_end {
+            true -> {
+                let largest_after_left: u64 = match |cc|::constraint_key_cmp(rows[left_child].key, rows[root_index].key) > 0i8 {
+                    true -> left_child,
+                    false -> root_index
+                };
+                let right_child: u64 = left_child + 1u64;
+                let largest_index: u64 = match right_child < heap_end {
+                    true ->
+                        match |cc|::constraint_key_cmp(rows[right_child].key, rows[largest_after_left].key) > 0i8 {
+                            true -> right_child,
+                            false -> largest_after_left
+                        },
+                    false -> largest_after_left
+                };
+                transition largest_index > root_index && largest_index < heap_end {
+                    true -> {
+                        let saved_row: |cc|::RegisterInstructionConstraint = rows[root_index];
+                        rows[root_index] = rows[largest_index];
+                        rows[largest_index] = saved_row;
+                        sift_down(rows, largest_index, heap_end)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify_loop(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        row_count: u64,
+        remaining: u64
+    )
+        requires row_count <= rows.length && row_count <= 1000000000u64 && remaining <= row_count
+        terminates by remaining {
+        transition remaining > 0u64 {
+            true -> {
+                let next_root: u64 = remaining - 1u64;
+                sift_down(rows, next_root, row_count);
+                heapify_loop(rows, row_count, next_root)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_loop(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        heap_end: u64
+    )
+        requires heap_end <= rows.length && heap_end <= 1000000000u64
+        terminates by heap_end {
+        transition heap_end > 1u64 {
+            true -> {
+                let next_end: u64 = heap_end - 1u64;
+                let saved_row: |cc|::RegisterInstructionConstraint = rows[0u64];
+                rows[0u64] = rows[next_end];
+                rows[next_end] = saved_row;
+                sift_down(rows, 0u64, next_end);
+                extract_loop(rows, next_end)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine finalize_sorted_catalog_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    required_out: @mutable [|cc|::RegisterConstraintKey],
+    row_count: u64,
+    row_index: u64
+)
+    requires row_count <= rows.length && row_count <= required_out.length && row_count <= 65535u64 && row_index <= row_count
+    terminates by row_count - row_index {
+    transition row_index < row_count {
+        true -> {
+            let current_row: |cc|::RegisterInstructionConstraint = rows[row_index];
+            rows[row_index] = |cc|::RegisterInstructionConstraint {
+                id: row_index as u16,
+                key: current_row.key,
+                operands: current_row.operands,
+                implicit_uses: current_row.implicit_uses,
+                implicit_defs: current_row.implicit_defs,
+                clobbers: current_row.clobbers
+            };
+            required_out[row_index] = current_row.key;
+            finalize_sorted_catalog_rows(rows, required_out, row_count, row_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Builds a target-scoped AArch64 register constraint catalog combining core instruction rows,
+// `AARCH64_VECTOR_COPY_BYTES`, base register-unit call rows, and all calling-convention emitters
+// (mixed, normalized-foreign, Linux syscalls on ELF, float-scalar, indirect-result, and vector128),
+// sorted by key with sequential constraint IDs and matching sorted `required_out` keys.
+public machine aarch64_register_constraint_catalog_for(
+    target: |tp|::NativeTarget,
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    required_out: @mutable [|cc|::RegisterConstraintKey]
+) -> Aarch64CatalogBuildResult
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length && result.row_len <= required_out.length {
+    let abi: u8 = |ck|::aarch64_selected_abi(target);
+    transition abi == |ck|::ABI_NONE {
+        true -> Aarch64CatalogBuildResult {
+                ok: false,
+                abi: |ck|::ABI_NONE,
+                row_len: 0u64,
+                op_len: 0u64,
+                unit_len: 0u64
+            },
+        false -> {
+            let darwin: bool8 = abi == |ck|::ABI_DARWIN;
+            let cursor_init: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+            let after_core: |ck|::CallRowPoolCursor = append_aarch64_core_sample_rows(rows, op_pool, unit_pool, cursor_init);
+            let after_vec_copy: |ck|::CallRowPoolCursor = append_core_constraint_row(
+                rows,
+                op_pool,
+                unit_pool,
+                after_core,
+                |ck|::key_insn(|ck|::AARCH64_VECTOR_COPY_BYTES),
+                OP_SHAPE_3USE_2EARLY_DEF,
+                IMP_NONE,
+                CLOB_Q0_3_NZCV
+            );
+            transition !after_vec_copy.ok || after_vec_copy.row_len > rows.length || after_vec_copy.op_len > op_pool.length || after_vec_copy.unit_len > unit_pool.length {
+                true -> Aarch64CatalogBuildResult {
+                        ok: false,
+                        abi: abi,
+                        row_len: 0u64,
+                        op_len: 0u64,
+                        unit_len: 0u64
+                    },
+                false -> {
+                    let after_base_calls: |ck|::CallRowPoolCursor = append_base_register_unit_call_rows(rows, op_pool, unit_pool, after_vec_copy, darwin);
+                    let after_mixed: |ck|::CallRowPoolCursor = |ck|::append_aarch64_mixed_call_constraints(rows, op_pool, unit_pool, after_base_calls, darwin);
+                    let after_norm: |ck|::CallRowPoolCursor = |ck|::append_aarch64_normalized_foreign_constraints(rows, op_pool, unit_pool, after_mixed, darwin);
+                    let after_syscalls: |ck|::CallRowPoolCursor = match target.object_format == |tp|::FMT_ELF {
+                        true -> |ck|::append_linux_system_call_rows(rows, op_pool, unit_pool, after_norm),
+                        false -> after_norm
+                    };
+                    let after_float: |ck|::CallRowPoolCursor = |ck|::append_aarch64_float_scalar_call_constraints(
+                        rows,
+                        op_pool,
+                        unit_pool,
+                        after_syscalls,
+                        darwin
+                    );
+                    let after_indirect: |ck|::CallRowPoolCursor = |ck|::append_aarch64_indirect_result_constraints(
+                        rows,
+                        op_pool,
+                        unit_pool,
+                        after_float,
+                        darwin
+                    );
+                    let after_vector: |ck|::CallRowPoolCursor = |ck|::append_aarch64_vector_call_constraints(rows, op_pool, unit_pool, after_indirect, darwin);
+                    transition !after_vector.ok || after_vector.row_len > rows.length || after_vector.row_len > required_out.length || after_vector.row_len > 65535u64 {
+                        true -> Aarch64CatalogBuildResult {
+                                ok: false,
+                                abi: abi,
+                                row_len: 0u64,
+                                op_len: 0u64,
+                                unit_len: 0u64
+                            },
+                        false -> {
+                            heapsort_constraint_rows(rows, after_vector.row_len);
+                            finalize_sorted_catalog_rows(rows, required_out, after_vector.row_len, 0u64);
+                            Aarch64CatalogBuildResult {
+                                ok: true,
+                                abi: abi,
+                                row_len: after_vector.row_len,
+                                op_len: after_vector.op_len,
+                                unit_len: after_vector.unit_len
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
