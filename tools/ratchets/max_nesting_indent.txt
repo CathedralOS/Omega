@@ -193,7 +193,6 @@
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/wide_integer_storage_and_abi/wide_integer_storage_and_abi.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/local_vector_and_fragment_compatibility.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/place_aliasing.omg
-104 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/records_arrays_and_runs/records_and_arrays_lowering.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/references_and_descriptors/references_and_descriptors_lowering.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalar_array_and_value_transport/scalar_array_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_f32x8_lowering.omg
@@ -269,7 +268,6 @@
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/progress_measure.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/rewrite_pipeline.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/analysis/load-forwarding/forwarding_index.omg
-104 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/analysis/load-forwarding/load_forwarding_admission.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/analysis/place_storage.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/call-inlining/policy/baseline_simd_and_provenance.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/call-inlining/rewrite/cfg_cleanup.omg

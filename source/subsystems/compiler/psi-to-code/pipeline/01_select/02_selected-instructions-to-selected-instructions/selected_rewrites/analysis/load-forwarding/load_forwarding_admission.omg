@@ -375,92 +375,75 @@ public machine extent_intersects(
     }
 }
 
+machine step_indexed_row(
+    origin: u64,
+    place: u64,
+    elem: LfMemoryAccess,
+    carriers: @[|fi|::ConstantCarrier],
+    carrier_count: u64,
+    landed: u64
+) -> |cb|::OptU64
+    requires carrier_count <= carriers.length {
+    let is_idx_role: bool8 = elem.role == ROLE_WRITE_INDEXED_PRIMITIVE || elem.role == ROLE_WRITE_INDEXED_STRUCTURAL;
+    match elem.origin == origin && elem.place == place && is_idx_role {
+        false -> |cb|::OptU64 { some: true, value: landed },
+        true -> {
+            let c: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, elem.index_value_id);
+            let stride: u64 = elem.stride as u64;
+            match {
+                !c.some -> |cb|::OptU64 { some: false, value: 0u64 },
+                stride == 0u64 -> |cb|::OptU64 { some: true, value: landed },
+                c.value > U32_MAX_U64 -> |cb|::OptU64 { some: false, value: 0u64 },
+                _ -> {
+                    let delta: u64 = c.value * stride;
+                    match delta <= U64_MAX - landed {
+                        true -> |cb|::OptU64 { some: true, value: landed + delta },
+                        false -> |cb|::OptU64 { some: false, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine fold_indexed_rows_loop(
     origin: u64,
     place: u64,
     sorted_rows: @[|fi|::InstAccessEntry],
     span_start: u64,
     span_end: u64,
-    index: u64,
+    idx: u64,
     all_accesses: @[LfMemoryAccess],
     carriers: @[|fi|::ConstantCarrier],
     carrier_count: u64,
     landed: u64
 ) -> |cb|::OptU64
-    requires span_start <= index && index <= span_end && span_end <= sorted_rows.length
+    requires span_start <= idx && idx <= span_end && span_end <= sorted_rows.length
     requires carrier_count <= carriers.length
-    terminates by span_end - index {
-    transition index >= span_end {
+    terminates by span_end - idx {
+    transition idx >= span_end {
         true -> |cb|::OptU64 { some: true, value: landed },
         false -> {
-            let position: u64 = sorted_rows[index].row_position;
-            transition position >= all_accesses.length {
+            let pos: u64 = sorted_rows[idx].row_position;
+            transition pos >= all_accesses.length {
                 true -> |cb|::OptU64 { some: false, value: 0u64 },
                 false -> {
-                    let elem: LfMemoryAccess = all_accesses[position];
-                    let is_idx_role: bool8 = elem.role == ROLE_WRITE_INDEXED_PRIMITIVE || elem.role == ROLE_WRITE_INDEXED_STRUCTURAL;
-                    transition elem.origin == origin && elem.place == place && is_idx_role {
-                        false ->
+                    let next_landed: |cb|::OptU64 = step_indexed_row(origin, place, all_accesses[pos], carriers, carrier_count, landed);
+                    transition next_landed.some {
+                        false -> next_landed,
+                        true ->
                             fold_indexed_rows_loop(
                                 origin,
                                 place,
                                 sorted_rows,
                                 span_start,
                                 span_end,
-                                index + 1u64,
+                                idx + 1u64,
                                 all_accesses,
                                 carriers,
                                 carrier_count,
-                                landed
-                            ),
-                        true -> {
-                            let count: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, elem.index_value_id);
-                            transition !count.some {
-                                true -> |cb|::OptU64 { some: false, value: 0u64 },
-                                false -> {
-                                    let stride: u64 = elem.stride as u64;
-                                    transition stride == 0u64 {
-                                        true ->
-                                            fold_indexed_rows_loop(
-                                                origin,
-                                                place,
-                                                sorted_rows,
-                                                span_start,
-                                                span_end,
-                                                index + 1u64,
-                                                all_accesses,
-                                                carriers,
-                                                carrier_count,
-                                                landed
-                                            ),
-                                        false -> {
-                                            transition count.value <= U32_MAX_U64 {
-                                                false -> |cb|::OptU64 { some: false, value: 0u64 },
-                                                true -> {
-                                                    let delta: u64 = count.value * stride;
-                                                    transition delta <= U64_MAX - landed {
-                                                        true ->
-                                                            fold_indexed_rows_loop(
-                                                                origin,
-                                                                place,
-                                                                sorted_rows,
-                                                                span_start,
-                                                                span_end,
-                                                                index + 1u64,
-                                                                all_accesses,
-                                                                carriers,
-                                                                carrier_count,
-                                                                landed + delta
-                                                            ),
-                                                        false -> |cb|::OptU64 { some: false, value: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                                next_landed.value
+                            )
                     }
                 }
             }
@@ -541,8 +524,10 @@ public machine interferes(
     inlined_ops: @[u64],
     inlined_count: u64
 ) -> bool8 {
-    transition |fi|::is_inlined_origin(inlined_ops, inlined_count, access.origin) {
-        true -> {
+    let is_seq_write: bool8 = access.role == ROLE_WRITE_BYTE_SEQUENCE || access.role == ROLE_WRITE_BYTE_SPAN || access.role == ROLE_WRITE_ELEMENT_VIEW
+        || access.role == ROLE_WRITE_INDEXED_PRIMITIVE || access.role == ROLE_WRITE_INDEXED_STRUCTURAL;
+    match {
+        |fi|::is_inlined_origin(inlined_ops, inlined_count, access.origin) -> {
             // An inlined callee's `access.place` lives in the callee's local PlaceId
             // namespace and may alias any caller place at any offset. Only reads,
             // outgoing-argument staging, and private `SLOT_INLINED` stack slots are
@@ -551,70 +536,24 @@ public machine interferes(
             let private_slot: bool8 = access.slot_kind == SLOT_INLINED && (access.role == ROLE_WRITE_LOCAL || access.role == ROLE_ADDRESS_LOCAL);
             !non_interfering && !private_slot
         },
-        false -> {
-            transition access.role == ROLE_WRITE_BACKING || access.role == ROLE_WRITE_BACKING_SPAN {
-                true -> true,
-                false -> {
-                    transition access.role == ROLE_WRITE_PLACE {
-                        true ->
-                            access.place != fwd.place || extent_intersects(
-                                fwd.byte_offset,
-                                fwd.byte_count,
-                                fwd.has_sequence_index,
-                                access.byte_offset,
-                                access.byte_count
-                            ),
-                        false -> {
-                            let is_seq_write: bool8 = access.role == ROLE_WRITE_BYTE_SEQUENCE || access.role == ROLE_WRITE_BYTE_SPAN || access.role == ROLE_WRITE_ELEMENT_VIEW
-                                || access.role == ROLE_WRITE_INDEXED_PRIMITIVE || access.role == ROLE_WRITE_INDEXED_STRUCTURAL;
-                            transition is_seq_write {
-                                true -> access.place != fwd.place || extent_reached_by(fwd, access, sorted_rows, span, all_accesses, carriers, carrier_count),
-                                false -> {
-                                    transition access.role == ROLE_WRITE_LOCAL {
-                                        true -> {
-                                            let touches_other: bool8 = access.place != fwd.place && local_slot_is_place_storage(
-                                                access.slot_kind,
-                                                access.slot_place,
-                                                access.slot_op,
-                                                access.place,
-                                                structural_places
-                                            );
-                                            let touches_fwd: bool8 = local_slot_is_place_storage(
-                                                access.slot_kind,
-                                                access.slot_place,
-                                                access.slot_op,
-                                                fwd.place,
-                                                structural_places
-                                            ) && extent_intersects(
-                                                fwd.byte_offset,
-                                                fwd.byte_count,
-                                                fwd.has_sequence_index,
-                                                access.byte_offset,
-                                                access.byte_count
-                                            );
-                                            touches_other || touches_fwd
-                                        },
-                                        false -> {
-                                            transition access.role == ROLE_ADDRESS_LOCAL {
-                                                true ->
-                                                    local_slot_is_place_storage(
-                                                        access.slot_kind,
-                                                        access.slot_place,
-                                                        access.slot_op,
-                                                        access.place,
-                                                        structural_places
-                                                    ),
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        access.role == ROLE_WRITE_BACKING || access.role == ROLE_WRITE_BACKING_SPAN -> true,
+        access.role == ROLE_WRITE_PLACE ->
+            access.place != fwd.place || extent_intersects(fwd.byte_offset, fwd.byte_count, fwd.has_sequence_index, access.byte_offset, access.byte_count),
+        is_seq_write -> access.place != fwd.place || extent_reached_by(fwd, access, sorted_rows, span, all_accesses, carriers, carrier_count),
+        access.role == ROLE_WRITE_LOCAL -> {
+            let touches_other: bool8 = access.place != fwd.place && local_slot_is_place_storage(
+                access.slot_kind,
+                access.slot_place,
+                access.slot_op,
+                access.place,
+                structural_places
+            );
+            let touches_fwd: bool8 = local_slot_is_place_storage(access.slot_kind, access.slot_place, access.slot_op, fwd.place, structural_places)
+                && extent_intersects(fwd.byte_offset, fwd.byte_count, fwd.has_sequence_index, access.byte_offset, access.byte_count);
+            touches_other || touches_fwd
+        },
+        access.role == ROLE_ADDRESS_LOCAL -> local_slot_is_place_storage(access.slot_kind, access.slot_place, access.slot_op, access.place, structural_places),
+        _ -> false
     }
 }
 
@@ -820,6 +759,49 @@ machine collect_single_use0_inst_loop(
 }
 
 // Mirrors `admission.rs::forwarding_source` (including inlined-callee isolation).
+machine store64_local_forwarding_source(
+    inst: LfInstruction,
+    ops: @[LfOperand],
+    row: LfMemoryAccess,
+    fwd: ForwardedTarget,
+    structural_places: @[StructuralPlaceDecl],
+    constraint_rows: @[LfConstraintRow],
+    constraint_ops: @[LfConstraintOp],
+    has_store64_key: bool8,
+    store64_key: u32
+) -> SourceResult {
+    let slot_match: bool8 = inst.byte_offset == fwd.byte_offset && fwd.byte_count == 8u32 && row.role == ROLE_WRITE_LOCAL && row.slot_kind == inst.slot_kind
+        && row.slot_place == inst.slot_place && row.slot_op == inst.slot_op && local_slot_is_place_storage(
+        inst.slot_kind,
+        inst.slot_place,
+        inst.slot_op,
+        fwd.place,
+        structural_places
+    );
+    let crow: OptU32 = find_constraint_row_loop(constraint_rows, inst.constraint_key, 0u64);
+    let ci: u64 = crow.value as u64;
+    match {
+        !slot_match -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
+        !has_store64_key || store64_key != inst.constraint_key -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
+        crow.some && ci < constraint_rows.length -> {
+            let cs: u64 = constraint_rows[ci].ops_start as u64;
+            let cl: u64 = constraint_rows[ci].ops_len as u64;
+            let ce: u64 = cs + cl;
+            let os: u64 = inst.ops_start as u64;
+            let ol: u64 = inst.ops_len as u64;
+            let oe: u64 = os + ol;
+            match {
+                !(cs <= ce && ce <= constraint_ops.length) -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
+                !check_single_use0_constraint_loop(constraint_ops, cs, ce, cs, 0u32, false) -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
+                os <= oe && oe <= ops.length -> collect_single_use0_inst_loop(ops, os, oe, os, 0u32, 0u16, 0u32),
+                _ -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
+            }
+        },
+        _ -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 }
+    }
+}
+
+// Mirrors `admission.rs::forwarding_source` (including inlined-callee isolation).
 public machine forwarding_source(
     inst: LfInstruction,
     ops: @[LfOperand],
@@ -835,91 +817,28 @@ public machine forwarding_source(
     inlined_ops: @[u64],
     inlined_count: u64
 ) -> SourceResult {
-    transition fwd.byte_count > 8u32 || |fi|::is_inlined_origin(inlined_ops, inlined_count, row.origin) || row.place != fwd.place {
-        true -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-        false -> {
-            transition row.role == ROLE_WRITE_BYTE_SEQUENCE {
-                true -> sequence_source(inst, ops, fwd, row, carriers, carrier_count, constraint_rows, constraint_ops),
-                false -> {
-                    transition row.byte_offset != fwd.byte_offset || row.byte_count != fwd.byte_count {
-                        true -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-                        false -> {
-                            transition inst.kind == IK_STORE {
-                                true -> {
-                                    let exact_size: bool8 = !fwd.has_sequence_index && inst.byte_offset == fwd.byte_offset && (inst.byte_size as u32) == fwd.byte_count;
-                                    let place_route: bool8 = exact_size && (row.role == ROLE_WRITE_PLACE || (row.role == ROLE_WRITE_LOCAL && local_slot_is_place_storage(
-                                        row.slot_kind,
-                                        row.slot_place,
-                                        row.slot_op,
-                                        fwd.place,
-                                        structural_places
-                                    )));
-                                    transition !place_route {
-                                        true -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-                                        false -> place_store_value(inst, ops, constraint_rows, constraint_ops)
-                                    }
-                                },
-                                false -> {
-                                    transition inst.kind == IK_STORE64_LOCAL {
-                                        false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-                                        true -> {
-                                            let slot_match: bool8 = inst.byte_offset == fwd.byte_offset && fwd.byte_count == 8u32 && row.role == ROLE_WRITE_LOCAL
-                                                && row.slot_kind == inst.slot_kind && row.slot_place == inst.slot_place && row.slot_op == inst.slot_op
-                                                && local_slot_is_place_storage(inst.slot_kind, inst.slot_place, inst.slot_op, fwd.place, structural_places);
-                                            transition !slot_match {
-                                                true -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-                                                false -> {
-                                                    transition !has_store64_key || store64_key != inst.constraint_key {
-                                                        true -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
-                                                        false -> {
-                                                            let crow: OptU32 = find_constraint_row_loop(constraint_rows, inst.constraint_key, 0u64);
-                                                            let ci: u64 = crow.value as u64;
-                                                            transition !crow.some || ci >= constraint_rows.length {
-                                                                true -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
-                                                                false -> {
-                                                                    let cs: u64 = constraint_rows[ci].ops_start as u64;
-                                                                    let cl: u64 = constraint_rows[ci].ops_len as u64;
-                                                                    let ce: u64 = cs + cl;
-                                                                    transition cs > ce || ce > constraint_ops.length {
-                                                                        true -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
-                                                                        false -> {
-                                                                            transition !check_single_use0_constraint_loop(
-                                                                                    constraint_ops,
-                                                                                    cs,
-                                                                                    ce,
-                                                                                    cs,
-                                                                                    0u32,
-                                                                                    false
-                                                                                ) {
-                                                                                true -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
-                                                                                false -> {
-                                                                                    let os: u64 = inst.ops_start as u64;
-                                                                                    let ol: u64 = inst.ops_len as u64;
-                                                                                    let oe: u64 = os + ol;
-                                                                                    transition os > oe || oe > ops.length {
-                                                                                        true -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-                                                                                        false ->
-                                                                                            collect_single_use0_inst_loop(ops, os, oe, os, 0u32, 0u16, 0u32)
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    match {
+        fwd.byte_count > 8u32 || |fi|::is_inlined_origin(inlined_ops, inlined_count, row.origin) || row.place != fwd.place ->
+            SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
+        row.role == ROLE_WRITE_BYTE_SEQUENCE -> sequence_source(inst, ops, fwd, row, carriers, carrier_count, constraint_rows, constraint_ops),
+        row.byte_offset != fwd.byte_offset || row.byte_count != fwd.byte_count -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
+        inst.kind == IK_STORE -> {
+            let exact_size: bool8 = !fwd.has_sequence_index && inst.byte_offset == fwd.byte_offset && (inst.byte_size as u32) == fwd.byte_count;
+            let place_route: bool8 = exact_size && (row.role == ROLE_WRITE_PLACE || (row.role == ROLE_WRITE_LOCAL && local_slot_is_place_storage(
+                row.slot_kind,
+                row.slot_place,
+                row.slot_op,
+                fwd.place,
+                structural_places
+            )));
+            match place_route {
+                false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
+                true -> place_store_value(inst, ops, constraint_rows, constraint_ops)
             }
-        }
+        },
+        inst.kind == IK_STORE64_LOCAL ->
+            store64_local_forwarding_source(inst, ops, row, fwd, structural_places, constraint_rows, constraint_ops, has_store64_key, store64_key),
+        _ -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
     }
 }
 
@@ -1471,6 +1390,121 @@ data BlockBackScanResult [copy] {
     between_start: u32;
 }
 
+machine back_scan_err(
+    status: u8
+) -> BlockBackScanResult {
+    BlockBackScanResult {
+        status: status,
+        found: false,
+        value_vreg: 0u32,
+        between_start: 0u32
+    }
+}
+
+machine scan_one_block_inst(
+    cand: LfInstruction,
+    local_idx: u64,
+    ops: @[LfOperand],
+    vregs: @[LfVreg],
+    all_accesses: @[LfMemoryAccess],
+    structural_places: @[StructuralPlaceDecl],
+    constraint_rows: @[LfConstraintRow],
+    constraint_ops: @[LfConstraintOp],
+    has_store64_key: bool8,
+    store64_key: u32,
+    sorted_rows: @[|fi|::InstAccessEntry],
+    row_count: u64,
+    carriers: @[|fi|::ConstantCarrier],
+    carrier_count: u64,
+    inlined_ops: @[u64],
+    inlined_count: u64,
+    fwd: ForwardedTarget
+) -> BlockBackScanResult
+    requires local_idx < 18446744073709551615u64 {
+    let bar_st: u8 = reject_barrier(cand);
+    match bar_st != LF_OK {
+        true -> back_scan_err(bar_st),
+        false -> {
+            let accs: CandidateAccessesResult = candidate_accesses(
+                fwd,
+                cand.id,
+                sorted_rows,
+                row_count,
+                all_accesses,
+                structural_places,
+                carriers,
+                carrier_count,
+                inlined_ops,
+                inlined_count
+            );
+            match accs.interfered {
+                true ->
+                    match accs.has_single && accs.single_pos < all_accesses.length && local_idx + 1u64 <= U32_MAX_U64 {
+                        false -> back_scan_err(LF_ERR_ALIASING_WRITE),
+                        true -> {
+                            let src: SourceResult = forwarding_source(
+                                cand,
+                                ops,
+                                all_accesses[accs.single_pos],
+                                fwd,
+                                structural_places,
+                                constraint_rows,
+                                constraint_ops,
+                                has_store64_key,
+                                store64_key,
+                                carriers,
+                                carrier_count,
+                                inlined_ops,
+                                inlined_count
+                            );
+                            match src.status != LF_OK {
+                                true -> back_scan_err(src.status),
+                                false -> BlockBackScanResult {
+                                        status: LF_OK,
+                                        found: true,
+                                        value_vreg: src.vreg,
+                                        between_start: (local_idx + 1u64) as u32
+                                    }
+                            }
+                        }
+                    },
+                false -> {
+                    let reused: OptU32 = match accs.has_single && accs.single_pos < all_accesses.length {
+                        true ->
+                            load_reuse_source(
+                                cand,
+                                ops,
+                                all_accesses[accs.single_pos],
+                                fwd,
+                                vregs,
+                                constraint_rows,
+                                carriers,
+                                carrier_count,
+                                inlined_ops,
+                                inlined_count
+                            ),
+                        false -> OptU32 { some: false, value: 0u32 }
+                    };
+                    let unacc_st: u8 = match !accs.has_row {
+                        true -> reject_unaccounted(cand),
+                        false -> LF_OK
+                    };
+                    match {
+                        reused.some && local_idx + 1u64 <= U32_MAX_U64 ->
+                            BlockBackScanResult {
+                                status: LF_OK,
+                                found: true,
+                                value_vreg: reused.value,
+                                between_start: (local_idx + 1u64) as u32
+                            },
+                        _ -> back_scan_err(unacc_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine scan_block_backwards_loop(
     insts: @[LfInstruction],
     ops: @[LfOperand],
@@ -1489,157 +1523,60 @@ machine scan_block_backwards_loop(
     inlined_count: u64,
     fwd: ForwardedTarget,
     block_insts_start: u64,
-    remaining: u64
+    rem: u64
 ) -> BlockBackScanResult
-    requires block_insts_start <= insts.length && remaining <= insts.length - block_insts_start
-    terminates by remaining {
-    transition remaining == 0u64 {
-        true -> BlockBackScanResult {
-                status: LF_OK,
-                found: false,
-                value_vreg: 0u32,
-                between_start: 0u32
-            },
+    requires block_insts_start <= insts.length && rem <= insts.length - block_insts_start
+    terminates by rem {
+    transition rem == 0u64 {
+        true -> back_scan_err(LF_OK),
         false -> {
-            let local_idx: u64 = remaining - 1u64;
+            let local_idx: u64 = rem - 1u64;
             let inst_pos: u64 = block_insts_start + local_idx;
             transition inst_pos >= insts.length {
-                true -> BlockBackScanResult {
-                        status: LF_ERR_SOURCE_MISMATCH,
-                        found: false,
-                        value_vreg: 0u32,
-                        between_start: 0u32
-                    },
+                true -> back_scan_err(LF_ERR_SOURCE_MISMATCH),
                 false -> {
-                    let cand: LfInstruction = insts[inst_pos];
-                    let bar_st: u8 = reject_barrier(cand);
-                    transition bar_st != LF_OK {
-                        true -> BlockBackScanResult {
-                                status: bar_st,
-                                found: false,
-                                value_vreg: 0u32,
-                                between_start: 0u32
-                            },
-                        false -> {
-                            let accs: CandidateAccessesResult = candidate_accesses(
-                                fwd,
-                                cand.id,
-                                sorted_rows,
-                                row_count,
+                    let step: BlockBackScanResult = scan_one_block_inst(
+                        insts[inst_pos],
+                        local_idx,
+                        ops,
+                        vregs,
+                        all_accesses,
+                        structural_places,
+                        constraint_rows,
+                        constraint_ops,
+                        has_store64_key,
+                        store64_key,
+                        sorted_rows,
+                        row_count,
+                        carriers,
+                        carrier_count,
+                        inlined_ops,
+                        inlined_count,
+                        fwd
+                    );
+                    transition step.status != LF_OK || step.found {
+                        true -> step,
+                        false ->
+                            scan_block_backwards_loop(
+                                insts,
+                                ops,
+                                vregs,
                                 all_accesses,
                                 structural_places,
+                                constraint_rows,
+                                constraint_ops,
+                                has_store64_key,
+                                store64_key,
+                                sorted_rows,
+                                row_count,
                                 carriers,
                                 carrier_count,
                                 inlined_ops,
-                                inlined_count
-                            );
-                            transition accs.interfered {
-                                true -> {
-                                    transition !accs.has_single || accs.single_pos >= all_accesses.length || local_idx + 1u64 > U32_MAX_U64 {
-                                        true -> BlockBackScanResult {
-                                                status: LF_ERR_ALIASING_WRITE,
-                                                found: false,
-                                                value_vreg: 0u32,
-                                                between_start: 0u32
-                                            },
-                                        false -> {
-                                            let source: SourceResult = forwarding_source(
-                                                cand,
-                                                ops,
-                                                all_accesses[accs.single_pos],
-                                                fwd,
-                                                structural_places,
-                                                constraint_rows,
-                                                constraint_ops,
-                                                has_store64_key,
-                                                store64_key,
-                                                carriers,
-                                                carrier_count,
-                                                inlined_ops,
-                                                inlined_count
-                                            );
-                                            transition source.status != LF_OK {
-                                                true -> BlockBackScanResult {
-                                                        status: source.status,
-                                                        found: false,
-                                                        value_vreg: 0u32,
-                                                        between_start: 0u32
-                                                    },
-                                                false ->
-                                                    BlockBackScanResult {
-                                                        status: LF_OK,
-                                                        found: true,
-                                                        value_vreg: source.vreg,
-                                                        between_start: (local_idx + 1u64) as u32
-                                                    }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    let reused: OptU32 = match accs.has_single && accs.single_pos < all_accesses.length {
-                                        true ->
-                                            load_reuse_source(
-                                                cand,
-                                                ops,
-                                                all_accesses[accs.single_pos],
-                                                fwd,
-                                                vregs,
-                                                constraint_rows,
-                                                carriers,
-                                                carrier_count,
-                                                inlined_ops,
-                                                inlined_count
-                                            ),
-                                        false -> OptU32 { some: false, value: 0u32 }
-                                    };
-                                    transition reused.some && local_idx + 1u64 <= U32_MAX_U64 {
-                                        true ->
-                                            BlockBackScanResult {
-                                                status: LF_OK,
-                                                found: true,
-                                                value_vreg: reused.value,
-                                                between_start: (local_idx + 1u64) as u32
-                                            },
-                                        false -> {
-                                            let unacc_st: u8 = match !accs.has_row {
-                                                true -> reject_unaccounted(cand),
-                                                false -> LF_OK
-                                            };
-                                            transition unacc_st != LF_OK {
-                                                true -> BlockBackScanResult {
-                                                        status: unacc_st,
-                                                        found: false,
-                                                        value_vreg: 0u32,
-                                                        between_start: 0u32
-                                                    },
-                                                false ->
-                                                    scan_block_backwards_loop(
-                                                        insts,
-                                                        ops,
-                                                        vregs,
-                                                        all_accesses,
-                                                        structural_places,
-                                                        constraint_rows,
-                                                        constraint_ops,
-                                                        has_store64_key,
-                                                        store64_key,
-                                                        sorted_rows,
-                                                        row_count,
-                                                        carriers,
-                                                        carrier_count,
-                                                        inlined_ops,
-                                                        inlined_count,
-                                                        fwd,
-                                                        block_insts_start,
-                                                        local_idx
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                                inlined_count,
+                                fwd,
+                                block_insts_start,
+                                local_idx
+                            )
                     }
                 }
             }
@@ -2118,11 +2055,8 @@ machine push_matching_edges_loop(
     }
 }
 
-machine walk_predecessors_loop(
-    csr_preds: @[u64],
-    ps: u64,
-    pe: u64,
-    index: u64,
+machine walk_one_predecessor(
+    pred: u64,
     blocks: @[LfBlock],
     insts: @[LfInstruction],
     edges: @[LfSuccessorEdge],
@@ -2142,134 +2076,167 @@ machine walk_predecessors_loop(
     crossed: @mutable [u64],
     crossed_len: u64
 ) -> PushPredEdgesResult
-    requires ps <= index && index <= pe && pe <= csr_preds.length
     requires pending_len <= pending.length
     requires crossed_len <= crossed.length
-    terminates by pe - index {
-    transition index >= pe {
+    ensures result.pending_len <= pending.length
+    ensures result.crossed_len <= crossed.length {
+    match pred < blocks.length && pred < facts.length {
+        false -> PushPredEdgesResult {
+                status: LF_ERR_SOURCE_MISMATCH,
+                crossed_len: crossed_len,
+                pending_len: pending_len
+            },
+        true -> {
+            let pb: LfBlock = blocks[pred];
+            let term_idx: u64 = pb.terminator_inst_idx as u64;
+            let es: u64 = pb.edges_start as u64;
+            let el: u64 = pb.edges_len as u64;
+            match term_idx < insts.length && es <= edges.length && el <= edges.length - es {
+                false -> PushPredEdgesResult {
+                        status: LF_ERR_SOURCE_MISMATCH,
+                        crossed_len: crossed_len,
+                        pending_len: pending_len
+                    },
+                true -> {
+                    let tacc: CandidateAccessesResult = candidate_accesses(
+                        fwd,
+                        insts[term_idx].id,
+                        sorted_rows,
+                        row_count,
+                        all_accesses,
+                        structural_places,
+                        carriers,
+                        carrier_count,
+                        inlined_ops,
+                        inlined_count
+                    );
+                    match tacc.interfered {
+                        true -> PushPredEdgesResult {
+                                status: LF_ERR_ALIASING_WRITE,
+                                crossed_len: crossed_len,
+                                pending_len: pending_len
+                            },
+                        false -> {
+                            let er: PushPredEdgesResult = push_matching_edges_loop(edges, es, es + el, es, target_block_id, crossed, crossed_len);
+                            match {
+                                er.status != LF_OK || er.crossed_len > crossed.length ->
+                                    PushPredEdgesResult {
+                                        status: er.status,
+                                        crossed_len: crossed_len,
+                                        pending_len: pending_len
+                                    },
+                                facts[pred].visited -> PushPredEdgesResult {
+                                        status: LF_OK,
+                                        crossed_len: er.crossed_len,
+                                        pending_len: pending_len
+                                    },
+                                pending_len < pending.length -> {
+                                    pending[pending_len] = PendingBlock { block: pred, end: pb.insts_len as u64 };
+                                    PushPredEdgesResult {
+                                        status: LF_OK,
+                                        crossed_len: er.crossed_len,
+                                        pending_len: pending_len + 1u64
+                                    }
+                                },
+                                _ -> PushPredEdgesResult {
+                                        status: LF_ERR_BUDGET_EXCEEDED,
+                                        crossed_len: er.crossed_len,
+                                        pending_len: pending_len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_predecessors_loop(
+    csr_preds: @[u64],
+    ps: u64,
+    pe: u64,
+    idx: u64,
+    blocks: @[LfBlock],
+    insts: @[LfInstruction],
+    edges: @[LfSuccessorEdge],
+    all_accesses: @[LfMemoryAccess],
+    structural_places: @[StructuralPlaceDecl],
+    sorted_rows: @[|fi|::InstAccessEntry],
+    row_count: u64,
+    carriers: @[|fi|::ConstantCarrier],
+    carrier_count: u64,
+    inlined_ops: @[u64],
+    inlined_count: u64,
+    fwd: ForwardedTarget,
+    target_block_id: u32,
+    facts: @mutable [BlockFacts],
+    pending: @mutable [PendingBlock],
+    pending_len: u64,
+    crossed: @mutable [u64],
+    crossed_len: u64
+) -> PushPredEdgesResult
+    requires ps <= idx && idx <= pe && pe <= csr_preds.length
+    requires pending_len <= pending.length
+    requires crossed_len <= crossed.length
+    ensures result.pending_len <= pending.length
+    ensures result.crossed_len <= crossed.length
+    terminates by pe - idx {
+    transition idx >= pe {
         true -> PushPredEdgesResult {
                 status: LF_OK,
                 crossed_len: crossed_len,
                 pending_len: pending_len
             },
         false -> {
-            let pred: u64 = csr_preds[index];
-            transition pred >= blocks.length || pred >= facts.length {
-                true -> PushPredEdgesResult {
-                        status: LF_ERR_SOURCE_MISMATCH,
-                        crossed_len: crossed_len,
-                        pending_len: pending_len
-                    },
-                false -> {
-                    let pb: LfBlock = blocks[pred];
-                    let term_idx: u64 = pb.terminator_inst_idx as u64;
-                    let es: u64 = pb.edges_start as u64;
-                    let element: u64 = pb.edges_len as u64;
-                    transition term_idx >= insts.length || es > edges.length || element > edges.length - es {
-                        true -> PushPredEdgesResult {
-                                status: LF_ERR_SOURCE_MISMATCH,
-                                crossed_len: crossed_len,
-                                pending_len: pending_len
-                            },
-                        false -> {
-                            let tacc: CandidateAccessesResult = candidate_accesses(
-                                fwd,
-                                insts[term_idx].id,
-                                sorted_rows,
-                                row_count,
-                                all_accesses,
-                                structural_places,
-                                carriers,
-                                carrier_count,
-                                inlined_ops,
-                                inlined_count
-                            );
-                            transition tacc.interfered {
-                                true -> PushPredEdgesResult {
-                                        status: LF_ERR_ALIASING_WRITE,
-                                        crossed_len: crossed_len,
-                                        pending_len: pending_len
-                                    },
-                                false -> {
-                                    let er: PushPredEdgesResult = push_matching_edges_loop(edges, es, es + element, es, target_block_id, crossed, crossed_len);
-                                    transition er.status != LF_OK || er.crossed_len > crossed.length {
-                                        true -> PushPredEdgesResult {
-                                                status: er.status,
-                                                crossed_len: crossed_len,
-                                                pending_len: pending_len
-                                            },
-                                        false -> {
-                                            transition !facts[pred].visited {
-                                                true -> {
-                                                    transition pending_len >= pending.length {
-                                                        true ->
-                                                            PushPredEdgesResult {
-                                                                status: LF_ERR_BUDGET_EXCEEDED,
-                                                                crossed_len: er.crossed_len,
-                                                                pending_len: pending_len
-                                                            },
-                                                        false -> {
-                                                            pending[pending_len] = PendingBlock { block: pred, end: pb.insts_len as u64 };
-                                                            walk_predecessors_loop(
-                                                                csr_preds,
-                                                                ps,
-                                                                pe,
-                                                                index + 1u64,
-                                                                blocks,
-                                                                insts,
-                                                                edges,
-                                                                all_accesses,
-                                                                structural_places,
-                                                                sorted_rows,
-                                                                row_count,
-                                                                carriers,
-                                                                carrier_count,
-                                                                inlined_ops,
-                                                                inlined_count,
-                                                                fwd,
-                                                                target_block_id,
-                                                                facts,
-                                                                pending,
-                                                                pending_len + 1u64,
-                                                                crossed,
-                                                                er.crossed_len
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                false ->
-                                                    walk_predecessors_loop(
-                                                        csr_preds,
-                                                        ps,
-                                                        pe,
-                                                        index + 1u64,
-                                                        blocks,
-                                                        insts,
-                                                        edges,
-                                                        all_accesses,
-                                                        structural_places,
-                                                        sorted_rows,
-                                                        row_count,
-                                                        carriers,
-                                                        carrier_count,
-                                                        inlined_ops,
-                                                        inlined_count,
-                                                        fwd,
-                                                        target_block_id,
-                                                        facts,
-                                                        pending,
-                                                        pending_len,
-                                                        crossed,
-                                                        er.crossed_len
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let step: PushPredEdgesResult = walk_one_predecessor(
+                csr_preds[idx],
+                blocks,
+                insts,
+                edges,
+                all_accesses,
+                structural_places,
+                sorted_rows,
+                row_count,
+                carriers,
+                carrier_count,
+                inlined_ops,
+                inlined_count,
+                fwd,
+                target_block_id,
+                facts,
+                pending,
+                pending_len,
+                crossed,
+                crossed_len
+            );
+            transition step.status != LF_OK {
+                true -> step,
+                false ->
+                    walk_predecessors_loop(
+                        csr_preds,
+                        ps,
+                        pe,
+                        idx + 1u64,
+                        blocks,
+                        insts,
+                        edges,
+                        all_accesses,
+                        structural_places,
+                        sorted_rows,
+                        row_count,
+                        carriers,
+                        carrier_count,
+                        inlined_ops,
+                        inlined_count,
+                        fwd,
+                        target_block_id,
+                        facts,
+                        pending,
+                        step.pending_len,
+                        crossed,
+                        step.crossed_len
+                    )
             }
         }
     }
@@ -2281,6 +2248,253 @@ data WalkCfgResult [copy] {
     deferred_len: u64;
     between_len: u64;
     crossed_len: u64;
+}
+
+data WalkCfgStep [copy] {
+    status: u8;
+    walked_len: u64;
+    deferred_len: u64;
+    between_len: u64;
+    crossed_len: u64;
+    pending_len: u64;
+}
+
+machine walk_cfg_step_err(
+    status: u8,
+    walked_len: u64,
+    deferred_len: u64,
+    between_len: u64,
+    crossed_len: u64,
+    pending_len: u64
+) -> WalkCfgStep
+    ensures result.walked_len == walked_len
+    ensures result.deferred_len == deferred_len
+    ensures result.between_len == between_len
+    ensures result.crossed_len == crossed_len
+    ensures result.pending_len == pending_len {
+    WalkCfgStep {
+        status: status,
+        walked_len: walked_len,
+        deferred_len: deferred_len,
+        between_len: between_len,
+        crossed_len: crossed_len,
+        pending_len: pending_len
+    }
+}
+
+machine walk_cfg_expand_unresolved(
+    cursor: u64,
+    cur_blk_id: u32,
+    entry_block_id: u32,
+    blocks: @[LfBlock],
+    insts: @[LfInstruction],
+    edges: @[LfSuccessorEdge],
+    all_accesses: @[LfMemoryAccess],
+    structural_places: @[StructuralPlaceDecl],
+    sorted_rows: @[|fi|::InstAccessEntry],
+    row_count: u64,
+    carriers: @[|fi|::ConstantCarrier],
+    carrier_count: u64,
+    inlined_ops: @[u64],
+    inlined_count: u64,
+    pred_offsets: @[u64],
+    csr_preds: @[u64],
+    fwd: ForwardedTarget,
+    facts: @mutable [BlockFacts],
+    walked_len: u64,
+    deferred: @mutable [u64],
+    deferred_len: u64,
+    between_len: u64,
+    crossed: @mutable [u64],
+    crossed_len: u64,
+    pending: @mutable [PendingBlock],
+    top: u64
+) -> WalkCfgStep
+    requires walked_len < 18446744073709551615u64 && between_len < 18446744073709551615u64
+    requires deferred_len <= deferred.length && crossed_len <= crossed.length && top <= pending.length
+    ensures result.walked_len <= walked_len + 1u64
+    ensures result.deferred_len <= deferred.length
+    ensures result.between_len <= between_len + 1u64
+    ensures result.crossed_len <= crossed.length
+    ensures result.pending_len <= pending.length {
+    let pspan: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, cursor);
+    match cur_blk_id != entry_block_id && pspan.len != 0u64 && pspan.start <= csr_preds.length && pspan.len <= csr_preds.length - pspan.start
+            && deferred_len < deferred.length {
+        false -> walk_cfg_step_err(LF_ERR_UNSUPPORTED_PAIR, walked_len, deferred_len, between_len, crossed_len, top),
+        true -> {
+            let wp: PushPredEdgesResult = walk_predecessors_loop(
+                csr_preds,
+                pspan.start,
+                pspan.start + pspan.len,
+                pspan.start,
+                blocks,
+                insts,
+                edges,
+                all_accesses,
+                structural_places,
+                sorted_rows,
+                row_count,
+                carriers,
+                carrier_count,
+                inlined_ops,
+                inlined_count,
+                fwd,
+                cur_blk_id,
+                facts,
+                pending,
+                top,
+                crossed,
+                crossed_len
+            );
+            match wp.status != LF_OK || wp.pending_len > pending.length || wp.crossed_len > crossed.length {
+                true -> walk_cfg_step_err(wp.status, walked_len, deferred_len, between_len, crossed_len, top),
+                false -> {
+                    deferred[deferred_len] = cursor;
+                    WalkCfgStep {
+                        status: LF_OK,
+                        walked_len: walked_len + 1u64,
+                        deferred_len: deferred_len + 1u64,
+                        between_len: between_len + 1u64,
+                        crossed_len: wp.crossed_len,
+                        pending_len: wp.pending_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_cfg_step_cursor(
+    cursor: u64,
+    cursor_end: u64,
+    top: u64,
+    blocks: @[LfBlock],
+    entry_block_id: u32,
+    insts: @[LfInstruction],
+    ops: @[LfOperand],
+    vregs: @[LfVreg],
+    edges: @[LfSuccessorEdge],
+    all_accesses: @[LfMemoryAccess],
+    structural_places: @[StructuralPlaceDecl],
+    constraint_rows: @[LfConstraintRow],
+    constraint_ops: @[LfConstraintOp],
+    has_store64_key: bool8,
+    store64_key: u32,
+    sorted_rows: @[|fi|::InstAccessEntry],
+    row_count: u64,
+    carriers: @[|fi|::ConstantCarrier],
+    carrier_count: u64,
+    inlined_ops: @[u64],
+    inlined_count: u64,
+    pred_offsets: @[u64],
+    csr_preds: @[u64],
+    fwd: ForwardedTarget,
+    facts: @mutable [BlockFacts],
+    walked: @mutable [u64],
+    walked_len: u64,
+    deferred: @mutable [u64],
+    deferred_len: u64,
+    between: @mutable [BetweenRange],
+    between_len: u64,
+    crossed: @mutable [u64],
+    crossed_len: u64,
+    pending: @mutable [PendingBlock]
+) -> WalkCfgStep
+    requires walked_len <= walked.length && deferred_len <= deferred.length
+    requires between_len <= between.length && crossed_len <= crossed.length
+    requires top <= pending.length
+    ensures result.walked_len <= walked.length
+    ensures result.deferred_len <= deferred.length
+    ensures result.between_len <= between.length
+    ensures result.crossed_len <= crossed.length
+    ensures result.pending_len <= pending.length {
+    match {
+        !(cursor < blocks.length && cursor < facts.length) -> walk_cfg_step_err(LF_ERR_SOURCE_MISMATCH, walked_len, deferred_len, between_len, crossed_len, top),
+        facts[cursor].visited -> walk_cfg_step_err(LF_OK, walked_len, deferred_len, between_len, crossed_len, top),
+        walked_len < walked.length && between_len < between.length -> {
+            facts[cursor].visited = true;
+            walked[walked_len] = cursor;
+            let cur_blk: LfBlock = blocks[cursor];
+            let bs: u64 = cur_blk.insts_start as u64;
+            let bl: u64 = cur_blk.insts_len as u64;
+            match cursor_end <= bl && bs <= insts.length && cursor_end <= insts.length - bs {
+                false -> walk_cfg_step_err(LF_ERR_SOURCE_MISMATCH, walked_len, deferred_len, between_len, crossed_len, top),
+                true -> {
+                    let scan: BlockBackScanResult = scan_block_backwards_loop(
+                        insts,
+                        ops,
+                        vregs,
+                        all_accesses,
+                        structural_places,
+                        constraint_rows,
+                        constraint_ops,
+                        has_store64_key,
+                        store64_key,
+                        sorted_rows,
+                        row_count,
+                        carriers,
+                        carrier_count,
+                        inlined_ops,
+                        inlined_count,
+                        fwd,
+                        bs,
+                        cursor_end
+                    );
+                    match {
+                        scan.status != LF_OK -> walk_cfg_step_err(scan.status, walked_len, deferred_len, between_len, crossed_len, top),
+                        scan.found -> {
+                            facts[cursor].resolved = OptU32 { some: true, value: scan.value_vreg };
+                            between[between_len] = BetweenRange {
+                                block: cursor,
+                                start: scan.between_start as u64,
+                                end: cursor_end
+                            };
+                            WalkCfgStep {
+                                status: LF_OK,
+                                walked_len: walked_len + 1u64,
+                                deferred_len: deferred_len,
+                                between_len: between_len + 1u64,
+                                crossed_len: crossed_len,
+                                pending_len: top
+                            }
+                        },
+                        _ -> {
+                            between[between_len] = BetweenRange { block: cursor, start: 0u64, end: cursor_end };
+                            walk_cfg_expand_unresolved(
+                                cursor,
+                                cur_blk.id,
+                                entry_block_id,
+                                blocks,
+                                insts,
+                                edges,
+                                all_accesses,
+                                structural_places,
+                                sorted_rows,
+                                row_count,
+                                carriers,
+                                carrier_count,
+                                inlined_ops,
+                                inlined_count,
+                                pred_offsets,
+                                csr_preds,
+                                fwd,
+                                facts,
+                                walked_len,
+                                deferred,
+                                deferred_len,
+                                between_len,
+                                crossed,
+                                crossed_len,
+                                pending,
+                                top
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        _ -> walk_cfg_step_err(LF_ERR_BUDGET_EXCEEDED, walked_len, deferred_len, between_len, crossed_len, top)
+    }
 }
 
 machine walk_cfg_backward_loop(
@@ -2322,289 +2536,108 @@ machine walk_cfg_backward_loop(
     requires between_len <= between.length && crossed_len <= crossed.length
     requires pending_len <= pending.length
     terminates by fuel {
-    transition pending_len == 0u64 {
-        true -> WalkCfgResult {
+    transition {
+        pending_len == 0u64 ->
+            WalkCfgResult {
                 status: LF_OK,
                 walked_len: walked_len,
                 deferred_len: deferred_len,
                 between_len: between_len,
                 crossed_len: crossed_len
             },
-        false -> {
-            transition fuel == 0u64 {
+        fuel == 0u64 ->
+            WalkCfgResult {
+                status: LF_ERR_BUDGET_EXCEEDED,
+                walked_len: walked_len,
+                deferred_len: deferred_len,
+                between_len: between_len,
+                crossed_len: crossed_len
+            },
+        _ -> {
+            let top: u64 = pending_len - 1u64;
+            let cursor: u64 = pending[top].block;
+            let cursor_end: u64 = pending[top].end;
+            let step: WalkCfgStep = walk_cfg_step_cursor(
+                cursor,
+                cursor_end,
+                top,
+                blocks,
+                entry_block_id,
+                insts,
+                ops,
+                vregs,
+                edges,
+                all_accesses,
+                structural_places,
+                constraint_rows,
+                constraint_ops,
+                has_store64_key,
+                store64_key,
+                sorted_rows,
+                row_count,
+                carriers,
+                carrier_count,
+                inlined_ops,
+                inlined_count,
+                pred_offsets,
+                csr_preds,
+                fwd,
+                facts,
+                walked,
+                walked_len,
+                deferred,
+                deferred_len,
+                between,
+                between_len,
+                crossed,
+                crossed_len,
+                pending
+            );
+            transition step.status != LF_OK {
                 true ->
                     WalkCfgResult {
-                        status: LF_ERR_BUDGET_EXCEEDED,
-                        walked_len: walked_len,
-                        deferred_len: deferred_len,
-                        between_len: between_len,
-                        crossed_len: crossed_len
+                        status: step.status,
+                        walked_len: step.walked_len,
+                        deferred_len: step.deferred_len,
+                        between_len: step.between_len,
+                        crossed_len: step.crossed_len
                     },
-                false -> {
-                    let top: u64 = pending_len - 1u64;
-                    let cursor: u64 = pending[top].block;
-                    let cursor_end: u64 = pending[top].end;
-                    transition cursor >= blocks.length || cursor >= facts.length {
-                        true ->
-                            WalkCfgResult {
-                                status: LF_ERR_SOURCE_MISMATCH,
-                                walked_len: walked_len,
-                                deferred_len: deferred_len,
-                                between_len: between_len,
-                                crossed_len: crossed_len
-                            },
-                        false -> {
-                            transition facts[cursor].visited {
-                                true ->
-                                    walk_cfg_backward_loop(
-                                        blocks,
-                                        entry_block_id,
-                                        insts,
-                                        ops,
-                                        vregs,
-                                        edges,
-                                        all_accesses,
-                                        structural_places,
-                                        constraint_rows,
-                                        constraint_ops,
-                                        has_store64_key,
-                                        store64_key,
-                                        sorted_rows,
-                                        row_count,
-                                        carriers,
-                                        carrier_count,
-                                        inlined_ops,
-                                        inlined_count,
-                                        pred_offsets,
-                                        csr_preds,
-                                        fwd,
-                                        facts,
-                                        walked,
-                                        walked_len,
-                                        deferred,
-                                        deferred_len,
-                                        between,
-                                        between_len,
-                                        crossed,
-                                        crossed_len,
-                                        pending,
-                                        top,
-                                        fuel - 1u64
-                                    ),
-                                false -> {
-                                    transition walked_len >= walked.length || between_len >= between.length {
-                                        true ->
-                                            WalkCfgResult {
-                                                status: LF_ERR_BUDGET_EXCEEDED,
-                                                walked_len: walked_len,
-                                                deferred_len: deferred_len,
-                                                between_len: between_len,
-                                                crossed_len: crossed_len
-                                            },
-                                        false -> {
-                                            facts[cursor].visited = true;
-                                            walked[walked_len] = cursor;
-                                            let cur_blk: LfBlock = blocks[cursor];
-                                            let bs: u64 = cur_blk.insts_start as u64;
-                                            let bl: u64 = cur_blk.insts_len as u64;
-                                            transition cursor_end > bl || bs > insts.length || cursor_end > insts.length - bs {
-                                                true ->
-                                                    WalkCfgResult {
-                                                        status: LF_ERR_SOURCE_MISMATCH,
-                                                        walked_len: walked_len,
-                                                        deferred_len: deferred_len,
-                                                        between_len: between_len,
-                                                        crossed_len: crossed_len
-                                                    },
-                                                false -> {
-                                                    let scan: BlockBackScanResult = scan_block_backwards_loop(
-                                                        insts,
-                                                        ops,
-                                                        vregs,
-                                                        all_accesses,
-                                                        structural_places,
-                                                        constraint_rows,
-                                                        constraint_ops,
-                                                        has_store64_key,
-                                                        store64_key,
-                                                        sorted_rows,
-                                                        row_count,
-                                                        carriers,
-                                                        carrier_count,
-                                                        inlined_ops,
-                                                        inlined_count,
-                                                        fwd,
-                                                        bs,
-                                                        cursor_end
-                                                    );
-                                                    transition scan.status != LF_OK {
-                                                        true ->
-                                                            WalkCfgResult {
-                                                                status: scan.status,
-                                                                walked_len: walked_len,
-                                                                deferred_len: deferred_len,
-                                                                between_len: between_len,
-                                                                crossed_len: crossed_len
-                                                            },
-                                                        false -> {
-                                                            transition scan.found {
-                                                                true -> {
-                                                                    facts[cursor].resolved = OptU32 { some: true, value: scan.value_vreg };
-                                                                    between[between_len] = BetweenRange {
-                                                                        block: cursor,
-                                                                        start: scan.between_start as u64,
-                                                                        end: cursor_end
-                                                                    };
-                                                                    walk_cfg_backward_loop(
-                                                                        blocks,
-                                                                        entry_block_id,
-                                                                        insts,
-                                                                        ops,
-                                                                        vregs,
-                                                                        edges,
-                                                                        all_accesses,
-                                                                        structural_places,
-                                                                        constraint_rows,
-                                                                        constraint_ops,
-                                                                        has_store64_key,
-                                                                        store64_key,
-                                                                        sorted_rows,
-                                                                        row_count,
-                                                                        carriers,
-                                                                        carrier_count,
-                                                                        inlined_ops,
-                                                                        inlined_count,
-                                                                        pred_offsets,
-                                                                        csr_preds,
-                                                                        fwd,
-                                                                        facts,
-                                                                        walked,
-                                                                        walked_len + 1u64,
-                                                                        deferred,
-                                                                        deferred_len,
-                                                                        between,
-                                                                        between_len + 1u64,
-                                                                        crossed,
-                                                                        crossed_len,
-                                                                        pending,
-                                                                        top,
-                                                                        fuel - 1u64
-                                                                    )
-                                                                },
-                                                                false -> {
-                                                                    between[between_len] = BetweenRange { block: cursor, start: 0u64, end: cursor_end };
-                                                                    transition cur_blk.id == entry_block_id {
-                                                                        true ->
-                                                                            WalkCfgResult {
-                                                                                status: LF_ERR_UNSUPPORTED_PAIR,
-                                                                                walked_len: walked_len,
-                                                                                deferred_len: deferred_len,
-                                                                                between_len: between_len,
-                                                                                crossed_len: crossed_len
-                                                                            },
-                                                                        false -> {
-                                                                            let pspan: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, cursor);
-                                                                            transition pspan.len == 0u64 || pspan.start > csr_preds.length || pspan.len > csr_preds.length - pspan.start
-                                                                                    || deferred_len >= deferred.length {
-                                                                                true ->
-                                                                                    WalkCfgResult {
-                                                                                        status: LF_ERR_UNSUPPORTED_PAIR,
-                                                                                        walked_len: walked_len,
-                                                                                        deferred_len: deferred_len,
-                                                                                        between_len: between_len,
-                                                                                        crossed_len: crossed_len
-                                                                                    },
-                                                                                false -> {
-                                                                                    let wp: PushPredEdgesResult = walk_predecessors_loop(
-                                                                                        csr_preds,
-                                                                                        pspan.start,
-                                                                                        pspan.start + pspan.len,
-                                                                                        pspan.start,
-                                                                                        blocks,
-                                                                                        insts,
-                                                                                        edges,
-                                                                                        all_accesses,
-                                                                                        structural_places,
-                                                                                        sorted_rows,
-                                                                                        row_count,
-                                                                                        carriers,
-                                                                                        carrier_count,
-                                                                                        inlined_ops,
-                                                                                        inlined_count,
-                                                                                        fwd,
-                                                                                        cur_blk.id,
-                                                                                        facts,
-                                                                                        pending,
-                                                                                        top,
-                                                                                        crossed,
-                                                                                        crossed_len
-                                                                                    );
-                                                                                    transition wp.status != LF_OK || wp.pending_len > pending.length
-                                                                                            || wp.crossed_len > crossed.length {
-                                                                                        true ->
-                                                                                            WalkCfgResult {
-                                                                                                status: wp.status,
-                                                                                                walked_len: walked_len,
-                                                                                                deferred_len: deferred_len,
-                                                                                                between_len: between_len,
-                                                                                                crossed_len: crossed_len
-                                                                                            },
-                                                                                        false -> {
-                                                                                            deferred[deferred_len] = cursor;
-                                                                                            walk_cfg_backward_loop(
-                                                                                                blocks,
-                                                                                                entry_block_id,
-                                                                                                insts,
-                                                                                                ops,
-                                                                                                vregs,
-                                                                                                edges,
-                                                                                                all_accesses,
-                                                                                                structural_places,
-                                                                                                constraint_rows,
-                                                                                                constraint_ops,
-                                                                                                has_store64_key,
-                                                                                                store64_key,
-                                                                                                sorted_rows,
-                                                                                                row_count,
-                                                                                                carriers,
-                                                                                                carrier_count,
-                                                                                                inlined_ops,
-                                                                                                inlined_count,
-                                                                                                pred_offsets,
-                                                                                                csr_preds,
-                                                                                                fwd,
-                                                                                                facts,
-                                                                                                walked,
-                                                                                                walked_len + 1u64,
-                                                                                                deferred,
-                                                                                                deferred_len + 1u64,
-                                                                                                between,
-                                                                                                between_len + 1u64,
-                                                                                                crossed,
-                                                                                                wp.crossed_len,
-                                                                                                pending,
-                                                                                                wp.pending_len,
-                                                                                                fuel - 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                false ->
+                    walk_cfg_backward_loop(
+                        blocks,
+                        entry_block_id,
+                        insts,
+                        ops,
+                        vregs,
+                        edges,
+                        all_accesses,
+                        structural_places,
+                        constraint_rows,
+                        constraint_ops,
+                        has_store64_key,
+                        store64_key,
+                        sorted_rows,
+                        row_count,
+                        carriers,
+                        carrier_count,
+                        inlined_ops,
+                        inlined_count,
+                        pred_offsets,
+                        csr_preds,
+                        fwd,
+                        facts,
+                        walked,
+                        step.walked_len,
+                        deferred,
+                        step.deferred_len,
+                        between,
+                        step.between_len,
+                        crossed,
+                        step.crossed_len,
+                        pending,
+                        step.pending_len,
+                        fuel - 1u64
+                    )
             }
         }
     }
@@ -2891,6 +2924,119 @@ machine clear_facts(
     }
 }
 
+machine verify_finalize_head_tail(
+    head_looped: bool8,
+    tail_start: u64,
+    tail_end: u64,
+    insts: @[LfInstruction],
+    ops: @[LfOperand],
+    all_accesses: @[LfMemoryAccess],
+    structural_places: @[StructuralPlaceDecl],
+    constraint_rows: @[LfConstraintRow],
+    constraint_ops: @[LfConstraintOp],
+    has_store64_key: bool8,
+    store64_key: u32,
+    sorted_rows: @[|fi|::InstAccessEntry],
+    row_count: u64,
+    carriers: @[|fi|::ConstantCarrier],
+    carrier_count: u64,
+    inlined_ops: @[u64],
+    inlined_count: u64,
+    fwd: ForwardedTarget,
+    val_vreg: u32,
+    out_vreg: u32
+) -> u8
+    requires tail_start <= tail_end && tail_end <= insts.length {
+    match head_looped {
+        false -> LF_OK,
+        true -> {
+            let tail_st: u8 = audit_head_tail_loop(
+                insts,
+                ops,
+                all_accesses,
+                structural_places,
+                constraint_rows,
+                constraint_ops,
+                has_store64_key,
+                store64_key,
+                sorted_rows,
+                row_count,
+                carriers,
+                carrier_count,
+                inlined_ops,
+                inlined_count,
+                fwd,
+                val_vreg,
+                tail_start,
+                tail_end
+            );
+            match tail_st != LF_OK {
+                true -> tail_st,
+                false -> check_inst_range_untouched_loop(insts, ops, tail_start, tail_end, true, val_vreg, out_vreg)
+            }
+        }
+    }
+}
+
+machine verify_finalize_paths_and_copy(
+    blocks: @[LfBlock],
+    block_index: u64,
+    head_looped: bool8,
+    val_vreg: u32,
+    out_vreg: u32,
+    out_reg_class: u16,
+    insts: @[LfInstruction],
+    ops: @[LfOperand],
+    vregs: @[LfVreg],
+    edges: @[LfSuccessorEdge],
+    edge_bindings: @[LfEdgeBinding],
+    payload_params: @[u32],
+    constraint_rows: @[LfConstraintRow],
+    constraint_ops: @[LfConstraintOp],
+    copy_key: u32,
+    walked: @[u64],
+    walked_len: u64,
+    between: @[BetweenRange],
+    between_len: u64,
+    crossed: @[u64],
+    crossed_len: u64,
+    facts: @[BlockFacts]
+) -> u8
+    requires walked_len <= walked.length && between_len <= between.length && crossed_len <= crossed.length {
+    let val_idx: u64 = val_vreg as u64;
+    match {
+        val_vreg == out_vreg -> LF_ERR_UNSUPPORTED_USE,
+        val_idx < vregs.length && vregs[val_idx].id == val_vreg -> {
+            let e_st: u8 = check_crossed_edges_loop(crossed, crossed_len, 0u64, edges, edge_bindings, payload_params, facts, out_vreg);
+            let b_st: u8 = match e_st == LF_OK {
+                false -> e_st,
+                true -> check_between_ranges_loop(between, between_len, 0u64, blocks, insts, ops, facts, out_vreg)
+            };
+            let t_st: u8 = match b_st == LF_OK {
+                false -> b_st,
+                true -> check_walked_terminators_loop(walked, walked_len, 0u64, block_index, head_looped, blocks, insts, ops, facts, out_vreg)
+            };
+            match t_st != LF_OK {
+                true -> t_st,
+                false -> {
+                    let ccrow: OptU32 = find_constraint_row_loop(constraint_rows, copy_key, 0u64);
+                    let cci: u64 = ccrow.value as u64;
+                    match ccrow.some && cci < constraint_rows.length && copy_row_ok(
+                            constraint_rows[cci],
+                            constraint_ops,
+                            vregs[val_idx].reg_class,
+                            out_reg_class
+                        ) {
+                        true -> LF_OK,
+                        false -> LF_ERR_CONSTRAINT_MISMATCH
+                    }
+                }
+            }
+        },
+        _ -> LF_ERR_UNSUPPORTED_PAIR
+    }
+}
+
 machine finalize_load_forwarding(
     blocks: @[LfBlock],
     block_index: u64,
@@ -2945,172 +3091,98 @@ machine finalize_load_forwarding(
         false -> {
             let tail_start: u64 = hbs + load_index + 1u64;
             let tail_end: u64 = hbs + hbl;
-            transition tail_start > tail_end || tail_end > insts.length {
-                true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-                false ->
-                    match deferred_len >= def_pred_offsets.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length
-                            || stack_scratch.length < blocks.length {
-                        true -> fail_admission(LF_ERR_BUDGET_EXCEEDED),
+            match {
+                tail_start > tail_end || tail_end > insts.length -> fail_admission(LF_ERR_SOURCE_MISMATCH),
+                deferred_len >= def_pred_offsets.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length || stack_scratch.length < blocks.length ->
+                    fail_admission(LF_ERR_BUDGET_EXCEEDED),
+                !build_deferred_pred_csr_loop(deferred, deferred_len, 0u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, 0u64) ->
+                    fail_admission(LF_ERR_BUDGET_EXCEEDED),
+                _ -> {
+                    let head_looped: bool8 = |fi|::is_head_block_in_deferred_cycle(
+                        blocks.length,
+                        block_index,
+                        deferred,
+                        deferred_len,
+                        def_pred_offsets,
+                        def_pred_blocks,
+                        def_idx_scratch,
+                        seen_scratch,
+                        stack_scratch
+                    );
+                    let tail_st: u8 = verify_finalize_head_tail(
+                        head_looped,
+                        tail_start,
+                        tail_end,
+                        insts,
+                        ops,
+                        all_accesses,
+                        structural_places,
+                        constraint_rows,
+                        constraint_ops,
+                        has_store64_key,
+                        store64_key,
+                        sorted_rows,
+                        row_count,
+                        carriers,
+                        carrier_count,
+                        inlined_ops,
+                        inlined_count,
+                        fwd,
+                        val_vreg,
+                        out_vreg
+                    );
+                    let path_st: u8 = match tail_st == LF_OK {
+                        false -> tail_st,
+                        true ->
+                            verify_finalize_paths_and_copy(
+                                blocks,
+                                block_index,
+                                head_looped,
+                                val_vreg,
+                                out_vreg,
+                                out_reg_class,
+                                insts,
+                                ops,
+                                vregs,
+                                edges,
+                                edge_bindings,
+                                payload_params,
+                                constraint_rows,
+                                constraint_ops,
+                                copy_key,
+                                walked,
+                                walked_len,
+                                between,
+                                between_len,
+                                crossed,
+                                crossed_len,
+                                @facts[..]
+                            )
+                    };
+                    match path_st != LF_OK {
+                        true -> fail_admission(path_st),
                         false -> {
-                            let csr_ok: bool8 = build_deferred_pred_csr_loop(
-                                deferred,
-                                deferred_len,
-                                0u64,
-                                pred_offsets,
-                                csr_preds,
-                                def_pred_offsets,
-                                def_pred_blocks,
-                                0u64
-                            );
-                            transition !csr_ok {
-                                true -> fail_admission(LF_ERR_BUDGET_EXCEEDED),
-                                false -> {
-                                    let head_looped: bool8 = |fi|::is_head_block_in_deferred_cycle(
-                                        blocks.length,
-                                        block_index,
-                                        deferred,
-                                        deferred_len,
-                                        def_pred_offsets,
-                                        def_pred_blocks,
-                                        def_idx_scratch,
-                                        seen_scratch,
-                                        stack_scratch
-                                    );
-                                    let tail_st: u8 = match head_looped {
-                                        true ->
-                                            audit_head_tail_loop(
-                                                insts,
-                                                ops,
-                                                all_accesses,
-                                                structural_places,
-                                                constraint_rows,
-                                                constraint_ops,
-                                                has_store64_key,
-                                                store64_key,
-                                                sorted_rows,
-                                                row_count,
-                                                carriers,
-                                                carrier_count,
-                                                inlined_ops,
-                                                inlined_count,
-                                                fwd,
-                                                val_vreg,
-                                                tail_start,
-                                                tail_end
-                                            ),
-                                        false -> LF_OK
-                                    };
-                                    transition tail_st != LF_OK {
-                                        true -> fail_admission(tail_st),
-                                        false -> {
-                                            let tail_untouched: u8 = match head_looped {
-                                                true -> check_inst_range_untouched_loop(insts, ops, tail_start, tail_end, true, val_vreg, out_vreg),
-                                                false -> LF_OK
-                                            };
-                                            transition tail_untouched != LF_OK {
-                                                true -> fail_admission(tail_untouched),
-                                                false -> {
-                                                    transition val_vreg == out_vreg {
-                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_USE),
-                                                        false -> {
-                                                            let val_idx: u64 = val_vreg as u64;
-                                                            transition val_idx >= vregs.length || vregs[val_idx].id != val_vreg {
-                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
-                                                                false -> {
-                                                                    let e_st: u8 = check_crossed_edges_loop(
-                                                                        crossed,
-                                                                        crossed_len,
-                                                                        0u64,
-                                                                        edges,
-                                                                        edge_bindings,
-                                                                        payload_params,
-                                                                        facts,
-                                                                        out_vreg
-                                                                    );
-                                                                    transition e_st != LF_OK {
-                                                                        true -> fail_admission(e_st),
-                                                                        false -> {
-                                                                            let b_st: u8 = check_between_ranges_loop(
-                                                                                between,
-                                                                                between_len,
-                                                                                0u64,
-                                                                                blocks,
-                                                                                insts,
-                                                                                ops,
-                                                                                facts,
-                                                                                out_vreg
-                                                                            );
-                                                                            transition b_st != LF_OK {
-                                                                                true -> fail_admission(b_st),
-                                                                                false -> {
-                                                                                    let t_st: u8 = check_walked_terminators_loop(
-                                                                                        walked,
-                                                                                        walked_len,
-                                                                                        0u64,
-                                                                                        block_index,
-                                                                                        head_looped,
-                                                                                        blocks,
-                                                                                        insts,
-                                                                                        ops,
-                                                                                        facts,
-                                                                                        out_vreg
-                                                                                    );
-                                                                                    transition t_st != LF_OK {
-                                                                                        true -> fail_admission(t_st),
-                                                                                        false -> {
-                                                                                            let ccrow: OptU32 = find_constraint_row_loop(
-                                                                                                constraint_rows,
-                                                                                                copy_key,
-                                                                                                0u64
-                                                                                            );
-                                                                                            let cci: u64 = ccrow.value as u64;
-                                                                                            transition !ccrow.some || cci >= constraint_rows.length
-                                                                                                    || !copy_row_ok(
-                                                                                                    constraint_rows[cci],
-                                                                                                    constraint_ops,
-                                                                                                    vregs[val_idx].reg_class,
-                                                                                                    out_reg_class
-                                                                                                ) {
-                                                                                                true -> fail_admission(LF_ERR_CONSTRAINT_MISMATCH),
-                                                                                                false -> {
-                                                                                                    let rw_kind: u8 = match fwd.byte_count {
-                                                                                                        8u32 -> IK_COPY_I64,
-                                                                                                        4u32 -> IK_ZEXT_U32,
-                                                                                                        2u32 -> IK_ZEXT_U16,
-                                                                                                        _ -> IK_ZEXT_U8
-                                                                                                    };
-                                                                                                    AdmissionResult {
-                                                                                                        status: LF_OK,
-                                                                                                        block_index: block_index as u32,
-                                                                                                        load_index: load_index as u32,
-                                                                                                        load_id: load_id,
-                                                                                                        value_vreg: val_vreg,
-                                                                                                        output_vreg: out_vreg,
-                                                                                                        load_access_pos: load_access_pos,
-                                                                                                        copy_constraint_key: copy_key,
-                                                                                                        rewritten_kind: rw_kind,
-                                                                                                        head_looped: head_looped
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let rw_kind: u8 = match fwd.byte_count {
+                                8u32 -> IK_COPY_I64,
+                                4u32 -> IK_ZEXT_U32,
+                                2u32 -> IK_ZEXT_U16,
+                                _ -> IK_ZEXT_U8
+                            };
+                            AdmissionResult {
+                                status: LF_OK,
+                                block_index: block_index as u32,
+                                load_index: load_index as u32,
+                                load_id: load_id,
+                                value_vreg: val_vreg,
+                                output_vreg: out_vreg,
+                                load_access_pos: load_access_pos,
+                                copy_constraint_key: copy_key,
+                                rewritten_kind: rw_kind,
+                                head_looped: head_looped
                             }
                         }
                     }
+                }
             }
         }
     }
