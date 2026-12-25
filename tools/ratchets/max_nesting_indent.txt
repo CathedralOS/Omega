@@ -827,7 +827,6 @@
 72 source/subsystems/compiler/psi/semantics/references/origins/reference_origins.omg
 64 source/subsystems/compiler/psi/semantics/references/representation-geometry/layout_properties.omg
 60 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg
-104 source/subsystems/compiler/psi/semantics/references/storage-geometry/reference_storage_geometry.omg
 76 source/subsystems/compiler/psi/semantics/references/suspension-loans/suspension_loans.omg
 80 source/subsystems/compiler/psi/semantics/references/value-identity/value_identity.omg
 72 source/subsystems/compiler/psi/semantics/scalars/observations/arrays/scalar_array.omg
@@ -880,7 +879,6 @@
 56 source/subsystems/compiler/psi/semantics/supply/module-analyses/machine_slots.omg
 60 source/subsystems/compiler/psi/semantics/supply/packages-and-issuance/package_requirements_and_owned.omg
 72 source/subsystems/compiler/psi/semantics/supply/packages/construction/owned.omg
-104 source/subsystems/compiler/psi/semantics/supply/packages/field-paths/package_field_paths.omg
 68 source/subsystems/compiler/psi/semantics/supply/packages/returned/package_returned.omg
 64 source/subsystems/compiler/psi/semantics/supply/packages/subjects-and-owned/package_subjects_and_owned.omg
 64 source/subsystems/compiler/psi/semantics/supply/packages/substitution/package_substitution.omg
@@ -896,7 +894,6 @@
 60 source/subsystems/compiler/psi/types/representation-views/scalars.omg
 64 source/subsystems/compiler/psi/types/structural/queries/queries.omg
 64 source/subsystems/compiler/psi/verify/aspects.omg
-104 source/subsystems/compiler/source-to-psi/compile_time_invocations/calls/schema_input/schema_input.omg
 76 source/subsystems/compiler/source-to-psi/compile_time_invocations/constants/arguments/constants_arguments.omg
 64 source/subsystems/compiler/source-to-psi/compile_time_invocations/constants/providers/providers.omg
 72 source/subsystems/compiler/source-to-psi/compile_time_invocations/constants/validation/constants_validation.omg
