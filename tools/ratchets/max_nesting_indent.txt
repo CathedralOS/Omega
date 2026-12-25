@@ -712,7 +712,6 @@
 56 source/subsystems/compiler/psi/semantics/descriptors/lifetimes/transport/flat_interner_and_overflow.omg
 88 source/subsystems/compiler/psi/semantics/descriptors/membership-presentations/membership_presentations.omg
 80 source/subsystems/compiler/psi/semantics/descriptors/primitive-store-memberships/primitive_store_memberships.omg
-56 source/subsystems/compiler/psi/semantics/execution/fixed-image/fixed_image.omg
 68 source/subsystems/compiler/psi/semantics/execution/payload/contracts/predicates.omg
 56 source/subsystems/compiler/psi/semantics/execution/payload/entry/entry.omg
 52 source/subsystems/compiler/psi/semantics/execution/payload/premises/payload_premises.omg

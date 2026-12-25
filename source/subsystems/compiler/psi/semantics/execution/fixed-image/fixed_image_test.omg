@@ -528,3 +528,232 @@ public machine test_load_provider_and_boundary_contract_columns()
     bad_bc.program_local_root_introductions_authorized = false;
     assert_true(|fi|::verify_boundary_contract_obligations(bad_bc) == |fi|::BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS);
 }
+
+public machine test_owned_provider_intrinsic_and_policy_admission()
+    satisfies PsiSemanticsFixedImageTests::run
+    crashes? Trap {
+    // 1. Sealed intrinsic tag classification (`SI_OWNED_PROVIDER_DATA` = 15u8)
+    assert_true(|fi|::classify_sealed_intrinsic_kind(|fi|::SI_TAG_OWNED_PROVIDER_DATA) == |fi|::SEALED_OWNED_PROVIDER);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(|fi|::SI_TAG_HOSTED_REQUIREMENT) == |fi|::SEALED_HOSTED);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(|fi|::SI_TAG_HOSTED_PRIMITIVE) == |fi|::SEALED_HOSTED);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(|fi|::SI_TAG_FIXED_IMAGE_REQUIREMENT) == |fi|::SEALED_FIXED_IMAGE);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(|fi|::SI_TAG_FIXED_IMAGE_REALIZATION) == |fi|::SEALED_FIXED_IMAGE);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(|fi|::SI_TAG_WASM_REQUIREMENT) == |fi|::SEALED_LINEAR_MEMORY);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(|fi|::SI_TAG_WASM_REALIZATION) == |fi|::SEALED_LINEAR_MEMORY);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(0u8) == |fi|::SEALED_NONE);
+    assert_true(|fi|::classify_sealed_intrinsic_kind(255u8) == |fi|::SEALED_NONE);
+
+    // 2. Static supply selector refuses `SEALED_OWNED_PROVIDER` rows (must go through `load_provider`).
+    let choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
+        provider_declaration: 10u64,
+        provider_identity: 20u64,
+        has_provider_package: false,
+        provider_package: 0u64,
+        requirement_id: 30u64,
+        custody_is_toolchain: true,
+        has_provider_application: false,
+        composition_is_fused: true,
+        target_class: |fi|::TARGET_CLASS_HOSTED,
+        target_id: 0u64
+    };
+    let owned_supply: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_OWNED_PROVIDER, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
+    let sel_owned: |fi|::SelectionResult = |fi|::select_sealed_supply(choice, owned_supply[0..1]);
+    assert_true(sel_owned.status == |fi|::SEL_ERR_OWNED_PROVIDER_REQUIRES_LOAD);
+
+    // 3. Full `ProviderLoader::load_provider` policy admission (positive + every negative twin).
+    let base_request: |fi|::ProviderLoadRequest = |fi|::ProviderLoadRequest {
+        verified_component_admitted: true,
+        description_image_digest: 777u64,
+        actual_image_digest: 777u64,
+        exported_requirement_id: 12u64,
+        target_profile: 3u8,
+        placement_phase: |fi|::PLACEMENT_INSTALLED_RX,
+        wx_mode: |fi|::WX_HARDWARE_ENFORCED,
+        installed_era_pin: 5u64,
+        policy_admits_imports: true
+    };
+    let ok_policy: |fi|::ProviderLoadPolicyInput = |fi|::ProviderLoadPolicyInput {
+        request: base_request,
+        construction_origin: |fi|::PROVIDER_ORIGIN_LOAD_PROVIDER,
+        requirement_closed_materializable: true,
+        exclusions_preserved: true,
+        reuses_weaker_policy_receipt: false,
+        stack_demand_bytes: 4096u64,
+        stack_provision_bytes: 8192u64,
+        work_demand_units: 100u64,
+        work_provision_units: 100u64,
+        uses_native_placement: true,
+        native_placement_authorized: true,
+        staged_resources_accounted: true
+    };
+    assert_true(|fi|::validate_load_provider_policy(ok_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_OK);
+
+    // Forged construction origins (struct literal, zeroed, raw code address, copied qualification, display name)
+    mutable bad_policy: |fi|::ProviderLoadPolicyInput = ok_policy;
+    bad_policy.construction_origin = |fi|::PROVIDER_ORIGIN_STRUCT_LITERAL;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    bad_policy.construction_origin = |fi|::PROVIDER_ORIGIN_ZERO_PROVISIONED;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    bad_policy.construction_origin = |fi|::PROVIDER_ORIGIN_RAW_CODE_ADDRESS;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    bad_policy.construction_origin = |fi|::PROVIDER_ORIGIN_COPIED_QUALIFICATION;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    bad_policy.construction_origin = |fi|::PROVIDER_ORIGIN_DISPLAY_NAME_MATCH;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+
+    // Non-materializable requirement, unaccounted staged resources, unauthorized native placement
+    bad_policy = ok_policy;
+    bad_policy.requirement_closed_materializable = false;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE);
+
+    bad_policy = ok_policy;
+    bad_policy.staged_resources_accounted = false;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES);
+
+    bad_policy = ok_policy;
+    bad_policy.native_placement_authorized = false;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_NATIVE_PLACEMENT_UNAUTHORIZED);
+
+    // Behavior exclusion dropped or weaker receipt reused
+    bad_policy = ok_policy;
+    bad_policy.exclusions_preserved = false;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_EXCLUSION_DROPPED);
+
+    bad_policy = ok_policy;
+    bad_policy.reuses_weaker_policy_receipt = true;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_EXCLUSION_DROPPED);
+
+    // Stack or work demand exceeding receiver provision
+    bad_policy = ok_policy;
+    bad_policy.stack_demand_bytes = 16384u64;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED);
+
+    bad_policy = ok_policy;
+    bad_policy.work_demand_units = 101u64;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED);
+
+    // Delegates target & W^X checks cleanly through `validate_load_provider_admission`
+    bad_policy = ok_policy;
+    bad_policy.request.wx_mode = |fi|::WX_UNSUPPORTED;
+    assert_true(|fi|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_WX_UNSUPPORTED);
+    assert_true(|fi|::validate_load_provider_policy(ok_policy, 12u64, 9u8) == |fi|::PROVIDER_LOAD_ERR_TARGET_MISMATCH);
+}
+
+public machine test_owned_provider_carrier_sealing_and_custody_lifecycle()
+    satisfies PsiSemanticsFixedImageTests::run
+    crashes? Trap {
+    // 1. Sealed `Provider<R>` carrier validation (positive + every negative twin)
+    let ok_carrier: |fi|::OwnedProviderCarrierCheck = |fi|::OwnedProviderCarrierCheck {
+        sealed_intrinsic_tag: |fi|::SI_TAG_OWNED_PROVIDER_DATA,
+        is_copyable: false,
+        is_zero_provisioned: false,
+        constructed_by_load_provider: true,
+        attempts_direct_field_access: false,
+        installed_era_pin: 42u64
+    };
+    assert_true(|fi|::validate_owned_provider_carrier(ok_carrier) == |fi|::PROVIDER_CARRIER_OK);
+
+    mutable bad_carrier: |fi|::OwnedProviderCarrierCheck = ok_carrier;
+    bad_carrier.sealed_intrinsic_tag = |fi|::SI_TAG_HOSTED_PRIMITIVE;
+    assert_true(|fi|::validate_owned_provider_carrier(bad_carrier) == |fi|::PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC);
+
+    bad_carrier = ok_carrier;
+    bad_carrier.is_copyable = true;
+    assert_true(|fi|::validate_owned_provider_carrier(bad_carrier) == |fi|::PROVIDER_CARRIER_ERR_COPY_FORBIDDEN);
+
+    bad_carrier = ok_carrier;
+    bad_carrier.is_zero_provisioned = true;
+    assert_true(|fi|::validate_owned_provider_carrier(bad_carrier) == |fi|::PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN);
+
+    bad_carrier = ok_carrier;
+    bad_carrier.constructed_by_load_provider = false;
+    assert_true(|fi|::validate_owned_provider_carrier(bad_carrier) == |fi|::PROVIDER_CARRIER_ERR_DIRECT_CONSTRUCTION_FORBIDDEN);
+
+    bad_carrier = ok_carrier;
+    bad_carrier.attempts_direct_field_access = true;
+    assert_true(|fi|::validate_owned_provider_carrier(bad_carrier) == |fi|::PROVIDER_CARRIER_ERR_DIRECT_FIELD_ACCESS_FORBIDDEN);
+
+    bad_carrier = ok_carrier;
+    bad_carrier.installed_era_pin = 0u64;
+    assert_true(|fi|::validate_owned_provider_carrier(bad_carrier) == |fi|::PROVIDER_CARRIER_ERR_MISSING_ERA_PIN);
+
+    // 2. Custody, borrow-retention, sequential replacement, era quiescence, views, and transfers
+    let ok_custody: |fi|::OwnedProviderCustodyState = |fi|::OwnedProviderCustodyState {
+        installed_era_pin: 7u64,
+        active_borrow_loans: 0u64,
+        active_extracted_callable_loans: 0u64,
+        active_era_pins: 0u64,
+        foreign_or_leaked_retention: false,
+        replacement_admission_status: |fi|::PROVIDER_LOAD_OK,
+        checked_duplication_is_non_copy: true,
+        view_backing_detached_or_permanent: false,
+        view_linked_to_era_pin_input: true,
+        custody_established_not_postcondition_only: true,
+        receiver_acknowledgement_or_receipt: true
+    };
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_GET_BORROW) == |fi|::PROVIDER_CUSTODY_OK);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_MOVE_TRANSFER) == |fi|::PROVIDER_CUSTODY_OK);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_REPLACE_OVERWRITE) == |fi|::PROVIDER_CUSTODY_OK);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_COPY_DUPLICATE) == |fi|::PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_CHECKED_DUPLICATE) == |fi|::PROVIDER_CUSTODY_OK);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_RETIRE_ERA) == |fi|::PROVIDER_CUSTODY_OK);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_VIEW_BACKING) == |fi|::PROVIDER_CUSTODY_OK);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, |fi|::PROVIDER_OP_CUSTODY_TRANSFER) == |fi|::PROVIDER_CUSTODY_OK);
+    assert_true(|fi|::validate_owned_provider_custody_op(ok_custody, 99u8) == |fi|::PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION);
+
+    // Extracted callable loan blocks move, replacement, retirement, and custody transfer
+    mutable bad_custody: |fi|::OwnedProviderCustodyState = ok_custody;
+    bad_custody.active_extracted_callable_loans = 1u64;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_MOVE_TRANSFER) == |fi|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_REPLACE_OVERWRITE) == |fi|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_RETIRE_ERA) == |fi|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_CUSTODY_TRANSFER) == |fi|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+
+    // Direct `@provider` borrow also blocks move and replacement
+    bad_custody = ok_custody;
+    bad_custody.active_borrow_loans = 1u64;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_MOVE_TRANSFER) == |fi|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_REPLACE_OVERWRITE) == |fi|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+
+    // Failed replacement load preserves old provider (overwrite refused)
+    bad_custody = ok_custody;
+    bad_custody.replacement_admission_status = |fi|::PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_REPLACE_OVERWRITE) == |fi|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED);
+
+    // Checked duplication returning copyable carrier refused
+    bad_custody = ok_custody;
+    bad_custody.checked_duplication_is_non_copy = false;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_CHECKED_DUPLICATE) == |fi|::PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN);
+
+    // Outstanding era pins or foreign/leaked retention prevent era reclamation
+    bad_custody = ok_custody;
+    bad_custody.active_era_pins = 2u64;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_RETIRE_ERA) == |fi|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+
+    bad_custody = ok_custody;
+    bad_custody.foreign_or_leaked_retention = true;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_RETIRE_ERA) == |fi|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+
+    // View without detached backing and without era-pin link refused; detached backing accepted even with zero pin
+    bad_custody = ok_custody;
+    bad_custody.view_linked_to_era_pin_input = false;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_VIEW_BACKING) == |fi|::PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING);
+    bad_custody.installed_era_pin = 0u64;
+    bad_custody.view_backing_detached_or_permanent = true;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_VIEW_BACKING) == |fi|::PROVIDER_CUSTODY_OK);
+
+    // Postcondition-only or unacknowledged custody transfer refused
+    bad_custody = ok_custody;
+    bad_custody.custody_established_not_postcondition_only = false;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_CUSTODY_TRANSFER) == |fi|::PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER);
+
+    bad_custody = ok_custody;
+    bad_custody.receiver_acknowledgement_or_receipt = false;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_CUSTODY_TRANSFER) == |fi|::PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER);
+
+    // Missing era pin refused across operations
+    bad_custody = ok_custody;
+    bad_custody.installed_era_pin = 0u64;
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_GET_BORROW) == |fi|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
+    assert_true(|fi|::validate_owned_provider_custody_op(bad_custody, |fi|::PROVIDER_OP_MOVE_TRANSFER) == |fi|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
+}
