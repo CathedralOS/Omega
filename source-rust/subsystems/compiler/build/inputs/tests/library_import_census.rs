@@ -107,19 +107,22 @@ fn imports_of(text: &str) -> Vec<(String, bool)> {
     imports
 }
 
-fn owning_build_root(file: &Path) -> Option<PathBuf> {
-    file.parent()?.ancestors().find_map(|dir| {
-        let build = dir.join("build.omg");
-        if build.is_file()
-            && !fs::read_to_string(&build)
-                .map(|text| text.contains("BuildProduct::Workspace"))
-                .unwrap_or(false)
-        {
-            Some(dir.to_path_buf())
-        } else {
-            None
-        }
-    })
+fn owning_build_root(file: &Path, repo: &Path) -> Option<PathBuf> {
+    file.parent()?
+        .ancestors()
+        .take_while(|dir| dir.starts_with(repo))
+        .find_map(|dir| {
+            let build = dir.join("build.omg");
+            if build.is_file()
+                && !fs::read_to_string(&build)
+                    .map(|text| text.contains("BuildProduct::Workspace"))
+                    .unwrap_or(false)
+            {
+                Some(dir.to_path_buf())
+            } else {
+                None
+            }
+        })
 }
 
 /// Read the two source constructors which identify bundled packages on disk.
@@ -248,7 +251,7 @@ fn library_imports_ride_declared_edges_not_the_mount() {
             if fail_tier {
                 continue;
             }
-            let Some(root) = owning_build_root(source) else {
+            let Some(root) = owning_build_root(source, &repo) else {
                 continue;
             };
             let reached = dependency_dirs(&root, &packages)
@@ -276,4 +279,35 @@ fn library_imports_ride_declared_edges_not_the_mount() {
         "alias imports without a declared dependency edge:\n{}",
         missing_edge_offenders.join("\n")
     );
+}
+
+#[test]
+fn owning_build_root_does_not_escape_repo_root() {
+    let unique = format!(
+        "omega-library-import-census-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos()
+    );
+    let outer = std::env::temp_dir().join(unique);
+    let nested_repo = outer.join(".agents/worktree/worker-x");
+    let fixture = nested_repo.join("tests/fixtures/standalone/main.omg");
+    fs::create_dir_all(fixture.parent().expect("fixture dir")).expect("create fixture dirs");
+    fs::write(
+        outer.join("build.omg"),
+        "machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: \"outer\" }; }\n",
+    )
+    .expect("write outer build.omg");
+    fs::write(
+        nested_repo.join("build.omg"),
+        "machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Workspace { name: \"omega\" }; }\n",
+    )
+    .expect("write nested workspace build.omg");
+    fs::write(&fixture, "machine main() {}\n").expect("write fixture");
+
+    let resolved = owning_build_root(&fixture, &nested_repo);
+    let _ = fs::remove_dir_all(&outer);
+    assert_eq!(resolved, None);
 }
