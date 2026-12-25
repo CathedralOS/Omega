@@ -7,6 +7,7 @@
 // - `result_types.omg`: expression and call result type computation.
 // - `typing_queries_test.omg`: Psi + native verification suite.
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use call_and_field_queries.omg as cfq;
 use projection_spine_and_fields.omg as psf;
 use result_types.omg as rt;
@@ -51,7 +52,8 @@ public machine typing_queries_infer_declared_type_arguments_with_scratch(
     seen_formal: @mutable [u32],
     seen_concrete: @mutable [u32]
 ) -> bool8
-    requires param_symbols.length == substitutions.length {
+    requires param_symbols.length == substitutions.length
+    reaches |vm|::OsPageMemory {
     |rt|::infer_declared_type_arguments_with_scratch(
         nodes,
         child_args,
