@@ -141,7 +141,8 @@ machine retain_membership_interval(
         symbol == 0 || target == 0 || target == symbol || (symbol as u64) > |ir|::MAX_RECORD_SYMBOLS || (target as u64) > |ir|::MAX_RECORD_SYMBOLS -> false,
         handle.generation != tables.text.sources[0].generation || value == 0 || value > resolved.expr_syms.length || value > tables.expressions.nodes.length ->
             false,
-        !(|exprs|::expr_nodes_get(@tables.expressions, value - 1) in |exprs|::ExpressionNode::Name) || |rside|::expr_syms_get(resolved, value - 1) != subject -> false,
+        !(|exprs|::expr_nodes_get(@tables.expressions, value - 1) in |exprs|::ExpressionNode::Name) || |rside|::expr_syms_get(resolved, value - 1) != subject ->
+            false,
         _ -> {
             mutable current: |ir|::DomainBounds = |ir|::domain_bounds(program, symbol as u64);
             let required: |ir|::DomainBounds = |ir|::domain_bounds(program, target as u64);
@@ -305,8 +306,10 @@ machine visit(
                 |machines|::ProofFact::Membership { test } ->
                     match owner {
                         Target::Domain { symbol, subject } ->
-                            slot < typed.fact_targets.length && slot < resolved.fact_syms.length && |tside|::fact_targets_get(typed, slot) == |rside|::fact_syms_get(resolved, slot)
-                                && test.domain_arguments.count == 0 && retain_membership_interval(
+                            slot < typed.fact_targets.length && slot < resolved.fact_syms.length && |tside|::fact_targets_get(typed, slot) == |rside|::fact_syms_get(
+                                resolved,
+                                slot
+                            ) && test.domain_arguments.count == 0 && retain_membership_interval(
                                 tables,
                                 resolved,
                                 typed,
@@ -320,7 +323,10 @@ machine visit(
                         Target::Machine { machine_index, postcondition } -> {
                             let value: |rel|::PageHandle = typed.fact_values[slot];
                             match slot < typed.fact_targets.length && slot < resolved.fact_syms.length && value.arena_index == test.value.arena_index
-                                    && value.generation == test.value.generation && |tside|::fact_targets_get(typed, slot) == |rside|::fact_syms_get(resolved, slot) {
+                                    && value.generation == test.value.generation && |tside|::fact_targets_get(typed, slot) == |rside|::fact_syms_get(
+                                    resolved,
+                                    slot
+                                ) {
                                 true ->
                                     |pb_bool|::retain_machine_domain(
                                         tables,
@@ -339,8 +345,21 @@ machine visit(
                         Target::Record { symbol, subject } -> {
                             let value: |rel|::PageHandle = typed.fact_values[slot];
                             match slot < typed.fact_targets.length && slot < resolved.fact_syms.length && value.arena_index == test.value.arena_index
-                                    && value.generation == test.value.generation && |tside|::fact_targets_get(typed, slot) == |rside|::fact_syms_get(resolved, slot) {
-                                true -> |data_bounds|::retain_membership(tables, resolved, typed, test, |tside|::fact_targets_get(typed, slot), symbol, subject, program),
+                                    && value.generation == test.value.generation && |tside|::fact_targets_get(typed, slot) == |rside|::fact_syms_get(
+                                    resolved,
+                                    slot
+                                ) {
+                                true ->
+                                    |data_bounds|::retain_membership(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        test,
+                                        |tside|::fact_targets_get(typed, slot),
+                                        symbol,
+                                        subject,
+                                        program
+                                    ),
                                 false -> false
                             }
                         }
@@ -850,8 +869,10 @@ machine collect_machine_binary(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
     requires id > 0 {
-    transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && id <= typed.call_targets.length && |tside|::call_targets_get(typed, id - 1) == 0
-            && lhs < typed.expr_types.length {
+    transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && id <= typed.call_targets.length && |tside|::call_targets_get(
+            typed,
+            id - 1
+        ) == 0 && lhs < typed.expr_types.length {
         false -> false,
         true ->
             match postcondition {
@@ -951,7 +972,10 @@ machine result_field_identity(
                 _ -> {
                     let row: |ir|::LoweredMachine = program.machines[machine_index];
                     let result_field: u32 = |tside|::member_fields_get(typed, member);
-                    let member_ok: bool8 = result_field != 0 && (result_field as u64) <= prepared.sym_field_offset.length && match |exprs|::expr_nodes_get(@tables.expressions, member) {
+                    let member_ok: bool8 = result_field != 0 && (result_field as u64) <= prepared.sym_field_offset.length && match |exprs|::expr_nodes_get(
+                            @tables.expressions,
+                            member
+                        ) {
                         |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                             let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                             let receiver: u64 = value.receiver.arena_index as u64;
@@ -1010,11 +1034,19 @@ machine result_field_identity(
                 let source_field: u32 = |tside|::member_fields_get(typed, input);
                 transition input_receiver > 0 && input_receiver <= input && input_receiver <= resolved.expr_syms.length && input_receiver <= resolved.result_owner.length
                         && input_member.receiver.generation == tables.text.sources[0].generation && resolved.result_owner[input_receiver - 1] == 0
-                        && (|exprs|::expr_nodes_get(@tables.expressions, input_receiver - 1) in |exprs|::ExpressionNode::Name) && source_field != 0 && (source_field as u64) <= prepared.sym_field_offset.length
-                        && |tside|::expr_types_get(typed, input) == |tside|::expr_types_get(typed, member) {
+                        && (|exprs|::expr_nodes_get(@tables.expressions, input_receiver - 1) in |exprs|::ExpressionNode::Name) && source_field != 0
+                        && (source_field as u64) <= prepared.sym_field_offset.length && |tside|::expr_types_get(typed, input) == |tside|::expr_types_get(
+                        typed,
+                        member
+                    ) {
                     false -> false,
                     true -> {
-                        let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, input_receiver - 1));
+                        let parameter: u32 = |ir|::find_local_by_sym(
+                            program,
+                            row.param_start,
+                            row.param_count,
+                            |rside|::expr_syms_get(resolved, input_receiver - 1)
+                        );
                         let id: u64 = parameter as u64;
                         transition id > 0 && id <= program.locals.length && id <= (program.local_count as u64) && program.locals[id - 1].is_param
                                 && !program.locals[id - 1].is_mutable {
@@ -1806,7 +1838,8 @@ machine compare_machine_ensures_field(
 ) -> bool8
     requires variable < tables.expressions.nodes.length {
     transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
-            && bound.kind == |pside|::CONST_UINT && (|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member || |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Indexed) {
+            && bound.kind == |pside|::CONST_UINT && (|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member
+            || |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Indexed) {
         false -> false,
         true -> {
             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
@@ -2197,7 +2230,47 @@ public machine lower_boundary_requirement_clauses(
         }
     }
 
+    machine float_bits_order_range(
+        bits: u64,
+        is_f64: bool8
+    ) -> |ir|::EntryRange {
+        transition is_f64 {
+            true -> {
+                let is_nan: bool8 = (bits & 9218868437227405312u64) == 9218868437227405312u64 && (bits & 4503599627370495u64) != 0u64;
+                transition is_nan {
+                    true -> |ir|::EntryRange::Unrestricted,
+                    false -> {
+                        let mag: u64 = bits & 9223372036854775807u64;
+                        let key: i128 = match {
+                            mag == 0u64 -> 0i128,
+                            (bits & 9223372036854775808u64) != 0u64 -> 0i128 -% (mag as i128),
+                            _ -> mag as i128
+                        };
+                        |ir|::EntryRange::Bounded { minimum: key, maximum: key }
+                    }
+                }
+            },
+            false -> {
+                let is_nan: bool8 = (bits & 2139095040u64) == 2139095040u64 && (bits & 8388607u64) != 0u64;
+                transition is_nan {
+                    true -> |ir|::EntryRange::Unrestricted,
+                    false -> {
+                        let mag: u64 = bits & 2147483647u64;
+                        let key: i128 = match {
+                            mag == 0u64 -> 0i128,
+                            (bits & 2147483648u64) != 0u64 -> 0i128 -% (mag as i128),
+                            _ -> mag as i128
+                        };
+                        |ir|::EntryRange::Bounded { minimum: key, maximum: key }
+                    }
+                }
+            }
+        }
+    }
+
     machine read_const_i128(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
         prepared: @|pside|::PreparedSyntaxSideTable,
         handle: |rel|::PageHandle
     ) -> |ir|::EntryRange {
@@ -2205,11 +2278,82 @@ public machine lower_boundary_requirement_clauses(
         transition idx > 0 && idx - 1 < prepared.expr_const.length {
             false -> |ir|::EntryRange::Unrestricted,
             true -> {
-                let cv: |pside|::ConstValue = |pside|::expr_const_get(prepared, idx - 1);
+                let slot: u64 = idx - 1u64;
+                let cv: |pside|::ConstValue = |pside|::expr_const_get(prepared, slot);
+                let ty: u32 = match slot < typed.expr_types.length {
+                    true -> |tside|::expr_types_get(typed, slot),
+                    false -> 0u32
+                };
                 match {
                     cv.kind == |pside|::CONST_UINT -> |ir|::EntryRange::Bounded { minimum: cv.u64_val as i128, maximum: cv.u64_val as i128 },
                     cv.kind == |pside|::CONST_INT -> |ir|::EntryRange::Bounded { minimum: cv.i64_val as i128, maximum: cv.i64_val as i128 },
+                    cv.kind == |pside|::CONST_FLOAT && (ty == |tside|::TYPE_F64 || ty == |tside|::TYPE_F32) ->
+                        float_bits_order_range(cv.u64_val, ty == |tside|::TYPE_F64),
+                    _ -> read_negated_float_const(tables, typed, prepared, slot)
+                }
+            }
+        }
+    }
+
+    machine read_float_spelling(
+        tables: @|trees|::SyntaxTreeTables,
+        slot: u64,
+        xor_mask: u64,
+        is_f64: bool8
+    ) -> |ir|::EntryRange {
+        transition slot >= tables.expressions.nodes.length {
+            true -> |ir|::EntryRange::Unrestricted,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Float { slot as fslot } ->
+                        match (fslot as u64) < tables.expressions.float_spellings.length {
+                            true ->
+                                float_bits_order_range(|exprs|::expr_float_spellings_get(@tables.expressions, fslot as u64).presented_bits ^ xor_mask, is_f64),
+                            false -> |ir|::EntryRange::Unrestricted
+                        },
                     _ -> |ir|::EntryRange::Unrestricted
+                }
+        }
+    }
+
+    machine read_negated_float_const(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64
+    ) -> |ir|::EntryRange {
+        transition slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
+            true -> |ir|::EntryRange::Unrestricted,
+            false -> {
+                let ty: u32 = |tside|::expr_types_get(typed, slot);
+                let is_f64: bool8 = ty == |tside|::TYPE_F64;
+                let is_f32: bool8 = ty == |tside|::TYPE_F32;
+                transition !is_f64 && !is_f32 {
+                    true -> |ir|::EntryRange::Unrestricted,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Float { .. } -> read_float_spelling(tables, slot, 0u64, is_f64),
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let ridx: u64 = expression.right.arena_index as u64;
+                                transition !expression.negation || !(expression.operator in |exprs|::BinaryOperator::Subtract) || ridx == 0u64
+                                        || ridx - 1u64 >= prepared.expr_const.length {
+                                    true -> |ir|::EntryRange::Unrestricted,
+                                    false -> {
+                                        let rslot: u64 = ridx - 1u64;
+                                        let rcv: |pside|::ConstValue = |pside|::expr_const_get(prepared, rslot);
+                                        let sign_bit: u64 = match is_f64 {
+                                            true -> 9223372036854775808u64,
+                                            false -> 2147483648u64
+                                        };
+                                        match rcv.kind == |pside|::CONST_FLOAT {
+                                            true -> float_bits_order_range(rcv.u64_val ^ sign_bit, is_f64),
+                                            false -> read_float_spelling(tables, rslot, sign_bit, is_f64)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> |ir|::EntryRange::Unrestricted
+                        }
                 }
             }
         }
@@ -2249,8 +2393,11 @@ public machine lower_boundary_requirement_clauses(
                     |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                         let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                         let recv_idx: u64 = value.receiver.arena_index as u64;
-                        let is_slice_len: bool8 = match acc.depth == 0 && !acc.is_length && idx - 1 < typed.member_fields.length && |tside|::member_fields_get(typed, idx - 1) == 0
-                                && idx - 1 < typed.expr_types.length && |tside|::expr_types_get(typed, idx - 1) == |tside|::TYPE_U64 && recv_idx > 0 && recv_idx - 1 < typed.expr_types.length {
+                        let is_slice_len: bool8 = match acc.depth == 0 && !acc.is_length && idx - 1 < typed.member_fields.length && |tside|::member_fields_get(
+                                typed,
+                                idx - 1
+                            ) == 0 && idx - 1 < typed.expr_types.length && |tside|::expr_types_get(typed, idx - 1) == |tside|::TYPE_U64 && recv_idx > 0
+                                && recv_idx - 1 < typed.expr_types.length {
                             false -> false,
                             true -> {
                                 let recv_carrier: u32 = |tside|::reference_carrier(@typed.pool, |tside|::expr_types_get(typed, recv_idx - 1));
@@ -2350,12 +2497,12 @@ public machine lower_boundary_requirement_clauses(
             |pb_flt|::BoundaryFieldPath { .. },
             16u64
         );
-        let rc: |ir|::EntryRange = read_const_i128(prepared, expression.right);
+        let rc: |ir|::EntryRange = read_const_i128(tables, typed, prepared, expression.right);
         match lp.valid {
             true ->
                 match rc {
                     |ir|::EntryRange::Bounded { minimum,.. } -> record_cmp(lp, comparison_operator, false, minimum, member, program),
-                    _ -> append_unproved(program, member)
+                    _ -> record_boundary_float_self_eq(tables, resolved, typed, signature, member, lp, comparison_operator, expression, program)
                 },
             false -> {
                 let rp: |pb_flt|::BoundaryFieldPath = extract_param_or_field(
@@ -2368,7 +2515,7 @@ public machine lower_boundary_requirement_clauses(
                     |pb_flt|::BoundaryFieldPath { .. },
                     16u64
                 );
-                let lc: |ir|::EntryRange = read_const_i128(prepared, expression.left);
+                let lc: |ir|::EntryRange = read_const_i128(tables, typed, prepared, expression.left);
                 match rp.valid {
                     true ->
                         match lc {
@@ -2377,6 +2524,73 @@ public machine lower_boundary_requirement_clauses(
                         },
                     false -> append_unproved(program, member)
                 }
+            }
+        }
+    }
+
+    machine record_boundary_float_self_eq(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        signature: |machines|::Machine,
+        member: u32,
+        lp: |pb_flt|::BoundaryFieldPath,
+        comparison_operator: |exprs|::BinaryOperator,
+        expression: |exprs|::TableBinaryExpression,
+        program: @mutable |ir|::LoweredProgram
+    ) {
+        let lidx: u64 = expression.left.arena_index as u64;
+        let ty: u32 = match lidx > 0u64 && lidx - 1u64 < typed.expr_types.length {
+            true -> |tside|::expr_types_get(typed, lidx - 1u64),
+            false -> 0u32
+        };
+        let is_f64: bool8 = ty == |tside|::TYPE_F64;
+        let is_f32: bool8 = ty == |tside|::TYPE_F32;
+        let rp: |pb_flt|::BoundaryFieldPath = extract_param_or_field(
+            tables,
+            resolved,
+            typed,
+            signature,
+            member,
+            expression.right,
+            |pb_flt|::BoundaryFieldPath { .. },
+            16u64
+        );
+        let self_eq: bool8 = (comparison_operator in |exprs|::BinaryOperator::Equal) && !lp.is_length && !rp.is_length && lp.depth == 0u64 && rp.valid
+            && rp.depth == 0u64 && lp.param_index == rp.param_index && (is_f64 || is_f32);
+        transition self_eq {
+            false -> append_unproved(program, member),
+            true -> {
+                let inf_key: i128 = match is_f64 {
+                    true -> F64_INF_KEY,
+                    false -> F32_INF_KEY
+                };
+                append_boundary_req(
+                    program,
+                    |ir|::BoundaryRequirementPrecondition {
+                        member: member,
+                        kind: |ir|::BOUNDARY_REQ_SCALAR_BOUND,
+                        param_index: lp.param_index,
+                        lower: true,
+                        upper: false,
+                        strict: false,
+                        endpoint: -inf_key,
+                        ..
+                    }
+                );
+                append_boundary_req(
+                    program,
+                    |ir|::BoundaryRequirementPrecondition {
+                        member: member,
+                        kind: |ir|::BOUNDARY_REQ_SCALAR_BOUND,
+                        param_index: lp.param_index,
+                        lower: false,
+                        upper: true,
+                        strict: false,
+                        endpoint: inf_key,
+                        ..
+                    }
+                );
             }
         }
     }
@@ -2591,8 +2805,13 @@ machine retain_domain_indexed_bound(
             let idx_idx: u64 = expression.index.arena_index as u64;
             transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64 && col_idx <= variable
                     && idx_idx > 0u64 && idx_idx <= variable && col_idx <= resolved.expr_syms.length && col_idx <= tables.expressions.nodes.length
-                    && idx_idx <= prepared.expr_const.length && |rside|::expr_syms_get(resolved, col_idx - 1u64) == subject && |exprs|::expr_nodes_get(@tables.expressions, col_idx - 1u64) in |exprs|::ExpressionNode::Name
-                    && |pside|::expr_const_get(prepared, idx_idx - 1u64).kind == |pside|::CONST_UINT && |pside|::expr_const_get(prepared, idx_idx - 1u64).u64_val < array_len {
+                    && idx_idx <= prepared.expr_const.length && |rside|::expr_syms_get(resolved, col_idx - 1u64) == subject && |exprs|::expr_nodes_get(
+                    @tables.expressions,
+                    col_idx - 1u64
+                ) in |exprs|::ExpressionNode::Name && |pside|::expr_const_get(prepared, idx_idx - 1u64).kind == |pside|::CONST_UINT && |pside|::expr_const_get(
+                    prepared,
+                    idx_idx - 1u64
+                ).u64_val < array_len {
                 false -> false,
                 true ->
                     |ir|::append_domain_element_bound(
@@ -2660,10 +2879,11 @@ machine const_i128_fits(
     slot: u64,
     value: |pside|::ConstValue
 ) -> bool8 {
-    let signed: bool8 = slot < typed.expr_types.length && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, slot)) == |tside|::TY_KIND_INT && |tside|::type_data_a(
-        @typed.pool,
-        |tside|::expr_types_get(typed, slot)
-    ) == 1u32;
+    let carrier: u32 = match slot < typed.expr_types.length {
+        true -> |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, slot)),
+        false -> 0u32
+    };
+    let signed: bool8 = carrier != 0u32 && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 1u32;
     value.kind == |pside|::CONST_INTEGER128 && (signed || value.i64_val >= 0i64)
 }
 
@@ -2912,8 +3132,10 @@ machine try_unsigned_ne_zero_pfb(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     let basic_ok: bool8 = scalar_ne && !postcondition && receiver == 0 && nonneg_const && nonneg_ep == 0u64 && machine_index < (program.machine_count as u64)
-        && machine_index < program.machines.length && variable < tables.expressions.nodes.length && variable < typed.expr_types.length && (|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member
-        || |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Indexed);
+        && machine_index < program.machines.length && variable < tables.expressions.nodes.length && variable < typed.expr_types.length && (|exprs|::expr_nodes_get(
+        @tables.expressions,
+        variable
+    ) in |exprs|::ExpressionNode::Member || |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Indexed);
     transition basic_ok {
         false -> false,
         true -> {

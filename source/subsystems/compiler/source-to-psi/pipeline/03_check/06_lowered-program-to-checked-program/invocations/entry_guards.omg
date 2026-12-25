@@ -14750,45 +14750,39 @@ machine eg_float_ordered_holds(
             false -> {
                 let init: u32 = |bounds|::unique_immutable_init(program, val);
                 let inst: |ir|::LoweredInst = instruction(program, init);
-                transition inst.op != |ir|::OP_CONST_FLOAT {
-                    true -> |checks|::Interval { .. },
-                    false ->
-                        match carrier == |types|::TYPE_F64 && inst.arg_a == 1u32 {
-                            true -> {
-                                let is_nan: bool8 = (inst.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (inst.imm_u64 & 4503599627370495u64) != 0u64;
-                                match is_nan {
-                                    true -> |checks|::Interval { .. },
-                                    false -> {
-                                        let mag: u64 = inst.imm_u64 & 9223372036854775807u64;
-                                        let key: i128 = match {
-                                            mag == 0u64 -> 0i128,
-                                            (inst.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (mag as i128),
-                                            _ -> mag as i128
-                                        };
-                                        |checks|::Interval { known: true, minimum: key, maximum: key }
-                                    }
-                                }
-                            },
-                            false ->
-                                match carrier == |types|::TYPE_F32 && inst.arg_a == 0u32 {
-                                    true -> {
-                                        let is_nan: bool8 = (inst.imm_u64 & 2139095040u64) == 2139095040u64 && (inst.imm_u64 & 8388607u64) != 0u64;
-                                        match is_nan {
-                                            true -> |checks|::Interval { .. },
-                                            false -> {
-                                                let mag: u64 = inst.imm_u64 & 2147483647u64;
-                                                let key: i128 = match {
-                                                    mag == 0u64 -> 0i128,
-                                                    (inst.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (mag as i128),
-                                                    _ -> mag as i128
-                                                };
-                                                |checks|::Interval { known: true, minimum: key, maximum: key }
-                                            }
-                                        }
-                                    },
-                                    false -> |checks|::Interval { .. }
-                                }
+                transition {
+                    inst.op != |ir|::OP_CONST_FLOAT -> |checks|::Interval { .. },
+                    carrier == |types|::TYPE_F64 && inst.arg_a == 1u32 -> {
+                        let is_nan: bool8 = (inst.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (inst.imm_u64 & 4503599627370495u64) != 0u64;
+                        match is_nan {
+                            true -> |checks|::Interval { .. },
+                            false -> {
+                                let mag: u64 = inst.imm_u64 & 9223372036854775807u64;
+                                let key: i128 = match {
+                                    mag == 0u64 -> 0i128,
+                                    (inst.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (mag as i128),
+                                    _ -> mag as i128
+                                };
+                                |checks|::Interval { known: true, minimum: key, maximum: key }
+                            }
                         }
+                    },
+                    carrier == |types|::TYPE_F32 && inst.arg_a == 0u32 -> {
+                        let is_nan: bool8 = (inst.imm_u64 & 2139095040u64) == 2139095040u64 && (inst.imm_u64 & 8388607u64) != 0u64;
+                        match is_nan {
+                            true -> |checks|::Interval { .. },
+                            false -> {
+                                let mag: u64 = inst.imm_u64 & 2147483647u64;
+                                let key: i128 = match {
+                                    mag == 0u64 -> 0i128,
+                                    (inst.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (mag as i128),
+                                    _ -> mag as i128
+                                };
+                                |checks|::Interval { known: true, minimum: key, maximum: key }
+                            }
+                        }
+                    },
+                    _ -> |checks|::Interval { .. }
                 }
             }
         }
@@ -14896,30 +14890,133 @@ machine eg_length_branch_cast_holds(
                     false -> false,
                     true -> {
                         let br: |bounds|::Branch = branches[slot];
-                        let lv: u32 = br.left_value;
-                        let rv: u32 = br.right_value;
-                        let fwd_strict: bool8 = (truth && br.op == |ir|::OP_LT) || (!truth && br.op == |ir|::OP_GE);
-                        let fwd_le: bool8 = fwd_strict || (truth && br.op == |ir|::OP_LE) || (!truth && br.op == |ir|::OP_GT);
-                        let rev_strict: bool8 = (truth && br.op == |ir|::OP_GT) || (!truth && br.op == |ir|::OP_LE);
-                        let rev_le: bool8 = rev_strict || (truth && br.op == |ir|::OP_GE) || (!truth && br.op == |ir|::OP_LT);
-                        let fwd_ok: bool8 = (
-                            match need_strict {
-                                true -> fwd_strict,
-                                false -> fwd_le
-                            }
-                        ) && matches_val(program, lv, v_arg, v_loc) && matches_col_len(program, facts, rv, c_arg, c_loc);
-                        let rev_ok: bool8 = (
-                            match need_strict {
-                                true -> rev_strict,
-                                false -> rev_le
-                            }
-                        ) && matches_val(program, rv, v_arg, v_loc) && matches_col_len(program, facts, lv, c_arg, c_loc);
-                        fwd_ok || rev_ok
+                        check_atom(program, facts, br.op, br.left_value, br.right_value, truth, v_arg, v_loc, c_arg, c_loc, need_strict) || check_conj_branch(
+                            program,
+                            facts,
+                            br,
+                            truth,
+                            v_arg,
+                            v_loc,
+                            c_arg,
+                            c_loc,
+                            need_strict
+                        )
                     }
                 };
                 transition hit {
                     true -> true,
                     false -> scan_set(program, facts, branches, set, truth, v_arg, v_loc, c_arg, c_loc, need_strict, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine check_atom(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        op: u8,
+        lv: u32,
+        rv: u32,
+        truth: bool8,
+        v_arg: u32,
+        v_loc: u32,
+        c_arg: u32,
+        c_loc: u32,
+        need_strict: bool8
+    ) -> bool8 {
+        let fwd_strict: bool8 = (truth && op == |ir|::OP_LT) || (!truth && op == |ir|::OP_GE);
+        let fwd_le: bool8 = fwd_strict || (truth && op == |ir|::OP_LE) || (!truth && op == |ir|::OP_GT);
+        let rev_strict: bool8 = (truth && op == |ir|::OP_GT) || (!truth && op == |ir|::OP_LE);
+        let rev_le: bool8 = rev_strict || (truth && op == |ir|::OP_GE) || (!truth && op == |ir|::OP_LT);
+        let fwd_ok: bool8 = (
+            match need_strict {
+                true -> fwd_strict,
+                false -> fwd_le
+            }
+        ) && matches_val(program, lv, v_arg, v_loc) && matches_col_len(program, facts, rv, c_arg, c_loc);
+        let rev_ok: bool8 = (
+            match need_strict {
+                true -> rev_strict,
+                false -> rev_le
+            }
+        ) && matches_val(program, rv, v_arg, v_loc) && matches_col_len(program, facts, lv, c_arg, c_loc);
+        fwd_ok || rev_ok
+    }
+
+    machine check_conj_branch(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        br: |bounds|::Branch,
+        truth: bool8,
+        v_arg: u32,
+        v_loc: u32,
+        c_arg: u32,
+        c_loc: u32,
+        need_strict: bool8
+    ) -> bool8 {
+        mutable expr_stack: [u32; 16];
+        mutable truth_stack: [bool8; 16];
+        let seeded: u64 = match {
+            br.op == |ir|::OP_LOG_NOT && br.left_value != 0u32 -> {
+                expr_stack[0] = br.left_value;
+                truth_stack[0] = !truth;
+                1u64
+            },
+            ((truth && br.op == |ir|::OP_LOG_AND) || (!truth && br.op == |ir|::OP_LOG_OR)) && br.left_value != 0u32 && br.right_value != 0u32 -> {
+                expr_stack[0] = br.left_value;
+                truth_stack[0] = truth;
+                expr_stack[1] = br.right_value;
+                truth_stack[1] = truth;
+                2u64
+            },
+            _ -> 0u64
+        };
+        match seeded > 0u64 {
+            true -> drain_conj(program, facts, @mutable expr_stack[..], @mutable truth_stack[..], seeded, 32u64, v_arg, v_loc, c_arg, c_loc, need_strict),
+            false -> false
+        }
+    }
+
+    machine drain_conj(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        expr_stack: @mutable [u32],
+        truth_stack: @mutable [bool8],
+        count: u64,
+        fuel: u64,
+        v_arg: u32,
+        v_loc: u32,
+        c_arg: u32,
+        c_loc: u32,
+        need_strict: bool8
+    ) -> bool8
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 || count > expr_stack.length || count > truth_stack.length {
+            true -> false,
+            false -> {
+                let base_cnt: u64 = count - 1u64;
+                let expr_id: u32 = expr_stack[base_cnt];
+                let truth: bool8 = truth_stack[base_cnt];
+                let row: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, expr_id));
+                transition {
+                    row.op == |ir|::OP_LOG_NOT && row.arg_a != 0u32 && base_cnt < expr_stack.length && base_cnt < truth_stack.length -> {
+                        expr_stack[base_cnt] = row.arg_a;
+                        truth_stack[base_cnt] = !truth;
+                        drain_conj(program, facts, expr_stack, truth_stack, base_cnt + 1u64, fuel - 1u64, v_arg, v_loc, c_arg, c_loc, need_strict)
+                    },
+                    ((truth && row.op == |ir|::OP_LOG_AND) || (!truth && row.op == |ir|::OP_LOG_OR)) && row.arg_a != 0u32 && row.arg_b != 0u32 && expr_stack.length >= 2u64 && truth_stack.length >= 2u64 && base_cnt <= expr_stack.length - 2u64 && base_cnt <= truth_stack.length - 2u64 -> {
+                        expr_stack[base_cnt] = row.arg_a;
+                        truth_stack[base_cnt] = truth;
+                        expr_stack[base_cnt + 1u64] = row.arg_b;
+                        truth_stack[base_cnt + 1u64] = truth;
+                        drain_conj(program, facts, expr_stack, truth_stack, base_cnt + 2u64, fuel - 1u64, v_arg, v_loc, c_arg, c_loc, need_strict)
+                    },
+                    _ -> {
+                        transition check_atom(program, facts, row.op, row.arg_a, row.arg_b, truth, v_arg, v_loc, c_arg, c_loc, need_strict) {
+                            true -> true,
+                            false -> drain_conj(program, facts, expr_stack, truth_stack, base_cnt, fuel - 1u64, v_arg, v_loc, c_arg, c_loc, need_strict)
+                        }
+                    }
                 }
             }
         }
